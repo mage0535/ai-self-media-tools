@@ -906,6 +906,13 @@ class DraftGenerator:
         size = ("2400-2900 characters, at least 2200 of them Chinese 汉字 (English terms, code and numbers do not count; "
                 "keep them short),") if "zhihu" in platforms else "1600-2600 Chinese characters"
         extra = ""
+        if platforms & {"zhihu", "juejin", "wechat"}:
+            extra += (
+                " Include one clearly labeled illustrative worked walkthrough "
+                "(e.g., '示例推演（非真实实测）：输入 → 易错初稿 → 复核修订') showing a concrete domain sample input, "
+                "a realistic failure mode, and the corrected verified output, without inventing real-world metrics or "
+                "claiming production measurement."
+            )
         if "juejin" in platforms:
             extra += (
                 " For Juejin technical articles, include at least one concrete, minimal runnable code snippet or "

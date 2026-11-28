@@ -325,6 +325,29 @@ def _cover_subject(plan: dict, title: str) -> tuple[str, list[str]]:
     return str(plan.get("cover_semantic_subject") or title or "").strip(), []
 
 
+def _split_cover_lines(text: str) -> str:
+    """Split a short video cover title into two balanced lines, preferring clause punctuation over mid-word cuts."""
+    own = (text or "").strip()
+    if len(own) <= 1:
+        return own
+    mid = (len(own) + 1) / 2
+    max_imbalance = max(5, len(own) // 2)
+    for pattern in (r"[：:，,、；;！!？?｜|—]+", r"[\s\-]+"):
+        candidates = [
+            match.end()
+            for match in re.finditer(pattern, own)
+            if 3 <= match.end() <= len(own) - 3
+            and match.end() <= 10
+            and (len(own) - match.end()) <= 10
+            and abs(match.end() - (len(own) - match.end())) <= max_imbalance
+        ]
+        if candidates:
+            cut = min(candidates, key=lambda pos: (abs(pos - mid), pos))
+            return (own[:cut] + "\n" + own[cut:]).strip()
+    cut = (len(own) + 1) // 2
+    return (own[:cut] + "\n" + own[cut:]).strip()
+
+
 def _cover_text(plan: dict, title: str, script_body: str, clip) -> tuple[str, str, str, str, str]:
     """(title, subtitle, hook, layout, tag) for an independently generated video cover."""
     if plan.get('content_mode')=='original_knowledge':
@@ -337,8 +360,7 @@ def _cover_text(plan: dict, title: str, script_body: str, clip) -> tuple[str, st
     # cover gate (evidence_interface: thumbnail unreadable; a subtitle: too many text blocks).
     opening = next((line.strip() for line in str(script_body).splitlines() if line.strip()), "")
     own = clip(title if title.strip() and title != "Untitled video" else opening, 16)
-    cut = (len(own) + 1) // 2
-    return (own[:cut] + "\n" + own[cut:]).strip(), "", "", "premium_fintech", ""
+    return _split_cover_lines(own), "", "", "premium_fintech", ""
 
 
 def _run_main(argv: list[str] | None = None) -> int:

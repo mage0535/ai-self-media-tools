@@ -677,11 +677,17 @@ def _platform_evidence_matrix(
         )
     samples = []
     if candidate_source_ok and str(candidate.get("title") or "").strip():
+        summary_text = str(candidate.get("summary") or candidate.get("description") or "").strip()
+        author_text = str(candidate.get("author") or "").strip()
+        published_text = str(candidate.get("published_at") or "").strip()
         samples.append(
             {
                 "source": str(candidate.get("source") or ""),
                 "title": str(candidate["title"]),
                 **({"url": str(candidate["url"])} if candidate.get("url") else {}),
+                **({"summary": summary_text[:1000]} if summary_text else {}),
+                **({"author": author_text[:80]} if author_text else {}),
+                **({"published_at": published_text[:32]} if published_text else {}),
             }
         )
     # Strategy snapshots and a successful native collector are useful context,

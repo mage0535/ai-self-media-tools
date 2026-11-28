@@ -397,3 +397,112 @@ def test_d92_english_pillars_xhs_cta_and_source_attribution():
     direct = TrendCollector({})._direct_sources()
     assert direct["youtube"]["enabled"] is True
     assert direct["tiktok"]["enabled"] is True
+
+
+def test_d93_cover_punctuation_wrap_source_metadata_and_worked_walkthrough(tmp_path):
+    from content_platform.generator import DraftGenerator
+    from content_platform.overnight_batch import _platform_evidence_matrix
+    from content_platform.pipeline import Pipeline
+    from content_platform.trends import DirectTrendSource
+    from scripts.video_toolchain_runner import _cover_text, _split_cover_lines
+
+    # 1) Video cover line wrap breaks cleanly after clause punctuation instead of mid-word ("多猫家庭房车旅\n行：不赶打卡")
+    clip = lambda text, limit: text[:limit]
+    title, sub, hook, layout, tag = _cover_text({"platform": "douyin_pet"}, "多猫家庭房车旅行：不赶打卡", "开场", clip)
+    assert title == "多猫家庭房车旅行：\n不赶打卡"
+    assert sub == hook == tag == "" and layout == "premium_fintech"
+    assert _split_cover_lines("AI审合同：别只看摘要") == "AI审合同：\n别只看摘要"
+    assert _split_cover_lines("AI落地！？怎么核验") == "AI落地！？\n怎么核验"
+    assert _split_cover_lines("同时拥有两只高智商猫的弊端") == "同时拥有两只高\n智商猫的弊端"
+    assert _split_cover_lines("一只灰白猫把爪子搭在沙发上，你真").replace("\n", "") == "一只灰白猫把爪子搭在沙发上，你真"
+
+    # 2) Juejin scenario search records ISO published_at from ctime alongside author & summary
+    src = DirectTrendSource("juejin:scenario", {"enabled": True, "limit": 5})
+    fake_payload = {
+        "data": [{
+            "result_model": {
+                "article_info": {
+                    "article_id": "99887766",
+                    "title": "智能制造产线 AI 质检实战：自动核对缺陷并人工复核放行",
+                    "brief_content": "记录产线视觉质检核对的输入、边界与人工复核清单。",
+                    "ctime": 1795824000,
+                    "view_count": 1200,
+                    "digg_count": 45,
+                    "collect_count": 30,
+                    "comment_count": 8,
+                },
+                "author_user_info": {"user_name": "工程实践者"},
+            }
+        }]
+    }
+    with patch.object(src, "_request_json", return_value=fake_payload):
+        items = src._juejin_scenario()
+    assert len(items) == 1
+    assert items[0]["author"] == "工程实践者"
+    assert items[0]["published_at"] == "2026-11-28"
+    assert "人工复核清单" in items[0]["summary"]
+
+    # 3) _platform_evidence_matrix preserves summary, author, and published_at in trend_evidence.samples
+    matrix = _platform_evidence_matrix(
+        "juejin",
+        items[0],
+        [{"source": "juejin:scenario", "status": "ok", "collected_at": "2026-11-28T00:00:00Z", "count": 1}],
+        {"status": "ok"},
+    )
+    sample = matrix["trend_evidence"]["samples"][0]
+    assert sample["author"] == "工程实践者"
+    assert sample["published_at"] == "2026-11-28"
+    assert "人工复核清单" in sample["summary"]
+
+    # 4) Pipeline._add_generated_image_note surfaces title, author, and publication date when available
+    pipe = Pipeline.__new__(Pipeline)
+    pipe.data_dir = tmp_path
+    draft = {
+        "body": "## 第一节\n\n正文内容。",
+        "draft_meta": {
+            "strategy": {"primary_platforms": ["juejin"]},
+            "brief": {
+                "sources": [items[0]["url"]],
+                "platform_source_matrix": matrix,
+            },
+        },
+    }
+    pipe._add_generated_image_note("job-d93", draft)
+    assert "《智能制造产线 AI 质检实战：自动核对缺陷并人工复核放行》" in draft["body"]
+    assert "作者：工程实践者" in draft["body"]
+    assert "发布日期：2026-11-28" in draft["body"]
+    assert items[0]["url"] in draft["body"]
+
+    # Mismatched URL in matrix_samples must NOT misattribute another article's author/date
+    draft_mismatch = {
+        "body": "## 第一节\n\n正文内容。",
+        "draft_meta": {
+            "strategy": {"primary_platforms": ["juejin"]},
+            "brief": {
+                "sources": ["https://juejin.cn/post/other-article"],
+                "platform_source_matrix": matrix,
+            },
+        },
+    }
+    pipe._add_generated_image_note("job-d93-mismatch", draft_mismatch)
+    assert "公开线索（https://juejin.cn/post/other-article）" in draft_mismatch["body"]
+    assert "工程实践者" not in draft_mismatch["body"]
+
+    # Fallback with bare URL only keeps clean wording without empty author/date labels
+    draft_bare = {
+        "body": "## 第一节\n\n正文内容。",
+        "draft_meta": {
+            "strategy": {"primary_platforms": ["zhihu"]},
+            "brief": {"sources": ["https://example.com/post/1"]},
+        },
+    }
+    pipe._add_generated_image_note("job-d93-bare", draft_bare)
+    assert "公开线索（https://example.com/post/1）" in draft_bare["body"]
+    assert "作者：" not in draft_bare["body"]
+
+    # 5) Long-form CN articles request an explicitly labeled illustrative worked walkthrough; XHS stays concise
+    for plat in ("zhihu", "juejin", "wechat"):
+        req, _ = DraftGenerator._generation_requirements({"strategy": {"primary_platforms": [plat], "content_form": "long_article"}})
+        assert "示例推演（非真实实测）" in req
+    xhs_req, _ = DraftGenerator._generation_requirements({"strategy": {"primary_platforms": ["xiaohongshu"], "content_form": "manual_carousel"}})
+    assert "示例推演（非真实实测）" not in xhs_req

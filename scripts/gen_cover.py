@@ -92,12 +92,26 @@ def generate_cover(
         except Exception:
             layout = "hero"
 
+    fintech_width = 940 if orientation == "vertical" else 1360
+    if layout == "premium_fintech":
+        title_lines = [part.strip() for part in h1.replace("<br>", "\n").splitlines() if part.strip()]
+        max_line_chars = max((len(line) for line in title_lines), default=1)
+        fintech_font_px = 104 if highlight else min(104, max(72, int((fintech_width - 60) / max(max_line_chars, 1))))
+    else:
+        title_lines = []
+        fintech_font_px = 104
+
     if layout == "evidence_interface":
         title_style = "font-size:96px; line-height:1.2; font-weight:900; color:#111827; -webkit-text-stroke:2px #fde047; paint-order:stroke fill; text-shadow:0 3px 14px rgba(255,255,255,.45); margin:0;"
         sub_style = "font-size:40px; line-height:1.3; font-weight:700; color:#fff; text-shadow:0 3px 10px #000; margin-top:24px;"
         hook_style = "display:inline-block; align-self:flex-start; padding:18px 24px; background:rgba(15,23,42,.62); backdrop-filter:blur(14px); border-left:6px solid #fde047; color:#fff; font-size:36px; font-weight:700; margin-top:22px;"
     elif layout == "premium_fintech":
-        title_style = "font-size:104px; line-height:1.04; font-weight:900; letter-spacing:-0.025em; color:#f4f1e8; text-shadow:0 5px 18px rgba(0,0,0,0.72); margin:0;"
+        # MED100/d93: keep full-width high-contrast plate, crisp zero-shadow glyphs, and adaptive font sizing
+        # inside the safe zone so 7-9 char CJK lines pass both full-size and 270px thumbnail OCR cleanly.
+        letter_spacing = "-0.025em" if highlight else "0em"
+        title_color = "#f4f1e8" if highlight else "#ffffff"
+        title_shadow = "text-shadow:0 5px 18px rgba(0,0,0,0.72);" if highlight else "text-shadow:none;"
+        title_style = f"font-size:{fintech_font_px}px; line-height:1.12; font-weight:900; letter-spacing:{letter_spacing}; color:{title_color}; {title_shadow} margin:0;"
         sub_style = "font-size:38px; line-height:1.2; font-weight:650; color:#f4c95d; text-shadow:0 3px 14px rgba(0,0,0,0.65); margin:26px 0 0;"
         hook_style = "display:inline-block; align-self:flex-start; margin-top:28px; padding:13px 20px; border-left:5px solid #d5473f; background:rgba(7,17,25,0.86); color:#f4f7fa; font-size:26px; line-height:1.2; font-weight:700; letter-spacing:0.01em;"
     elif layout == "big_number":
@@ -125,7 +139,7 @@ def generate_cover(
         content_css = "position:absolute; left:80px; right:80px; top:80px; z-index:2; display:flex; flex-direction:column; align-items:flex-start; padding:0;"
         overlay_css = "position:absolute; inset:0; background:linear-gradient(145deg,rgba(10,18,30,.4),rgba(10,18,30,.12) 35%,transparent 70%);"
     elif layout == "premium_fintech":
-        content_css = "position:absolute; left:80px; top:290px; width:640px; z-index:2; display:flex; flex-direction:column; align-items:flex-start; padding:0;"
+        content_css = f"position:absolute; left:70px; top:290px; width:{fintech_width}px; z-index:2; display:flex; flex-direction:column; align-items:flex-start; padding:0;"
         overlay_css = "position:absolute; inset:0; background:linear-gradient(90deg,rgba(4,12,18,.4) 0%,rgba(4,12,18,.2) 48%,transparent 76%);"
     else:
         content_css = f"position:absolute; inset:0; z-index:2; display:flex; flex-direction:column; justify-content:center; padding:{padding};"
@@ -134,7 +148,6 @@ def generate_cover(
     # MED87 (11-12 CST window): the title lines sat on a 34% plate over a busy pet photo; OCR read nothing and
     # the thumbnail title was hard to read. Re-rendered from the same background: 0.34 fails the gate, 0.78 passes.
     if layout == "premium_fintech":
-        title_lines = [part.strip() for part in h1.replace("<br>", "\n").splitlines() if part.strip()]
         title_markup = "".join(f'<div class="title-line">{part}</div>' for part in title_lines)
     else:
         title_markup = f'<div class="title">{h1}</div>'
@@ -152,7 +165,7 @@ body {{ width:{W}px; height:{H}px; overflow:hidden; font-family:'Noto Sans CJK S
 .content {{ {content_css} }}
 .tag {{ display:inline-block; align-self:flex-start; padding:16px 38px; background:rgba(255,255,255,0.14); border:1px solid rgba(255,255,255,0.35); border-radius:50px; color:#fff; font-size:30px; font-weight:600; margin-bottom:46px; }}
 .title {{ {title_style} }}
-.title-line {{ {title_style} display:block; width:max-content; max-width:640px; white-space:nowrap; background:rgba(4,12,18,0.78); padding:4px 14px 6px 8px; border-radius:3px; }}
+.title-line {{ {title_style} display:block; width:max-content; max-width:{fintech_width}px; white-space:nowrap; background:rgba(4,12,18,0.90); padding:8px 18px 10px 14px; margin-bottom:12px; border-radius:4px; }}
 .title-line:nth-child(2) {{ color:#f4c95d; }}
 .hl {{ color:#ffd54d; }}
 .sub {{ {sub_style} }}

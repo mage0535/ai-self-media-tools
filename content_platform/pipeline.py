@@ -2038,9 +2038,28 @@ class Pipeline:
             raw_sources = [str(u).strip() for u in (bp.get("evidence_refs") or []) if str(u).strip().startswith(("http://", "https://"))]
         if raw_sources and raw_sources[0] not in body and "参考线索与核验边界" not in body:
             src_url = raw_sources[0]
+            # MED100/d93: surface fetched source title/author/publication date when available in matrix or catalog.
+            psm = brief.get("platform_source_matrix") if isinstance(brief.get("platform_source_matrix"), dict) else {}
+            te = psm.get("trend_evidence") if isinstance(psm.get("trend_evidence"), dict) else {}
+            matrix_samples = te.get("samples") if isinstance(te.get("samples"), list) else []
+            catalog_items = meta.get("source_catalog") if isinstance(meta.get("source_catalog"), list) else []
+            matched_row = next(
+                (row for row in (*matrix_samples, *catalog_items) if isinstance(row, dict) and str(row.get("url") or "").strip() == src_url),
+                next((row for row in matrix_samples if isinstance(row, dict) and not str(row.get("url") or "").strip()), {}),
+            )
+            src_title = str(matched_row.get("title") or "").strip().strip("《》")[:80]
+            src_author = str(matched_row.get("author") or matched_row.get("account_handle") or "").strip()[:40]
+            src_date = str(matched_row.get("published_at") or "").strip()[:32]
+            clue_parts = []
+            if src_author:
+                clue_parts.append(f"作者：{src_author}")
+            if src_date:
+                clue_parts.append(f"发布日期：{src_date}")
+            clue_parts.append(src_url)
+            title_part = f"《{src_title}》" if src_title else ""
             body = (
                 body
-                + f"\n\n参考线索与核验边界：本文选题参考公开线索（{src_url}），"
+                + f"\n\n参考线索与核验边界：本文选题参考公开线索{title_part}（{'，'.join(clue_parts)}），"
                 + "文中流程与核验清单为独立拟议方案，未复用原帖未核实数据，落地前请结合实际环境逐项复核。"
             )
             draft["body"] = body

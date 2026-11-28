@@ -653,16 +653,19 @@ class DirectTrendSource:
                 model = row.get("result_model") or {}
                 info = model.get("article_info") or {}
                 article_id, title = str(info.get("article_id") or ""), str(info.get("title") or "").strip()
+                ctime = int(info.get("ctime") or 0)
                 if (kept >= 5 or not article_id or not title or article_id in found
-                        or int(info.get("ctime") or 0) < oldest or overnight_topic_fit(title) is None):
+                        or ctime < oldest or overnight_topic_fit(title) is None):
                     continue
                 kept += 1
+                published_at = datetime.fromtimestamp(ctime, timezone.utc).date().isoformat() if ctime > 0 else ""
                 found[article_id] = {
                     "title": title, "source": "juejin:scenario", "url": f"https://juejin.cn/post/{article_id}",
                     # MED96 (11-16 CST): without the article brief the topic analysis saw a bare headline and judged all
                     # 14 Juejin candidates ineligible (no role, task or scene to read); Bilibili rows carry an excerpt.
                     "summary": str(info.get("brief_content") or "").strip()[:1500],
                     "points": int(info.get("view_count") or 0), "author": (model.get("author_user_info") or {}).get("user_name", ""),
+                    "published_at": published_at,
                     "query": query, "metrics": {"views": info.get("view_count"), "likes": info.get("digg_count"),
                                                 "favorites": info.get("collect_count"), "comments": info.get("comment_count")},
                 }
