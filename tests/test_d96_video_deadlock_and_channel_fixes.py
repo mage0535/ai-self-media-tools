@@ -378,3 +378,39 @@ def test_d96d_generator_normalize_uses_module_re_without_unbound_local():
     )
     assert "Save this" not in res["body"]
     assert res["draft_meta"]["cta"] == ""
+
+
+def test_d97_video_sample_collector_observes_in_parallel_preserving_order_and_limit(tmp_path: Path):
+    import threading
+    import time
+    from content_platform import video_sample_collector as videos
+
+    active = 0
+    peak = 0
+    lock = threading.Lock()
+    seen_calls = []
+
+    def observe(candidate, out_dir):
+        nonlocal active, peak
+        with lock:
+            seen_calls.append(candidate["id"])
+            active += 1
+            peak = max(peak, active)
+        time.sleep(0.05)
+        with lock:
+            active -= 1
+        if candidate["id"] == "v2":
+            raise ValueError("download_failed")
+        return {"content_id": candidate["id"]}
+
+    rows = videos.collect_samples(
+        [{"id": "v1"}, {"id": "v2"}, {"id": "v3"}, {"id": "v4"}, {"id": "v5"}],
+        tmp_path,
+        limit=3,
+        observe=observe,
+        max_workers=3,
+    )
+    assert [r["content_id"] for r in rows] == ["v1", "v3", "v4"]
+    assert peak >= 2
+    assert "v5" not in seen_calls
+    assert "download_failed" in (tmp_path / "skipped-v2.txt").read_text(encoding="utf-8")

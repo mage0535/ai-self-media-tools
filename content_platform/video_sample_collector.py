@@ -18,9 +18,12 @@ import subprocess
 import time
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+BENCHMARK_CONCURRENCY = max(1, min(4, int(os.environ.get("VIDEO_BENCHMARK_WORKERS", "3") or "3")))
 
 MEDIA_PYTHON = "/srv/media-runtime/venv/bin/python3"  # has yt_dlp
 ASR_PYTHON = "/srv/media-runtime/asr-venv/bin/python3"  # has faster_whisper
@@ -175,16 +178,24 @@ def _ranked(platform: str, entries: list[dict[str, Any]], feed_url: str, feed_sh
 
 def tiktok_candidates(*, run=subprocess.run, pet: bool = False) -> list[dict[str, Any]]:
     """Recent most-viewed uploads of a few public accounts; pet=True reads the pet accounts, cat/dog posts only."""
-    rows = []
-    for account in TIKTOK_PET_ACCOUNTS if pet else TIKTOK_ACCOUNTS:
+    accounts = TIKTOK_PET_ACCOUNTS if pet else TIKTOK_ACCOUNTS
+    words = PET_WORDS_EN if pet else AI_WORDS
+
+    def _fetch(account: str) -> list[dict[str, Any]]:
         url = f"https://www.tiktok.com/@{account}"
         try:
             raw = _yt_dlp_json("tiktok", url, run, "--flat-playlist", "--playlist-end", "15")
         except ValueError:
-            continue
-        rows += _ranked("tiktok", json.loads(raw).get("entries") or [], url, hashlib.sha256(raw.encode()).hexdigest(),
-                        PET_WORDS_EN if pet else AI_WORDS)
-    return rows
+            return []
+        return _ranked("tiktok", json.loads(raw).get("entries") or [], url, hashlib.sha256(raw.encode()).hexdigest(), words)
+
+    workers = min(BENCHMARK_CONCURRENCY, len(accounts))
+    if workers > 1:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            buckets = list(pool.map(_fetch, accounts))
+    else:
+        buckets = [_fetch(account) for account in accounts]
+    return [row for bucket in buckets for row in bucket]
 
 
 def _interleave_unique(buckets: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
@@ -227,16 +238,24 @@ def youtube_candidates(*, run=subprocess.run, scenario: bool = False, pet: bool 
         searches = [(query, YOUTUBE_SCENARIO_FILTER) for query in queries]
     else:
         searches = [(query, "CAMSAggD") for query in YOUTUBE_QUERIES]
-    for query, sp in searches:
+    words = PET_WORDS_EN if pet else AI_WORDS
+
+    def _fetch_search(item: tuple[str, str]) -> list[dict[str, Any]]:
+        query, sp = item
         url = "https://www.youtube.com/results?search_query=" + urllib.parse.quote_plus(query) + "&sp=" + sp
         try:
             raw = _yt_dlp_json("youtube", url, run, "--flat-playlist", "--playlist-end", "10")
         except ValueError:
-            continue
-        ranked = _ranked("youtube", json.loads(raw).get("entries") or [], url, hashlib.sha256(raw.encode()).hexdigest(),
-                         PET_WORDS_EN if pet else AI_WORDS)
-        if ranked:
-            buckets.append(ranked)
+            return []
+        return _ranked("youtube", json.loads(raw).get("entries") or [], url, hashlib.sha256(raw.encode()).hexdigest(), words)
+
+    workers = min(BENCHMARK_CONCURRENCY, len(searches))
+    if workers > 1:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            fetched = list(pool.map(_fetch_search, searches))
+    else:
+        fetched = [_fetch_search(item) for item in searches]
+    buckets = [ranked for ranked in fetched if ranked]
     if scenario:
         return _interleave_unique(buckets)
     return [row for bucket in buckets for row in bucket]
@@ -455,26 +474,49 @@ def _benchmark_duration_bucket(candidate: dict[str, Any]) -> int:
 
 
 def collect_samples(candidates: list[dict[str, Any]], out_dir: str | Path, *, limit: int = 3,
-                    observe=observe_video) -> list[dict[str, Any]]:
-    """Observe up to ``limit`` candidates; a video that cannot be fully observed is skipped."""
+                    observe=observe_video, max_workers: int | None = None) -> list[dict[str, Any]]:
+    """Observe up to ``limit`` candidates in bounded parallel waves; unobservable videos are skipped."""
     directory = Path(out_dir)
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     ordered = sorted(candidates, key=_benchmark_duration_bucket)
-    rows, seen = [], set()
+    eligible: list[dict[str, Any]] = []
+    seen: set[str] = set()
     for candidate in ordered:
-        if len(rows) >= limit:
-            break
-        if candidate["id"] in seen:
+        cid = candidate["id"]
+        if cid in seen:
             continue
-        seen.add(candidate["id"])
+        seen.add(cid)
         dur = candidate.get("duration")
         if isinstance(dur, (int, float)) and not isinstance(dur, bool) and dur > MAX_BENCHMARK_DURATION_SECONDS:
-            (directory / f"skipped-{candidate['id']}.txt").write_text(
+            (directory / f"skipped-{cid}.txt").write_text(
                 f"ValueError: video_too_long_for_benchmark:{int(dur)}s\n"
             )
             continue
-        try:
-            rows.append(observe(candidate, directory))
-        except Exception as exc:  # One unobservable video must not end the collection.
-            (directory / f"skipped-{candidate['id']}.txt").write_text(f"{type(exc).__name__}: {str(exc)[:200]}\n")
+        eligible.append(candidate)
+
+    workers = max(1, int(max_workers if max_workers is not None else BENCHMARK_CONCURRENCY))
+    rows: list[dict[str, Any]] = []
+    cursor = 0
+    while len(rows) < limit and cursor < len(eligible):
+        needed = limit - len(rows)
+        batch = eligible[cursor : cursor + min(needed, workers)]
+        cursor += len(batch)
+        if len(batch) == 1 or workers == 1:
+            for candidate in batch:
+                try:
+                    rows.append(observe(candidate, directory))
+                except Exception as exc:  # One unobservable video must not end the collection.
+                    (directory / f"skipped-{candidate['id']}.txt").write_text(
+                        f"{type(exc).__name__}: {str(exc)[:200]}\n"
+                    )
+            continue
+        with ThreadPoolExecutor(max_workers=len(batch)) as pool:
+            futures = [(candidate, pool.submit(observe, candidate, directory)) for candidate in batch]
+            for candidate, fut in futures:
+                try:
+                    rows.append(fut.result())
+                except Exception as exc:  # One unobservable video must not end the collection.
+                    (directory / f"skipped-{candidate['id']}.txt").write_text(
+                        f"{type(exc).__name__}: {str(exc)[:200]}\n"
+                    )
     return rows
