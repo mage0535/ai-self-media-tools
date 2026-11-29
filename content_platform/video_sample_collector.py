@@ -15,6 +15,7 @@ import json
 import os
 import re
 import subprocess
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -24,6 +25,9 @@ from pathlib import Path
 from typing import Any
 
 BENCHMARK_CONCURRENCY = max(1, min(4, int(os.environ.get("VIDEO_BENCHMARK_WORKERS", "3") or "3")))
+# faster-whisper runs cpu_threads=8 per subprocess; serialize local CPU ASR so 3 concurrent workers
+# never spinlock OpenMP/ctranslate2 while keeping network downloads and VLM vision calls 3x parallel (d97b).
+_ASR_LOCK = threading.Lock()
 
 MEDIA_PYTHON = "/srv/media-runtime/venv/bin/python3"  # has yt_dlp
 ASR_PYTHON = "/srv/media-runtime/asr-venv/bin/python3"  # has faster_whisper
@@ -357,8 +361,9 @@ def _transcribe(platform: str, clip: Path, work: Path, run) -> dict[str, Any]:
         return {"language": "", "segments": [], "reason": "no_audio_track"}
     # The prompt steers Chinese output to simplified characters; other platforms detect the language.
     hint = "以下是普通话的句子。" if platform == "bilibili" else ""
-    proc = run([ASR_PYTHON, "-c", ASR_SCRIPT, ASR_MODEL, str(audio), hint],
-               capture_output=True, text=True, timeout=600, check=False)
+    with _ASR_LOCK:
+        proc = run([ASR_PYTHON, "-c", ASR_SCRIPT, ASR_MODEL, str(audio), hint],
+                   capture_output=True, text=True, timeout=600, check=False)
     if proc.returncode:
         raise ValueError("video_asr_failed")
     return json.loads(proc.stdout.strip().splitlines()[-1])

@@ -414,3 +414,40 @@ def test_d97_video_sample_collector_observes_in_parallel_preserving_order_and_li
     assert peak >= 2
     assert "v5" not in seen_calls
     assert "download_failed" in (tmp_path / "skipped-v2.txt").read_text(encoding="utf-8")
+
+
+def test_d97b_transcribe_serializes_whisper_cpu_via_asr_lock(tmp_path: Path):
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+    from content_platform import video_sample_collector as videos
+
+    active_asr = 0
+    peak_asr = 0
+    guard = threading.Lock()
+
+    def fake_run(cmd, **kwargs):
+        nonlocal active_asr, peak_asr
+        if cmd and cmd[0] == "ffmpeg":
+            Path(cmd[-1]).write_bytes(b"RIFFfakewav")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        with guard:
+            active_asr += 1
+            peak_asr = max(peak_asr, active_asr)
+        time.sleep(0.05)
+        with guard:
+            active_asr -= 1
+        return SimpleNamespace(returncode=0, stdout='{"language":"zh","segments":[{"start":0,"end":1,"text":"测试"}]}', stderr="")
+
+    def worker(idx: int):
+        w = tmp_path / f"w{idx}"
+        w.mkdir()
+        clip = w / "clip.mp4"
+        clip.write_bytes(b"mp4")
+        return videos._transcribe("bilibili", clip, w, fake_run)
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = list(pool.map(worker, [1, 2, 3]))
+    assert len(results) == 3
+    assert peak_asr == 1
