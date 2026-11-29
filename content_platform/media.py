@@ -850,6 +850,8 @@ class MediaBridge:
                                 crop_bounds=list(bounds),render_box=[x,y,x+cut.width,y+cut.height],
                                 component_selection=selection,connector_points=[list(p)for p in points]))
             composed.convert('RGB').save(target,'PNG')
+            from .image_provider import optimize_web_image
+            optimize_web_image(target,preserve_dimensions=True)
             evidence={'version':'current_image_text_render_'+pixel_version,'renderer_version':'current_image_text_pixel_layout_'+pixel_version,**scene_evidence,'plan_ref':pin,'slot_id':slot['id'],
                 'source_text_sha256':slot['source_text_sha256'],'literal_title':slot['title'],'literal_lines':slot['lines'],
                 'background_source':slot['background_source'],'background_sha256':src['sha256'],

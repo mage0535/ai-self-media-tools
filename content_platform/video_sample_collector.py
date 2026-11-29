@@ -42,6 +42,8 @@ YOUTUBE_SCENARIO_FILTER = "EgIIBA%3D%3D"
 LANGUAGES = {"bilibili": "zh", "tiktok": "en", "youtube": "en"}
 RECENT_DAYS = 30
 CLIP_SECONDS = 120
+PREFERRED_BENCHMARK_DURATION_SECONDS = 1200
+MAX_BENCHMARK_DURATION_SECONDS = 3600
 FRAMES = 9
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
 AI_WORDS = ("ai", "agent", "gpt", "chatgpt", "openai", "codex", "copilot", "claude", "gemini", "deepseek", "llm", "大模型", "人工智能", "智能体", "模型", "机器人", "自动化")
@@ -164,6 +166,9 @@ def _ranked(platform: str, entries: list[dict[str, Any]], feed_url: str, feed_sh
     return [{"platform": platform, "id": entry["id"], "feed_url": feed_url, "feed_sha256": feed_sha256,
              "url": urls[platform].format(uploader=entry.get("uploader") or "_", id=entry["id"]),
              "title": str(entry.get("title") or entry.get("description") or "").strip()[:150],
+             "author": str(entry.get("channel") or entry.get("uploader") or "").strip()[:80],
+             "summary": str(entry.get("description") or "").strip()[:600],
+             "duration": int(entry["duration"]) if isinstance(entry.get("duration"), (int, float)) and not isinstance(entry.get("duration"), bool) else None,
              "views": int(entry.get("view_count") or 0),
              "likes": entry.get("like_count"), "comments": entry.get("comment_count")} for entry in kept]
 
@@ -182,17 +187,44 @@ def tiktok_candidates(*, run=subprocess.run, pet: bool = False) -> list[dict[str
     return rows
 
 
+def _interleave_unique(buckets: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Round-robin merge per-query candidate lists so every pillar query reaches the top (d94)."""
+    merged: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    index = 0
+    while True:
+        progressed = False
+        for bucket in buckets:
+            if index < len(bucket):
+                progressed = True
+                row = bucket[index]
+                vid = str(row.get("id") or "")
+                if vid and vid not in seen:
+                    seen.add(vid)
+                    merged.append(row)
+        if not progressed:
+            break
+        index += 1
+    return merged
+
+
 def youtube_candidates(*, run=subprocess.run, scenario: bool = False, pet: bool = False) -> list[dict[str, Any]]:
     """Most-viewed uploads of this week for a few AI queries (YouTube search sp: views, this week);
     scenario=True searches the account's scenario queries instead (uploads of this year);
     pet=True searches cat/dog queries for the pet lane's reference works."""
-    rows = []
+    buckets: list[list[dict[str, Any]]] = []
     if pet:
         searches = [(query, "CAMSAggD") for query in YOUTUBE_PET_QUERIES]
     elif scenario:
         from .real_world_ai_policy import build_discovery_queries
 
-        searches = [(query, YOUTUBE_SCENARIO_FILTER) for query in build_discovery_queries(language="en")]
+        day = datetime.now(timezone.utc).date().isoformat()
+        # d94: two rotated English scenario rounds (parity with MED67 juejin:scenario) + round-robin merge
+        # prevent a single narrow query from starving Twitter/YouTube/TikTok of eligible workflows.
+        queries = list(dict.fromkeys(
+            q for suffix in ("", "b") for q in build_discovery_queries(seed=day + suffix, language="en")
+        ))
+        searches = [(query, YOUTUBE_SCENARIO_FILTER) for query in queries]
     else:
         searches = [(query, "CAMSAggD") for query in YOUTUBE_QUERIES]
     for query, sp in searches:
@@ -201,9 +233,13 @@ def youtube_candidates(*, run=subprocess.run, scenario: bool = False, pet: bool 
             raw = _yt_dlp_json("youtube", url, run, "--flat-playlist", "--playlist-end", "10")
         except ValueError:
             continue
-        rows += _ranked("youtube", json.loads(raw).get("entries") or [], url, hashlib.sha256(raw.encode()).hexdigest(),
-                        PET_WORDS_EN if pet else AI_WORDS)
-    return rows
+        ranked = _ranked("youtube", json.loads(raw).get("entries") or [], url, hashlib.sha256(raw.encode()).hexdigest(),
+                         PET_WORDS_EN if pet else AI_WORDS)
+        if ranked:
+            buckets.append(ranked)
+    if scenario:
+        return _interleave_unique(buckets)
+    return [row for bucket in buckets for row in bucket]
 
 
 # ---- per-video observation ----
@@ -242,7 +278,11 @@ def _download(platform: str, url: str, duration: Any, work: Path, run) -> Path:
     proxy = ["--proxy", PROXIES[platform], "--js-runtimes", "node"] if PROXIES[platform] else []
     # A section cut streams through ffmpeg and is slow over the proxy (TikTok timed out in r43);
     # short videos are downloaded whole.
-    cut = [] if 0 < float(duration or 0) <= CLIP_SECONDS + 30 else ["--download-sections", f"*0-{CLIP_SECONDS}"]
+    cut = [] if 0 < float(duration or 0) <= CLIP_SECONDS + 30 else [
+        "--download-sections", f"*0-{CLIP_SECONDS}",
+        # d94: fragmented MP4 writes moov up front so a truncated proxy cut never yields "moov atom not found".
+        "--downloader-args", "ffmpeg_o:-movflags +frag_keyframe+empty_moov",
+    ]
     command = [MEDIA_PYTHON, "-m", "yt_dlp", "-q", "--no-warnings", "--no-playlist", *proxy,
                # MED95 (11-16 CST): a vertical video (360x640, 480x852) has no stream with height <= 480 and Bilibili
                # serves no combined file, so 52 of 71 pet videos failed "Requested format is not available".
@@ -347,7 +387,14 @@ def observe_video(candidate: dict[str, Any], out_dir: Path, *, run=subprocess.ru
     work = out_dir / f"{platform}-{candidate['id']}"
     work.mkdir(parents=True, exist_ok=True, mode=0o700)
     fields, metadata_path, metadata_sha = _metadata(candidate, work, run)
-    clip = _download(platform, candidate["url"], fields.get("duration"), work, run)
+    meta_duration = fields.get("duration")
+    if (
+        isinstance(meta_duration, (int, float))
+        and not isinstance(meta_duration, bool)
+        and meta_duration > MAX_BENCHMARK_DURATION_SECONDS
+    ):
+        raise ValueError(f"video_too_long_for_benchmark:{int(meta_duration)}s")
+    clip = _download(platform, candidate["url"], meta_duration, work, run)
     duration = _probe_duration(clip, run)
     if duration <= 0:
         raise ValueError("video_clip_empty")
@@ -396,18 +443,36 @@ def observe_video(candidate: dict[str, Any], out_dir: Path, *, run=subprocess.ru
     return dict(record, raw_snapshot_ref={"path": str(raw_path), "sha256": digest}, raw_response_hash=digest)
 
 
+def _benchmark_duration_bucket(candidate: dict[str, Any]) -> int:
+    dur = candidate.get("duration")
+    if isinstance(dur, (int, float)) and not isinstance(dur, bool) and dur > 0:
+        if dur <= PREFERRED_BENCHMARK_DURATION_SECONDS:
+            return 0
+        if dur <= MAX_BENCHMARK_DURATION_SECONDS:
+            return 2
+        return 3
+    return 1
+
+
 def collect_samples(candidates: list[dict[str, Any]], out_dir: str | Path, *, limit: int = 3,
                     observe=observe_video) -> list[dict[str, Any]]:
     """Observe up to ``limit`` candidates; a video that cannot be fully observed is skipped."""
     directory = Path(out_dir)
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    ordered = sorted(candidates, key=_benchmark_duration_bucket)
     rows, seen = [], set()
-    for candidate in candidates:
+    for candidate in ordered:
         if len(rows) >= limit:
             break
         if candidate["id"] in seen:
             continue
         seen.add(candidate["id"])
+        dur = candidate.get("duration")
+        if isinstance(dur, (int, float)) and not isinstance(dur, bool) and dur > MAX_BENCHMARK_DURATION_SECONDS:
+            (directory / f"skipped-{candidate['id']}.txt").write_text(
+                f"ValueError: video_too_long_for_benchmark:{int(dur)}s\n"
+            )
+            continue
         try:
             rows.append(observe(candidate, directory))
         except Exception as exc:  # One unobservable video must not end the collection.

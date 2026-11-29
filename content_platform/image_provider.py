@@ -17,6 +17,7 @@ import time
 import urllib.parse
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 from typing import Iterable
 
@@ -170,6 +171,7 @@ def generate_image(
                             import shutil as _sh
                             _sh.copyfile(output_path, orig)
                         pathlib.Path(edited["path"]).replace(output_path)
+                        _match_suffix(output_path)
                     except Exception:
                         pass
                     edited["path"] = str(output_path)
@@ -186,15 +188,114 @@ def generate_image(
     raise ImageProviderError("all image providers failed; " + " | ".join(errors))
 
 
-def _match_suffix(output: Path) -> None:
-    """Re-encode JPEG bytes saved under a .png name; the Juejin review failed "section-01.png is JPEG" (MED27)."""
-    if output.suffix.lower() != ".png" or not output.exists() or not output.read_bytes()[:3] == b"\xff\xd8\xff":
-        return
-    from PIL import Image
+WEB_IMAGE_MAX_BYTES = 495_000
+WEB_IMAGE_MAX_SIDE = 1920
 
-    with Image.open(output) as image:
-        image.load()
-        image.save(output, format="PNG")
+
+def optimize_web_image(
+    output: Path,
+    *,
+    max_bytes: int = WEB_IMAGE_MAX_BYTES,
+    max_side: int = WEB_IMAGE_MAX_SIDE,
+    preserve_dimensions: bool = False,
+) -> None:
+    """Keep published web images valid, crisp, and within ``max_bytes`` (d94).
+
+    Raw 1.3-2.6 MB PNGs from generative backends and Pillow re-encodes slow web
+    publishing, risk platform upload limits, and inflate vision-review payloads.
+    Adaptive-palette PNG optimization reduces photographic PNGs 4-5x while
+    preserving exact magic bytes (MED27) and full resolution whenever possible.
+    """
+    output = Path(output)
+    if not output.is_file():
+        return
+    suffix = output.suffix.lower()
+    if suffix not in {".png", ".jpg", ".jpeg"}:
+        return
+    try:
+        orig_size = output.stat().st_size
+        with output.open("rb") as fh:
+            head = fh.read(4)
+    except OSError:
+        return
+    is_disguised_jpeg = suffix == ".png" and head[:3] == b"\xff\xd8\xff"
+    if orig_size <= max_bytes and not is_disguised_jpeg:
+        return
+    try:
+        from PIL import Image, ImageOps
+        with Image.open(output) as raw:
+            raw.load()
+            img = ImageOps.exif_transpose(raw)
+            if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+                rgba = img.convert("RGBA")
+                lo, _hi = rgba.getchannel("A").getextrema()
+                img = rgba if lo < 255 else rgba.convert("RGB")
+            elif img.mode != "RGB":
+                img = img.convert("RGB")
+    except (ImportError, OSError, ValueError):
+        return
+
+    if not preserve_dimensions and max_side > 0 and max(img.size) > max_side:
+        img = img.copy()
+        img.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+
+    tmp = output.with_name(f".{output.name}.webopt.{uuid.uuid4().hex[:8]}.tmp")
+    best_bytes: bytes | None = None
+    try:
+        if suffix == ".png":
+            img.save(tmp, format="PNG", optimize=True)
+            best_bytes = tmp.read_bytes()
+            if len(best_bytes) > max_bytes:
+                for colors in (256, 192, 128):
+                    quant = img.quantize(
+                        colors=colors,
+                        method=Image.Quantize.FASTOCTREE,
+                        dither=Image.Dither.NONE,
+                    )
+                    quant.save(tmp, format="PNG", optimize=True)
+                    cand = tmp.read_bytes()
+                    if len(cand) < len(best_bytes):
+                        best_bytes = cand
+                    if len(best_bytes) <= max_bytes:
+                        break
+            if len(best_bytes) > max_bytes and not preserve_dimensions:
+                w, h = img.size
+                for scale in (0.85, 0.72, 0.60):
+                    nw, nh = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
+                    if min(nw, nh) < 512:
+                        continue
+                    resized = img.resize((nw, nh), Image.Resampling.LANCZOS)
+                    quant = resized.quantize(
+                        colors=256,
+                        method=Image.Quantize.FASTOCTREE,
+                        dither=Image.Dither.NONE,
+                    )
+                    quant.save(tmp, format="PNG", optimize=True)
+                    cand = tmp.read_bytes()
+                    if len(cand) < len(best_bytes):
+                        best_bytes = cand
+                    if len(best_bytes) <= max_bytes:
+                        break
+        else:
+            rgb = img.convert("RGB")
+            for quality in (85, 78, 70):
+                rgb.save(tmp, format="JPEG", quality=quality, optimize=True, progressive=True)
+                cand = tmp.read_bytes()
+                if best_bytes is None or len(cand) < len(best_bytes):
+                    best_bytes = cand
+                if len(best_bytes) <= max_bytes:
+                    break
+        if best_bytes and (is_disguised_jpeg or len(best_bytes) < orig_size):
+            tmp.write_bytes(best_bytes)
+            os.replace(tmp, output)
+    finally:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+
+
+def _match_suffix(output: Path) -> None:
+    """Re-encode JPEG bytes saved under a .png name (MED27) and web-optimize oversized images (d94)."""
+    optimize_web_image(output)
 
 
 SHORT_PROMPT_PROVIDERS = ("cloudflare", "pollinations")

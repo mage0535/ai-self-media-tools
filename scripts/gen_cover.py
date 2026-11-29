@@ -207,6 +207,14 @@ with sync_playwright() as p:
             print(f"封面浏览器失败 ({r.returncode}): {r.stderr[-12000:]}", file=sys.stderr)
             return None
         if out.is_file() and out.stat().st_size > 5000:
+            try:
+                repo_root = str(Path(__file__).resolve().parents[1])
+                if repo_root not in sys.path:
+                    sys.path.insert(0, repo_root)
+                from content_platform.image_provider import optimize_web_image
+                optimize_web_image(out, preserve_dimensions=True)
+            except (ImportError, OSError, ValueError) as exc:
+                print(f"封面压缩跳过: {exc}", file=sys.stderr)
             return str(out)
     except Exception as exc:
         print(f"封面浏览器异常: {exc}", file=sys.stderr)

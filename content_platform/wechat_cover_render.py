@@ -229,6 +229,8 @@ def render_wechat_cover(background_path,output_path,*,artifact_root,draft_title,
     if not reused:
         with tempfile.TemporaryDirectory(prefix='.cover-render-',dir=output.parent) as temporary:
             candidate=Path(temporary)/'cover.png';image.save(candidate,format='PNG')
+            from .image_provider import optimize_web_image
+            optimize_web_image(candidate,preserve_dimensions=True)
             evidence={'version':'wechat_cover_render_v2','background_path':str(background),
                 'background_sha256':background_sha,'output_sha256':_sha(candidate),'dimensions':list(size_key),
                 'font_path':str(font.resolve()),'font_sha256':_sha(font),'font_face':FONT_FACE,'title_text':title,

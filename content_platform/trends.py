@@ -727,9 +727,33 @@ class DirectTrendSource:
                 "transport": "http", "status": "ok", "via": "yt-dlp", "captured_at": captured,
                 "host": str(urllib.parse.urlsplit(feed_url).hostname or ""),
                 "request_sha256": hashlib.sha256(feed_url.encode()).hexdigest(), "response_sha256": feed_sha256})
-        return [{"title": row["title"], "source": self.name, "url": row["url"], "points": row["views"],
-                 "metrics": {"views": row["views"], "likes": row.get("likes"), "comments": row.get("comments")}}
-                for row in rows if row["title"]][: self.limit]
+        cap = max(self.limit, 60) if self.name == "youtube" else self.limit
+        items = []
+        seen_urls: set[str] = set()
+        for row in rows:
+            title = str(row.get("title") or "").strip()
+            url = str(row.get("url") or "").strip()
+            if not title or (url and url in seen_urls):
+                continue
+            if url:
+                seen_urls.add(url)
+            entry = {
+                "title": title,
+                "source": self.name,
+                "url": url,
+                "points": row.get("views") or 0,
+                "metrics": {"views": row.get("views") or 0, "likes": row.get("likes"), "comments": row.get("comments")},
+            }
+            summary = str(row.get("summary") or "").strip()[:600]
+            author = str(row.get("author") or "").strip()[:80]
+            if summary:
+                entry["summary"] = summary
+            if author:
+                entry["author"] = author
+            items.append(entry)
+            if len(items) >= cap:
+                break
+        return items
 
     def _juejin_hot(self, fallback_query):
         """Juejin's public AI-category hot ranking (no login); web search only as fallback."""
@@ -825,7 +849,8 @@ class DirectTrendSource:
         base = str(self.config.get("searxng_url") or os.environ.get("SEARXNG_URL") or os.environ.get("SEARXNG_BASE_URL") or "").rstrip("/")
         if not base:
             return []
-        url = base + "/search?" + urllib.parse.urlencode({"q": query, "format": "json", "language": "zh-CN"})
+        lang = "en-US" if str(source).casefold() in {"twitter", "x", "youtube", "tiktok", "hackernews", "github"} else "zh-CN"
+        url = base + "/search?" + urllib.parse.urlencode({"q": query, "format": "json", "language": lang})
         try:
             payload = self._request_json(url, headers={"Accept": "application/json"})
         except Exception:
