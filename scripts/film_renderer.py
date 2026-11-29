@@ -38,10 +38,13 @@ from content_platform.video_artifact import (
     verify_final_pixels,
 )
 from content_platform.video_gpu_motion import (
+    OPENMOTION_MOTION_CSS,
+    OPENMOTION_TEMPLATES_VERSION,
     audit_motion_pacing_and_anchors,
     build_kinetic_ass_subtitles,
     chromium_launch_args,
     encoder_summary,
+    extract_scene_points,
     inject_kinetic_runtime,
     is_transient_browser_capture_error,
     next_retry_concurrency,
@@ -1235,17 +1238,29 @@ def build_prompt_lab_shot(idx: int, title: str, text: str, bg_path: str, mode: s
         if contract_strong and contract_detail:
             narrative_copy = (contract_strong, contract_detail)
     is_en = _is_english_text(f"{title} {text}")
+    pts = extract_scene_points(display_title, text, max_items=4, max_chars=24)
+
+    def _pt(index: int, fallback: str) -> str:
+        return pts[index] if index < len(pts) and pts[index] else fallback
+
     labels = {
         "before_after_split": (("BEFORE", "AFTER") if is_en else ("处理前", "处理后")),
-        "prompt_typewriter": ("SUBJECT", "ENVIRONMENT", "LIGHTING", "STYLE", "COMPOSITION"),
-        "annotation_callout": (("ACTION", "EXPRESSION", "CLOTHING", "DISTANCE") if is_en else ("热区", "缺陷类别", "置信度", "疑点")),
-        "location_selector": ("雨夜街道", "便利店", "车站", "窗边"),
-        "light_split_compare": ("COOL LIGHT", "WARM LIGHT"),
-        "composition_push_in": ("中近景", "侧脸", "右侧留白"),
-        "error_fix_compare": ("缺主体 / 缺环境", "结构化提示词"),
-        "checklist_stamp": ("主体", "环境", "光线", "风格", "构图"),
+        "prompt_typewriter": (
+            ("SUBJECT", "ENVIRONMENT", "LIGHTING", "STYLE", "COMPOSITION")
+            if is_en else ("主体", "场景", "光线", "风格", "构图")
+        ),
+        "annotation_callout": (("ACTION", "EXPRESSION", "CLOTHING", "DISTANCE") if is_en else ("热区", "关键特征", "判断依据", "核验点")),
+        "location_selector": (("CONTEXT", "SUBJECT", "TRIGGER", "ACTION") if is_en else ("核心场景", "关键对象", "触发条件", "执行动作")),
+        "light_split_compare": (("BASELINE", "OPTIMIZED") if is_en else ("常见做法", "进阶方案")),
+        "composition_push_in": (("FOCUS", "STRUCTURE", "TAKEAWAY") if is_en else ("核心主体", "结构锚点", "行动要点")),
+        "error_fix_compare": (("UNSTRUCTURED", "STRUCTURED FIX") if is_en else ("常见误区", "结构化修正")),
+        "checklist_stamp": (("SUBJECT", "CONTEXT", "RULES", "VERIFY") if is_en else ("主体", "场景", "规则", "验收")),
     }.get(effective_mode, (("PROMPT",) if is_en else ("流程要点",)))
     chips = "".join(f'<span class="chip">{esc(x)}</span>' for x in labels)
+    kinetic_chips = "".join(
+        f'<span class="chip" data-start="{0.14 + i * 0.12:.2f}" data-motion-kind="slide-lock">{esc(x)}</span>'
+        for i, x in enumerate(labels)
+    )
     pet_modes = {
         "sleep_pose_hook", "curled_sleep_pose", "side_sleep_pose", "back_sleep_pose",
         "loaf_alert_pose", "hidden_sleep_pose", "observe_not_diagnose", "sleep_pose_checklist",
@@ -1265,13 +1280,64 @@ def build_prompt_lab_shot(idx: int, title: str, text: str, bg_path: str, mode: s
         body = _predictive_maintenance_body(effective_mode, display_title)
     elif effective_mode == "before_after_split":
         if is_en:
-            body = f'<div class="hero-compare"><div class="copy-panel result-bad reveal-item" id="resultBad"><span class="eyebrow">BEFORE</span><strong>Needs review</strong><small>Check the exception</small></div><div class="hero-arrow">→</div><div class="copy-panel result-good reveal-item" id="resultGood"><span class="eyebrow">AFTER</span><strong>Human queue</strong><small>Approve after review</small></div></div><div class="hero-copy reveal-item" data-role="visual-cta" data-visual-role="cta">{safe}</div>'
+            bad_h, bad_s = "Needs review", _pt(0, "Check the exception")
+            good_h, good_s = "Human queue", _pt(1, "Approve after review")
+            body = (
+                f'<div class="hero-compare">'
+                f'<div class="copy-panel result-bad om-glass om-glass-warn reveal-item" id="resultBad" data-start="0.08" data-motion-kind="wipe-split">'
+                f'<span class="eyebrow om-badge om-badge-warn">BEFORE</span><strong>{esc(bad_h)}</strong><small>{esc(bad_s)}</small>'
+                f'<div class="om-bar-track"><div class="om-bar-fill warn" data-start="0.28" data-motion-kind="bar-grow" data-bar-ratio="0.38"></div></div></div>'
+                f'<div class="hero-arrow" data-start="0.20" data-motion-kind="scale-punch">→</div>'
+                f'<div class="copy-panel result-good om-glass om-glass-ok reveal-item" id="resultGood" data-start="0.26" data-motion-kind="wipe-split">'
+                f'<span class="eyebrow om-badge om-badge-ok">AFTER</span><strong>{esc(good_h)}</strong><small>{esc(good_s)}</small>'
+                f'<div class="om-bar-track"><div class="om-bar-fill" data-start="0.40" data-motion-kind="bar-grow" data-bar-ratio="0.92"></div></div></div>'
+                f'</div>'
+                f'<div class="hero-copy om-glass reveal-item" data-role="visual-cta" data-visual-role="cta" data-start="0.08" data-motion-kind="card-glass">{safe}</div>'
+            )
         else:
-            body = f'<div class="hero-compare"><div class="copy-panel result-bad reveal-item" id="resultBad"><span class="eyebrow">处理前</span><strong>逐项检查</strong><small>疑点容易遗漏</small></div><div class="hero-arrow">→</div><div class="copy-panel result-good reveal-item" id="resultGood"><span class="eyebrow">处理后</span><strong>人工复核队列</strong><small>复核后再定案</small></div></div><div class="hero-copy reveal-item" data-role="visual-cta" data-visual-role="cta">{safe}</div>'
+            bad_h, bad_s = "逐项检查", _pt(0, "疑点容易遗漏")
+            good_h, good_s = "人工复核队列", _pt(1, "复核后再定案")
+            body = (
+                f'<div class="hero-compare">'
+                f'<div class="copy-panel result-bad om-glass om-glass-warn reveal-item" id="resultBad" data-start="0.08" data-motion-kind="wipe-split">'
+                f'<span class="eyebrow om-badge om-badge-warn">处理前</span><strong>{esc(bad_h)}</strong><small>{esc(bad_s)}</small>'
+                f'<div class="om-bar-track"><div class="om-bar-fill warn" data-start="0.28" data-motion-kind="bar-grow" data-bar-ratio="0.38"></div></div></div>'
+                f'<div class="hero-arrow" data-start="0.20" data-motion-kind="scale-punch">→</div>'
+                f'<div class="copy-panel result-good om-glass om-glass-ok reveal-item" id="resultGood" data-start="0.26" data-motion-kind="wipe-split">'
+                f'<span class="eyebrow om-badge om-badge-ok">处理后</span><strong>{esc(good_h)}</strong><small>{esc(good_s)}</small>'
+                f'<div class="om-bar-track"><div class="om-bar-fill" data-start="0.40" data-motion-kind="bar-grow" data-bar-ratio="0.92"></div></div></div>'
+                f'</div>'
+                f'<div class="hero-copy om-glass reveal-item" data-role="visual-cta" data-visual-role="cta" data-start="0.08" data-motion-kind="card-glass">{safe}</div>'
+            )
     elif effective_mode == "prompt_typewriter":
-        body = f'<div class="prompt-line"><span class="caret">▌</span>{chips}</div><div class="typed">{safe}</div>'
+        win_label = "PROMPT WORKBENCH" if is_en else "结构化拆解终端"
+        body = (
+            f'<div class="om-glass om-terminal-win" data-start="0.08" data-motion-kind="card-glass">'
+            f'<div class="om-win-dots"><i></i><i></i><i></i><span>{esc(win_label)}</span></div>'
+            f'<div class="prompt-line" style="margin-top:0;min-height:auto;"><span class="caret">▌</span>{kinetic_chips}</div>'
+            f'<div class="typed" style="margin-top:26px;"><span data-start="0.16" data-motion-kind="typewriter" data-type-dur="0.88">{safe}</span><span class="om-type-caret"></span></div>'
+            f'</div>'
+        )
     elif effective_mode == "annotation_callout":
-        body = f'<div class="annot"><div class="subject-spot"></div><div class="line l1"></div><div class="line l2"></div><div class="line l3"></div><div class="line l4"></div>{chips}</div>'
+        cards_html = "".join(
+            f'<div class="om-glass om-card" data-start="{0.16 + i * 0.14:.2f}" data-motion-kind="card-glass">'
+            f'<span class="om-badge">{esc(lbl)}</span>'
+            f'<strong>{esc(_pt(i, lbl))}</strong>'
+            f'</div>'
+            for i, lbl in enumerate(labels[:4])
+        )
+        body = (
+            f'<div class="om-glass" style="padding:20px 26px;margin-top:22px;" data-start="0.08" data-motion-kind="card-glass">'
+            f'<svg class="om-svg-hud" viewBox="0 0 880 120" fill="none">'
+            f'<circle cx="440" cy="60" r="34" stroke="#ffd166" stroke-width="4" stroke-dasharray="6 6"/>'
+            f'<circle cx="440" cy="60" r="10" fill="#ffd166"/>'
+            f'<path d="M406 60 L210 26 L46 26" stroke="#38bdf8" stroke-width="3.5" stroke-linecap="round" data-start="0.12" data-motion-kind="svg-draw"/>'
+            f'<path d="M474 60 L670 26 L834 26" stroke="#34d399" stroke-width="3.5" stroke-linecap="round" data-start="0.22" data-motion-kind="svg-draw"/>'
+            f'<path d="M406 60 L210 96 L46 96" stroke="#38bdf8" stroke-width="3.5" stroke-linecap="round" data-start="0.30" data-motion-kind="svg-draw"/>'
+            f'<path d="M474 60 L670 96 L834 96" stroke="#ffd166" stroke-width="3.5" stroke-linecap="round" data-start="0.38" data-motion-kind="svg-draw"/>'
+            f'</svg></div>'
+            f'<div class="om-grid-2">{cards_html}</div>'
+        )
     elif effective_mode == "flow_track":
         body = f'<div class="flow-track">{chips}</div><div class="track-arrow">输入 → 处理 → 输出 → 验收</div>'
     elif effective_mode == "source_trace":
@@ -1279,11 +1345,43 @@ def build_prompt_lab_shot(idx: int, title: str, text: str, bg_path: str, mode: s
     elif effective_mode == "evidence_timeline":
         body = f'<div class="evidence-timeline"><div class="timeline-line"></div>{chips}</div>'
     elif effective_mode == "timeline_reveal":
-        body = f'<div class="timeline-reveal"><div class="timeline-step">01 输入</div><div class="timeline-step">02 处理</div><div class="timeline-step">03 验收</div><div class="timeline-proof">{safe}</div></div>'
+        steps_meta = (
+            (("01", "INPUT", _pt(0, "Define scope")), ("02", "PROCESS", _pt(1, "Run workflow")), ("03", "VERIFY", _pt(2, "Check output")))
+            if is_en else
+            (("01", "输入拆解", _pt(0, "先明确条件与边界")), ("02", "执行处理", _pt(1, "按规则分步推进")), ("03", "复核验收", _pt(2, "核对结果再交付")))
+        )
+        step_cards = "".join(
+            f'<div class="om-glass om-step-card" data-start="{0.12 + i * 0.14:.2f}" data-motion-kind="card-glass">'
+            f'<div class="om-step-num">{num}</div><strong>{esc(head)}</strong><small>{esc(desc)}</small></div>'
+            for i, (num, head, desc) in enumerate(steps_meta)
+        )
+        body = (
+            f'<svg class="om-svg-hud" style="height:44px;margin-top:24px;" viewBox="0 0 880 44" fill="none">'
+            f'<path d="M48 22 L832 22" stroke="#38bdf8" stroke-width="5" stroke-linecap="round" data-start="0.08" data-motion-kind="svg-draw"/>'
+            f'<circle cx="146" cy="22" r="10" fill="#ffd166"/><circle cx="440" cy="22" r="10" fill="#38bdf8"/><circle cx="734" cy="22" r="10" fill="#34d399"/>'
+            f'</svg>'
+            f'<div class="om-timeline-grid">{step_cards}</div>'
+            f'<div class="om-glass om-glass-gold" style="margin-top:24px;padding:24px 28px;font-size:30px;line-height:1.45;" data-start="0.46" data-motion-kind="reveal-clip">{safe}</div>'
+        )
     elif effective_mode == "result_reveal":
-        body = f'<div class="result-reveal"><span>结果已生成</span><strong>{safe}</strong><small>继续核验证据</small></div>'
+        r_badge = "RESULT READY" if is_en else "结果已生成"
+        r_sub = _pt(1, "Verify against evidence" if is_en else "继续核验证据与边界")
+        body = (
+            f'<div class="result-reveal om-glass om-glass-ok" style="margin-top:34px;min-height:420px;" data-start="0.08" data-motion-kind="card-glass">'
+            f'<span class="om-badge om-badge-ok" style="width:max-content;">{esc(r_badge)}</span>'
+            f'<strong data-start="0.20" data-motion-kind="scale-punch">{safe}</strong>'
+            f'<div class="om-bar-track"><div class="om-bar-fill" data-start="0.32" data-motion-kind="bar-grow" data-bar-ratio="0.90"></div></div>'
+            f'<small style="color:#cbd5e1;">{esc(r_sub)}</small></div>'
+        )
     elif effective_mode == "result_hold":
-        body = f'<div class="result-hold"><span>验收结论</span><strong>{safe}</strong><div class="hold-line"></div></div>'
+        h_badge = "KEY TAKEAWAY" if is_en else "验收结论"
+        body = (
+            f'<div class="result-hold om-glass om-glass-gold" style="margin-top:34px;min-height:400px;" data-start="0.08" data-motion-kind="card-glass">'
+            f'<span class="om-badge om-badge-gold" style="width:max-content;">{esc(h_badge)}</span>'
+            f'<strong data-start="0.20" data-motion-kind="reveal-clip">{safe}</strong>'
+            f'<div class="om-bar-track"><div class="om-bar-fill" data-start="0.34" data-motion-kind="bar-grow" data-bar-ratio="0.82"></div></div>'
+            f'<div class="hold-line" style="margin-top:8px;"></div></div>'
+        )
     elif effective_mode == "result_audit":
         body = f'<div class="audit-ring"><div class="audit-center">结果<br>验收</div></div><div class="audit-items">{chips}</div>'
     elif effective_mode == "failure_rollback":
@@ -1293,15 +1391,74 @@ def build_prompt_lab_shot(idx: int, title: str, text: str, bg_path: str, mode: s
         qr = _b64img(str(qr_path)) if qr_path.is_file() else ""
         body = f'<div class="qr-end"><div class="qr-title">验收通过，才值得分享</div><img class="qr-image" src="data:image/jpeg;base64,{qr}"><div class="qr-name">马吉克AI</div><div class="qr-copy">扫码关注公众号<br>分享可复用的AI效率方法</div></div>'
     elif effective_mode == "location_selector":
-        body = f'<div class="orbit">{chips}</div><div class="center-word">地点决定故事</div>'
+        grid_cards = "".join(
+            f'<div class="om-glass om-card" data-start="{0.10 + i * 0.12:.2f}" data-motion-kind="card-glass">'
+            f'<span class="om-badge">0{i + 1} · {esc(lbl)}</span>'
+            f'<strong>{esc(_pt(i, lbl))}</strong>'
+            f'</div>'
+            for i, lbl in enumerate(labels[:4])
+        )
+        summary_line = _pt(0, display_title)
+        body = (
+            f'<div class="om-grid-2" style="margin-top:34px;">{grid_cards}</div>'
+            f'<div class="om-glass om-glass-gold" style="margin-top:24px;padding:22px 28px;font-size:30px;font-weight:800;color:#fde68a;" data-start="0.46" data-motion-kind="slide-lock">{esc(summary_line)}</div>'
+        )
     elif effective_mode == "light_split_compare":
-        body = f'<div class="light-split"><div class="cool">{esc(labels[0])}</div><div class="warm">{esc(labels[1])}</div></div>'
+        left_copy = _pt(0, "Single-pass guesswork" if is_en else "靠经验盲试，结果不稳定")
+        right_copy = _pt(1, "Structured & verifiable" if is_en else "按结构拆解，稳定可复现")
+        body = (
+            f'<div class="light-split" style="gap:18px;margin-top:36px;min-height:480px;overflow:visible;">'
+            f'<div class="cool om-glass om-card" style="justify-content:space-between;align-items:flex-start;padding:30px;" data-start="0.08" data-motion-kind="wipe-split">'
+            f'<span class="om-badge">{esc(labels[0])}</span>'
+            f'<strong style="font-size:36px;">{esc(left_copy)}</strong>'
+            f'<div class="om-bar-track"><div class="om-bar-fill warn" data-start="0.26" data-motion-kind="bar-grow" data-bar-ratio="0.44"></div></div></div>'
+            f'<div class="warm om-glass om-glass-gold om-card" style="justify-content:space-between;align-items:flex-start;padding:30px;" data-start="0.22" data-motion-kind="wipe-split">'
+            f'<span class="om-badge om-badge-gold">{esc(labels[1])}</span>'
+            f'<strong style="font-size:36px;">{esc(right_copy)}</strong>'
+            f'<div class="om-bar-track"><div class="om-bar-fill" data-start="0.38" data-motion-kind="bar-grow" data-bar-ratio="0.92"></div></div></div>'
+            f'</div>'
+        )
     elif effective_mode == "composition_push_in":
-        body = f'<div class="viewfinder"><i></i><i></i><i></i><div class="crosshair">＋</div></div><div class="caption-line">{chips}</div>'
+        focus_badge = "FOCUS FRAME" if is_en else "核心聚焦"
+        body = (
+            f'<div class="om-glass om-viewfinder" style="margin-top:34px;" data-start="0.08" data-motion-kind="card-glass">'
+            f'<span class="om-corner tl"></span><span class="om-corner tr"></span><span class="om-corner bl"></span><span class="om-corner br"></span>'
+            f'<span class="om-badge om-badge-gold" style="width:max-content;">{esc(focus_badge)}</span>'
+            f'<div class="om-reticle" data-start="0.16" data-motion-kind="focus-breathe">＋</div>'
+            f'<div style="font-size:32px;line-height:1.42;font-weight:800;color:#f8fafc;text-align:center;" data-start="0.28" data-motion-kind="reveal-clip">{safe}</div>'
+            f'</div>'
+            f'<div class="caption-line" style="margin-top:24px;">{kinetic_chips}</div>'
+        )
     elif effective_mode == "error_fix_compare":
-        body = f'<div class="error-fix"><div class="error-side"><b>错误</b><span>{esc(labels[0])}</span></div><div class="fix-arrow">→</div><div class="fix-side"><b>修正</b><span>{esc(labels[1])}</span></div></div>'
+        err_head = "PITFALL" if is_en else "常见错误"
+        fix_head = "FIX" if is_en else "正确修正"
+        err_desc = _pt(0, labels[0])
+        fix_desc = _pt(1, labels[1])
+        body = (
+            f'<div class="error-fix" style="margin-top:36px;min-height:420px;background:transparent;border:0;padding:0;grid-template-columns:1fr 84px 1fr;">'
+            f'<div class="error-side om-glass om-glass-warn om-card" style="text-align:left;" data-start="0.08" data-motion-kind="wipe-split">'
+            f'<span class="om-badge om-badge-warn">{esc(err_head)}</span><strong>{esc(err_desc)}</strong></div>'
+            f'<svg style="width:84px;height:60px;" viewBox="0 0 84 60" fill="none">'
+            f'<path d="M8 30 L72 30 M54 14 L72 30 L54 46" stroke="#ffd166" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" data-start="0.20" data-motion-kind="svg-draw"/>'
+            f'</svg>'
+            f'<div class="fix-side om-glass om-glass-ok om-card" style="text-align:left;" data-start="0.26" data-motion-kind="wipe-split">'
+            f'<span class="om-badge om-badge-ok">{esc(fix_head)}</span><strong>{esc(fix_desc)}</strong></div>'
+            f'</div>'
+            f'<div class="om-glass" style="margin-top:24px;padding:22px 26px;font-size:29px;line-height:1.42;" data-start="0.40" data-motion-kind="card-glass">{safe}</div>'
+        )
     elif effective_mode == "checklist_stamp":
-        body = f'<div class="checklist-stamp"><div class="check-items">{chips}</div><div class="local-stamp">验收完成</div></div>'
+        stamp_txt = "VERIFIED" if is_en else "验收完成"
+        check_cards = "".join(
+            f'<div class="om-glass om-glass-ok om-card" data-start="{0.10 + i * 0.12:.2f}" data-motion-kind="slide-lock">'
+            f'<span class="om-badge om-badge-ok">✓ {esc(lbl)}</span>'
+            f'<strong>{esc(_pt(i, lbl))}</strong>'
+            f'</div>'
+            for i, lbl in enumerate(labels[:4])
+        )
+        body = (
+            f'<div class="om-grid-2" style="margin-top:28px;">{check_cards}</div>'
+            f'<div class="om-stamp-box" data-start="0.44" data-motion-kind="stamp-drop">{esc(stamp_txt)}</div>'
+        )
     elif effective_mode == "decision_interrupt_detail":
         body = '<div class="industrial-overlay decision-detail"><div class="decision-path"><span>AI 无法确认</span><i>→</i><b>保持工件</b><i>→</i><strong>呼叫质检员</strong></div><div class="decision-proof">未授权报废 · 控制权已移交</div></div>'
     elif effective_mode == "capture_rig_exploded_view_detail":
@@ -1335,7 +1492,20 @@ def build_prompt_lab_shot(idx: int, title: str, text: str, bg_path: str, mode: s
     elif effective_mode == "execution_audit_receipt":
         body = '<div class="industrial-overlay execution-audit"><div class="execution-result"><b>执行成功</b><span>工件已保持隔离</span></div><div class="audit-fields"><span>操作者：已记录</span><span>时间：已记录</span><span>原因：规则冲突</span><span>模型 / 规则版本：已记录</span></div></div>'
     elif effective_mode == "terminal_evidence":
-        body = f'<div class="evidence-terminal reveal-item"><div class="terminal-bar">$ extract invoice.fields</div><pre>vendor      = ACME\namount      = 1280.00\ntax_rate    = 13%\ninvoice_id  = INV-2048\n<span class="warn">status      = human_review</span></pre></div><div class="copy-panel copy-panel-wide reveal-item">{safe}</div>'
+        term_cmd = "$ inspect evidence.stream" if is_en else "$ 检查 关键证据流"
+        term_lines = "\n".join(
+            f"[{i + 1:02d}] {line}"
+            for i, line in enumerate(pts[:4] or [display_title])
+        )
+        term_status = "status = verified_check" if is_en else "状态 = 待人工复核"
+        body = (
+            f'<div class="evidence-terminal om-glass om-terminal-win reveal-item" data-start="0.08" data-motion-kind="card-glass">'
+            f'<div class="om-win-dots"><i></i><i></i><i></i><span>{esc(term_cmd)}</span></div>'
+            f'<div class="terminal-bar">{esc(term_cmd)}</div>'
+            f'<pre data-start="0.16" data-motion-kind="typewriter" data-type-dur="0.85">{esc(term_lines)}\n{esc(term_status)}</pre>'
+            f'</div>'
+            f'<div class="copy-panel copy-panel-wide om-glass reveal-item" data-start="0.34" data-motion-kind="card-glass">{safe}</div>'
+        )
     elif effective_mode == "input_branch":
         if is_en:
             body = f'<div class="branch-grid reveal-item"><div><span class="eyebrow">NORMAL FLOW</span><strong>Low risk</strong><small>Continue automatically</small></div><div class="bad-cell"><span class="eyebrow">REVIEW QUEUE</span><strong>High risk</strong><small>Hand off for human review</small></div></div><div class="copy-panel copy-panel-wide reveal-item">{safe}</div>'
@@ -1443,6 +1613,10 @@ def build_prompt_lab_shot(idx: int, title: str, text: str, bg_path: str, mode: s
             ' data-topic-layout="true" data-container-motion="none"'
             if topic_labels else ' data-container-motion="legacy"'
         )
+    is_strict_topic = bool(topic_labels or predictive_layout)
+    veil_class = "veil" if is_strict_topic else "veil om-aurora"
+    head_k_attr = '' if is_strict_topic else ' data-start="0.04" data-motion-kind="reveal-clip"'
+    head_t_attr = '' if is_strict_topic else ' data-start="0.09" data-motion-kind="scale-punch"'
     template_class = "template-" + re.sub(r"[^a-zA-Z0-9_-]", "-", template_id or "template")
     return ('''<!DOCTYPE html><html><head><meta charset="utf-8"><style>
 html,body{{margin:0;width:{W}px;height:{H}px;overflow:hidden;background:#101827;color:#f5f7fb;font-family:Arial,"Noto Sans CJK SC",sans-serif;}}
@@ -1744,7 +1918,8 @@ body[data-visual-mode="checklist_lock"] .content{{padding:220px 50px 0;}}
 body[data-visual-mode="checklist_lock"] .checklist-live>div{{font-size:42px;padding:30px 28px;}}
 body[data-visual-mode="cta_warning"] .content{{padding:360px 54px 0;}}
 body[data-visual-mode="cta_warning"] .cta-live{{min-height:360px;justify-content:center;}}
- </style></head><body class="{TEMPLATE_CLASS}" data-visual-role="scene" data-semantic-key="{MODE}" data-beat-id="s{IDX}" data-template-id="{TEMPLATE_ID}" data-visual-mode="{MODE}" data-shot-purpose="{PURPOSE}" data-group-motion="{MOTION}" data-platform-reason="{REASON}"{TOPIC_ATTR}><div class="bg"></div><div class="veil"></div><div class="head"><div class="k">{KICKER}</div><div class="t">{TITLE}</div></div><div class="content" data-visual-role="content" data-semantic-key="{MODE}-content">{BODY}<div class="contract-execution">{MOTION_DOM}</div></div><script>window.renderFrame=function(t){{document.body.style.setProperty('--frame-t',String(t));document.querySelectorAll('.chip').forEach(function(el,i){{var visible=t>=i*.45;el.style.opacity=visible?'1':'0.5';}});document.querySelectorAll('.reveal-item').forEach(function(el,i){{var start=i*.65;var visible=t>=start;el.classList.toggle('is-visible',visible);el.style.opacity=visible?'1':'0.12';el.style.transform=visible?'translateY(0) scale(1)':'translateY(10px) scale(.99)';}});document.querySelectorAll('.invoice-split .doc,.workflow .node,.status,.issue,.branches>div,.approval-checks>div,.queue-card').forEach(function(el,i){{var visible=t>=i*.35;el.style.transform=visible?'translateY(0)':'translateY(10px)';el.style.opacity=visible?'1':'0.35';}});document.querySelectorAll('.uncertain-target,.authority-line,.capture-rig>div,.dataset-board>div,.heatmap-box,.evidence-stack,.risk-queue .route,.handoff-state,.review-evidence span,.decision-buttons b,.boundary-triptych>div,.boundary-triptych>strong,.execution-result,.audit-fields span,.decision-path,.decision-proof,.capture-detail>div,.capture-detail>strong,.governance-detail>div,.defect-zoom,.evidence-chain,.risk-detail>div,.disposition-evidence,.disposition-actions>* ,.disposition-proof,.trigger-detail>div,.trigger-detail>strong,.physical-receipt,.audit-receipt').forEach(function(el,i){{var start=i*.28;var visible=t>=start;var fresh=t>=start&&t<start+.45;el.style.opacity=visible?'1':'0.55';el.style.filter=fresh?'brightness(1.12) saturate(1.08)':'none';el.style.outline=fresh?'3px solid rgba(242,201,76,.42)':'0 solid transparent';el.style.outlineOffset='-3px';el.style.boxShadow=fresh?'0 0 14px rgba(242,201,76,.25)':'none';el.style.transform='none';}});document.querySelectorAll('.contract-motion').forEach(function(el,i){{var n=el.getAttribute('data-motion')||'';var p=Math.max(0,Math.min(1,(t-i*.35)/.4));el.style.clipPath='inset(0 '+((1-p)*100).toFixed(1)+'% 0 0)';el.style.transform='none';el.style.opacity='0.42';el.setAttribute('data-applied-motion',n);}});document.querySelectorAll('.receipt-switch').forEach(function(el){{el.classList.toggle('is-cta',t>=7.0);}});}};</script></body></html>'''.replace('{{','{').replace('}}','}').replace('{W}',str(W)).replace('{H}',str(H)).replace('{b64}',b64).replace('{TEMPLATE_ID}',template_id).replace('{MODE}',esc(effective_mode)).replace('{PURPOSE}',purpose).replace('{IDX}',f'{idx:02d}').replace('{MOTION}',motion).replace('{REASON}',reason).replace('{TEMPLATE_CLASS}',template_class).replace('{TOPIC_ATTR}',topic_attr).replace('{MOTION_DOM}',motion_dom).replace('{KICKER}',esc(kicker)).replace('{TITLE}',esc(display_title)).replace('{BODY}',body))
+{OM_CSS}
+ </style></head><body class="{TEMPLATE_CLASS}" data-visual-role="scene" data-semantic-key="{MODE}" data-beat-id="s{IDX}" data-template-id="{TEMPLATE_ID}" data-visual-mode="{MODE}" data-shot-purpose="{PURPOSE}" data-group-motion="{MOTION}" data-platform-reason="{REASON}" data-openmotion-pack="{OM_PACK}"{TOPIC_ATTR}><div class="bg"></div><div class="{VEIL_CLASS}"></div><div class="head"><div class="k"{HEAD_K_ATTR}>{KICKER}</div><div class="t"{HEAD_T_ATTR}>{TITLE}</div></div><div class="content" data-visual-role="content" data-semantic-key="{MODE}-content">{BODY}<div class="contract-execution">{MOTION_DOM}</div></div><script>window.renderFrame=function(t){{document.body.style.setProperty('--frame-t',String(t));if(!window.__inSeekFrame&&typeof window.__applyDeclarativeTimeline==='function'){{window.__applyDeclarativeTimeline(Math.round(t*25),25);}}document.querySelectorAll('.chip').forEach(function(el,i){{if(el.hasAttribute('data-motion-kind'))return;var visible=t>=i*.45;el.style.opacity=visible?'1':'0.5';}});document.querySelectorAll('.reveal-item').forEach(function(el,i){{var start=i*.65;var visible=t>=start;el.classList.toggle('is-visible',visible);if(el.hasAttribute('data-motion-kind'))return;el.style.opacity=visible?'1':'0.12';el.style.transform=visible?'translateY(0) scale(1)':'translateY(10px) scale(.99)';}});document.querySelectorAll('.invoice-split .doc,.workflow .node,.status,.issue,.branches>div,.approval-checks>div,.queue-card').forEach(function(el,i){{var visible=t>=i*.35;el.style.transform=visible?'translateY(0)':'translateY(10px)';el.style.opacity=visible?'1':'0.35';}});document.querySelectorAll('.uncertain-target,.authority-line,.capture-rig>div,.dataset-board>div,.heatmap-box,.evidence-stack,.risk-queue .route,.handoff-state,.review-evidence span,.decision-buttons b,.boundary-triptych>div,.boundary-triptych>strong,.execution-result,.audit-fields span,.decision-path,.decision-proof,.capture-detail>div,.capture-detail>strong,.governance-detail>div,.defect-zoom,.evidence-chain,.risk-detail>div,.disposition-evidence,.disposition-actions>* ,.disposition-proof,.trigger-detail>div,.trigger-detail>strong,.physical-receipt,.audit-receipt').forEach(function(el,i){{var start=i*.28;var visible=t>=start;var fresh=t>=start&&t<start+.45;el.style.opacity=visible?'1':'0.55';el.style.filter=fresh?'brightness(1.12) saturate(1.08)':'none';el.style.outline=fresh?'3px solid rgba(242,201,76,.42)':'0 solid transparent';el.style.outlineOffset='-3px';el.style.boxShadow=fresh?'0 0 14px rgba(242,201,76,.25)':'none';el.style.transform='none';}});document.querySelectorAll('.contract-motion').forEach(function(el,i){{var n=el.getAttribute('data-motion')||'';var p=Math.max(0,Math.min(1,(t-i*.35)/.4));el.style.clipPath='inset(0 '+((1-p)*100).toFixed(1)+'% 0 0)';el.style.transform='none';el.style.opacity='0.42';el.setAttribute('data-applied-motion',n);}});document.querySelectorAll('.receipt-switch').forEach(function(el){{el.classList.toggle('is-cta',t>=7.0);}});}};</script></body></html>'''.replace('{{','{').replace('}}','}').replace('{OM_CSS}',OPENMOTION_MOTION_CSS).replace('{OM_PACK}',OPENMOTION_TEMPLATES_VERSION).replace('{VEIL_CLASS}',veil_class).replace('{HEAD_K_ATTR}',head_k_attr).replace('{HEAD_T_ATTR}',head_t_attr).replace('{W}',str(W)).replace('{H}',str(H)).replace('{b64}',b64).replace('{TEMPLATE_ID}',template_id).replace('{MODE}',esc(effective_mode)).replace('{PURPOSE}',purpose).replace('{IDX}',f'{idx:02d}').replace('{MOTION}',motion).replace('{REASON}',reason).replace('{TEMPLATE_CLASS}',template_class).replace('{TOPIC_ATTR}',topic_attr).replace('{MOTION_DOM}',motion_dom).replace('{KICKER}',esc(kicker)).replace('{TITLE}',esc(display_title)).replace('{BODY}',body))
 def build_shot_a(idx: int, title: str, stat: str, bg_path: str, kicker: str, stat_label: str = "关键数字",
                  camera_index: int | None = None, text_motion_index: int | None = None, platform: str = "") -> str:
     motion_index = idx % len(KB_A) if camera_index is None else camera_index
@@ -1816,8 +1991,8 @@ body {{ width:{W}px; height:{H}px; overflow:hidden; font-family:'Noto Sans CJK S
 <div class="bg"></div><div class="overlay"></div>
 <div class="idx">{idx:02d}A</div>
 <div class="content">
-  <div class="kicker" data-start="0.05">{kicker}</div>
-  <div class="title" data-start="0.18">{title}</div>
+  <div class="kicker" data-start="0.05"{' data-motion-kind="reveal-clip"' if not pet_mode else ''}>{kicker}</div>
+  <div class="title" data-start="0.18"{' data-motion-kind="scale-punch"' if not pet_mode else ''}>{title}</div>
   {stat_html}
 </div>
 </body></html>"""
@@ -1896,10 +2071,10 @@ body {{ width:{W}px; height:{H}px; overflow:hidden; font-family:'Noto Sans CJK S
 <div class="bg"></div><div class="overlay"></div>
 <div class="idx">{idx:02d}B</div>
 <div class="content">
-  <div class="head" data-start="0.05">{title}</div>
-  <div class="module" data-start="0.18" data-stagger="0.22"><div class="t">①</div><div class="m">{modules[0]}</div></div>
-  <div class="module" data-start="0.18" data-stagger="0.22"><div class="t">②</div><div class="m">{modules[1]}</div></div>
-  <div class="module" data-start="0.18" data-stagger="0.22"><div class="t">③</div><div class="m">{modules[2]}</div></div>
+  <div class="head" data-start="0.05"{' data-motion-kind="reveal-clip"' if not pet_mode else ''}>{title}</div>
+  <div class="module" data-start="0.18" data-stagger="0.22"{' data-motion-kind="card-glass"' if not pet_mode else ''}><div class="t">①</div><div class="m">{modules[0]}</div></div>
+  <div class="module" data-start="0.18" data-stagger="0.22"{' data-motion-kind="card-glass"' if not pet_mode else ''}><div class="t">②</div><div class="m">{modules[1]}</div></div>
+  <div class="module" data-start="0.18" data-stagger="0.22"{' data-motion-kind="card-glass"' if not pet_mode else ''}><div class="t">③</div><div class="m">{modules[2]}</div></div>
 </div>
 </body></html>"""
 

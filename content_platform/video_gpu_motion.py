@@ -212,9 +212,12 @@ def chromium_launch_args(*, mode: str | None = None) -> list[str]:
 #    data-start / data-duration / data-stagger attributes (zero wall-clock Date.now / setTimeout).
 # 2) Remotion Skills (remotion-best-practices): damped spring(frame, fps, {damping, stiffness, mass}),
 #    clamped interpolate(), and GPU-composited transform/opacity only (zero font-size/layout reflow).
-# 3) OpenMotion / GSAP motion craft: frame-deterministic power3Out/expoOut/backOut/anticipate
-#    curves + declarative data-motion-kind (reveal-clip, scale-punch, slide-lock, metric-roll,
-#    focus-breathe) to prevent static PPT-slide dead-air holds.
+# 3) OpenMotion (Apache-2.0, nexu-io/openmotion) / GSAP motion craft: frame-deterministic
+#    power3Out/expoOut/backOut/anticipate curves + declarative data-motion-kind
+#    (reveal-clip, scale-punch, slide-lock, metric-roll, focus-breathe, card-glass,
+#    wipe-split, typewriter, svg-draw, bar-grow, stamp-drop) to prevent static PPT-slide holds.
+OPENMOTION_TEMPLATES_VERSION = "openmotion_templates_v1"
+
 KINETIC_MOTION_RUNTIME_JS = r"""
 (function () {
   if (window.__hermesKineticReady) return;
@@ -293,6 +296,52 @@ KINETIC_MOTION_RUNTIME_JS = r"""
         var insetPct = Math.max(0, (1 - enterProgress) * 100);
         el.style.clipPath = 'inset(0 ' + insetPct.toFixed(2) + '% 0 0)';
         el.style.transform = 'translate3d(' + ((1 - enterProgress) * 14).toFixed(2) + 'px,0,0)';
+      } else if (kind === 'wipe-split') {
+        var splitP = EASE.expoOut(clamp01(enterSec / 0.52));
+        var edgePct = Math.max(0, (1 - splitP) * 50);
+        el.style.clipPath = 'inset(0 ' + edgePct.toFixed(2) + '% 0 ' + edgePct.toFixed(2) + '%)';
+        el.style.transform = 'scale(' + (0.96 + 0.04 * splitP).toFixed(4) + ')';
+      } else if (kind === 'card-glass') {
+        var gp = EASE.expoOut(clamp01(enterSec / 0.48));
+        var gDy = (1 - gp) * 28;
+        var gScale = 0.96 + 0.04 * gp;
+        el.style.transform = 'translate3d(0,' + gDy.toFixed(2) + 'px,0) scale(' + gScale.toFixed(4) + ')';
+        el.style.setProperty('--om-sheen', (clamp01((enterSec - 0.12) / 0.7) * 140 - 20).toFixed(1) + '%');
+      } else if (kind === 'stamp-drop') {
+        var sp = EASE.backOut(clamp01(enterSec / 0.44));
+        var stScale = 1.55 - 0.55 * sp;
+        var stRot = -11 + 8 * sp;
+        el.style.transform = 'scale(' + Math.max(0.92, stScale).toFixed(4) + ') rotate(' + stRot.toFixed(2) + 'deg)';
+      } else if (kind === 'bar-grow') {
+        var bp = EASE.expoOut(clamp01(enterSec / 0.60));
+        var targetRatio = parseFloat(el.getAttribute('data-bar-ratio') || '1');
+        if (isNaN(targetRatio)) targetRatio = 1;
+        targetRatio = Math.max(0.05, Math.min(1, targetRatio));
+        el.style.transformOrigin = 'left center';
+        el.style.transform = 'scaleX(' + (targetRatio * bp).toFixed(4) + ')';
+      } else if (kind === 'svg-draw') {
+        var dp = EASE.expoOut(clamp01(enterSec / 0.58));
+        var pathLen = parseFloat(el.getAttribute('data-path-len') || '0');
+        if (!pathLen && typeof el.getTotalLength === 'function') {
+          try { pathLen = el.getTotalLength() || 240; } catch (e) { pathLen = 240; }
+          el.setAttribute('data-path-len', String(Math.ceil(pathLen)));
+        }
+        if (pathLen > 0) {
+          el.style.strokeDasharray = String(pathLen);
+          el.style.strokeDashoffset = (pathLen * (1 - dp)).toFixed(2);
+        }
+      } else if (kind === 'typewriter') {
+        var fullTxt = el.getAttribute('data-full-text');
+        if (fullTxt === null) {
+          fullTxt = el.textContent || '';
+          el.setAttribute('data-full-text', fullTxt);
+        }
+        var typeDur = Math.max(0.35, parseFloat(el.getAttribute('data-type-dur') || '0.95') || 0.95);
+        var chars = Array.from(fullTxt);
+        var shown = Math.max(Math.min(chars.length, 4), Math.round(chars.length * clamp01(enterSec / typeDur)));
+        if (frame >= 40) shown = chars.length;
+        el.textContent = chars.slice(0, shown).join('');
+        el.style.transform = 'none';
       } else if (kind === 'scale-punch') {
         var punch = EASE.expoOut(clamp01(enterSec / 0.36));
         var pScale = 1.08 - 0.08 * punch;
@@ -337,18 +386,107 @@ KINETIC_MOTION_RUNTIME_JS = r"""
   window.__ease = EASE;
   window.__spring = spring;
   window.__interpolate = interpolate;
+  window.__applyDeclarativeTimeline = applyDeclarativeTimeline;
+  window.__inSeekFrame = false;
   window.__seekFrame = function (frame, fps) {
     fps = Math.max(1, Number(fps) || 25);
     var t = Math.max(0, Number(frame) || 0) / fps;
-    applyDeclarativeTimeline(frame, fps);
-    if (typeof window.renderFrame === 'function') {
-      window.renderFrame(t);
+    window.__inSeekFrame = true;
+    try {
+      applyDeclarativeTimeline(frame, fps);
+      if (typeof window.renderFrame === 'function') {
+        window.renderFrame(t);
+      }
+    } finally {
+      window.__inSeekFrame = false;
     }
     return t;
   };
   applyDeclarativeTimeline(0, 25);
 })();
 """.strip()
+
+
+# Curated Apache-2.0 OpenMotion visual craft stylesheet (liquid-glass depth, aurora ambient,
+# editorial data/comparison/decision cards, SVG connectors, mobile-safe readability).
+OPENMOTION_MOTION_CSS = (
+    ".om-aurora{position:absolute;inset:0;pointer-events:none;z-index:1;overflow:hidden;}"
+    ".om-aurora::before,.om-aurora::after{content:'';position:absolute;border-radius:50%;filter:blur(70px);opacity:.26;pointer-events:none;}"
+    ".om-aurora::before{width:560px;height:560px;top:-140px;right:-110px;background:radial-gradient(circle,#38bdf8,transparent 70%);}"
+    ".om-aurora::after{width:480px;height:480px;bottom:340px;left:-120px;background:radial-gradient(circle,#f59e0b,transparent 70%);}"
+    ".om-glass{position:relative;overflow:hidden;border-radius:20px;background-color:#0b1628;"
+    "background-image:linear-gradient(155deg,rgba(12,24,42,.88),rgba(6,13,26,.94));"
+    "border:1.5px solid rgba(148,210,255,.32);box-shadow:0 20px 44px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.22);"
+    "backdrop-filter:blur(16px) saturate(130%);}"
+    ".om-glass::after{content:'';position:absolute;top:0;bottom:0;left:var(--om-sheen,-35%);width:28%;pointer-events:none;"
+    "background:linear-gradient(105deg,transparent,rgba(255,255,255,.11),transparent);}"
+    ".om-glass-warn{border-color:rgba(255,100,124,.58);background-color:#260d17;"
+    "background-image:linear-gradient(155deg,rgba(46,14,24,.9),rgba(16,8,14,.94));}"
+    ".om-glass-ok{border-color:rgba(101,230,165,.58);background-color:#09211a;"
+    "background-image:linear-gradient(155deg,rgba(10,36,28,.9),rgba(6,16,18,.94));}"
+    ".om-glass-gold{border-color:rgba(255,209,102,.65);background-color:#241c09;"
+    "background-image:linear-gradient(155deg,rgba(40,30,10,.9),rgba(14,12,8,.94));}"
+    ".om-badge{display:inline-flex;align-items:center;gap:8px;padding:8px 16px;border-radius:999px;font-size:20px;font-weight:800;"
+    "letter-spacing:1.4px;background:rgba(56,189,248,.16);border:1.5px solid rgba(56,189,248,.52);color:#7dd3fc;}"
+    ".om-badge-warn{background:rgba(255,100,124,.18);border-color:rgba(255,100,124,.58);color:#fda4af;}"
+    ".om-badge-ok{background:rgba(101,230,165,.18);border-color:rgba(101,230,165,.58);color:#6ee7b7;}"
+    ".om-badge-gold{background:rgba(255,209,102,.18);border-color:rgba(255,209,102,.62);color:#fde68a;}"
+    ".om-bar-track{width:100%;height:12px;border-radius:999px;background:rgba(255,255,255,.12);overflow:hidden;margin-top:14px;}"
+    ".om-bar-fill{height:100%;border-radius:999px;background:linear-gradient(90deg,#38bdf8,#34d399);transform-origin:left center;}"
+    ".om-bar-fill.warn{background:linear-gradient(90deg,#fb7185,#f59e0b);}"
+    ".om-terminal-win{padding:26px 28px;border-radius:20px;}"
+    ".om-win-dots{display:flex;align-items:center;gap:10px;margin-bottom:18px;padding-bottom:14px;border-bottom:1px solid rgba(255,255,255,.14);}"
+    ".om-win-dots i{display:inline-block;width:13px;height:13px;border-radius:50%;}"
+    ".om-win-dots i:nth-child(1){background:#ff5f56;}.om-win-dots i:nth-child(2){background:#ffbd2e;}.om-win-dots i:nth-child(3){background:#27c93f;}"
+    ".om-win-dots span{margin-left:10px;font-size:20px;color:#93c5fd;font-weight:700;letter-spacing:.8px;}"
+    ".om-type-caret{display:inline-block;width:14px;height:34px;margin-left:6px;vertical-align:-4px;background:#ffd166;}"
+    ".om-grid-2{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:24px;}"
+    ".om-card{padding:24px 26px;display:flex;flex-direction:column;gap:10px;}"
+    ".om-card strong{font-size:32px;line-height:1.25;color:#f8fafc;font-weight:900;}"
+    ".om-card small{font-size:23px;line-height:1.4;color:#cbd5e1;}"
+    ".om-svg-hud{width:100%;height:120px;display:block;overflow:visible;}"
+    ".om-timeline-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:22px;position:relative;}"
+    ".om-step-card{padding:22px 20px;text-align:left;}"
+    ".om-step-num{font-size:22px;font-weight:900;color:#ffd166;letter-spacing:1.5px;}"
+    ".om-step-card strong{display:block;margin-top:8px;font-size:29px;line-height:1.25;color:#fff;}"
+    ".om-step-card small{display:block;margin-top:8px;font-size:21px;line-height:1.35;color:#cbd5e1;}"
+    ".om-stamp-box{width:max-content;margin:28px auto 0;padding:16px 32px;border-radius:14px;border:4px solid #65e6a5;"
+    "background:rgba(10,36,28,.86);color:#6ee7b7;font-size:36px;font-weight:950;letter-spacing:2px;box-shadow:0 12px 30px rgba(0,0,0,.38);}"
+    ".om-viewfinder{position:relative;padding:28px 30px;min-height:420px;display:flex;flex-direction:column;justify-content:space-between;}"
+    ".om-corner{position:absolute;width:38px;height:38px;border:4px solid #ffd166;}"
+    ".om-corner.tl{top:16px;left:16px;border-right:0;border-bottom:0;}.om-corner.tr{top:16px;right:16px;border-left:0;border-bottom:0;}"
+    ".om-corner.bl{bottom:16px;left:16px;border-right:0;border-top:0;}.om-corner.br{bottom:16px;right:16px;border-left:0;border-top:0;}"
+    ".om-reticle{width:140px;height:140px;margin:18px auto;border-radius:50%;border:3px dashed rgba(255,209,102,.85);"
+    "display:flex;align-items:center;justify-content:center;font-size:52px;color:#ffd166;background:rgba(255,209,102,.08);}"
+)
+
+
+def extract_scene_points(title: str, text: str, *, max_items: int = 4, max_chars: int = 26) -> list[str]:
+    """Split grounded narration text into concise visual bullets without fabricating data."""
+    max_items = max(1, int(max_items))
+    max_chars = max(4, int(max_chars))
+    raw = str(text or "").strip()
+    parts = [
+        re.sub(r"\s+", " ", seg).strip(" ,，。；;：:·•-—")
+        for seg in re.split(r"[。！？!?；;\n]+", raw)
+    ]
+    out: list[str] = []
+    seen: set[str] = set()
+    for part in parts:
+        if len(part) < 4:
+            continue
+        clipped = part if len(part) <= max_chars else part[: max_chars - 1].rstrip(" ,，、") + "…"
+        key = clipped.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(clipped)
+        if len(out) >= max_items:
+            break
+    if not out and str(title or "").strip():
+        t = re.sub(r"\s+", " ", str(title)).strip()
+        out.append(t if len(t) <= max_chars else t[: max_chars - 1] + "…")
+    return out
 
 
 # Distilled OpenMotion director/review/sound craft principles (zero runtime dependency).
