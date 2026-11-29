@@ -1016,8 +1016,9 @@ class MediaBridge:
                 item_chain = ",".join(["stock"] + [name for name in (video_chain or "cloudflare,openai-codex").split(",")
                                                    if name.strip() and name.strip() not in STOCK_PROVIDERS])
             active_chain = item_chain or chain or "stock,cloudflare,openai-codex"
-            item_kwargs = {"env": {**os.environ, "IMAGE_PROVIDER_CHAIN": active_chain,
-                                   "STOCK_EXCLUDE_URLS": _stock_exclude_value()}} if (item_chain or chain) else run_kwargs
+            base_env = dict((run_kwargs.get("env") or os.environ) if isinstance(run_kwargs, dict) else os.environ)
+            item_kwargs = {"env": {**base_env, "IMAGE_PROVIDER_CHAIN": active_chain,
+                                   "STOCK_EXCLUDE_URLS": _stock_exclude_value()}}
             # Per image: a provider switch for one repeated image used to rebind the shared args and pin every
             # later image to pollinations, overriding the chain (r104: all fallbacks flux, 0.38-0.68; MED32).
             item_args = list(extra_args)
@@ -1151,7 +1152,7 @@ class MediaBridge:
                                 "people, hands, equipment, or environment in natural lighting. "
                             ) + retry_prompt
                 last_provider = str(last_result.get("provider") or "")
-                retry_chain_source = item_chain or chain
+                retry_chain_source = item_chain or chain or active_chain
                 if retry_chain_source:
                     if not keep_stock and (stock_rejected or last_provider in STOCK_PROVIDERS):
                         # The same stock query returns the same photo; a weak real photo gives way to a generated scene.

@@ -734,10 +734,16 @@ class Pipeline:
         from .content_depth import build_content_depth_plan
         contract = brief.get('run_contract') or {}
         channel = contract.get('channel_rules') or {}
+        effective_twitter_form = (
+            (draft.get('draft_meta') or {}).get('content_form')
+            or (brief.get('content_blueprint') or {}).get('content_form')
+            or brief.get('content_form')
+            or ''
+        )
         short_image_caption = (contract.get('version') == 'run_contract_v1' and contract.get('platform') == 'twitter'
-            and 'image_text_post' in (channel.get('primary_types') or [])
+            and bool({'short_post', 'image_text_post'} & set(channel.get('primary_types') or []))
             and 'concise_hook_under_280' in (channel.get('quality_gates') or [])
-            and (draft.get('draft_meta') or {}).get('content_form') in {'image_text', 'image_text_post'})
+            and effective_twitter_form in {'short_post', 'image_text', 'image_text_post'})
         if short_image_caption:
             # A caption is not the article/video knowledge plan. The current source
             # still needs its actual prior depth gate, and the rendered cards still
