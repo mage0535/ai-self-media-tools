@@ -1490,7 +1490,13 @@ def _build_publisher_adapter(platform, config, data_dir):
     kind = cfg.get("type", "file")
     if is_xiaohongshu_platform(platform):
         return XiaohongshuManualHandoffPublisher(cfg.get("outbox", str(Path(data_dir) / "outbox")))
-    if is_manual_handoff_platform(platform):
+    relay_wechat_draft = (
+        str(platform).casefold() in {"wechat", "wechat_official", "weixin"}
+        and kind == "wechat-draft"
+        and bool(os.environ.get("HERMES_WECHAT_DECISION_JOB_ID", "").strip())
+        and bool(os.environ.get("HERMES_WECHAT_REVIEW_VERSION", "").strip())
+    )
+    if is_manual_handoff_platform(platform) and not relay_wechat_draft:
         return ManualHandoffPublisher(
             cfg.get("outbox", str(Path(data_dir) / "outbox")),
             f"{platform} is manual-only by operator policy",

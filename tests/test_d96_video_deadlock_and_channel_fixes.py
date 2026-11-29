@@ -323,3 +323,26 @@ def test_d96_bilibili_semantic_beat_escalates_stock_chain_and_avoids_screen_ban(
     for _, prompt in calls[1:]:
         assert "Remove ALL computer monitors" not in prompt
         assert "STRICTLY NO computer/phone/tablet screens" not in prompt
+
+
+def test_d96b_wechat_publisher_uses_relay_only_when_decision_and_review_env_bound(tmp_path: Path, monkeypatch):
+    from content_platform.publishers import HermesWechatAdapter, ManualHandoffPublisher, _build_publisher_adapter
+
+    cfg = {
+        "publishers": {
+            "platforms": {
+                "wechat": {
+                    "type": "wechat-draft",
+                    "adapter_command": str(tmp_path / "relay.py"),
+                    "env_file": str(tmp_path / "wechat.env"),
+                }
+            }
+        }
+    }
+    monkeypatch.delenv("HERMES_WECHAT_DECISION_JOB_ID", raising=False)
+    monkeypatch.delenv("HERMES_WECHAT_REVIEW_VERSION", raising=False)
+    assert isinstance(_build_publisher_adapter("wechat", cfg, tmp_path), ManualHandoffPublisher)
+
+    monkeypatch.setenv("HERMES_WECHAT_DECISION_JOB_ID", "0" * 32)
+    monkeypatch.setenv("HERMES_WECHAT_REVIEW_VERSION", "a" * 64)
+    assert isinstance(_build_publisher_adapter("wechat", cfg, tmp_path), HermesWechatAdapter)
