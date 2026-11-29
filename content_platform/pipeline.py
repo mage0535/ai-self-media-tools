@@ -144,7 +144,12 @@ class Pipeline:
             # 正常调用方从实际渠道配置绑定账号与规则版本，不从模型报告补身份。
             platform = platforms[0]
             selector = (self.config.get('publishers', {}).get('platforms', {}).get(platform) or {})
-            account = selector.get('account') or selector.get('account_name')
+            account = (
+                selector.get('account')
+                or selector.get('account_name')
+                or resolved.get('account_id')
+                or ('main' if isinstance(selector, dict) and selector else '')
+            )
             contract = build_run_contract(platform)
             lane = (contract.get('channel_rules') or {}).get('lane')
             if isinstance(account, str) and account.strip() and isinstance(lane, str) and lane.strip():

@@ -1048,9 +1048,11 @@ class MediaBridge:
                         parts = [name.strip() for name in active_chain.split(",") if name.strip()]
                         non_stock = [name for name in parts if name not in STOCK_PROVIDERS]
                         if attempt >= 1 and "openai-codex" in parts:
-                            next_parts = [name for name in non_stock if name != "cloudflare"] or ["openai-codex"]
+                            # d102: prioritize openai-codex on escalation while retaining cloudflare as fallback
+                            # so a transient codex_image_failed does not abort the whole job.
+                            next_parts = ["openai-codex"] + [name for name in non_stock if name != "openai-codex"]
                         else:
-                            next_parts = non_stock or parts or ["openai-codex"]
+                            next_parts = non_stock or parts or ["openai-codex", "cloudflare"]
                         active_chain = ",".join(next_parts)
                         item_kwargs = {"env": {**os.environ, "IMAGE_PROVIDER_CHAIN": active_chain,
                                                "STOCK_EXCLUDE_URLS": _stock_exclude_value()}}
@@ -1086,7 +1088,7 @@ class MediaBridge:
                     item_kwargs = {"env": {**os.environ, "IMAGE_PROVIDER_CHAIN": active_chain,
                                            "STOCK_EXCLUDE_URLS": _stock_exclude_value()}}
                 elif attempt == 2 and not item_chain:
-                    active_chain = "openai-codex"
+                    active_chain = "openai-codex,cloudflare"
                     item_kwargs = {"env": {**os.environ, "IMAGE_PROVIDER_CHAIN": active_chain,
                                            "STOCK_EXCLUDE_URLS": _stock_exclude_value()}}
                 prompt = (

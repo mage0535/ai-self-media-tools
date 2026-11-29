@@ -927,8 +927,13 @@ class DraftGenerator:
         if "xiaohongshu" in platforms or "rednote" in platforms:
             extra += (
                 " For Xiaohongshu notes, keep the title within 20 Chinese characters and state a concrete pain point, "
-                "result, or checklist promise (never a bare topic label). Keep any decision/classification checklist "
-                "compact (at most 4 concise rows with explicit anomaly/escalation branches, never referencing an external '下表')."
+                "result, or checklist promise (never a bare topic label or a bare question without a concrete result "
+                "or checklist promise, e.g., include '3步清单' / '复检表' / '避坑步骤'). When the opening scene or "
+                "workflow table is illustrative/proposed rather than a published audit log, explicitly label it in-place "
+                "as '假设情境/拟议方案（待现场验证）' in the note body, and accurately distinguish reported source figures "
+                "(e.g., coverage rate) from unverified production outcomes instead of broadly saying '没有公布结果'. "
+                "Keep any decision/classification checklist compact (at most 4 concise rows with explicit anomaly/"
+                "escalation branches, never referencing an external '下表')."
             )
         extra += (
             " Never include internal production/cover meta-notes (such as '封面计划用…' or layout promises) "
