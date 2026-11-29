@@ -716,6 +716,25 @@ class Store:
         with self.connect() as conn:
             self._event(conn, job_id, event, detail or {})
 
+    @staticmethod
+    def _workflow_lock_owner_dead(owner):
+        import os as _os
+        import re as _re
+
+        match = _re.fullmatch(r"(\d+)-[0-9a-f]{6,32}", str(owner or "").strip())
+        if not match:
+            return False
+        pid = int(match.group(1))
+        if pid <= 1 or pid == _os.getpid():
+            return False
+        try:
+            _os.kill(pid, 0)
+            return False
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            return False
+
     def acquire_workflow_lock(self, owner, workflow_id, ttl_seconds=1800, lock_name="global"):
         owner = str(owner or "").strip()
         workflow_id = str(workflow_id or "").strip()
@@ -733,7 +752,7 @@ class Store:
                     (lock_name, owner, workflow_id, now, expires, now, now),
                 )
                 return True
-            if row["owner"] in ("", owner) or row["lease_expires_at"] <= now:
+            if row["owner"] in ("", owner) or row["lease_expires_at"] <= now or self._workflow_lock_owner_dead(row["owner"]):
                 conn.execute(
                     """UPDATE workflow_locks SET owner=?,workflow_id=?,heartbeat_at=?,lease_expires_at=?,updated_at=?
                     WHERE lock_name=?""",

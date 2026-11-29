@@ -261,3 +261,23 @@ def test_d98_cli_overnight_prepare_derives_weekday_from_env_run_date(tmp_path, m
     assert rc == 0
     assert captured["weekday"] == 0, f"expected Monday=0 from OVERNIGHT_RUN_DATE=2026-11-30, got {captured}"
     assert captured["topic_analysis_workers"] == 3
+
+
+def test_d98b_store_acquire_workflow_lock_reaps_dead_pid_owner(tmp_path):
+    import os
+    from content_platform.store import Store
+
+    store = Store(tmp_path / "state.db")
+    # Acquire with a live PID owner (current process) -> another owner must be blocked
+    live_owner = f"{os.getpid()}-deadbeef"
+    assert store.acquire_workflow_lock(live_owner, "wf_live", ttl_seconds=1800) is True
+    assert store.acquire_workflow_lock("99999998-11223344", "wf_other", ttl_seconds=1800) is False
+    # Release and acquire with a guaranteed-dead PID -> new owner reaps stale lock immediately
+    assert store.release_workflow_lock(live_owner) is True
+    assert store.acquire_workflow_lock("99999997-aabbccdd", "wf_dead", ttl_seconds=1800) is True
+    assert store.acquire_workflow_lock(f"{os.getpid()}-cafebabe", "wf_new", ttl_seconds=1800) is True
+    # Non-PID synthetic owners (e.g. unit tests) are never auto-reaped before TTL
+    assert store.release_workflow_lock(f"{os.getpid()}-cafebabe") is True
+    assert store.acquire_workflow_lock("worker-a", "wf_synth", ttl_seconds=1800) is True
+    assert store.acquire_workflow_lock("worker-b", "wf_synth2", ttl_seconds=1800) is False
+
