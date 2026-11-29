@@ -232,7 +232,7 @@ def _cover_artifact_gate(packet: dict, path: Path) -> dict:
                 raise ValueError('native_cover_title_or_pixels_changed')
             import importlib.util
             helper = Path(__file__).parent / 'wechat_cover_render.py'
-            if not helper.is_file() or _sha256(helper) != '2f01d5d48afdf41c291790601a974703fa1e88b743804118cec1668fc902f3e2':
+            if not helper.is_file() or _sha256(helper) != '593deffc315c807c3397b8bfef65aa575e77f75ae6c9977a2930830ffa18e6e1':
                 raise ValueError('native_cover_verify_helper_hash_mismatch')
             spec = importlib.util.spec_from_file_location('trusted_wechat_cover_verify', helper)
             module = importlib.util.module_from_spec(spec)
