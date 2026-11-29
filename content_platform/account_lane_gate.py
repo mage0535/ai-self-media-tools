@@ -21,6 +21,10 @@ ACCOUNT_RULES = {
     },
     "douyin_ai": {
         "lane": "real_world_ai_implementation_v1",
+        "accepted_lanes": {
+            "real_world_ai_implementation",
+            "real_world_ai_implementation_v1",
+        },
         "content_lines": None,
     },
 }
@@ -36,7 +40,8 @@ def validate_account_lane(plan: dict) -> dict:
     if rule is None:
         raise AccountLaneGateError(f"unknown_account:{account}")
     failures = []
-    if lane != rule["lane"]:
+    accepted_lanes = rule.get("accepted_lanes") or {rule["lane"]}
+    if lane not in accepted_lanes:
         failures.append(f"lane_mismatch:{account}:{lane}:{rule['lane']}")
     if not content_line:
         failures.append("content_line_required")

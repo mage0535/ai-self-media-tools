@@ -202,3 +202,38 @@ def test_d99b_quality_gates_knowledge_card_passes_heading_str():
     src = inspect.getsource(quality_gates.render_wechat_knowledge_cards)
     assert "plans.append((str(section.get('section') or ''),paragraphs[:1],background))" in src
 
+
+def test_d99c_douyin_ai_account_lane_gate_and_video_plan():
+    import pytest
+    from content_platform.account_lane_gate import AccountLaneGateError, validate_account_lane
+    from content_platform.video_toolchain import build_video_toolchain_plan
+
+    for lane in ("real_world_ai_implementation", "real_world_ai_implementation_v1"):
+        plan = build_video_toolchain_plan(
+            {"primary_platforms": ["douyin_ai"], "content_form": "short_video"},
+            {
+                "topic": "企业工单自动分流实操",
+                "lane": lane,
+                "account_key": "douyin_ai",
+                "content_line": "enterprise_operations",
+            },
+        )
+        gate = validate_account_lane(plan)
+        assert gate["passed"] is True
+        assert gate["account_key"] == "douyin_ai"
+        assert gate["content_line"] == "enterprise_operations"
+
+    with pytest.raises(AccountLaneGateError, match="lane_mismatch"):
+        validate_account_lane({
+            "account_key": "douyin_ai",
+            "lane": "pet_healing",
+            "content_line": "enterprise_operations",
+        })
+    with pytest.raises(AccountLaneGateError, match="content_line_required"):
+        validate_account_lane({
+            "account_key": "douyin_ai",
+            "lane": "real_world_ai_implementation",
+            "content_line": "",
+        })
+
+

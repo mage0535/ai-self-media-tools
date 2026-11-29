@@ -477,12 +477,15 @@ def build_due_tasks(
                 content_slot.setdefault("subtitle_and_pacing_plan_when_video",
                                         video_pacing_plan(platform, str(selected["title"]), scenario))
                 # The prompt compiler reads the structured scenario from the brief.
-                # The pet render's account gate needs the account and its content line (the scenario domain).
+                # Douyin account gates require account_key and content_line (the scenario domain).
                 analyzed_brief = {"lane": "pet_healing", "account_key": "douyin_pet",
                                   "content_line": str(scenario.get("domain") or ""),
                                   "scenario": scenario} if platform == "douyin_pet" else {
                     "lane": "real_world_ai_implementation",
                     "policy_profile": "real_world_ai_implementation_v1",
+                    **({"account_key": "douyin_ai",
+                        "content_line": str(scenario.get("domain") or "")}
+                       if platform == "douyin_ai" else {}),
                     "scenario": scenario,
                     "real_world_ai_package": {"policy_profile": "real_world_ai_implementation_v1",
                                               "scenario_count": 1, "scenario": scenario},
