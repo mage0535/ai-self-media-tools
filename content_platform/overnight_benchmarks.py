@@ -145,6 +145,120 @@ def reference_samples(rows: list[dict[str, Any]], lane: str) -> list[dict[str, A
     return samples
 
 
+def _fetch_github_og_image(url: str) -> str:
+    """Fetch a GitHub repo's real og:image meta URL (bounded timeout, proxy-aware, never fabricated)."""
+    import os
+    import re
+    import urllib.error
+    import urllib.request
+    from urllib.parse import urlparse
+
+    parsed = urlparse(str(url or ""))
+    if parsed.scheme != "https" or parsed.hostname != "github.com":
+        return ""
+    proxy = str(os.environ.get("US_PROXY") or os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy") or "").strip()
+    opener = (
+        urllib.request.build_opener(urllib.request.ProxyHandler({"https": proxy, "http": proxy}))
+        if proxy
+        else urllib.request.build_opener()
+    )
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with opener.open(req, timeout=10) as resp:
+            page = resp.read(160_000).decode("utf-8", errors="ignore")
+        for pattern in (
+            r'<meta\b[^>]*property=["\']og:image["\'][^>]*content=["\']([^"\']+)',
+            r'<meta\b[^>]*content=["\']([^"\']+)["\'][^>]*property=["\']og:image["\']',
+            r'<meta\b[^>]*name=["\']twitter:image(?::src)?["\'][^>]*content=["\']([^"\']+)',
+            r'<meta\b[^>]*content=["\']([^"\']+)["\'][^>]*name=["\']twitter:image(?::src)?["\']',
+        ):
+            match = re.search(pattern, page, re.IGNORECASE)
+            if match and match.group(1).strip().startswith(("https://", "http://")):
+                return match.group(1).strip()
+    except (OSError, urllib.error.URLError, ValueError):
+        pass
+    return ""
+
+
+def _attach_wechat_observed_inputs(task: dict[str, Any], items: list[dict[str, Any]]) -> None:
+    """Populate WeChat overnight packet inputs strictly from observed trends & benchmark samples."""
+    import re
+    from urllib.parse import urlparse
+
+    brief = task.setdefault("brief", {})
+    breakdown = brief.get("viral_breakdown") if isinstance(brief.get("viral_breakdown"), dict) else {}
+    observed_samples = [
+        row for row in (breakdown.get("samples") or [])
+        if isinstance(row, dict) and row.get("canonical_url")
+    ]
+    external_samples = [
+        {
+            "source": str(item.get("source") or ""),
+            "title": str(item.get("title") or ""),
+            "url": str(item.get("url") or ""),
+        }
+        for item in items
+        if isinstance(item, dict)
+        and str(item.get("source") or "").casefold() not in {"wechat", "weixin", "wechat_official"}
+        and str(item.get("url") or "").startswith("http")
+        and str(item.get("title") or "").strip()
+    ]
+    repositories: list[dict[str, Any]] = []
+    seen_repos: set[str] = set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        parsed = urlparse(str(item.get("url") or ""))
+        parts = parsed.path.strip("/").split("/")
+        if parsed.scheme == "https" and parsed.hostname == "github.com" and len(parts) == 2:
+            repo = "/".join(parts)
+            if repo.casefold() in seen_repos:
+                continue
+            seen_repos.add(repo.casefold())
+            repositories.append({**item, "repo": repo})
+    ai_repos = [
+        row for row in repositories
+        if re.search(
+            r"\b(ai|agent|llm|gpt|claude|copilot|rag|mcp|workflow)\b|人工智能|大模型|智能体",
+            f"{row.get('title') or ''} {row.get('summary') or ''} {row.get('repo') or ''}",
+            re.IGNORECASE,
+        )
+    ]
+    non_ai_repos = [row for row in repositories if row not in ai_repos]
+    selected_project: dict[str, Any] = {}
+    for candidate in ai_repos[:3]:
+        og_image = str(candidate.get("og_image") or candidate.get("image_url") or "").strip()
+        if not og_image:
+            og_image = _fetch_github_og_image(str(candidate.get("url") or ""))
+        if og_image:
+            selected_project = {**candidate, "og_image": og_image}
+            break
+    if selected_project:
+        brief.setdefault("selected_project", selected_project)
+    brief.setdefault("source_data", {
+        "github_projects": repositories,
+        "github_ai_projects": ai_repos,
+        "github_non_ai_projects": non_ai_repos,
+        "hot_content_items": external_samples[:20],
+    })
+    brief.setdefault("content_channels", {
+        "github_selection": bool(selected_project and ai_repos and non_ai_repos),
+        "hot_content_generation": len(external_samples) >= 3,
+    })
+    brief.setdefault("cross_platform_trend_analysis", {
+        "source": "overnight_trend_collector",
+        "wechat_same_lane_samples": observed_samples,
+        "external_platform_samples": external_samples[:20],
+        "hot_topics": [row["title"] for row in external_samples[:10]],
+        "hot_content_items": external_samples[:20],
+        **({"cross_platform_source": str(brief.get("cross_platform_source") or "")} if brief.get("cross_platform_source") else {}),
+    })
+    brief.setdefault("publishing_plan", {
+        "postcheck": "wechat_draft_batchget",
+        "mode": "draft_requires_explicit_review",
+    })
+
+
 def attach_breakdowns(prepared: dict[str, Any], items: list[dict[str, Any]], out_dir: str | Path) -> dict[str, Any]:
     from .task_source_inputs import _observed_strategy_inputs
 
@@ -187,6 +301,8 @@ def attach_breakdowns(prepared: dict[str, Any], items: list[dict[str, Any]], out
             task.update(state="blocked", reason=strategy["error"])
             continue
         task.setdefault("brief", {}).update(strategy)
+        if platform == "wechat":
+            _attach_wechat_observed_inputs(task, items)
         if platform in REFERENCE_COLLECTORS:
             samples = []
             for name in REFERENCE_COLLECTORS[platform]:

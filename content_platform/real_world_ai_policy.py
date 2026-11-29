@@ -203,6 +203,8 @@ def classify_discovery_text(title: str, summary: str = "") -> dict[str, Any]:
         r"(?:十大|十款|top\s*\d*)?\s*工具(?:清单|合集|大全|推荐)",
         r"prompt\s*(?:合集|清单|大全|collection|library)",
         r"(?:行业新闻|新闻速递|行业快讯|资讯速递)",
+        r"(?:秋招|校招|春招|应届生|就业机会|岗位盘点|求职筹备|面试攻略)",
+        r"(?:架构精简|组织调整|人员调整|大调整|扁平化变革|裁员潮)",
     )
     if any(re.search(pattern, lowered) for pattern in excluded_shapes):
         return {"accepted": False, "reason": "excluded_tool_prompt_or_industry_news"}

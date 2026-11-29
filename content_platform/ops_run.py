@@ -5,8 +5,12 @@ from __future__ import annotations
 import json
 import os
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def _run_path(root: Path, date: str) -> Path:
@@ -23,7 +27,13 @@ def _read(path: Path) -> dict:
 
 def _write(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def create_run(root: Path, date: str, lookback_days: int = 7) -> dict:
@@ -34,6 +44,7 @@ def create_run(root: Path, date: str, lookback_days: int = 7) -> dict:
     manifest = {
         "version": 1,
         "date": str(date),
+        "initialized_at": _utc_now(),
         "lookback_days": int(lookback_days),
         "direction_register": [],
         "assets": [],
@@ -63,7 +74,7 @@ def _normalized_direction(topic: str, direction: str) -> str:
     return re.sub(r"\s+", " ", text).strip()[:80]
 
 
-def _recent_records(root: Path, date: str, lookback_days: int) -> list[dict]:
+def _recent_records(root: Path, date: str, lookback_days: int, *, include_date: bool = False) -> list[dict]:
     cutoff = _parse_date(date).date().toordinal() - lookback_days
     records: list[dict] = []
     for path in (Path(root) / "data" / "ops_runs").glob("*/run_manifest.json"):
@@ -72,7 +83,9 @@ def _recent_records(root: Path, date: str, lookback_days: int) -> list[dict]:
             run_date = str(manifest.get("date") or path.parent.name)
             if _parse_date(run_date).date().toordinal() < cutoff:
                 continue
-            records.extend(item for item in manifest.get("direction_register", []) if isinstance(item, dict))
+            for item in manifest.get("direction_register", []):
+                if isinstance(item, dict):
+                    records.append({**item, "_run_date": run_date} if include_date else item)
         except (OSError, ValueError, json.JSONDecodeError):
             continue
     return records
@@ -89,15 +102,25 @@ def record_topic(
     difference_angle: str = "",
     recap_reason: str = "",
     require_trend_evidence: bool = False,
+    job_id: str = "",
+    allow_same_platform_retry: bool = False,
 ) -> dict:
     """Record one choice, blocking same-direction reuse unless it is documented."""
     root = Path(root)
     manifest = create_run(root, date)
     normalized = _normalized_direction(topic, direction)
+    target_day = _parse_date(date).date()
+    recent = _recent_records(root, date, int(manifest["lookback_days"]), include_date=True)
     conflicts = [
-        item
-        for item in _recent_records(root, date, int(manifest["lookback_days"]))
+        {k: v for k, v in item.items() if k != "_run_date"}
+        for item in recent
         if str(item.get("direction") or "") == normalized
+        and not (
+            allow_same_platform_retry
+            and item.get("_run_date")
+            and _parse_date(str(item.get("_run_date"))).date() == target_day
+            and str(item.get("platform") or "").casefold() == str(platform).casefold()
+        )
     ]
     documented_follow_up = bool(follow_up_to and difference_angle and recap_reason)
     failed_dimensions = [] if not conflicts or documented_follow_up else ["direction_already_selected"]
@@ -118,14 +141,33 @@ def record_topic(
         "follow_up_to": str(follow_up_to),
         "difference_angle": str(difference_angle),
         "recap_reason": str(recap_reason),
+        "recorded_at": _utc_now(),
+        **({"job_id": str(job_id)} if job_id else {}),
     }
     accepted = not failed_dimensions
     if accepted:
-        manifest["direction_register"].append(record)
+        if allow_same_platform_retry:
+            existing_idx = next(
+                (
+                    i
+                    for i, item in enumerate(manifest.get("direction_register") or [])
+                    if isinstance(item, dict)
+                    and str(item.get("platform") or "").casefold() == str(platform).casefold()
+                    and str(item.get("direction") or "") == normalized
+                ),
+                None,
+            )
+            if existing_idx is not None:
+                manifest["direction_register"][existing_idx] = record
+            else:
+                manifest["direction_register"].append(record)
+        else:
+            manifest["direction_register"].append(record)
         _write(_run_path(root, date), manifest)
     return {
         "accepted": accepted,
         "date": str(date),
+        "initialized_at": str(manifest.get("initialized_at") or ""),
         "record": record,
         "conflicts": conflicts,
         "failed_dimensions": failed_dimensions,

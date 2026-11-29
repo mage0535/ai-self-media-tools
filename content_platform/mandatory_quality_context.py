@@ -291,9 +291,9 @@ def _current_parts(store, data_dir, job, platform, policy):
 
 
 def _current_copy_components(content, job):
-    """格式器短帖交付完整text；稿件组件仍只来自已核当前Store，整份copy另绑原SHA。"""
+    """格式器短帖/笔记交付完整text；稿件组件仍只来自已核当前Store，整份copy另绑原SHA。"""
     title, body = content.get('title'), content.get('body')
-    if content.get('kind') == 'short' and isinstance(content.get('text'), str) and content['text'].strip():
+    if content.get('kind') in {'short', 'note', 'post'} and isinstance(content.get('text'), str) and content['text'].strip():
         if title is None:
             title = job.get('title')
         if body is None:

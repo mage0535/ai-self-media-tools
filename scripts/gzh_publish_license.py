@@ -87,7 +87,7 @@ def _recent_delivered_wechat_titles(root: Path, cutoff: datetime) -> list[tuple[
     return titles
 
 
-def check_license(title: str, *, root: Path | None = None, skip_time: bool = False, direction: str = "") -> dict:
+def check_license(title: str, *, root: Path | None = None, skip_time: bool = False, direction: str = "", job_id: str = "") -> dict:
     root = Path(root) if root else project_home()
     recent = recent_wechat_titles(root)
     failures: list[str] = []
@@ -104,7 +104,7 @@ def check_license(title: str, *, root: Path | None = None, skip_time: bool = Fal
         score = title_similarity(previous, title)
         if score >= 0.45:
             failures.append(f"duplicate_title:{when}:similarity={score:.2f}")
-    direction_conflicts = recent_direction_conflicts(root, direction)
+    direction_conflicts = recent_direction_conflicts(root, direction, exclude_job_id=job_id)
     if direction_conflicts:
         platforms = ",".join(
             sorted({str(item.get("platform") or "") for item in direction_conflicts if item.get("platform")})
@@ -129,7 +129,7 @@ def check_license(title: str, *, root: Path | None = None, skip_time: bool = Fal
     }
 
 
-def recent_direction_conflicts(root: Path, direction: str) -> list[dict]:
+def recent_direction_conflicts(root: Path, direction: str, *, exclude_job_id: str = "") -> list[dict]:
     if not str(direction or "").strip():
         return []
     try:
@@ -138,10 +138,12 @@ def recent_direction_conflicts(root: Path, direction: str) -> list[dict]:
         return []
     today = _latest_ops_run_date(Path(root)) or datetime.now(CST).strftime("%Y%m%d")
     normalized = _normalized_direction("", direction)
+    excluded = str(exclude_job_id or "").strip()
     return [
         item
         for item in _recent_records(Path(root), today, RECENT_WINDOW_DAYS)
         if str(item.get("direction") or "") == normalized
+        and not (excluded and str(item.get("job_id") or "").strip() == excluded)
     ]
 
 
@@ -198,12 +200,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Check WeChat Official Account publish license")
     parser.add_argument("--title", required=True)
     parser.add_argument("--direction", default="")
+    parser.add_argument("--job-id", default="")
     parser.add_argument("--root", default="")
     parser.add_argument("--output", default="")
     parser.add_argument("--skip-time", action="store_true")
     args = parser.parse_args()
     root = Path(args.root).expanduser() if args.root else None
-    result = check_license(args.title.strip(), root=root, direction=args.direction.strip(), skip_time=args.skip_time)
+    result = check_license(args.title.strip(), root=root, direction=args.direction.strip(), skip_time=args.skip_time, job_id=args.job_id.strip())
     if args.output:
         output = Path(args.output)
         output.parent.mkdir(parents=True, exist_ok=True)

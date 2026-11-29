@@ -325,6 +325,13 @@ def _cover_subject(plan: dict, title: str) -> tuple[str, list[str]]:
     return str(plan.get("cover_semantic_subject") or title or "").strip(), []
 
 
+def _strip_repost_prefix(text: str) -> str:
+    """Strip raw source repost/subtitle tags (e.g. 【搬运】, [转载]) from an original cover title."""
+    cleaned = str(text or "").strip()
+    cleaned = re.sub(r"^(?:\s*(?:【[^】]{1,8}】|\[[^\]]{1,8}\]))+\s*", "", cleaned).strip()
+    return cleaned or str(text or "").strip()
+
+
 def _split_cover_lines(text: str) -> str:
     """Split a short video cover title into two balanced lines, preferring clause punctuation over mid-word cuts."""
     own = (text or "").strip()
@@ -345,6 +352,12 @@ def _split_cover_lines(text: str) -> str:
             cut = min(candidates, key=lambda pos: (abs(pos - mid), pos))
             return (own[:cut] + "\n" + own[cut:]).strip()
     cut = (len(own) + 1) // 2
+    # Avoid splitting identical reduplicated CJK words (e.g. 狗|狗, 猫|猫) across lines.
+    if 1 <= cut < len(own) and own[cut - 1] == own[cut] and "\u4e00" <= own[cut] <= "\u9fff":
+        if cut + 1 < len(own):
+            cut += 1
+        elif cut - 1 >= 1:
+            cut -= 1
     return (own[:cut] + "\n" + own[cut:]).strip()
 
 
@@ -359,7 +372,8 @@ def _cover_text(plan: dict, title: str, script_body: str, clip) -> tuple[str, st
     # Probe over the window's pet background: only this two-line large-title layout without a subtitle passed the
     # cover gate (evidence_interface: thumbnail unreadable; a subtitle: too many text blocks).
     opening = next((line.strip() for line in str(script_body).splitlines() if line.strip()), "")
-    own = clip(title if title.strip() and title != "Untitled video" else opening, 16)
+    raw_title = _strip_repost_prefix(title) if title.strip() and title != "Untitled video" else opening
+    own = clip(raw_title, 16)
     return _split_cover_lines(own), "", "", "premium_fintech", ""
 
 
@@ -2476,6 +2490,25 @@ def _finalize_delivery_manifest(output_dir: Path, plan: dict) -> dict:
         runner["delivery_manifest"] = str(path)
         runner["artifact_set_sha256"] = manifest["artifact_set_sha256"]
         _write_manifest(output_dir, runner)
+    trusted_path = output_dir / "trusted_run_manifest.json"
+    if trusted_path.is_file() and not trusted_path.is_symlink():
+        try:
+            trusted = json.loads(trusted_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            trusted = None
+        if isinstance(trusted, dict) and trusted.get("state") == "HANDOFF_READY":
+            trusted.update({
+                "artifact_set_sha256": manifest["artifact_set_sha256"],
+                "resolved_output_dir": str(output_dir),
+                "delivery_manifest_path": str(path),
+            })
+            tmp_trusted = output_dir / f".trusted_run_manifest.{os.getpid()}.tmp"
+            try:
+                tmp_trusted.write_text(json.dumps(trusted, ensure_ascii=False, sort_keys=True, indent=2), encoding="utf-8")
+                os.replace(tmp_trusted, trusted_path)
+            except OSError:
+                tmp_trusted.unlink(missing_ok=True)
+                raise
     return manifest
 
 

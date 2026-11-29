@@ -107,7 +107,14 @@ def prepare_wechat_professional_draft(job_id: str, job: dict[str, Any], draft: d
     packet["tool_invocations"] = meta["tool_invocations"]
     for key, value in packet.items():
         if value not in (None, "", [], {}):
-            meta[key] = value
+            if key == "strategy_brief" and isinstance(meta.get(key), dict) and isinstance(value, dict):
+                merged = dict(meta[key])
+                for s_key, s_val in value.items():
+                    if s_val not in (None, "", [], {}):
+                        merged[s_key] = s_val
+                meta[key] = merged
+            else:
+                meta[key] = value
     evidence_path.write_text(json.dumps({key: meta.get(key) for key in sorted(TOOLCHAIN_META_KEYS)}, ensure_ascii=False, indent=2), encoding="utf-8")
     meta["wechat_toolchain_evidence_path"] = str(evidence_path)
     return draft
@@ -426,7 +433,7 @@ def _build_packet_fields(job: dict[str, Any], draft: dict[str, Any], body: str, 
             sections=sections,
             content_goal="increase WeChat open rate, full-read rate, saves, comments, and follow conversion",
         ),
-        "cover_design": {"visual_subject": title[:40], "topic_alignment": "matches article promise", "mobile_readable": True, "visual_hierarchy": "title, pain point, method cue", "template_family": "casebook"},
+        "cover_design": {"title_text": title, "visual_subject": title[:40], "topic_alignment": "matches article promise", "mobile_readable": True, "visual_hierarchy": "title, pain point, method cue", "template_family": "casebook"},
         "differentiation_dimensions": [f"{writer_slug} professional draft", "case-led structure", "inline visual plan"],
         "reader_payoff": "reader can apply the checklist today",
         "concrete_case": str(job.get("topic") or title),

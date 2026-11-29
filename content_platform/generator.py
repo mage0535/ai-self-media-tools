@@ -1322,7 +1322,7 @@ class DraftGenerator:
             "chosen_structure": selected_structure,
             "content_form": content_form or "article",
         }
-        if platform in {"juejin", "zhihu", "xiaohongshu", "rednote"}:
+        if platform in {"juejin", "zhihu", "xiaohongshu", "rednote", "wechat", "weixin", "wechat_official"}:
             sources = ["account_history", "same_lane_accounts", "bilibili", "wechat", "xiaohongshu", "youtube", "external_hot_platforms"]
             handoff = ["copy_plan", "script_plan", "seo_geo_plan", "topic_tags", "asset_mix_plan", "humanization_plan"]
             if platform in {"zhihu", "juejin"}:
@@ -1369,16 +1369,57 @@ class DraftGenerator:
                 if platform == "zhihu"
                 else None
             )
+            blueprint = brief.get("content_blueprint") if isinstance(brief.get("content_blueprint"), dict) else {}
+            observed_account = brief.get("account_analysis") if isinstance(brief.get("account_analysis"), dict) else self._observed_account(brief, platform)
+            observed_same_lane = brief.get("same_lane_account_analysis") if isinstance(brief.get("same_lane_account_analysis"), dict) else self._observed_same_lane(brief)
+            observed_trends = brief.get("cross_platform_trend_analysis") if isinstance(brief.get("cross_platform_trend_analysis"), dict) else {
+                "source": "trend_collector",
+                "required_sources": sources,
+                "topic_clusters": [topic_text],
+            }
+            observed_topic = (
+                dict(brief["topic_selection"])
+                if isinstance(brief.get("topic_selection"), dict)
+                else {
+                    "selected_topic": topic_text,
+                    "selection_reason": "ranked trend and channel fit",
+                    "article_angle": str(blueprint.get("content_goal") or strategy.get("reason", {}).get("trend_stage") or "practical workflow breakdown"),
+                    **({"decision": brief["topic_decision"]} if isinstance(brief.get("topic_decision"), dict) else {}),
+                }
+            )
+            observed_topic.setdefault("selected_topic", topic_text)
+            observed_topic.setdefault("selection_reason", "ranked trend and channel fit")
+            observed_topic.setdefault("article_angle", str(blueprint.get("content_goal") or "practical workflow breakdown"))
+            observed_gen_brief = (
+                dict(brief["content_generation_brief"])
+                if isinstance(brief.get("content_generation_brief"), dict)
+                else {
+                    "provided_to_content_workflow": True,
+                    "source_inputs": ["account_analysis", "same_lane_account_analysis", "cross_platform_trend_analysis", "topic_selection", "quantity_plan", "content_brief"],
+                    "article_plan": blueprint or {"sections": [s["title"] for s in sections], "content_form": content_form or "article"},
+                    "headline_hook": str(blueprint.get("user_pain") or opening or topic_text),
+                    "asset_mix_plan": {"ai_generated": True, "real_material_retrieval": True, "ai_edit_real_material": True},
+                    "humanization_plan": {"hook": True, "body": True, "voice": "casual"},
+                }
+            )
+            observed_gen_brief.setdefault("provided_to_content_workflow", True)
+            observed_gen_brief.setdefault("article_plan", blueprint or {"sections": [s["title"] for s in sections]})
+            observed_gen_brief.setdefault("headline_hook", str(blueprint.get("user_pain") or opening or topic_text))
+            ops_reg = brief.get("ops_run_registration") if isinstance(brief.get("ops_run_registration"), dict) else None
             strategy_brief.update({
-                "full_ops_workflow": {"required": True, "platforms": [platform], "cross_platform_sources": sources},
-                "account_analysis": self._observed_account(brief, platform),
-                "same_lane_account_analysis": self._observed_same_lane(brief),
-                "cross_platform_trend_analysis": {"source": "trend_collector", "required_sources": sources, "topic_clusters": [topic_text]},
-                "topic_selection": {"selected_topic": topic_text, "selection_reason": "ranked trend and channel fit",
-                                    **({"decision": brief["topic_decision"]} if isinstance(brief.get("topic_decision"), dict) else {})},
+                "full_ops_workflow": {
+                    "required": True,
+                    "platforms": [platform],
+                    "cross_platform_sources": sources,
+                    **({"ops_run_registration": ops_reg} if ops_reg else {}),
+                },
+                "account_analysis": observed_account,
+                "same_lane_account_analysis": observed_same_lane,
+                "cross_platform_trend_analysis": observed_trends,
+                "topic_selection": observed_topic,
                 "platform_source_matrix": platform_source_matrix,
                 "quantity_plan": self._slot_quantity(brief, content_form),
-                "content_generation_brief": {"source_inputs": ["account_analysis", "same_lane_account_analysis", "cross_platform_trend_analysis", "topic_selection", "quantity_plan", "content_brief"], "asset_mix_plan": {"ai_generated": True, "real_material_retrieval": True, "ai_edit_real_material": True}, "humanization_plan": {"hook": True, "body": True, "voice": "casual"}},
+                "content_generation_brief": observed_gen_brief,
                 "content_workflow_inputs": {"source_inputs": ["account_analysis", "content_brief", "cross_platform_trend_analysis", "quantity_plan", "same_lane_account_analysis", "topic_selection"], **{f"{k}_required": True for k in handoff}},
                 **({"anti_spam_similarity_plan": anti_spam_plan} if platform in {"zhihu", "juejin"} else {}),
                 **({"content_form_differentiation_plan": form_diff_plan} if form_diff_plan else {}),
@@ -1386,6 +1427,11 @@ class DraftGenerator:
             draft_meta["platform_source_matrix"] = platform_source_matrix
             draft_meta["asset_mix_plan"] = {"ai_generated": "copy and cards", "real_material_retrieval": "stock photo search", "ai_edit_real_material": "section-matched card/cover composition"}
             draft_meta["humanization_plan"] = {"hook": opening, "body": "vary paragraph rhythm and use concrete case language", "voice": "human editor"}
+            if ops_reg:
+                draft_meta["ops_run_registration"] = ops_reg
+            for passthrough in ("source_data", "selected_project", "content_channels", "publishing_plan", "batch_plan"):
+                if brief.get(passthrough):
+                    draft_meta.setdefault(passthrough, brief[passthrough])
             if platform in {"zhihu", "juejin"}:
                 draft_meta["anti_spam_similarity_plan"] = anti_spam_plan
             if form_diff_plan:
@@ -1795,7 +1841,7 @@ class DraftGenerator:
                 raise PermissionError('bounded_native_current_route_required')
             # Every bounded stage keeps the official SDK role, one turn and zero tools.
             # Protocol-specific transport observation never selects a broader CLI.
-            bounded_role = (home, route, timeout)
+            bounded_role = (home, task_id, route, timeout)
 
         provider = str(self.config.get("hermes_provider") or "").strip()
         model = str(self.config.get("hermes_model") or "").strip()
@@ -1821,7 +1867,7 @@ class DraftGenerator:
         command.extend(["--usage-file", str(usage_path), "-z", prompt, "--cli"])
         if bounded_role is not None:
             import sys
-            home, route, timeout = bounded_role
+            home, task_id, route, timeout = bounded_role
             code = ('import sys,json,pathlib;sys.path.insert(0,sys.argv[1]);'
                     'from hermes_constants import set_hermes_home_override;set_hermes_home_override(pathlib.Path(sys.argv[2]));'
                     'sys.path.insert(0,sys.argv[3]);from content_platform.generator import _bounded_native_text_run;'
@@ -1841,10 +1887,13 @@ class DraftGenerator:
         import time
         started = datetime.now(timezone.utc).isoformat()
         started_mono = time.monotonic()
+        bounded_env = ({**os.environ, 'HERMES_HOME': str(bounded_role[0]), 'HERMES_TASK_JOB_ID': str(bounded_role[1])}
+                       if bounded_role is not None else None)
         try:
             proc = subprocess.run(
                 command,
                 input=prompt.encode('utf-8') if bounded_role is not None else None,
+                env=bounded_env,
                 capture_output=True,
                 timeout=timeout if bounded_role is not None else int(self.config.get("timeout", 180)),
                 check=False,

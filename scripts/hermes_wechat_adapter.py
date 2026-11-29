@@ -504,6 +504,9 @@ def _run_publish_license_gate(packet: dict, license_script: Path) -> dict:
         direction = _content_direction(packet)
         if direction:
             cmd.extend(["--direction", direction])
+        job_id = str(packet.get("id") or "").strip()
+        if job_id:
+            cmd.extend(["--job-id", job_id])
         content_home = str(os.environ.get("CONTENT_PLATFORM_HOME") or "").strip()
         if content_home:
             cmd.extend(["--root", content_home])

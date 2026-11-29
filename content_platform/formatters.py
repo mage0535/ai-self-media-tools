@@ -110,7 +110,8 @@ def _trim_at_sentence(text, limit):
                     return items_str
                 prose_budget = limit - len(items_str) - 1
                 if prose_budget >= 18:
-                    # Keep the trailing lead-in sentence or compact intro within prose_budget.
+                    # Keep the trailing lead-in sentence or compact intro within prose_budget,
+                    # NEVER slicing mid-clause right before a `· ` checklist/table block (d95).
                     if len(prose_part) <= prose_budget:
                         return prose_part + "\n" + items_str
                     # Prefer the last sentence (closest lead-in to the table) if it fits cleanly.
@@ -118,8 +119,12 @@ def _trim_at_sentence(text, limit):
                     if sents and 8 <= len(sents[-1]) <= prose_budget:
                         return sents[-1] + "\n" + items_str
                     cut_p = max(prose_part.rfind(m, 0, prose_budget + 1) for m in "。！？!?；;：:")
-                    lead = prose_part[:cut_p + 1].strip() if cut_p >= 12 else prose_part[:prose_budget].strip()
-                    if lead:
+                    lead = prose_part[:cut_p + 1].strip() if cut_p >= 12 else ""
+                    if not lead:
+                        cut_c = max(prose_part.rfind(m, 0, prose_budget + 1) for m in "，,")
+                        if cut_c >= 12:
+                            lead = prose_part[:cut_c].strip().rstrip("：:") + "："
+                    if lead and len(lead) <= prose_budget:
                         return lead + "\n" + items_str
                 return items_str
     cut = max(text.rfind(mark, 0, limit + 1) for mark in "。！？!?；;")
@@ -128,6 +133,9 @@ def _trim_at_sentence(text, limit):
     cut = max(text.rfind(mark, 0, limit + 1) for mark in "，,、 ")
     if cut >= max(24, limit // 2):
         return text[:cut].strip()
+    cut_any = max(text.rfind(mark, 0, limit + 1) for mark in "。！？!?；;，,")
+    if cut_any >= 12:
+        return text[:cut_any + (1 if text[cut_any] in "。！？!?；;" else 0)].strip()
     return text[:limit].strip()
 
 

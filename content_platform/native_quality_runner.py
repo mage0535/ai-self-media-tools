@@ -270,6 +270,42 @@ def prepare_batched_review_material(material,archive_ref):
     # No current rule, skill, part, or complete cross-channel history is removed.
     projection['complete_original_review_archive']=checked
     projection['immutable_workflow_history']={'row_count':len(history),'sha256':canonical_sha(history),'archive_field':'actual_workflow_steps','preserved':True}
+    # d95: Surface actual pre-generation workflow timestamps and verified on-disk ops_run manifest so reviewers
+    # can directly confirm date-level ops_run init + pre-generation direction registration without decoding full archives.
+    pre_gen_timeline=[]
+    for step_row in history:
+        if not isinstance(step_row,dict):continue
+        sname=str(step_row.get('step_name') or '')
+        pre_gen_timeline.append({
+            'id':step_row.get('id'),
+            'step_name':sname,
+            'status':step_row.get('status'),
+            'started_at':step_row.get('started_at') or step_row.get('created_at') or '',
+            'finished_at':step_row.get('finished_at') or step_row.get('updated_at') or '',
+        })
+        if sname=='generate_content':break
+    if pre_gen_timeline:
+        projection['pre_generation_ops_timeline']=pre_gen_timeline
+    ops_reg=(semantic.get('source_brief') or {}).get('ops_run_registration') or (semantic.get('candidate_draft_meta') or {}).get('ops_run_registration')
+    if isinstance(ops_reg,dict) and ops_reg.get('manifest_path'):
+        mpath=Path(str(ops_reg['manifest_path']))
+        if mpath.is_file() and not mpath.is_symlink() and mpath.stat().st_size<=1_048_576:
+            try:
+                mraw=mpath.read_bytes()
+                mobj=json.loads(mraw.decode('utf-8-sig'))
+                if isinstance(mobj,dict):
+                    matching=[row for row in (mobj.get('direction_register') or [])
+                              if isinstance(row,dict) and (row.get('job_id')==context['job_id'] or row.get('direction')==ops_reg.get('direction'))]
+                    projection['ops_run_manifest_evidence']={
+                        'path':str(mpath.resolve()),
+                        'sha256':hashlib.sha256(mraw).hexdigest(),
+                        'date':mobj.get('date'),
+                        'initialized_at':mobj.get('initialized_at'),
+                        'total_registered_directions':len(mobj.get('direction_register') or []),
+                        'matching_entries':matching,
+                    }
+            except (OSError,ValueError,UnicodeError):
+                pass
     projection['objective_native_preflight']={
         'version':'current_quality_readonly_batch_v1','context_sha256':canonical_sha(context),
         'executor_source':{'path':str(Path(__file__).resolve()),'sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest()},

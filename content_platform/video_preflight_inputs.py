@@ -279,7 +279,9 @@ def bind_overnight_video_preflight(store,job,platform,brief,plan,script,voice_pl
     platform (owner rule 11-02). Same immutability, store receipt and step receipts as bind_video_preflight."""
     job_id=job['id'];matrix=brief.get('platform_source_matrix') or {}
     if str(matrix.get('platform') or '')!=platform:raise ValueError('overnight_preflight_matrix_platform_mismatch')
-    scope=matrix.get('evidence_scope');labelled=str(matrix.get('candidate_source') or brief.get('cross_platform_source') or '')
+    scope=matrix.get('evidence_scope')
+    if scope=='native':scope='platform_native'
+    labelled=str(matrix.get('candidate_source') or brief.get('cross_platform_source') or '')
     if scope not in {'platform_native','cross_platform'} or scope=='cross_platform' and not labelled:
         raise ValueError('overnight_preflight_evidence_scope_unlabelled')
     samples=brief.get('hot_viral_samples') or [];topic=str(brief.get('content_blueprint',{}).get('selected_topic') or '')

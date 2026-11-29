@@ -1503,9 +1503,16 @@ class MediaBridge:
             {"kuaishou", "douyin", "douyin_ai", "douyin_pet", "tiktok", "shipinhao", "youtube", "youtube_shorts", "bilibili"}
         )
         # Short-video knowledge cards need one distinct real-scene background
-        # per scene (8 scenes), never 1-3 reused images. Same-batch videos
-        # must also differ, handled upstream by per-topic queries + md5 gate.
+        # per scene (8 scenes), never 1-3 reused images. When semantic beat
+        # requirements are already bound for a video-only job, generate_video
+        # builds and validates all 8 beat assets in video-semantic-assets, so
+        # generate_or_collect_images only needs the cover (d95).
         if video_platforms:
+            if (
+                platforms <= video_platforms
+                and bool(((job.get("draft_meta") or {}).get("video_toolchain_plan") or {}).get("video_asset_requirements"))
+            ):
+                return 1
             return 8
         if "xiaohongshu" in platforms:
             return 6

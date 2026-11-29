@@ -21,7 +21,7 @@ COOKIE_DIR = Path("/srv/ai-self-media-tools/external/social-auto-upload/cookies"
 CODES = {"zhihu": "zhihu"}
 # Stored logins that MediaCrawler can reuse; other platforms use the QR-scanned profile.
 COOKIE_FILES = {"zhihu": COOKIE_DIR / "zhihu_main.json"}
-KEYWORDS = {"zhihu": ("AI 落地 案例",)}
+KEYWORDS = {"zhihu": ("AI 工作流 落地 实操", "AI Agent 业务 流程 案例")}
 EXIT_REASONS = {3: "mediacrawler_login_required", 4: "mediacrawler_verification_required"}
 MIN_BODY_CHARS = 300
 MIN_UPVOTES = 5  # a reference must show some audience response, not just exist

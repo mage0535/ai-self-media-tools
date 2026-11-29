@@ -710,7 +710,7 @@ def _platform_evidence_matrix(
         "platform_strategy_verified": strategy_ok,
         "shared_trend_only": not verified,
         "candidate_source": str(candidate.get("source") or ""),
-        "evidence_scope": "" if not verified else ("native" if candidate_prefix in native_names else "cross_platform"),
+        "evidence_scope": "" if not verified else ("platform_native" if candidate_prefix in native_names else "cross_platform"),
         "platform_fit_reason": platform_fit_reason,
         "report_path": str(report_path),
         "trend_evidence": {

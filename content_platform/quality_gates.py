@@ -150,6 +150,8 @@ def render_wechat_knowledge_cards(store,data_dir,job_id,draft,config):
                 if page.locator('.content').evaluate('(e)=>e.scrollHeight>e.clientHeight'):
                     raise ValueError('knowledge_card_text_overflow')
                 _capture_knowledge_card(page,png);page.unroute('**/*')
+                from .image_provider import optimize_web_image
+                optimize_web_image(png, preserve_dimensions=True)
                 from PIL import Image
                 with Image.open(png) as image:
                     image.verify()
