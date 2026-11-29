@@ -779,6 +779,21 @@ class Store:
             )
             return cursor.rowcount == 1
 
+    def mark_unstarted_job_failed(self, job_id, error):
+        """Transition a created job that failed before claiming a lease into 'failed' so it never lingers as a ghost."""
+        now = utc_now()
+        with self.connect() as conn:
+            cursor = conn.execute(
+                "UPDATE jobs SET state='failed', last_error=?, updated_at=? WHERE id=? AND state='created' AND COALESCE(lease_owner, '')=''",
+                (str(error or "")[:500], now, str(job_id)),
+            )
+            if cursor.rowcount == 1:
+                conn.execute(
+                    "INSERT INTO events(job_id,event,detail_json,created_at) VALUES(?,?,?,?)",
+                    (str(job_id), "unstarted_job_failed", json.dumps({"reason": str(error or "")[:300]}, ensure_ascii=False), now),
+                )
+            return cursor.rowcount == 1
+
     def workflow_lock(self, lock_name="global"):
         rows = self._rows("SELECT * FROM workflow_locks WHERE lock_name=?", (lock_name,))
         return rows[0] if rows else {}

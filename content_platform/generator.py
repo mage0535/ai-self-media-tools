@@ -911,13 +911,18 @@ class DraftGenerator:
                 " Include one clearly labeled illustrative worked walkthrough "
                 "(e.g., '示例推演（非真实实测）：输入 → 易错初稿 → 复核修订') showing a concrete domain sample input, "
                 "a realistic failure mode, and the corrected verified output, without inventing real-world metrics or "
-                "claiming production measurement."
+                "claiming production measurement. If the opening hook uses an illustrative dialogue or failure scene "
+                "not directly quoted from a verified source, explicitly label it in-place in the opening paragraph "
+                "(e.g., '假设遇到这样一个常见场景（以下为演示设例，非实测记录）：…'). Preserve the blueprint's exact "
+                "human review and handoff roles on the normal path (never downgrade mandatory review to exception-only)."
             )
         if "juejin" in platforms:
             extra += (
-                " For Juejin technical articles, include at least one concrete, minimal runnable code snippet or "
-                "configuration/schema block inside fenced Markdown (```...```) tied directly to the workflow, "
-                "verification check, or rollback mechanism discussed (never invent fake benchmark numbers)."
+                " For Juejin technical articles, include at least one minimal, self-contained runnable Python 3 "
+                "code block (```python ... ```) using standard library only with concrete sample input data, "
+                "runtime prerequisites (e.g., Python 3.10+), and a runnable assertion or branch check tied directly "
+                "to the workflow, verification check, or rollback mechanism discussed (a passive YAML/JSON config "
+                "snippet alone without an executable runner is insufficient; never invent fake benchmark numbers)."
             )
         if "xiaohongshu" in platforms or "rednote" in platforms:
             extra += (

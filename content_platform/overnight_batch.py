@@ -1289,6 +1289,11 @@ def execute_batch(
                     journal.append("topic_reserved", platform, {"job_id": task["job_id"], "topic_fingerprint": fingerprint})
         except Exception as exc:  # Keep unrelated channels recoverable.
             task["reason"] = redact_secrets(str(exc))
+            if store is not None and task.get("job_id") and hasattr(store, "mark_unstarted_job_failed"):
+                try:
+                    store.mark_unstarted_job_failed(task["job_id"], task["reason"])
+                except Exception:
+                    pass
             if not _retry_pass and _is_transient_failure(exc):
                 task["state"] = "retry_pending"
                 task["retry_count"] = int(task.get("retry_count") or 0) + 1

@@ -181,8 +181,20 @@ def _note_text(hook, body):
     ):
         tagged.insert(0, (plain_hook, False))
     closing = ""
+    _generic_cta_re = re.compile(r"^(?:建议)?收藏(?:备用)?[，,。！!]?.*(?:评论区|留言|分享|补充)")
     if len(tagged) > 2 and not tagged[-1][1] and not tagged[-2][1]:
         closing = tagged.pop()[0]
+        # d99: If the trailing paragraph is only a generic save/comment CTA while the preceding block ends
+        # with a specific topic-bound interaction question, promote that specific question into closing.
+        if _generic_cta_re.search(closing) and "？" not in closing and "?" not in closing:
+            prev_body = tagged[-1][0]
+            q_prev = re.search(r"([^\n。！？!?]{6,90}[？?])\s*$", prev_body)
+            if q_prev:
+                closing = q_prev.group(1).strip()
+                if q_prev.start() >= 20:
+                    tagged[-1] = (prev_body[:q_prev.start()].rstrip(), False)
+                else:
+                    tagged.pop()
     elif len(tagged) > 1 and not tagged[-1][1] and not any(is_h for _, is_h in tagged):
         closing = tagged.pop()[0]
     elif tagged and not tagged[-1][1]:
@@ -486,7 +498,7 @@ def format_for_platform(job, platform,*,audio_phase='rendered'):
     if platform in {"facebook", "instagram", "pinterest"}:
         text = _plain(body)[:2000]
         return {**base, "kind": "short", "text": text}
-    if platform == "zhihu":
+    if platform in {"zhihu", "juejin"}:
         markdown = body
         raw_sources = base.get("sources")
         src_list = list(raw_sources) if isinstance(raw_sources, (list, tuple)) else []
@@ -500,6 +512,10 @@ def format_for_platform(job, platform,*,audio_phase='rendered'):
             for src in visible_sources:
                 if src not in seen_src:
                     seen_src.append(src)
-            markdown = markdown.rstrip() + "\n\n### 参考来源\n" + "\n".join(f"- {src}" for src in seen_src[:5])
+            markdown = (
+                markdown.rstrip()
+                + "\n\n### 参考来源\n> 说明：以下公开链接仅作业务场景线索参考，不引用原文未经独立核验的成效数字。\n"
+                + "\n".join(f"- {src}" for src in seen_src[:5])
+            )
         return {**base, "kind": "article", "title": title, "markdown": markdown}
     return {**base, "kind": "article", "title": title, "markdown": body}

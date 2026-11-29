@@ -38,15 +38,35 @@ def parse_article_html(raw: bytes) -> dict[str, str]:
     return {"title": meta["headline"], "author": meta["name"], "published_at": published.isoformat(), "body": body}
 
 
+_PRACTICAL_WORKFLOW_RE = re.compile(
+    r"实战|落地|工作流|智能体|知识库|代码审查|自动化|部署|踩坑|复盘|架构|教程|搭建|排错|系统|流程|Agent|RAG|MCP|Skill|Workflow|Pipeline",
+    re.IGNORECASE,
+)
+_THEORY_OR_NEWS_RE = re.compile(
+    r"模型蒸馏|蒸馏原理|预训练原理|参数量|榜单|融资|估值|财报|发布会|论文精读|源码解析.*transformer",
+    re.IGNORECASE,
+)
+
+
+def _practical_rank_key(item: dict[str, Any]) -> tuple[int, int, int]:
+    title = str(item.get("title") or "")
+    is_theory = 1 if _THEORY_OR_NEWS_RE.search(title) else 0
+    is_practical = 0 if _PRACTICAL_WORKFLOW_RE.search(title) else 1
+    points = -int(item.get("points") or 0)
+    return (is_theory, is_practical, points)
+
+
 def collect_samples(hot_items: list[dict[str, Any]], out_dir: str | Path, *, limit: int = 3,
                     fetch=None) -> list[dict[str, Any]]:
-    """Fetch up to ``limit`` public hot articles; a page that fails to parse is skipped."""
+    """Fetch up to ``limit`` public hot articles, prioritizing practical AI workflow/engineering implementations."""
     directory = Path(out_dir)
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     fetch = fetch or _fetch
-    rows = []
-    for item in hot_items:
-        if len(rows) >= limit:
+    ordered = sorted(hot_items, key=_practical_rank_key)
+    practical_rows: list[dict[str, Any]] = []
+    fallback_rows: list[dict[str, Any]] = []
+    for item in ordered:
+        if len(practical_rows) >= limit:
             break
         match = re.fullmatch(r"https://juejin\.cn/post/(\d+)", str(item.get("url") or ""))
         if not match:
@@ -61,14 +81,19 @@ def collect_samples(hot_items: list[dict[str, Any]], out_dir: str | Path, *, lim
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
         with os.fdopen(fd, "wb") as stream:
             stream.write(raw)
-        rows.append({
+        row = {
             "platform": "juejin", "source": SOURCE, "content_id": match.group(1),
             "canonical_url": item["url"], "url": item["url"], **parsed,
             "observed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "metrics": {"hot_rank": int(item.get("points") or 0)},
             "raw_response_path": str(path), "raw_response_hash": digest,
-        })
-    return rows
+        }
+        title_and_lead = f"{parsed['title']} {parsed['body'][:400]}"
+        if _THEORY_OR_NEWS_RE.search(title_and_lead) and not _PRACTICAL_WORKFLOW_RE.search(parsed["title"]):
+            fallback_rows.append(row)
+        else:
+            practical_rows.append(row)
+    return (practical_rows + fallback_rows)[:limit]
 
 
 def _fetch(url: str) -> bytes:

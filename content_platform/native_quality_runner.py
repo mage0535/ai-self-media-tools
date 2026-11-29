@@ -105,12 +105,41 @@ def collect_material(store,context):
         stamp=item.get('updated_at') or item.get('created_at')
         try:epoch=datetime.fromisoformat(str(stamp).replace('Z','+00:00')).timestamp()
         except (ValueError,TypeError):epoch=None
-        row={k:item.get(k) for k in ('id','topic','title','body','platforms','state','created_at','updated_at','topic_fingerprint')}
+        row={k:item.get(k) for k in ('id','topic','title','body','platforms','state','created_at','updated_at','topic_fingerprint','last_error')}
+        row['has_generated_draft']=bool(str(item.get('body') or '').strip())
         if epoch is None or epoch>=now-7*86400:history.append(row)
         if epoch is None or epoch>=now-history_days*86400:policy_history.append(row)
     material['seven_day_all_channel_history']={'index_rows':len(candidates),'recent_or_unknown_date_rows':history,'truncated':False}
     material['current_policy_all_channel_history']={'lookback_days':history_days,'rulebook':context['rulebook'],
         'index_rows':len(candidates),'recent_or_unknown_date_rows':policy_history,'truncated':False}
+    ops_reg=(semantic.get('source_brief') or {}).get('ops_run_registration') or (semantic.get('candidate_draft_meta') or {}).get('ops_run_registration')
+    if isinstance(ops_reg,dict) and ops_reg.get('manifest_path'):
+        mpath=Path(str(ops_reg['manifest_path']))
+        if mpath.is_file() and not mpath.is_symlink() and mpath.stat().st_size<=1_048_576:
+            try:
+                mobj=json.loads(mpath.read_bytes().decode('utf-8-sig'))
+                if isinstance(mobj,dict):
+                    dispositions={}
+                    for entry in (mobj.get('direction_register') or []):
+                        if not isinstance(entry,dict):continue
+                        ejid=str(entry.get('job_id') or '')
+                        if not ejid or ejid==context['job_id']:continue
+                        if entry.get('direction')!=ops_reg.get('direction'):continue
+                        try:
+                            ejob=store.get_job(ejid)
+                            edels=store.deliveries(ejid) if hasattr(store,'deliveries') else []
+                            dispositions[ejid]={
+                                'state':ejob.get('state'),
+                                'has_generated_draft':bool(str(ejob.get('body') or '').strip()),
+                                'delivery_count':len(edels),
+                                'last_error':str(ejob.get('last_error') or '')[:200],
+                            }
+                        except Exception:
+                            dispositions[ejid]={'state':'missing_in_store'}
+                    if dispositions:
+                        material['ops_run_direction_dispositions']=dispositions
+            except (OSError,ValueError,UnicodeError):
+                pass
     from .visual_candidate_revision import current_visual_binding
     from .native_quality_resume import current_binding as current_quality_binding
     current_binding=current_quality_binding(store,context['job_id'],context['platform']) or current_visual_binding(store,context['job_id'],context['platform'])

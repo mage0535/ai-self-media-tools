@@ -208,9 +208,9 @@ def quality_gate(scores):
 
 def _sentence_break(text):
     # Keep existing newlines: Markdown paragraph breaks must survive.
-    # d91: Never split on '.' inside filenames, version numbers, decimals, URLs, or CLI commands
-    # (e.g. app.py, v4.5, 0.72, 127.0.0.1); only break English sentences when '.' is followed by whitespace + uppercase/CJK.
-    text = re.sub(r"([。！？!?])[ \t]*", r"\1\n", str(text))
+    # d91/d99: Never split on '.' inside filenames/versions/decimals/URLs, and never split before closing
+    # Markdown bold/italic markers ('**', '__') or closing Chinese/English quotes/brackets.
+    text = re.sub(r"([。！？!?](?:\*\*|__|[\u201d\u2019\"'\u300d\u300f\u3011\uff09)])?)[ \t]*", r"\1\n", str(text))
     return re.sub(r"(?<![0-9A-Za-z_/.])\.[ \t]+(?=[A-Z\u4e00-\u9fff])", ".\n", text)
 
 
