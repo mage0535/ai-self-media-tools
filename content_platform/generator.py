@@ -989,7 +989,6 @@ class DraftGenerator:
         self._attach_growth_recipe(brief, context, draft_meta)
         self._inherit_workflow_inputs(brief, draft_meta,stage_store=self.stage_store,stage_job_id=self._stage_job_id)
         if 'wechat' in (brief.get('platforms') or []):
-            import re
             visible=re.sub(r'<[^>]+>','',body)
             draft_meta['digest']=' '.join(visible.split())[:54]
         platforms = list(strategy.get("primary_platforms") or brief.get("platforms") or [])

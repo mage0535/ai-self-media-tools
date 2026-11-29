@@ -346,3 +346,35 @@ def test_d96b_wechat_publisher_uses_relay_only_when_decision_and_review_env_boun
     monkeypatch.setenv("HERMES_WECHAT_DECISION_JOB_ID", "0" * 32)
     monkeypatch.setenv("HERMES_WECHAT_REVIEW_VERSION", "a" * 64)
     assert isinstance(_build_publisher_adapter("wechat", cfg, tmp_path), HermesWechatAdapter)
+
+
+def test_d96d_generator_normalize_uses_module_re_without_unbound_local():
+    from content_platform.generator import DraftGenerator
+
+    gen = DraftGenerator({})
+    context = {
+        "language": "zh",
+        "trend_stage": "rising",
+        "trend_angle": "实操",
+        "reference_titles": [],
+        "style": {"opening_patterns": [], "cta": "Save this"},
+        "source_summary": {},
+        "source_catalog": [],
+        "niche_report": {},
+        "viral_score": {},
+        "strategy": {"content_form": "article", "asset_plan": [], "primary_platforms": ["zhihu"]},
+        "image_prompt": "",
+        "video_prompt": "",
+        "hashtags": [],
+        "prompt_bundle": {},
+        "prompt_bundle_gate": {"passed": True, "errors": [], "warnings": []},
+    }
+    res = gen._normalize(
+        {"title": "企业知识库防乱答", "body": "## 核心边界\n\n未收录制度直接拒答，不编造口径。你平时怎么核查？"},
+        context,
+        "hermes-cli",
+        topic="企业知识库",
+        brief={"platforms": ["zhihu"]},
+    )
+    assert "Save this" not in res["body"]
+    assert res["draft_meta"]["cta"] == ""
