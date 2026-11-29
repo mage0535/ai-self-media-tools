@@ -1492,6 +1492,19 @@ class Pipeline:
                 **({'photo_mismatches':[index+1 for index,_,_ in mismatches]} if photos and not failed else {})})
             if 'beat_shape' in failed:
                 feedback=(f'上一版有{len(beats)}段，各段字数为{[len(b) for b in beats]}，必须恰好8段且每段{lo}-{hi}字，请缩短超长的段。')
+            elif failed and not unsupported:
+                gate_hints = {
+                    'emotion': '全文必须自然包含至少1个情绪词（如：意外、惊喜、心疼、离谱、崩溃、后悔、难受）',
+                    'hook_3s': '第1段开头必须含悬念/反常识/共鸣钩子（如反问句、别、原来、为什么）',
+                    'ai_cliches': '删除AI套话（首先、其次、最后、总之、不仅如此、需要注意的是、接下来、事实上等）',
+                    'cta': '结尾必须含互动引导词（如：收藏、评论区、关注、回复）',
+                    'info_density': '至少3段必须含阿拉伯数字（如第1步、2个环节、3秒）',
+                    'save_value': '至少1段含清单/避坑/步骤，且第8段必须明确写出“建议收藏”或“保存”',
+                    'engagement_comment': '第8段必须有开放式评论提问（怎么/哪/什么/评论区），禁止问“学会了吗”',
+                    'beat_resplit': '每段只能是一句话，句中只用逗号，不要在段中出现句号、问号或感叹号',
+                }
+                hints = [gate_hints.get(name, name) for name in failed]
+                feedback = '上一版未通过脚本门禁（' + '；'.join(hints) + '）。请微调相关句子并保持恰好8段、每段18-28字：\n上一版：\n' + script + '\n'
             if not failed and mismatches:
                 # MED43 (r111/r112): beats added people or actions their photo does not show ("严谨看护阻断捡食" over a
                 # dog sniffing a bag, 0.38); the same reviewer checks each pair here, while the line can still change.

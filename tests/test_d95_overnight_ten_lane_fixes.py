@@ -314,3 +314,46 @@ def test_d95_xhs_trim_never_emits_double_colon_before_bullets():
     trimmed = _trim_at_sentence(text, 34)
     assert "：：" not in trimmed
     assert "· 项1：A" in trimmed
+
+
+def test_d95b_narration_writer_feeds_back_script_gate_failures(tmp_path: Path):
+    from content_platform.pipeline import Pipeline
+
+    prompts_seen: list[str] = []
+    attempt_one = "\n\n".join([
+        "电视里一出现猫或狗，你家狗会立刻转头盯着看吗？",
+        "第1步先别急着把狗抱到电视正前方，保持正常距离。",
+        "第2步把电视音量调低到日常水平，避免突然的响声。",
+        "第3步先观察3分钟内它的耳朵和呼吸是否平稳。",
+        "如果它原地走动或低吼，说明它并不喜欢这段画面。",
+        "让它留在自己选的位置，想离开时随时能走开就行。",
+        "整理一份避坑清单：低音量、不强抱、不拿零食硬诱。",
+        "建议收藏这份观察步骤，你家狗看电视时是什么反应？",
+    ])
+    attempt_two = attempt_one.replace("说明它并不喜欢这段画面。", "其实挺让人心疼的，别硬看。")
+
+    class _FakeGen:
+        def _call_hermes_text(self, prompt, brief):
+            prompts_seen.append(prompt)
+            return attempt_one if len(prompts_seen) == 1 else attempt_two
+
+    class _FakeStore:
+        def __init__(self):
+            self.events = []
+
+        def record_event(self, job_id, name, detail):
+            self.events.append((job_id, name, detail))
+
+    pipe = Pipeline.__new__(Pipeline)
+    pipe.generator = _FakeGen()
+    pipe.store = _FakeStore()
+    pipe.PHOTO_FIRST_PLATFORMS = ()
+    pipe._write_pet_voice_plan = lambda *a, **kw: None
+
+    draft = {"body": "草稿正文内容", "draft_meta": {"video_toolchain_plan": {"required": True}}}
+    pipe._write_pet_narration("j_pet_1", draft, {"douyin_pet": {}}, platform="douyin_pet")
+
+    assert len(prompts_seen) == 2
+    assert "情绪词" in prompts_seen[1]
+    assert draft["draft_meta"]["pet_narration_audit"]["accepted"] is True
+    assert "心疼" in draft["draft_meta"]["video_script"]
