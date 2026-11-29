@@ -524,30 +524,56 @@ class DirectTrendSource:
     def _github(self):
         since = (datetime.now(timezone.utc) - timedelta(days=int(self.config.get("days", 14)))).date().isoformat()
         query = str(self.config.get("query") or "AI workflow automation")
-        q = urllib.parse.urlencode({
+        items = []
+        seen_urls = set()
+
+        def _append_rows(payload, max_rows):
+            added = 0
+            for row in (payload or {}).get("items", []):
+                if added >= max_rows:
+                    break
+                name = str(row.get("full_name") or row.get("name") or "").strip()
+                url = str(row.get("html_url") or "")
+                # r44: a 233-char description title pushed every lane's generate payload past 16 KB.
+                desc = str(row.get("description") or "").strip()[:100]
+                if not name or (url and url in seen_urls):
+                    continue
+                if url:
+                    seen_urls.add(url)
+                items.append({
+                    "title": f"{name}: {desc}" if desc else name,
+                    "source": "github",
+                    "url": url,
+                    "points": int(row.get("stargazers_count") or 0),
+                    "language": row.get("language"),
+                })
+                added += 1
+
+        ai_cap = max(1, self.limit - min(5, max(1, self.limit // 3))) if self.limit >= 2 else self.limit
+        q_ai = urllib.parse.urlencode({
             "q": f"{query} created:>={since}",
             "sort": "stars",
             "order": "desc",
             "per_page": min(self.limit, 50),
         })
         try:
-            payload = self._request_json(f"https://api.github.com/search/repositories?{q}")
-        except Exception:
-            payload = {}
-        items = []
-        for row in payload.get("items", [])[: self.limit]:
-            name = str(row.get("full_name") or row.get("name") or "").strip()
-            # r44: a 233-char description title pushed every lane's generate payload past 16 KB.
-            desc = str(row.get("description") or "").strip()[:100]
-            if not name:
-                continue
-            items.append({
-                "title": f"{name}: {desc}" if desc else name,
-                "source": "github",
-                "url": row.get("html_url", ""),
-                "points": int(row.get("stargazers_count") or 0),
-                "language": row.get("language"),
+            _append_rows(self._request_json(f"https://api.github.com/search/repositories?{q_ai}"), ai_cap)
+        except (OSError, ValueError, RuntimeError):
+            pass
+        # d96: Also fetch recent general trending repositories (non-AI + broader dev) so WeChat
+        # dual_content_channels receives observed AI and non-AI GitHub projects from live HTTP.
+        remaining = max(0, self.limit - len(items))
+        if remaining > 0:
+            q_gen = urllib.parse.urlencode({
+                "q": f"stars:>50 created:>={since}",
+                "sort": "stars",
+                "order": "desc",
+                "per_page": min(max(remaining * 2, 10), 30),
             })
+            try:
+                _append_rows(self._request_json(f"https://api.github.com/search/repositories?{q_gen}"), remaining)
+            except (OSError, ValueError, RuntimeError):
+                pass
         if items:
             return items
         # API 限流/失败时回退到本地 github_trending 缓存（防抖）

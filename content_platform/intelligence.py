@@ -237,10 +237,15 @@ def analyze_reference_posts(posts):
         if first_sentence:
             opening_patterns.append(first_sentence[:50])
         paragraph_lengths.extend(len(part.strip()) for part in re.split(r"\n\s*\n", body) if part.strip())
+    has_cjk = any(
+        re.search(r"[\u4e00-\u9fff]", str(row.get("title") or "") + str(row.get("body") or ""))
+        for row in posts
+    )
+    default_cta = "建议收藏备用，欢迎在评论区分享你的实践做法。" if has_cjk else "Save this"
     return {
         "sample_count": len(posts),
         "formats": sorted(formats),
-        "cta": cta or "Save this",
+        "cta": cta or default_cta,
         "emoji_density": round(emoji_hits / max(1, len(posts)), 2),
         "opening_patterns": opening_patterns[:3],
         "paragraph_length_hint": int(sum(paragraph_lengths) / max(1, len(paragraph_lengths))) if paragraph_lengths else 80,

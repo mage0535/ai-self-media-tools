@@ -2606,6 +2606,7 @@ class Pipeline:
                     read_requirements(self.store,job_id,platform_job['brief'],platform_job['draft_meta']['video_toolchain_plan'])
             platform_job["platform_run_parent_job_id"] = job_id
             platform_job["quality_evidence_required"] = True
+            platform_job["final_quality_evidence_stage"] = "native_mandatory_quality"
             preflight_brief=platform_job.get('brief') or {}
             if (preflight_brief.get('content_blueprint') or {}).get('native_video_research_ref'):
                 from .video_preflight_inputs import bind_video_preflight

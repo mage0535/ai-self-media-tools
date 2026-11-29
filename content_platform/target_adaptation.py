@@ -224,6 +224,8 @@ def _generate_normal_target(pipeline,job,draft,prepared,runner):
         'requirements':{'caption_max_chars':275,'hashtags_min':1,'hashtags_max':2,'complete_caption':True,'no_truncation':True}}
     instruction=('Return JSON with exactly caption, cta, hashtags. Produce a complete Twitter caption in the current language, '
         '8..275 characters total including one or two hashtags and a specific answerable CTA verbatim. '
+        'Format caption as 4 compact lines separated by newlines (each line at least 12 characters): line 1 sharp hook, '
+        'lines 2-3 concrete workflow checks or actions, and line 4 the answerable CTA with 1-2 hashtags. '
         'Use only the current topic, scenario, source-backed facts and blueprint below. The long draft is research, not the publication copy. '
         'Preserve uncertainty, boundaries, and missing verification. Do not invent metrics, first-person experience or completed outcomes. '
         'Do not copy reference posts, truncate a long article, call tools or publish.\n')

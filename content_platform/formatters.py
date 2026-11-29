@@ -252,9 +252,9 @@ def _note_text(hook, body):
             n_sec = len(usable_sections)
             if n_sec:
                 # Two-pass fair allocation: short sections keep full length; checklist/table sections
-                # ("· " rows) receive 1.5x share priority so saveable XHS templates survive intact.
+                # ("· " rows) receive 2.2x share priority so saveable XHS templates survive intact (d96).
                 raw_lens = [len(b) for _, b in usable_sections]
-                weights = [1.5 if ("\n· " in b or b.startswith("· ")) else 1.0 for _, b in usable_sections]
+                weights = [2.2 if ("\n· " in b or b.startswith("· ")) else 1.0 for _, b in usable_sections]
                 shares = [0] * n_sec
                 rem_b = body_budget
                 open_idx = list(range(n_sec))
@@ -486,4 +486,20 @@ def format_for_platform(job, platform,*,audio_phase='rendered'):
     if platform in {"facebook", "instagram", "pinterest"}:
         text = _plain(body)[:2000]
         return {**base, "kind": "short", "text": text}
+    if platform == "zhihu":
+        markdown = body
+        raw_sources = base.get("sources")
+        src_list = list(raw_sources) if isinstance(raw_sources, (list, tuple)) else []
+        visible_sources = [
+            str(src).strip()
+            for src in src_list
+            if str(src).strip().startswith(("http://", "https://")) and str(src).strip() not in markdown
+        ]
+        if visible_sources:
+            seen_src: list[str] = []
+            for src in visible_sources:
+                if src not in seen_src:
+                    seen_src.append(src)
+            markdown = markdown.rstrip() + "\n\n### 参考来源\n" + "\n".join(f"- {src}" for src in seen_src[:5])
+        return {**base, "kind": "article", "title": title, "markdown": markdown}
     return {**base, "kind": "article", "title": title, "markdown": body}

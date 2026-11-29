@@ -48,6 +48,13 @@ _VISUAL_HYGIENE_DEFECT_TOKENS = (
     "logo", "watermark", "mock", "fake ui", "pseudo", "garbled", "faux", "screen", "monitor", "cartoon", "vector",
     "infographic", "dashboard", "flowchart", "bubble", "checklist", "text", "label", "playback",
 )
+# d96: Semantic video beats (bilibili/douyin_ai/kuaishou/shipinhao) are judged on beat-specific concrete subjects
+# without the article-only screen ban; do not order the generator to delete monitors/screens the beat explicitly needs.
+_VIDEO_BEAT_PHOTO_RULE = (
+    "Photorealistic candid real-world photograph depicting this beat's exact physical subjects, tools, and setting; "
+    "if the beat involves software, telemetry, or charts on a screen or paper, show clean realistic curves or layouts "
+    "without garbled pseudo-text; NO watermarks, brand logos, corner 4-point star marks, or cartoon posters."
+)
 
 class MediaBridge:
     VIDEO_SCRIPT_MAX_SEGMENTS = 8
@@ -1108,19 +1115,24 @@ class MediaBridge:
                     and (float(review.get("score") or 0) < SEMANTIC_RETRY_THRESHOLD or review.get("requirement_match") is False)
                 )
                 keep_stock = real_only and not generated_fallback and not stock_exhausted
+                is_semantic_beat = bool(item.get("semantic_requirement"))
                 why_lower = why.casefold()
-                hygiene_defect = any(tok in why_lower for tok in _VISUAL_HYGIENE_DEFECT_TOKENS)
+                hygiene_defect = (not is_semantic_beat) and any(tok in why_lower for tok in _VISUAL_HYGIENE_DEFECT_TOKENS)
                 if not keep_stock:
-                    retry_prompt += " " + _VISUAL_HYGIENE_PHOTO_RULE
-                    if hygiene_defect:
-                        retry_prompt = (
-                            "CRITICAL VISUAL HYGIENE FIX: Remove ALL computer monitors, laptops, phone screens, "
-                            "mock software UI, chat panels, playback controls, green checkmarks, printed text/tables/checklists on paper, "
-                            "floating icons, brand logos, and cartoon/infographic graphics. Depict ONLY real physical objects, "
-                            "people, hands, equipment, or environment in natural lighting. "
-                        ) + retry_prompt
+                    if is_semantic_beat:
+                        retry_prompt += " " + _VIDEO_BEAT_PHOTO_RULE
+                    else:
+                        retry_prompt += " " + _VISUAL_HYGIENE_PHOTO_RULE
+                        if hygiene_defect:
+                            retry_prompt = (
+                                "CRITICAL VISUAL HYGIENE FIX: Remove ALL computer monitors, laptops, phone screens, "
+                                "mock software UI, chat panels, playback controls, green checkmarks, printed text/tables/checklists on paper, "
+                                "floating icons, brand logos, and cartoon/infographic graphics. Depict ONLY real physical objects, "
+                                "people, hands, equipment, or environment in natural lighting. "
+                            ) + retry_prompt
                 last_provider = str(last_result.get("provider") or "")
-                if item_chain:
+                retry_chain_source = item_chain or chain
+                if retry_chain_source:
                     if not keep_stock and (stock_rejected or last_provider in STOCK_PROVIDERS):
                         # The same stock query returns the same photo; a weak real photo gives way to a generated scene.
                         # MED53: it stays out for this image (a later retry went back to stock and kept a 0.52 photo).
@@ -1130,7 +1142,7 @@ class MediaBridge:
                         # If free Cloudflare Flux missed the 0.72 semantic gate, escalate to the next provider (GPT).
                         rejected_providers.add("cloudflare")
                     if rejected_providers:
-                        parts = [name.strip() for name in item_chain.split(",") if name.strip()]
+                        parts = [name.strip() for name in retry_chain_source.split(",") if name.strip()]
                         remaining = [name for name in parts if name not in rejected_providers]
                         if not remaining and parts:
                             remaining = [parts[-1]]
@@ -1924,7 +1936,7 @@ class MediaBridge:
                 plan['music_publication_copy']=format_for_platform(job,plan['platforms'][0],audio_phase='planning')
         # ── visual-router 自动适配：结构化/知识内容 → 电影级视频管线 ──
         vr = job.get("visual_route") or {}
-        if plan.get("content_mode") != "original_knowledge" and vr.get("auto") and vr.get("route_order") and vr["route_order"][0] == "cinema-video":
+        if plan.get("content_mode") != "original_knowledge" and not plan.get("video_asset_requirements") and vr.get("auto") and vr.get("route_order") and vr["route_order"][0] == "cinema-video":
             try:
                 import subprocess as _sp
                 cinema_dir = output_dir / "cinema"
@@ -2034,7 +2046,7 @@ class MediaBridge:
         )
         if not output.is_file():
             raise RuntimeError("video provider produced no output file")
-        if job.get("quality_evidence_required"):
+        if job.get("quality_evidence_required") and job.get("final_quality_evidence_stage") != "native_mandatory_quality":
             from .final_quality_evidence import InvalidFinalQualityEvidence, validate_final_quality_evidence
             quality_path = output_dir / "final_quality_evidence.json"
             if not quality_path.is_file():

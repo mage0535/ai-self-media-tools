@@ -12,7 +12,7 @@ import os
 import re
 import subprocess
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -20,12 +20,22 @@ from zoneinfo import ZoneInfo
 ROOT = Path(__file__).resolve().parents[1]
 SAU_DIR = ROOT / "external" / "social-auto-upload"
 DEFAULT_SCHEDULE = "18:30"  # CST; the most used past Kuaishou schedule slot (09-13 packets).
+MIN_SCHEDULE_LEAD_MINUTES = 135  # Kuaishou Creator Studio requires >=2h lead; +15m covers upload latency.
 
 
-def schedule_time(now: datetime, hhmm: str = DEFAULT_SCHEDULE) -> str:
-    """Same China-time day as the overnight window (00:00-01:15 CST), at ``hhmm``."""
+def schedule_time(now: datetime, hhmm: str = DEFAULT_SCHEDULE, *, min_lead_minutes: int = MIN_SCHEDULE_LEAD_MINUTES) -> str:
+    """Same China-time day at ``hhmm``, or next 30-min slot >= ``min_lead_minutes`` ahead if too close/past."""
     local = now.astimezone(ZoneInfo("Asia/Shanghai"))
-    return f"{local:%Y-%m-%d} {hhmm}"
+    hour, minute = (int(part) for part in hhmm.split(":", 1))
+    target = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    earliest = local + timedelta(minutes=max(0, int(min_lead_minutes)))
+    if target < earliest:
+        floored = earliest.replace(second=0, microsecond=0)
+        rem = floored.minute % 30
+        if rem or earliest.second or earliest.microsecond:
+            floored = floored + timedelta(minutes=(30 - rem) if rem else 30)
+        target = floored
+    return target.strftime("%Y-%m-%d %H:%M")
 
 
 def _video_dir(result: dict[str, Any]) -> Path | None:

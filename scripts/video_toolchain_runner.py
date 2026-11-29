@@ -15,6 +15,7 @@ from __future__ import annotations
 import fcntl
 import json
 import hashlib
+import math
 import os
 import re
 import shutil
@@ -714,6 +715,18 @@ def _run_main(argv: list[str] | None = None) -> int:
     )
     recipe_gate = validate_visual_recipe(visual_recipe, registry)
     recipe_reuse_gate = _recipe_reuse_gate(visual_recipe, plan)
+    visual_recipe, recipe_gate, recipe_reuse_gate = _rotate_visual_recipe_on_duplicate(
+        plan,
+        visual_recipe=visual_recipe,
+        recipe_gate=recipe_gate,
+        recipe_reuse_gate=recipe_reuse_gate,
+        script_body=script_body,
+        title=title,
+        cinema_scenes=cinema_scenes,
+        shotcraft_plan=shotcraft_plan,
+        visual_assets=visual_assets,
+        registry=registry,
+    )
     recipe_path = output_dir / "visual_recipe.json"
     recipe_path.write_text(json.dumps(visual_recipe, ensure_ascii=False, indent=2), encoding="utf-8")
     scene_manifest_path = output_dir / "scene_manifest.json"
@@ -2088,6 +2101,105 @@ def _recipe_reuse_gate(recipe: dict, plan: dict) -> dict:
         "same_work_rerender_count": len(same_work_rerenders),
         "failures": [] if passed else ["recent_visual_recipe_duplicate"],
     }
+
+
+_STYLE_ROTATION_LAYOUTS = (
+    "headline_plus_lower_third",
+    "split_screen_steps",
+    "timeline_cards",
+    "large_number_story",
+    "diagonal_hook_cards",
+)
+_STYLE_ROTATION_DENSITIES = ("medium", "medium_high", "calm", "fast_cut")
+_STYLE_ROTATION_INTERVALS = (3, 4, 5, 6)
+_STYLE_ROTATION_MOODS = (
+    "content_matched",
+    "warm_editorial",
+    "clean_blueprint",
+    "fresh_green",
+    "high_contrast_note",
+)
+
+
+def _rotate_visual_recipe_on_duplicate(
+    plan: dict,
+    *,
+    visual_recipe: dict,
+    recipe_gate: dict,
+    recipe_reuse_gate: dict,
+    script_body: str,
+    title: str,
+    cinema_scenes: list,
+    shotcraft_plan: dict,
+    visual_assets: dict,
+    registry: dict,
+) -> tuple[dict, dict, dict]:
+    """Rotate auto-generated style variants when a 7-day recipe collision occurs."""
+    if not recipe_gate.get("passed") or recipe_reuse_gate.get("passed"):
+        return visual_recipe, recipe_gate, recipe_reuse_gate
+    if recipe_reuse_gate.get("failures") != ["recent_visual_recipe_duplicate"]:
+        return visual_recipe, recipe_gate, recipe_reuse_gate
+    if plan.get("visual_recipe") or any(
+        plan.get(key) for key in ("color_mood", "motion_density", "text_layout", "scene_change_interval_sec")
+    ):
+        return visual_recipe, recipe_gate, recipe_reuse_gate
+    duplicates = recipe_reuse_gate.get("duplicates") or []
+    if not duplicates or not all(isinstance(item, dict) and item.get("modules") for item in duplicates):
+        return visual_recipe, recipe_gate, recipe_reuse_gate
+    style = visual_recipe.get("style_variants") if isinstance(visual_recipe.get("style_variants"), dict) else {}
+    start_layout = (
+        _STYLE_ROTATION_LAYOUTS.index(style.get("text_layout"))
+        if style.get("text_layout") in _STYLE_ROTATION_LAYOUTS
+        else 0
+    )
+    start_density = (
+        _STYLE_ROTATION_DENSITIES.index(style.get("motion_density"))
+        if style.get("motion_density") in _STYLE_ROTATION_DENSITIES
+        else 0
+    )
+    start_interval = (
+        _STYLE_ROTATION_INTERVALS.index(style.get("scene_change_interval_sec"))
+        if style.get("scene_change_interval_sec") in _STYLE_ROTATION_INTERVALS
+        else 0
+    )
+    start_mood = (
+        _STYLE_ROTATION_MOODS.index(style.get("color_mood"))
+        if style.get("color_mood") in _STYLE_ROTATION_MOODS
+        else 0
+    )
+    n_layouts = len(_STYLE_ROTATION_LAYOUTS)
+    n_densities = len(_STYLE_ROTATION_DENSITIES)
+    n_intervals = len(_STYLE_ROTATION_INTERVALS)
+    total = n_layouts * n_densities * n_intervals
+    stride = 27 if math.gcd(27, total) == 1 else 1  # shifts layout, density, and interval on step 1
+    start_slot = (start_interval * n_densities + start_density) * n_layouts + start_layout
+    for step in range(1, total):
+        slot = (start_slot + step * stride) % total
+        layout_idx = slot % n_layouts
+        density_idx = (slot // n_layouts) % n_densities
+        interval_idx = (slot // (n_layouts * n_densities)) % n_intervals
+        candidate_plan = {
+            **plan,
+            "text_layout": _STYLE_ROTATION_LAYOUTS[layout_idx],
+            "motion_density": _STYLE_ROTATION_DENSITIES[density_idx],
+            "scene_change_interval_sec": _STYLE_ROTATION_INTERVALS[interval_idx],
+            "color_mood": _STYLE_ROTATION_MOODS[(start_mood + step) % len(_STYLE_ROTATION_MOODS)],
+        }
+        candidate_recipe = build_visual_recipe(
+            candidate_plan,
+            script_body=script_body,
+            title=title,
+            cinema_scenes=cinema_scenes,
+            shotcraft_plan=shotcraft_plan,
+            visual_assets=visual_assets,
+            registry=registry,
+        )
+        candidate_recipe["variant_rotation_step"] = step
+        candidate_gate = validate_visual_recipe(candidate_recipe, registry)
+        candidate_reuse = _recipe_reuse_gate(candidate_recipe, candidate_plan)
+        if candidate_gate.get("passed") and candidate_reuse.get("passed"):
+            return candidate_recipe, candidate_gate, candidate_reuse
+    return visual_recipe, recipe_gate, recipe_reuse_gate
 
 
 def _register_visual_recipe_use(recipe: dict, plan: dict, output_path: str) -> None:

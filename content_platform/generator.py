@@ -922,7 +922,8 @@ class DraftGenerator:
         if "xiaohongshu" in platforms or "rednote" in platforms:
             extra += (
                 " For Xiaohongshu notes, keep the title within 20 Chinese characters and state a concrete pain point, "
-                "result, or checklist promise (never a bare topic label)."
+                "result, or checklist promise (never a bare topic label). Keep any decision/classification checklist "
+                "compact (at most 4 concise rows with explicit anomaly/escalation branches, never referencing an external '下表')."
             )
         extra += (
             " Never include internal production/cover meta-notes (such as '封面计划用…' or layout promises) "
@@ -936,7 +937,14 @@ class DraftGenerator:
         brief = brief or {}
         provider_input={"title":str(draft.get("title")or""),"body":str(draft.get("body")or"")}
         body = str(draft.get("body", "")).strip()
-        cta = draft.get("cta") or context["style"]["cta"]
+        cta = str(draft.get("cta") or context["style"]["cta"] or "").strip()
+        body_is_cjk = bool(re.search(r"[\u4e00-\u9fff]", body))
+        if body_is_cjk and cta and cta.isascii():
+            # Never append an unlocalized English template CTA (e.g. "Save this") to a Chinese article (d96).
+            if re.search(r"[？?]\s*$", body) or any(tok in body[-200:] for tok in ("收藏", "评论", "留言", "关注")):
+                cta = ""
+            else:
+                cta = "建议收藏备用，欢迎在评论区补充你的实操做法。"
         if cta and cta not in body:
             body = body.rstrip() + f"\n\n{cta}"
         # 2026-08-17 新增：先清网页残留再 humanize，防止 JS/导航文本混入成稿

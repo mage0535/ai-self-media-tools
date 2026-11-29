@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,11 +22,15 @@ COOKIE_DIR = Path("/srv/ai-self-media-tools/external/social-auto-upload/cookies"
 CODES = {"zhihu": "zhihu"}
 # Stored logins that MediaCrawler can reuse; other platforms use the QR-scanned profile.
 COOKIE_FILES = {"zhihu": COOKIE_DIR / "zhihu_main.json"}
-KEYWORDS = {"zhihu": ("AI 工作流 落地 实操", "AI Agent 业务 流程 案例")}
+KEYWORDS = {"zhihu": ("AI 工作流 落地 实操", "AI Agent 业务 流程 案例", "企业 知识库 RAG 踩坑 复盘")}
 EXIT_REASONS = {3: "mediacrawler_login_required", 4: "mediacrawler_verification_required"}
 MIN_BODY_CHARS = 300
 MIN_UPVOTES = 5  # a reference must show some audience response, not just exist
 PROXY_VARS = {"all_proxy", "http_proxy", "https_proxy"}
+_PROMO_AD_RE = re.compile(
+    r"课程推荐|免费领取|加微信|训练营|转岗.{0,6}课|扫码领|全套资料|领资料|公开课|体验课|付费课|资料包|私信领|点击下方卡片|知乎知学堂|大厂.{0,6}课",
+    re.IGNORECASE,
+)
 
 
 def search(platform: str, out_dir: str | Path, *, keywords: tuple[str, ...] | None = None, limit: int = 15,
@@ -66,10 +71,29 @@ def zhihu_samples(rows: list[dict[str, Any]], *, limit: int = 3) -> list[dict[st
     from .real_world_ai_policy import classify_discovery_text
 
     observed_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    kept = [row for row in rows if len(str(row.get("content_text") or "")) >= MIN_BODY_CHARS and row.get("content_url")
-            and int(row.get("voteup_count") or 0) >= MIN_UPVOTES
-            and classify_discovery_text(str(row.get("title") or ""), str(row["content_text"])[:800])["accepted"]]
+    kept = []
+    for row in rows:
+        text = str(row.get("content_text") or "")
+        title = str(row.get("title") or "")
+        if len(text) < MIN_BODY_CHARS or not row.get("content_url") or int(row.get("voteup_count") or 0) < MIN_UPVOTES:
+            continue
+        if _PROMO_AD_RE.search(f"{title}\n{text[:1500]}"):
+            continue
+        if not classify_discovery_text(title, text[:800])["accepted"]:
+            continue
+        kept.append(row)
     kept.sort(key=lambda row: int(row.get("voteup_count") or 0), reverse=True)
+    selected: list[dict[str, Any]] = []
+    seen_snippets: set[str] = set()
+    for row in kept:
+        snippet = re.sub(r"\s+", "", str(row.get("content_text") or ""))[:120]
+        if len(set(snippet)) >= 12 and snippet in seen_snippets:
+            continue
+        if len(set(snippet)) >= 12:
+            seen_snippets.add(snippet)
+        selected.append(row)
+        if len(selected) >= limit:
+            break
     return [{
         "platform": "zhihu", "source": "native.zhihu_mediacrawler", "content_id": str(row.get("content_id")),
         "canonical_url": row["content_url"], "url": row["content_url"], "title": row.get("title") or "",
@@ -78,7 +102,7 @@ def zhihu_samples(rows: list[dict[str, Any]], *, limit: int = 3) -> list[dict[st
         "observed_at": observed_at,
         "metrics": {"like": int(row.get("voteup_count") or 0), "comment": int(row.get("comment_count") or 0)},
         "raw_response_path": row["raw_response_path"], "raw_response_hash": row["raw_response_hash"],
-    } for row in kept[:limit]]
+    } for row in selected]
 
 
 def verify_sample(row: dict[str, Any], raw: bytes) -> bool:

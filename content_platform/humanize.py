@@ -296,7 +296,9 @@ def naturalize_copy(body, context):
         if strategy.get("content_form") in {"social_note", "short_video"}:
             updated = updated.replace("\n\n", "\n").strip()
             notes.append("tightened spacing for feed-native rhythm")
-        cta = context.get("style", {}).get("cta", "")
+        cta = str(context.get("style", {}).get("cta", "") or "").strip()
+        if cta and cta.isascii() and re.search(r"[\u4e00-\u9fff]", updated):
+            cta = "" if (re.search(r"[？?]\s*$", updated) or any(t in updated[-200:] for t in ("收藏", "评论", "留言", "关注"))) else "建议收藏备用，欢迎在评论区补充你的实操做法。"
         if cta and cta not in updated:
             updated = f"{updated}\n\n{cta}".strip()
             notes.append("restored call to action")
