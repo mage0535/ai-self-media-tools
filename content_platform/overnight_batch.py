@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import copy
 import json
 import os
@@ -199,6 +200,7 @@ def build_due_tasks(
     runtime_capabilities: dict[str, Any] | None = None,
     stage_payload_binder: Any | None = None,
     topic_analyzer: Any | None = None,
+    topic_analysis_workers: int = 1,
     creative_history: dict[str, list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     """Turn due-channel slots into independent, source-evidenced work rows.
@@ -267,45 +269,123 @@ def build_due_tasks(
             analysed, ineligible, pre_analysis = 0, 0, None
             ineligible_titles = []  # Kept so a slot with no eligible scenario can be diagnosed (MED30).
             ineligible_reasons = []  # MED96: the analysis model's own reason per rejected title.
-            for candidate in candidates:
-                identity = _topic_identity(candidate)
-                if identity in reserved_topic_fingerprints:
-                    continue
-                previous = selected_topics.get(identity)
-                if trend_evidence_mode in {"shadow", "enforce"} and not _candidate_has_native_source(platform, candidate):
-                    rejected_candidate = rejected_candidate or candidate
-                    rejected_matrix = rejected_matrix or _platform_evidence_matrix(platform, candidate, source_report, strategy, report_path=report_path)
-                    continue
-                matrix = _platform_evidence_matrix(platform, candidate, source_report, strategy, report_path=report_path)
-                if trend_evidence_mode in {"shadow", "enforce"} and not matrix["real_platform_collection_verified"]:
-                    rejected_candidate = rejected_candidate or candidate
-                    rejected_matrix = rejected_matrix or matrix
-                    continue
-                if previous is None or _allows_evidenced_overlap(platform, candidate, raw, previous, source_report, strategy):
-                    if needs_analysis:
+            if needs_analysis and int(topic_analysis_workers or 1) > 1:
+                from .overnight_topic_analysis import ENGLISH_PLATFORMS
+
+                family = "pet" if platform == "douyin_pet" else ("en" if platform in ENGLISH_PLATFORMS else "zh")
+                pool_entries: list[tuple[dict[str, Any], dict[str, Any], tuple[str, str]]] = []
+                for candidate in candidates:
+                    identity = _topic_identity(candidate)
+                    if identity in reserved_topic_fingerprints:
+                        continue
+                    previous = selected_topics.get(identity)
+                    if trend_evidence_mode in {"shadow", "enforce"} and not _candidate_has_native_source(platform, candidate):
+                        rejected_candidate = rejected_candidate or candidate
+                        rejected_matrix = rejected_matrix or _platform_evidence_matrix(platform, candidate, source_report, strategy, report_path=report_path)
+                        continue
+                    matrix = _platform_evidence_matrix(platform, candidate, source_report, strategy, report_path=report_path)
+                    if trend_evidence_mode in {"shadow", "enforce"} and not matrix["real_platform_collection_verified"]:
+                        rejected_candidate = rejected_candidate or candidate
+                        rejected_matrix = rejected_matrix or matrix
+                        continue
+                    if previous is None or _allows_evidenced_overlap(platform, candidate, raw, previous, source_report, strategy):
+                        pool_entries.append((candidate, matrix, (identity, family)))
+
+                workers = max(1, int(topic_analysis_workers))
+                slot_errors: dict[tuple[str, str], str] = {}
+                fetched_in_slot: set[tuple[str, str]] = set()
+                idx_cursor = 0
+                while idx_cursor < len(pool_entries):
+                    candidate, matrix, key = pool_entries[idx_cursor]
+                    if key in slot_errors:
+                        pre_analysis = (None, f"topic analysis failed: {slot_errors[key]}")
+                        selected, selected_matrix = candidate, matrix
+                        break
+                    if key not in analyses:
                         if analysed >= MAX_TOPIC_ANALYSES:
                             break
-                        from .overnight_topic_analysis import ENGLISH_PLATFORMS
-
-                        family = "pet" if platform == "douyin_pet" else ("en" if platform in ENGLISH_PLATFORMS else "zh")
-                        key = (identity, family)
-                        if key not in analyses:
-                            analysed += 1
-                            try:
-                                analyses[key] = (topic_analyzer(platform, candidate, raw), "")
-                            except Exception as exc:  # Not cached: blocks this row only, never retried.
-                                pre_analysis = (None, f"topic analysis failed: {str(exc)[:200]}")
-                                selected, selected_matrix = candidate, matrix
+                        batch_budget = min(workers, MAX_TOPIC_ANALYSES - analysed)
+                        to_fetch: list[tuple[tuple[str, str], dict[str, Any]]] = []
+                        seen_batch_keys: set[tuple[str, str]] = set()
+                        for probe_cand, _probe_matrix, probe_key in pool_entries[idx_cursor:]:
+                            if probe_key in analyses or probe_key in slot_errors or probe_key in seen_batch_keys:
+                                continue
+                            seen_batch_keys.add(probe_key)
+                            to_fetch.append((probe_key, probe_cand))
+                            if len(to_fetch) >= batch_budget:
                                 break
-                        if analyses[key][0] is None:
-                            ineligible += 1
-                            ineligible_titles.append(str(candidate.get("title") or "")[:120])
-                            ineligible_reasons.append(str(candidate.get("ineligible_reason") or "")[:160])
-                            continue
-                        pre_analysis = analyses[key]
+                        if len(to_fetch) == 1:
+                            only_key, only_cand = to_fetch[0]
+                            try:
+                                analyses[only_key] = (topic_analyzer(platform, only_cand, raw), "")
+                            except Exception as exc:
+                                slot_errors[only_key] = str(exc)[:200]
+                        else:
+                            with ThreadPoolExecutor(max_workers=len(to_fetch)) as pool:
+                                futs = {k: pool.submit(topic_analyzer, platform, c, raw) for k, c in to_fetch}
+                                for k, fut in futs.items():
+                                    try:
+                                        analyses[k] = (fut.result(), "")
+                                    except Exception as exc:
+                                        slot_errors[k] = str(exc)[:200]
+                        analysed += len(to_fetch)
+                        fetched_in_slot.update(k for k, _ in to_fetch)
+                        if key in slot_errors:
+                            pre_analysis = (None, f"topic analysis failed: {slot_errors[key]}")
+                            selected, selected_matrix = candidate, matrix
+                            break
+                    elif key not in fetched_in_slot and analysed >= MAX_TOPIC_ANALYSES:
+                        break
+                    if analyses[key][0] is None:
+                        ineligible += 1
+                        ineligible_titles.append(str(candidate.get("title") or "")[:120])
+                        ineligible_reasons.append(str(candidate.get("ineligible_reason") or "")[:160])
+                        idx_cursor += 1
+                        continue
+                    pre_analysis = analyses[key]
                     selected = candidate
                     selected_matrix = matrix
                     break
+            else:
+                for candidate in candidates:
+                    identity = _topic_identity(candidate)
+                    if identity in reserved_topic_fingerprints:
+                        continue
+                    previous = selected_topics.get(identity)
+                    if trend_evidence_mode in {"shadow", "enforce"} and not _candidate_has_native_source(platform, candidate):
+                        rejected_candidate = rejected_candidate or candidate
+                        rejected_matrix = rejected_matrix or _platform_evidence_matrix(platform, candidate, source_report, strategy, report_path=report_path)
+                        continue
+                    matrix = _platform_evidence_matrix(platform, candidate, source_report, strategy, report_path=report_path)
+                    if trend_evidence_mode in {"shadow", "enforce"} and not matrix["real_platform_collection_verified"]:
+                        rejected_candidate = rejected_candidate or candidate
+                        rejected_matrix = rejected_matrix or matrix
+                        continue
+                    if previous is None or _allows_evidenced_overlap(platform, candidate, raw, previous, source_report, strategy):
+                        if needs_analysis:
+                            if analysed >= MAX_TOPIC_ANALYSES:
+                                break
+                            from .overnight_topic_analysis import ENGLISH_PLATFORMS
+
+                            family = "pet" if platform == "douyin_pet" else ("en" if platform in ENGLISH_PLATFORMS else "zh")
+                            key = (identity, family)
+                            if key not in analyses:
+                                analysed += 1
+                                try:
+                                    analyses[key] = (topic_analyzer(platform, candidate, raw), "")
+                                except Exception as exc:  # Not cached: blocks this row only, never retried.
+                                    pre_analysis = (None, f"topic analysis failed: {str(exc)[:200]}")
+                                    selected, selected_matrix = candidate, matrix
+                                    break
+                            if analyses[key][0] is None:
+                                ineligible += 1
+                                ineligible_titles.append(str(candidate.get("title") or "")[:120])
+                                ineligible_reasons.append(str(candidate.get("ineligible_reason") or "")[:160])
+                                continue
+                            pre_analysis = analyses[key]
+                        selected = candidate
+                        selected_matrix = matrix
+                        break
             if not selected and ineligible:
                 row.update({"topic": candidates[0]["title"], "state": "blocked",
                             "reason": "topic analysis returned no eligible scenario",

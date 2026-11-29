@@ -917,7 +917,16 @@ def execute(args):
         snapshot_path.parent.mkdir(parents=True, exist_ok=True)
         snapshot_path.write_text(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
         profile = resolve_profile(config.get("profiles", {}), args.profile)
-        weekday = datetime.now().weekday() if args.weekday is None else args.weekday
+        if args.weekday is not None:
+            weekday = args.weekday
+        else:
+            weekday = datetime.now().weekday()
+            env_run_date = str(os.environ.get("OVERNIGHT_RUN_DATE") or "").strip()
+            if env_run_date:
+                try:
+                    weekday = datetime.strptime(env_run_date, "%Y-%m-%d").weekday()
+                except ValueError:
+                    pass
         # Pet transport requires its own verified source.  A generic AI trend
         # feed must never be repurposed into a pet-account assignment.
         for slot in slots:
@@ -1019,6 +1028,7 @@ def execute(args):
             report_path=str(snapshot_path),
             reserved_topic_fingerprints=store.used_topics(lookback_days=14),
             topic_analyzer=lambda platform, candidate, slot: analyze_topic(config.get("generator", {}), platform, candidate, slot),
+            topic_analysis_workers=3,
             creative_history={platform: recent_combinations(store, platform)
                               for platform in {str(slot.get("platform") or "").casefold() for slot in slots if isinstance(slot, dict)}},
         )

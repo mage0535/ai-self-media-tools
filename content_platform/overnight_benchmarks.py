@@ -7,7 +7,9 @@ other ready rows are blocked with the reason instead of failing later.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -112,6 +114,8 @@ def reference_samples(rows: list[dict[str, Any]], lane: str) -> list[dict[str, A
     """
     samples = []
     for row in rows:
+        if not isinstance(row, dict):
+            continue
         frames = [frame.get("description") for frame in row.get("visual_evidence") or [] if frame.get("description")]
         segments = [seg.get("text") for seg in (row.get("voiceover") or {}).get("segments") or [] if seg.get("text")]
         structure = row.get("content_structure") or {}
@@ -147,7 +151,6 @@ def reference_samples(rows: list[dict[str, Any]], lane: str) -> list[dict[str, A
 
 def _fetch_github_og_image(url: str) -> str:
     """Fetch a GitHub repo's real og:image meta URL (bounded timeout, proxy-aware, never fabricated)."""
-    import os
     import re
     import urllib.error
     import urllib.request
@@ -262,9 +265,53 @@ def _attach_wechat_observed_inputs(task: dict[str, Any], items: list[dict[str, A
 def attach_breakdowns(prepared: dict[str, Any], items: list[dict[str, Any]], out_dir: str | Path) -> dict[str, Any]:
     from .task_source_inputs import _observed_strategy_inputs
 
+    out_path = Path(out_dir)
     cache: dict[str, Any] = {}
     rows_by_collector: dict[str, Any] = {}
     failed: dict[str, str] = {}  # A collector that failed is not asked again in the same batch.
+    prefetch_errors: dict[str, str] = {}
+
+    # d98: In multi-platform overnight batches, pre-collect distinct primary & reference collectors concurrently
+    # (bounded to 2 workers so combined concurrency with video_sample_collector's 3 workers stays gentle, while
+    # _ASR_LOCK serializes local CPU Whisper). Never prefetch fallback collectors until primary fails.
+    ready_platforms: list[str] = []
+    prefetch_names: list[str] = []
+    for task in prepared.get("tasks") or []:
+        if task.get("state") != "ready_for_plan":
+            continue
+        platform = str(task.get("platform") or "")
+        if platform and platform not in ready_platforms:
+            ready_platforms.append(platform)
+            primary = NATIVE_COLLECTORS.get(platform) or LANE_COLLECTORS.get(platform, (platform, platform))
+            if primary[0] in COLLECTORS and primary[0] not in prefetch_names:
+                prefetch_names.append(primary[0])
+            for ref_name in REFERENCE_COLLECTORS.get(platform, ()):
+                if ref_name in COLLECTORS and ref_name not in prefetch_names:
+                    prefetch_names.append(ref_name)
+
+    env_workers = os.environ.get("BENCHMARK_COLLECTOR_WORKERS")
+    if env_workers is not None:
+        try:
+            collector_workers = max(1, int(env_workers))
+        except ValueError:
+            collector_workers = 1
+    elif len(ready_platforms) >= 2 and len(prefetch_names) >= 2:
+        collector_workers = min(2, len(prefetch_names))
+    else:
+        collector_workers = 1
+
+    if collector_workers > 1 and len(prefetch_names) >= 2:
+        def _run_collector(cname: str):
+            return COLLECTORS[cname](items, out_path)
+
+        with ThreadPoolExecutor(max_workers=min(collector_workers, len(prefetch_names))) as pool:
+            futures = {cname: pool.submit(_run_collector, cname) for cname in prefetch_names}
+            for cname, fut in futures.items():
+                try:
+                    rows_by_collector[cname] = fut.result()
+                except Exception as exc:
+                    prefetch_errors[cname] = str(exc)[:200]
+
     for task in prepared.get("tasks") or []:
         platform = str(task.get("platform") or "")
         if task.get("state") != "ready_for_plan":
@@ -280,8 +327,11 @@ def attach_breakdowns(prepared: dict[str, Any], items: list[dict[str, Any]], out
                     if name in failed:
                         raise ValueError(failed[name])
                     if name not in rows_by_collector:  # Lanes sharing a collector observe once.
+                        if name in prefetch_errors:
+                            failed[name] = prefetch_errors[name]
+                            raise ValueError(failed[name])
                         try:
-                            rows_by_collector[name] = COLLECTORS[name](items, Path(out_dir))
+                            rows_by_collector[name] = COLLECTORS[name](items, out_path)
                         except Exception as exc:
                             failed[name] = str(exc)[:200]
                             raise
@@ -309,10 +359,13 @@ def attach_breakdowns(prepared: dict[str, Any], items: list[dict[str, Any]], out
                 if name not in rows_by_collector:
                     if name in failed:
                         continue
-                    try:
-                        rows_by_collector[name] = COLLECTORS[name](items, Path(out_dir))
-                    except Exception:  # A missing reference source shows up as fewer sources, not a crash.
+                    if name in prefetch_errors:
                         rows_by_collector[name] = []
+                    else:
+                        try:
+                            rows_by_collector[name] = COLLECTORS[name](items, out_path)
+                        except Exception:  # A missing reference source shows up as fewer sources, not a crash.
+                            rows_by_collector[name] = []
                 samples += reference_samples(rows_by_collector[name], str(task["brief"].get("lane") or ""))
             # MED72 (11-10 CST): TikTok and YouTube share one media egress; when it stalled both came back empty and
             # douyin_pet had one source (needs two). Empty sources are read once more before the lane is left short.
@@ -320,7 +373,7 @@ def attach_breakdowns(prepared: dict[str, Any], items: list[dict[str, Any]], out
                 for name in REFERENCE_COLLECTORS[platform]:
                     if rows_by_collector.get(name) == [] and name not in failed:
                         try:
-                            rows_by_collector[name] = COLLECTORS[name](items, Path(out_dir))
+                            rows_by_collector[name] = COLLECTORS[name](items, out_path)
                         except Exception:
                             continue
                         samples += reference_samples(rows_by_collector[name], str(task["brief"].get("lane") or ""))

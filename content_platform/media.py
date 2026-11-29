@@ -5,11 +5,13 @@ import os
 import re
 import shutil
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from pathlib import Path
 
 from .resource import ResourceGuard
-from .tool_adapters import ScriptVideoProvider
+from .tool_adapters import ScriptImageProvider, ScriptVideoProvider
 from .tool_registry import ToolRegistry
 from .paths import agent_scripts_dir
 from .delivery_manifest import validate_attempt_bundle
@@ -977,16 +979,31 @@ class MediaBridge:
         chain = str(cfg.get("provider_chain") or "").strip()
         run_kwargs = {"env": {**os.environ, "IMAGE_PROVIDER_CHAIN": chain}} if chain else {}
         images = []
-        used_checksums = set()
-        used_visual_signatures = []
-        prior_prompt = None
+        reserved_by_idx = {}  # idx -> (checksum, visual_signature) for thread-safe cross-image dedup
+        state_lock = threading.Lock()
         planned = self._planned_beat_photos(job, prompts)
         drawn_stock = []  # MED60: source URLs of stock photos this job drew; later draws skip them
-        for idx, item in enumerate(prompts):
-            if item.get("spare") and all(float((image["semantic_review"] or {}).get("score") or 0) >= SEMANTIC_RETRY_THRESHOLD
-                                         for image in images if image["role"] == "section"):
-                prompts = prompts[:idx]
-                break
+
+        def _is_other_duplicate(cur_idx, cand_checksum, cand_sig):
+            for other_idx, (other_checksum, other_sig) in reserved_by_idx.items():
+                if other_idx == cur_idx:
+                    continue
+                if cand_checksum == other_checksum or self._visual_distance(cand_sig, other_sig) <= 6:
+                    return True
+            return False
+
+        def _stock_exclude_value():
+            with state_lock:
+                return " ".join(drawn_stock)
+
+        def _record_drawn_stock(url):
+            if not url:
+                return
+            with state_lock:
+                if url not in drawn_stock:
+                    drawn_stock.append(url)
+
+        def _generate_one_item(idx, item):
             output = output_dir / ("cover.png" if idx == 0 else f"section-{idx:02d}.png")
             prompt = item["prompt"]
             item_chain = self._article_image_chain(job, item)
@@ -1000,7 +1017,7 @@ class MediaBridge:
                                                    if name.strip() and name.strip() not in STOCK_PROVIDERS])
             active_chain = item_chain or chain or "stock,cloudflare,openai-codex"
             item_kwargs = {"env": {**os.environ, "IMAGE_PROVIDER_CHAIN": active_chain,
-                                   "STOCK_EXCLUDE_URLS": " ".join(drawn_stock)}} if (item_chain or chain) else run_kwargs
+                                   "STOCK_EXCLUDE_URLS": _stock_exclude_value()}} if (item_chain or chain) else run_kwargs
             # Per image: a provider switch for one repeated image used to rebind the shared args and pin every
             # later image to pollinations, overriding the chain (r104: all fallbacks flux, 0.38-0.68; MED32).
             item_args = list(extra_args)
@@ -1014,6 +1031,8 @@ class MediaBridge:
                     shutil.copyfile(planned[idx]["path"], output)
                     provider_result = dict(planned[idx]["provider_result"], preselected_beat_photo=True)
                 else:
+                    if "env" in item_kwargs:
+                        item_kwargs = {"env": {**item_kwargs["env"], "STOCK_EXCLUDE_URLS": _stock_exclude_value()}}
                     try:
                         provider_result = provider.run(prompt, output, item_args, **item_kwargs)
                     except Exception:
@@ -1033,41 +1052,42 @@ class MediaBridge:
                             next_parts = non_stock or parts or ["openai-codex"]
                         active_chain = ",".join(next_parts)
                         item_kwargs = {"env": {**os.environ, "IMAGE_PROVIDER_CHAIN": active_chain,
-                                               "STOCK_EXCLUDE_URLS": " ".join(drawn_stock)}}
+                                               "STOCK_EXCLUDE_URLS": _stock_exclude_value()}}
                         prompt = (f"{item['prompt']} Distinct scene variation {idx + 1}: use a different camera angle, "
                                   "subject placement, lighting direction, and visual metaphor.")
                         continue
                 if not isinstance(provider_result, dict):
                     raise RuntimeError("image provider returned invalid metadata")
                 if str(provider_result.get("provider") or "") in STOCK_PROVIDERS and provider_result.get("source_url"):
-                    drawn_stock.append(str(provider_result["source_url"]))
+                    _record_drawn_stock(str(provider_result["source_url"]))
                 if not output.is_file():
                     raise RuntimeError("image provider produced no output file")
                 if xhs_job and item.get("role") == "section":
                     self._normalize_xhs_image(output)
                 checksum = hashlib.sha256(output.read_bytes()).hexdigest()
                 visual_signature = self._visual_signature(output)
-                if checksum not in used_checksums and not any(
-                    self._visual_distance(visual_signature, previous) <= 6
-                    for previous in used_visual_signatures
-                ):
+                with state_lock:
+                    dup = _is_other_duplicate(idx, checksum, visual_signature)
+                    if not dup:
+                        reserved_by_idx[idx] = (checksum, visual_signature)
+                if not dup:
                     break
                 if str(provider_result.get("provider") or "") in STOCK_PROVIDERS:
                     # A repeated stock photo would come back for the same query; move to generated fallback chain.
                     parts = [name.strip() for name in active_chain.split(",") if name.strip() and name.strip() not in STOCK_PROVIDERS]
                     active_chain = ",".join(parts or ["cloudflare", "openai-codex"])
                     item_kwargs = {"env": {**os.environ, "IMAGE_PROVIDER_CHAIN": active_chain,
-                                           "STOCK_EXCLUDE_URLS": " ".join(drawn_stock)}}
+                                           "STOCK_EXCLUDE_URLS": _stock_exclude_value()}}
                 elif attempt == 1 and not item_chain:
                     # d83: never pin --provider cloudflare (which disables fallback on HTTP 429); use chain with auto.
                     parts = [name.strip() for name in active_chain.split(",") if name.strip() and name.strip() not in STOCK_PROVIDERS]
                     active_chain = ",".join(parts or ["cloudflare", "openai-codex"])
                     item_kwargs = {"env": {**os.environ, "IMAGE_PROVIDER_CHAIN": active_chain,
-                                           "STOCK_EXCLUDE_URLS": " ".join(drawn_stock)}}
+                                           "STOCK_EXCLUDE_URLS": _stock_exclude_value()}}
                 elif attempt == 2 and not item_chain:
                     active_chain = "openai-codex"
                     item_kwargs = {"env": {**os.environ, "IMAGE_PROVIDER_CHAIN": active_chain,
-                                           "STOCK_EXCLUDE_URLS": " ".join(drawn_stock)}}
+                                           "STOCK_EXCLUDE_URLS": _stock_exclude_value()}}
                 prompt = (
                     f"{item['prompt']} Distinct scene variation {idx + 1}: "
                     f"use a different camera angle, subject placement, lighting direction, and visual metaphor; "
@@ -1149,7 +1169,7 @@ class MediaBridge:
                         if remaining:
                             retry_kwargs = {"env": {**os.environ, "IMAGE_PROVIDER_CHAIN": ",".join(remaining)}}
                 if "env" in retry_kwargs:
-                    retry_kwargs = {"env": {**retry_kwargs["env"], "STOCK_EXCLUDE_URLS": " ".join(drawn_stock)}}
+                    retry_kwargs = {"env": {**retry_kwargs["env"], "STOCK_EXCLUDE_URLS": _stock_exclude_value()}}
                 kept_bytes = output.read_bytes()
                 try:
                     retry_result = provider.run(retry_prompt, output, extra_args, **retry_kwargs)
@@ -1159,20 +1179,26 @@ class MediaBridge:
                     retry_result = None
                 accepted = False
                 if isinstance(retry_result, dict) and str(retry_result.get("provider") or "") in STOCK_PROVIDERS and retry_result.get("source_url"):
-                    drawn_stock.append(str(retry_result["source_url"]))
+                    _record_drawn_stock(str(retry_result["source_url"]))
                 if isinstance(retry_result, dict) and output.is_file():
                     if xhs_job and item.get("role") == "section":
                         self._normalize_xhs_image(output)
                     retry_checksum = hashlib.sha256(output.read_bytes()).hexdigest()
                     retry_signature = self._visual_signature(output)
-                    if retry_checksum not in used_checksums and not any(
-                        self._visual_distance(retry_signature, previous) <= 6 for previous in used_visual_signatures
-                    ):
+                    with state_lock:
+                        retry_dup = _is_other_duplicate(idx, retry_checksum, retry_signature)
+                    if not retry_dup:
                         retry_review = self._semantic_review(output, job, item, retry_result)
                         last_review, last_result = retry_review, retry_result
                         # MED53 (11-07 CST window): a cover went 0.58 -> 0.65 -> 0.52 and kept the last draw; a retry
                         # replaces the kept image only when its review ranks at least as high.
                         accepted = self._review_rank(retry_review, item) >= self._review_rank(review, item)
+                        if accepted:
+                            with state_lock:
+                                if _is_other_duplicate(idx, retry_checksum, retry_signature):
+                                    accepted = False
+                                else:
+                                    reserved_by_idx[idx] = (retry_checksum, retry_signature)
                         if accepted:
                             for prev in candidate_attempts:
                                 prev["kept"] = False
@@ -1184,24 +1210,52 @@ class MediaBridge:
                     output.write_bytes(kept_bytes)
                 if hashlib.sha256(output.read_bytes()).hexdigest() != checksum:
                     raise RuntimeError(f"image retry left an unrecorded file for scene {idx + 1}")
-            used_checksums.add(checksum)
-            used_visual_signatures.append(visual_signature)
-            images.append(
-                {
-                    "semantic_review": review,
-                    "candidate_attempts": candidate_attempts,
-                    "kind": "image",
-                    "role": item["role"],
-                    "section": item.get("section", ""),
-                    "adjacent_text": item.get("adjacent_text", ""),
-                    "section_text_sha256": item.get("section_text_sha256", ""),
-                    "purpose": item.get("purpose", ""),
-                    "path": str(output),
-                    "checksum": checksum,
-                    "provider_result": provider_result,
-                    **({'semantic_requirement':item['semantic_requirement'],'beat_id':item['section']} if item.get('semantic_requirement') else {}),
-                }
-            )
+            return {
+                "semantic_review": review,
+                "candidate_attempts": candidate_attempts,
+                "kind": "image",
+                "role": item["role"],
+                "section": item.get("section", ""),
+                "adjacent_text": item.get("adjacent_text", ""),
+                "section_text_sha256": item.get("section_text_sha256", ""),
+                "purpose": item.get("purpose", ""),
+                "path": str(output),
+                "checksum": checksum,
+                "provider_result": provider_result,
+                **({'semantic_requirement': item['semantic_requirement'], 'beat_id': item['section']} if item.get('semantic_requirement') else {}),
+            }
+
+        env_workers = os.environ.get("IMAGE_GEN_WORKERS")
+        if env_workers is not None:
+            try:
+                max_image_workers = max(1, int(env_workers))
+            except ValueError:
+                max_image_workers = 1
+        elif isinstance(provider, ScriptImageProvider):
+            # d98: Run independent article/video-beat image draws + VLM reviews 3x concurrently in production
+            # while preserving deterministic ordering and atomic cross-image visual dedup.
+            max_image_workers = 3
+        else:
+            max_image_workers = 1
+
+        primary_entries = [(idx, item) for idx, item in enumerate(prompts) if not item.get("spare")]
+        spare_entries = [(idx, item) for idx, item in enumerate(prompts) if item.get("spare")]
+        if max_image_workers > 1 and len(primary_entries) > 1:
+            workers = min(max_image_workers, len(primary_entries))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                future_map = {idx: pool.submit(_generate_one_item, idx, item) for idx, item in primary_entries}
+                for idx, _item in primary_entries:
+                    images.append(future_map[idx].result())
+        else:
+            for idx, item in primary_entries:
+                images.append(_generate_one_item(idx, item))
+
+        for idx, item in spare_entries:
+            if all(float((image["semantic_review"] or {}).get("score") or 0) >= SEMANTIC_RETRY_THRESHOLD
+                   for image in images if image["role"] == "section"):
+                prompts = prompts[:idx]
+                break
+            images.append(_generate_one_item(idx, item))
         if prompts and prompts[-1].get("spare"):
             weakest = min((index for index, image in enumerate(images) if image["role"] == "section"),
                           key=lambda index: float((images[index]["semantic_review"] or {}).get("score") or 0))
