@@ -2139,7 +2139,8 @@ def _rotate_visual_recipe_on_duplicate(
         return visual_recipe, recipe_gate, recipe_reuse_gate
     if recipe_reuse_gate.get("failures") != ["recent_visual_recipe_duplicate"]:
         return visual_recipe, recipe_gate, recipe_reuse_gate
-    if plan.get("visual_recipe") or any(
+    plan_recipe = plan.get("visual_recipe")
+    if (isinstance(plan_recipe, dict) and plan_recipe and not plan_recipe.get("auto_generated")) or any(
         plan.get(key) for key in ("color_mood", "motion_density", "text_layout", "scene_change_interval_sec")
     ):
         return visual_recipe, recipe_gate, recipe_reuse_gate
@@ -2179,7 +2180,7 @@ def _rotate_visual_recipe_on_duplicate(
         density_idx = (slot // n_layouts) % n_densities
         interval_idx = (slot // (n_layouts * n_densities)) % n_intervals
         candidate_plan = {
-            **plan,
+            **{k: v for k, v in plan.items() if k != "visual_recipe"},
             "text_layout": _STYLE_ROTATION_LAYOUTS[layout_idx],
             "motion_density": _STYLE_ROTATION_DENSITIES[density_idx],
             "scene_change_interval_sec": _STYLE_ROTATION_INTERVALS[interval_idx],

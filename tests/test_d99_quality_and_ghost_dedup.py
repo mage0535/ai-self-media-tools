@@ -118,3 +118,87 @@ def test_d99_execute_batch_marks_unstarted_created_job_failed_on_lock_exception(
     assert "already running" in job["last_error"]
     # Failed unstarted ghosts must NOT appear in content_candidates()
     assert not any(c["id"] == job_id for c in store.content_candidates())
+
+
+def test_d99b_visual_recipe_rotates_when_plan_carries_auto_generated_recipe(tmp_path, monkeypatch):
+    import json
+    from datetime import datetime, timezone
+    from content_platform.video_recipe import build_visual_recipe, load_effect_module_registry, validate_visual_recipe
+    from scripts import video_toolchain_runner as vtr
+
+    reg_path = tmp_path / "visual_recipe_fingerprints.json"
+    monkeypatch.setattr(vtr, "_visual_recipe_registry_path", lambda: reg_path)
+    registry = load_effect_module_registry()
+
+    base_plan = {
+        "platforms": ["douyin_pet"],
+        "selected_pipeline": "knowledge_card_video",
+        "template_family": "pet_repost_real_behavior",
+        "content_form": "knowledge_card_video",
+    }
+    auto_recipe = build_visual_recipe(base_plan, script_body="段落一。\n\n段落二。\n\n段落三。", title="狗狗电视", registry=registry)
+    assert auto_recipe.get("auto_generated") is True
+    # Seed 7-day registry with the exact collision
+    reg_path.write_text(json.dumps({
+        "trusted": True,
+        "coverage_days": 7,
+        "recipes": [{
+            "used_at": datetime.now(timezone.utc).isoformat(),
+            "core_fingerprint": auto_recipe["core_fingerprint"],
+            "fingerprint": auto_recipe["fingerprint"],
+            "template_family": auto_recipe["template_family"],
+            "modules": auto_recipe["modules"],
+            "style_variants": auto_recipe["style_variants"],
+            "platforms": ["douyin_pet"],
+            "terminal_status": "handoff_ready",
+        }]
+    }), encoding="utf-8")
+
+    # Upstream plan_video_toolchain attaches auto_generated visual_recipe onto plan
+    plan_with_auto = {**base_plan, "visual_recipe": auto_recipe}
+    gate0 = validate_visual_recipe(auto_recipe, registry)
+    reuse0 = vtr._recipe_reuse_gate(auto_recipe, plan_with_auto)
+    assert reuse0["passed"] is False
+
+    rot_recipe, rot_gate, rot_reuse = vtr._rotate_visual_recipe_on_duplicate(
+        plan_with_auto,
+        visual_recipe=auto_recipe,
+        recipe_gate=gate0,
+        recipe_reuse_gate=reuse0,
+        script_body="段落一。\n\n段落二。\n\n段落三。",
+        title="狗狗电视",
+        cinema_scenes=[],
+        shotcraft_plan={},
+        visual_assets={},
+        registry=registry,
+    )
+    assert rot_gate["passed"] is True
+    assert rot_reuse["passed"] is True
+    assert rot_recipe["core_fingerprint"] != auto_recipe["core_fingerprint"]
+
+    # Explicit caller-provided recipe (auto_generated not True) must NOT be overridden
+    explicit_recipe = {**auto_recipe, "auto_generated": False}
+    plan_explicit = {**base_plan, "visual_recipe": explicit_recipe}
+    no_rot, _, no_reuse = vtr._rotate_visual_recipe_on_duplicate(
+        plan_explicit,
+        visual_recipe=explicit_recipe,
+        recipe_gate=gate0,
+        recipe_reuse_gate=reuse0,
+        script_body="段落一。\n\n段落二。\n\n段落三。",
+        title="狗狗电视",
+        cinema_scenes=[],
+        shotcraft_plan={},
+        visual_assets={},
+        registry=registry,
+    )
+    assert no_reuse["passed"] is False
+    assert no_rot["core_fingerprint"] == explicit_recipe["core_fingerprint"]
+
+
+def test_d99b_quality_gates_knowledge_card_passes_heading_str():
+    import inspect
+    from content_platform import quality_gates
+
+    src = inspect.getsource(quality_gates.render_wechat_knowledge_cards)
+    assert "plans.append((str(section.get('section') or ''),paragraphs[:1],background))" in src
+

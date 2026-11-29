@@ -129,7 +129,7 @@ def render_wechat_knowledge_cards(store,data_dir,job_id,draft,config):
         if not background.is_relative_to(root) or hashlib.sha256(background.read_bytes()).hexdigest()!=artifact['checksum']:
             raise ValueError('knowledge_card_background_changed')
         # Complete reviewed paragraphs, not generated summaries or fabricated claims.
-        plans.append((section,paragraphs[:1],background))
+        plans.append((str(section.get('section') or ''),paragraphs[:1],background))
     if len(plans)!=3:raise ValueError('knowledge_card_sections_missing')
     output=root/'knowledge_cards';output.mkdir(exist_ok=True)
     if output.is_symlink():raise ValueError('knowledge_card_output_untrusted')
