@@ -270,9 +270,13 @@ def build_due_tasks(
             ineligible_titles = []  # Kept so a slot with no eligible scenario can be diagnosed (MED30).
             ineligible_reasons = []  # MED96: the analysis model's own reason per rejected title.
             if needs_analysis and int(topic_analysis_workers or 1) > 1:
-                from .overnight_topic_analysis import ENGLISH_PLATFORMS
+                from .overnight_topic_analysis import ENGLISH_PLATFORMS, REAL_PHOTO_TOPIC_PLATFORMS
 
-                family = "pet" if platform == "douyin_pet" else ("en" if platform in ENGLISH_PLATFORMS else "zh")
+                family = (
+                    "pet" if platform == "douyin_pet"
+                    else ("en" if platform in ENGLISH_PLATFORMS
+                          else ("zh_real_photo" if platform in REAL_PHOTO_TOPIC_PLATFORMS else "zh"))
+                )
                 pool_entries: list[tuple[dict[str, Any], dict[str, Any], tuple[str, str]]] = []
                 for candidate in candidates:
                     identity = _topic_identity(candidate)
@@ -365,9 +369,13 @@ def build_due_tasks(
                         if needs_analysis:
                             if analysed >= MAX_TOPIC_ANALYSES:
                                 break
-                            from .overnight_topic_analysis import ENGLISH_PLATFORMS
+                            from .overnight_topic_analysis import ENGLISH_PLATFORMS, REAL_PHOTO_TOPIC_PLATFORMS
 
-                            family = "pet" if platform == "douyin_pet" else ("en" if platform in ENGLISH_PLATFORMS else "zh")
+                            family = (
+                                "pet" if platform == "douyin_pet"
+                                else ("en" if platform in ENGLISH_PLATFORMS
+                                      else ("zh_real_photo" if platform in REAL_PHOTO_TOPIC_PLATFORMS else "zh"))
+                            )
                             key = (identity, family)
                             if key not in analyses:
                                 analysed += 1

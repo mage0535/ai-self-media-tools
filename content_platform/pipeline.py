@@ -2683,6 +2683,14 @@ class Pipeline:
                 and not (draft.get('brief') or {}).get('audio_plan')
                 and not ((draft.get('brief') or {}).get('video_toolchain_plan') or {}).get('required')):
             kinds.discard('audio')
+        job_platforms = {str(p).casefold() for p in (draft.get('platforms') or [])}
+        if ('image' in kinds and 'video' in kinds and job_platforms
+                and job_platforms <= SHORT_VIDEO_PLATFORMS
+                and meta.get('content_form') not in {'image_text','image_text_post','manual_carousel',
+                                                     'article','long_article','technical_article','evidence_answer'}):
+            # Pure short-video jobs emit cover + video (whose beat backgrounds live in bind_actual_video_parts),
+            # not standalone article inline images; global media.image.enabled must not demand an article image role.
+            kinds.discard('image')
         if kinds & {'article','caption'} and (not str(draft.get('title') or '').strip() or not str(draft.get('body') or '').strip()):
             raise RuntimeError('required_text_plan_not_materialized')
         return kinds-{'article','caption'}
