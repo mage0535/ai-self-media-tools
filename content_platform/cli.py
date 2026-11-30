@@ -992,7 +992,7 @@ def execute(args):
             # Filter after ranking against the full bounded collection.  A
             # small pre-filter pool can be filled by irrelevant high-score
             # headlines and hide valid lane-specific candidates.
-            ranked = rank_trends(items, lane_profile, store.used_topics(lookback_days=7), 200, store.learned_ranking_context(args.profile))
+            ranked = rank_trends(items, lane_profile, store.used_topics(lookback_days=7), max(200, len(items)), store.learned_ranking_context(args.profile))
             candidates = [
                 candidate
                 for candidate in ranked
@@ -1023,13 +1023,29 @@ def execute(args):
             ops_recent = []
         reserved_topics = set(store.used_topics(lookback_days=14))
         reserved_directions = set()
+        same_day_records: list[tuple[str, str, str]] = []
         for rec in ops_recent:
+            if rec.get("accepted") is False:
+                continue
             rec_topic = str(rec.get("topic") or "").strip()
             rec_dir = str(rec.get("direction") or "").strip()
+            rec_date = str(rec.get("_run_date") or "").strip()
+            rec_plat = str(rec.get("platform") or "").strip().casefold()
+            if rec_date == ops_date_compact and rec_plat:
+                # Match ops_run.record_topic(allow_same_platform_retry=True): a same-day
+                # record blocks OTHER platforms, not the same platform's own retry.
+                same_day_records.append((rec_plat, rec_dir, rec_topic))
+                continue
             if rec_topic:
                 reserved_topics.add(_overnight_topic_identity({"title": rec_topic}))
             if rec_dir:
                 reserved_directions.add(rec_dir)
+        all_slot_platforms = {str(slot.get("platform") or "").casefold() for slot in slots if isinstance(slot, dict)}
+        reserved_directions_by_platform: dict[str, set[str]] = {}
+        for slot_plat in all_slot_platforms:
+            other_dirs = {d for p, d, _ in same_day_records if d and p != slot_plat}
+            if other_dirs:
+                reserved_directions_by_platform[slot_plat] = other_dirs
 
         prepared = build_due_tasks(
             slots,
@@ -1047,6 +1063,7 @@ def execute(args):
             report_path=str(snapshot_path),
             reserved_topic_fingerprints=reserved_topics,
             reserved_directions=reserved_directions,
+            reserved_directions_by_platform=reserved_directions_by_platform,
             topic_analyzer=lambda platform, candidate, slot: analyze_topic(config.get("generator", {}), platform, candidate, slot),
             topic_analysis_workers=3,
             creative_history={platform: recent_combinations(store, platform)

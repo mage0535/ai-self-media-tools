@@ -470,6 +470,12 @@ class DraftGenerator:
                     # derived from the selected topic; never invent metrics,
                     # named examples, or tool performance claims.
                     draft = self._bounded_video_fallback(topic, draft, brief, context)
+                elif self._juejin_draft_needs_code_retry(draft, context):
+                    retry_brief = dict(brief)
+                    retry_brief["juejin_code_retry_required"] = True
+                    retry_draft = self._hermes(topic, retry_brief, context)
+                    if "```" in str((retry_draft or {}).get("body") or ""):
+                        draft = retry_draft
                 return draft
             except Exception:
                 if not self.config.get("allow_fallback", True):
@@ -484,6 +490,15 @@ class DraftGenerator:
         if not self.config.get("allow_fallback", True):
             raise RuntimeError("generation provider is unavailable and fallback is disabled")
         return self._fallback(topic, brief, context)
+
+    @staticmethod
+    def _juejin_draft_needs_code_retry(draft, context):
+        strategy = (context or {}).get("strategy") or {}
+        platforms = {str(item).casefold() for item in strategy.get("primary_platforms") or []}
+        if "juejin" not in platforms:
+            return False
+        body = str((draft or {}).get("body") or "")
+        return "```" not in body
 
     @staticmethod
     def _video_draft_needs_retry(draft, context,*,stage_store=None,stage_job_id=None,source_brief=None):
@@ -921,7 +936,9 @@ class DraftGenerator:
                 "claiming production measurement. If the opening hook uses an illustrative dialogue or failure scene "
                 "not directly quoted from a verified source, explicitly label it in-place in the opening paragraph "
                 "(e.g., '假设遇到这样一个常见场景（以下为演示设例，非实测记录）：…'). Preserve the blueprint's exact "
-                "human review and handoff roles on the normal path (never downgrade mandatory review to exception-only)."
+                "human review and handoff roles on the normal path (never downgrade mandatory review to exception-only), "
+                "and preserve every specific handoff trigger, escalation role, and verification step promised in the "
+                "blueprint explicitly in the final body (never silently narrow or omit a blueprint step)."
             )
         if "juejin" in platforms:
             extra += (
@@ -962,11 +979,12 @@ class DraftGenerator:
         body = str(draft.get("body", "")).strip()
         cta = str(draft.get("cta") or context["style"]["cta"] or "").strip()
         body_is_cjk = bool(re.search(r"[\u4e00-\u9fff]", body))
-        if body_is_cjk and cta and cta.isascii():
-            # Never append an unlocalized English template CTA (e.g. "Save this") to a Chinese article (d96).
-            if re.search(r"[？?]\s*$", body) or any(tok in body[-200:] for tok in ("收藏", "评论", "留言", "关注")):
+        if body_is_cjk and cta:
+            # Never append a duplicate CTA/question (ASCII or Chinese) when the article body already ends
+            # with a reader-facing question or single action prompt (d96/d109).
+            if re.search(r"[？?]\s*$", body) or any(tok in body[-180:] for tok in ("收藏", "评论", "留言", "关注", "回放", "分享")):
                 cta = ""
-            else:
+            elif cta.isascii():
                 cta = "建议收藏备用，欢迎在评论区补充你的实操做法。"
         if cta and cta not in body:
             body = body.rstrip() + f"\n\n{cta}"
@@ -1809,7 +1827,10 @@ class DraftGenerator:
         )
         retry_instruction = (
             "The previous video draft was invalid: rewrite it now with 280-420 Chinese characters and exactly eight substantive paragraphs; do not return a short hook or placeholder CTA. "
-            if brief.get("video_retry_required") else ""
+            if brief.get("video_retry_required") else (
+                "The previous Juejin technical draft omitted the required runnable Python 3 code block: keep the complete article and include one minimal, self-contained standard-library-only ```python ... ``` verification script tied directly to the workflow with concrete sample input data and assertions (no invented benchmarks). "
+                if brief.get("juejin_code_retry_required") else ""
+            )
         )
         prompt = (
             "Return only JSON. Do not use markdown fences. "

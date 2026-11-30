@@ -198,6 +198,7 @@ def build_due_tasks(
     report_path: str = "runtime:overnight_trend_collection",
     reserved_topic_fingerprints: set[str] | None = None,
     reserved_directions: set[str] | None = None,
+    reserved_directions_by_platform: dict[str, set[str]] | None = None,
     runtime_capabilities: dict[str, Any] | None = None,
     stage_payload_binder: Any | None = None,
     topic_analyzer: Any | None = None,
@@ -220,6 +221,10 @@ def build_due_tasks(
     analyses: dict[tuple[str, str], Any] = {}
     reserved_topic_fingerprints = {str(value).strip() for value in (reserved_topic_fingerprints or set()) if str(value).strip()}
     reserved_directions = {str(value).strip() for value in (reserved_directions or set()) if str(value).strip()}
+    reserved_directions_by_platform = {
+        str(k).casefold(): {str(v).strip() for v in (vs or set()) if str(v).strip()}
+        for k, vs in (reserved_directions_by_platform or {}).items()
+    }
     from .ops_run import _normalized_direction as _ops_normalized_direction
     trend_evidence_mode = str(trend_evidence_mode or ("enforce" if strict_trend_evidence else "off")).casefold()
     growth_strategy_status = growth_strategy_status or {}
@@ -280,17 +285,18 @@ def build_due_tasks(
                     else ("en" if platform in ENGLISH_PLATFORMS
                           else ("zh_real_photo" if platform in REAL_PHOTO_TOPIC_PLATFORMS else "zh"))
                 )
+                slot_reserved_dirs = reserved_directions | reserved_directions_by_platform.get(platform, set())
                 pool_entries: list[tuple[dict[str, Any], dict[str, Any], tuple[str, str]]] = []
                 for candidate in candidates:
                     identity = _topic_identity(candidate)
                     if identity in reserved_topic_fingerprints:
                         continue
-                    if reserved_directions:
+                    if slot_reserved_dirs:
                         cand_dir = _ops_normalized_direction(
                             str(candidate.get("title") or ""),
                             str(candidate.get("direction") or ""),
                         )
-                        if cand_dir in reserved_directions:
+                        if cand_dir in slot_reserved_dirs:
                             continue
                     previous = selected_topics.get(identity)
                     if trend_evidence_mode in {"shadow", "enforce"} and not _candidate_has_native_source(platform, candidate):
@@ -331,15 +337,17 @@ def build_due_tasks(
                         if len(to_fetch) == 1:
                             only_key, only_cand = to_fetch[0]
                             try:
-                                analyses[only_key] = (topic_analyzer(platform, only_cand, raw), "")
+                                res = topic_analyzer(platform, only_cand, raw)
+                                analyses[only_key] = (res, str(only_cand.get("ineligible_reason") or ""))
                             except Exception as exc:
                                 slot_errors[only_key] = str(exc)[:200]
                         else:
                             with ThreadPoolExecutor(max_workers=len(to_fetch)) as pool:
-                                futs = {k: pool.submit(topic_analyzer, platform, c, raw) for k, c in to_fetch}
-                                for k, fut in futs.items():
+                                futs = {k: (c, pool.submit(topic_analyzer, platform, c, raw)) for k, c in to_fetch}
+                                for k, (c, fut) in futs.items():
                                     try:
-                                        analyses[k] = (fut.result(), "")
+                                        res = fut.result()
+                                        analyses[k] = (res, str(c.get("ineligible_reason") or ""))
                                     except Exception as exc:
                                         slot_errors[k] = str(exc)[:200]
                         analysed += len(to_fetch)
@@ -353,7 +361,7 @@ def build_due_tasks(
                     if analyses[key][0] is None:
                         ineligible += 1
                         ineligible_titles.append(str(candidate.get("title") or "")[:120])
-                        ineligible_reasons.append(str(candidate.get("ineligible_reason") or "")[:160])
+                        ineligible_reasons.append(str(candidate.get("ineligible_reason") or analyses[key][1] or "")[:160])
                         idx_cursor += 1
                         continue
                     pre_analysis = analyses[key]
@@ -361,16 +369,17 @@ def build_due_tasks(
                     selected_matrix = matrix
                     break
             else:
+                slot_reserved_dirs = reserved_directions | reserved_directions_by_platform.get(platform, set())
                 for candidate in candidates:
                     identity = _topic_identity(candidate)
                     if identity in reserved_topic_fingerprints:
                         continue
-                    if reserved_directions:
+                    if slot_reserved_dirs:
                         cand_dir = _ops_normalized_direction(
                             str(candidate.get("title") or ""),
                             str(candidate.get("direction") or ""),
                         )
-                        if cand_dir in reserved_directions:
+                        if cand_dir in slot_reserved_dirs:
                             continue
                     previous = selected_topics.get(identity)
                     if trend_evidence_mode in {"shadow", "enforce"} and not _candidate_has_native_source(platform, candidate):
@@ -397,7 +406,8 @@ def build_due_tasks(
                             if key not in analyses:
                                 analysed += 1
                                 try:
-                                    analyses[key] = (topic_analyzer(platform, candidate, raw), "")
+                                    res = topic_analyzer(platform, candidate, raw)
+                                    analyses[key] = (res, str(candidate.get("ineligible_reason") or ""))
                                 except Exception as exc:  # Not cached: blocks this row only, never retried.
                                     pre_analysis = (None, f"topic analysis failed: {str(exc)[:200]}")
                                     selected, selected_matrix = candidate, matrix
@@ -405,7 +415,7 @@ def build_due_tasks(
                             if analyses[key][0] is None:
                                 ineligible += 1
                                 ineligible_titles.append(str(candidate.get("title") or "")[:120])
-                                ineligible_reasons.append(str(candidate.get("ineligible_reason") or "")[:160])
+                                ineligible_reasons.append(str(candidate.get("ineligible_reason") or analyses[key][1] or "")[:160])
                                 continue
                             pre_analysis = analyses[key]
                         selected = candidate
