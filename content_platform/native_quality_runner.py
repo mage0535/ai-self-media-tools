@@ -99,19 +99,52 @@ def collect_material(store,context):
         if len(candidates)<cap:break
         cap*=2
         if cap>65536:raise NativeQualityRunBlocked('whole_history_dedup_read_unbounded')
-    now=time.time();history=[];policy_history=[];history_days=current_history_window(context)
-    from datetime import datetime
-    for item in candidates:
-        stamp=item.get('updated_at') or item.get('created_at')
-        try:epoch=datetime.fromisoformat(str(stamp).replace('Z','+00:00')).timestamp()
-        except (ValueError,TypeError):epoch=None
-        row={k:item.get(k) for k in ('id','topic','title','body','platforms','state','created_at','updated_at','topic_fingerprint','last_error')}
-        row['has_generated_draft']=bool(str(item.get('body') or '').strip())
-        if epoch is None or epoch>=now-7*86400:history.append(row)
-        if epoch is None or epoch>=now-history_days*86400:policy_history.append(row)
-    material['seven_day_all_channel_history']={'index_rows':len(candidates),'recent_or_unknown_date_rows':history,'truncated':False}
-    material['current_policy_all_channel_history']={'lookback_days':history_days,'rulebook':context['rulebook'],
-        'index_rows':len(candidates),'recent_or_unknown_date_rows':policy_history,'truncated':False}
+    now=time.time();history_days=current_history_window(context)
+    from datetime import datetime, timezone
+    def _history_window_payload(window_days, extra=None):
+        cutoff=now-window_days*86400
+        in_window=[];excluded_epochs=[];by_month={};by_platform={}
+        for item in candidates:
+            stamp=item.get('updated_at') or item.get('created_at')
+            try:epoch=datetime.fromisoformat(str(stamp).replace('Z','+00:00')).timestamp()
+            except (ValueError,TypeError):epoch=None
+            row={k:item.get(k) for k in ('id','topic','title','body','platforms','state','created_at','updated_at','topic_fingerprint','last_error')}
+            row['has_generated_draft']=bool(str(item.get('body') or '').strip())
+            if epoch is None or epoch>=cutoff:
+                in_window.append(row)
+            else:
+                excluded_epochs.append(epoch)
+                month_key=datetime.fromtimestamp(epoch,tz=timezone.utc).strftime('%Y-%m')
+                by_month[month_key]=by_month.get(month_key,0)+1
+                plats=item.get('platforms') or []
+                if isinstance(plats,str):plats=[plats]
+                for plat in (plats or ['unknown']):
+                    pkey=str(plat)
+                    by_platform[pkey]=by_platform.get(pkey,0)+1
+        date_range=None
+        if excluded_epochs:
+            date_range={
+                'earliest_utc':datetime.fromtimestamp(min(excluded_epochs),tz=timezone.utc).isoformat().replace('+00:00','Z'),
+                'latest_utc':datetime.fromtimestamp(max(excluded_epochs),tz=timezone.utc).isoformat().replace('+00:00','Z'),
+            }
+        payload={
+            'window_days':window_days,
+            'generated_at_utc':datetime.fromtimestamp(now,tz=timezone.utc).isoformat().replace('+00:00','Z'),
+            'window_cutoff_utc':datetime.fromtimestamp(cutoff,tz=timezone.utc).isoformat().replace('+00:00','Z'),
+            'index_rows':len(candidates),
+            'in_window_or_unknown_date_count':len(in_window),
+            'excluded_older_than_window_count':len(excluded_epochs),
+            'excluded_older_date_range':date_range,
+            'excluded_older_by_month':dict(sorted(by_month.items())),
+            'excluded_older_by_platform':dict(sorted(by_platform.items())),
+            'reconciliation_verified':(len(in_window)+len(excluded_epochs)==len(candidates)),
+            'recent_or_unknown_date_rows':in_window,
+            'truncated':False,
+        }
+        if extra:payload.update(extra)
+        return payload
+    material['seven_day_all_channel_history']=_history_window_payload(7)
+    material['current_policy_all_channel_history']=_history_window_payload(history_days,{'lookback_days':history_days,'rulebook':context['rulebook']})
     ops_reg=(semantic.get('source_brief') or {}).get('ops_run_registration') or (semantic.get('candidate_draft_meta') or {}).get('ops_run_registration')
     if isinstance(ops_reg,dict) and ops_reg.get('manifest_path'):
         mpath=Path(str(ops_reg['manifest_path']))
@@ -472,6 +505,7 @@ def review_prompt(material,channel):
       '当前唯一候选为context.parts、text_parts中的publication_copy与当前render_manifest/plan，current_source_manifest是其真实版本引用。严格按review_domains区分当前参考正文、实际公开文案和图片；不可把长参考正文当成Twitter待发caption，也不可对缺证结论自动通过。'
       'immutable_workflow_history和complete_original_review_archive保留旧attempt/旧拒稿/旧图完整证据，禁止混作本轮候选或继承结论。真实当前source_binding与每个文件SHA已正式预读，完整当前规则技能、正文、文案、版权和七日索引都在本次材料，不需再解码几MB旧流水线探查。')
     header={'context_sha256':canonical_sha(context),'channel':channel,'required_checks':names,'required_skill_sources':list(context['skills']),
+        'required_skill_pins':{name:context['skills'][name]['sha256'] for name in sorted(context['skills'])},
         'visual_files_to_observe':images if channel in {'vlm','watch'} else [],'audio_files_to_observe':audio if channel=='watch'else[]}
     if channel=='auto' and 'vlm' in (context.get('required_checks') or {}) and images:
         instruction+=(' 分通道审查边界（d90）：当前为auto文本/规则/来源审核通道，本通道按设计不分配像素看图权限（visual_files_to_observe为空属正常），'

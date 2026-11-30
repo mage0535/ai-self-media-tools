@@ -3103,8 +3103,13 @@ async def _render_shot_still(name: str, html_path: str, dur: float, out: Path) -
     return str(output) if result.returncode == 0 and output.is_file() else None
 
 
-def _detect_browser_white_warmup(path: str, *, max_seconds: float = 1.5, fps: int = 20) -> float:
-    """Measure the recorder's blank white navigation lead-in from real pixels."""
+def _detect_browser_white_warmup(path: str, *, max_seconds: float = 12.0, fps: int = 20) -> float | None:
+    """Measure the recorder's blank white navigation lead-in from real pixels.
+
+    Returns the timestamp (seconds) of the first non-white rendered frame so the
+    entire about:blank warmup is trimmed cleanly, 0.0 on probe failure/empty
+    stream, or None when every scanned frame is still solid white.
+    """
     width, height = 36, 64
     try:
         result = subprocess.run(
@@ -3119,20 +3124,29 @@ def _detect_browser_white_warmup(path: str, *, max_seconds: float = 1.5, fps: in
         return 0.0
     frame_size = width * height
     frames = len(result.stdout) // frame_size
+    if frames <= 0:
+        return 0.0
     for index in range(frames):
         frame = result.stdout[index * frame_size:(index + 1) * frame_size]
         if not frame:
             break
         mean = sum(frame) / frame_size
         variance = sum((value - mean) ** 2 for value in frame) / frame_size
-        if mean < 250.0 or variance ** 0.5 > 3.0:
-            return max(0.0, (index - 1) / fps)
-    return 0.0
+        if mean < 245.0 or variance ** 0.5 > 3.0:
+            return float(index) / fps
+    return None
 
 
 def _finalize_recorded_shot(webm_path: str, target: Path, duration: float) -> bool:
     """Normalize a Playwright recording while removing measured browser warmup."""
     warmup = _detect_browser_white_warmup(webm_path)
+    if warmup is None:
+        print(
+            f"录制镜头全白/未完成首次绘制，拒绝输出: {target.name}",
+            file=sys.stderr,
+        )
+        return False
+    warmup = max(0.0, float(warmup))
     vf = (
         f"trim=start={warmup:.3f},setpts=PTS-STARTPTS,"
         f"tpad=stop_mode=clone:stop_duration={warmup:.3f},trim=duration={duration:.3f},format=yuv420p"

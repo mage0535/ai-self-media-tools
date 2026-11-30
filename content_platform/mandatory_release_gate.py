@@ -151,10 +151,15 @@ def _resolve_current_policy(store, data_dir, job_id, platform):
     current_rows = store.platform_outputs(job_id, platform=platform)
     visual_roles = {"video", "cover", "image", "inline_image", "project_screenshot",
         "knowledge_card", "article_card", "background", "article_html", "wechat_format"}
+    card_roles = {"knowledge_card", "article_card"}
+    from .mandatory_quality_context import IMAGE_FORMS, VIDEO_FORMS
     form = str(brief.get("content_form") or (job.get("draft_meta") or {}).get("content_form") or "")
     if any(row.get("role") in visual_roles for row in current_rows) or binding_roles & visual_roles:
         names.update({"content/visual-quality-standards", "cover-film-poster"})
-    if any(token in form for token in ("video", "image", "card", "carousel")):
+    if (form in VIDEO_FORMS | IMAGE_FORMS
+            or any(token in form for token in ("video", "image", "card", "carousel"))
+            or any(row.get("role") in card_roles for row in current_rows)
+            or bool(binding_roles & card_roles)):
         names.update({"content/visual-quality-standards", "content/knowledge-card-designer", "cover-film-poster"})
     # additional loader skills 是实际当前source catalogue，而非模型skill名单。
     for item in context.get("skills") or []:

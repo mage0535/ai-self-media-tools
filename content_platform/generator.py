@@ -937,7 +937,12 @@ class DraftGenerator:
             )
         extra += (
             " Never include internal production/cover meta-notes (such as '封面计划用…' or layout promises) "
-            "in the reader-facing body."
+            "in the reader-facing body. Never fabricate or append external article URLs or '同赛道延伸阅读' links "
+            "outside the verified input sources (only cite URLs that appear verbatim in the provided sources). "
+            "Whenever the opening or blueprint promises a concrete structured deliverable (such as an acceptance table "
+            "'验收表' or checklist '检查清单') or specific section structure, deliver that explicit Markdown table or "
+            "structured checklist and every promised section directly in the body (clearly labeled as an illustrative/"
+            "proposed template when not from a live run)."
         )
         return (f"Body must be {size} not counting spaces or line breaks, for Chinese articles, or 900-1600 English words for English articles. "
                 "Organize it under 3-6 Markdown section headings that start with '## '; each heading must be unique and followed by its own paragraphs."
