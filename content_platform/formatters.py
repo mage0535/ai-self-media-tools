@@ -44,6 +44,9 @@ def _strip_html_comments(text):
 def _plain(text):
     cleaned = _strip_html_comments(text)
     cleaned = re.sub(r"^\s*\*[^*\n]{1,32}\*\s*$", "", cleaned, flags=re.MULTILINE)
+    # Preserve fill-in-the-blank underscores (e.g. "编号：____；") instead of stripping '_' into "编号：；".
+    cleaned = re.sub(r"(?<=[:：=（(])\s*_{2,}", "（待填）", cleaned)
+    cleaned = re.sub(r"_{2,}(?=\s*[;；,，。｜|）)])", "（待填）", cleaned)
     return re.sub(r"[#*_`>]+", "", cleaned).strip()
 
 
@@ -108,58 +111,111 @@ def _note_title(title):
 
 
 _STANDALONE_DIVIDER_RE = re.compile(r"^[\s\-—–─_=*•·~]+$")
+_STRUCTURED_ITEM_RE = re.compile(r"^(?:[·•-]\s+|\d+[.、]\s+)")
+
+
+def _is_structured_item(line):
+    return bool(_STRUCTURED_ITEM_RE.match(str(line or "").strip()))
+
+
+def _condense_item_line(line, cap):
+    line = str(line or "").strip()
+    if len(line) <= cap:
+        return line
+    if cap <= 6:
+        return line[:max(0, cap)].strip()
+    cut = max(line.rfind(mark, 0, cap + 1) for mark in "。！？!?；;")
+    if cut >= max(10, int(cap * 0.45)):
+        return line[:cut + 1].strip()
+    cut = max(line.rfind(mark, 0, cap + 1) for mark in "，,、｜|：:")
+    if cut >= max(10, int(cap * 0.45)):
+        return line[:cut].rstrip("，,、｜|：: ").strip()
+    return line[:cap].rstrip("，,、｜|：: ").strip()
+
+
+def _fit_structured_lines(lines, budget):
+    """Keep all structured rows/bullets intact, condensing only overlong rows via water-filling when needed."""
+    joined = "\n".join(lines)
+    if len(joined) <= budget:
+        return list(lines)
+    n = len(lines)
+    avail = budget - max(0, n - 1)
+    if n >= 2 and avail // n >= 14:
+        caps = [0] * n
+        open_idx = list(range(n))
+        rem = avail
+        while open_idx and rem > 0:
+            share = max(1, rem // len(open_idx))
+            next_open = []
+            used = 0
+            for i in open_idx:
+                need = len(lines[i]) - caps[i]
+                if need <= share:
+                    caps[i] += need
+                    used += need
+                else:
+                    caps[i] += share
+                    used += share
+                    next_open.append(i)
+            rem -= used
+            if used == 0 or len(next_open) == len(open_idx):
+                break
+            open_idx = next_open
+        condensed = [_condense_item_line(ln, caps[i]) for i, ln in enumerate(lines)]
+        if all(condensed) and len("\n".join(condensed)) <= budget:
+            return condensed
+    kept = []
+    used = 0
+    for ln in lines:
+        add = len(ln) + (1 if kept else 0)
+        if used + add <= budget:
+            kept.append(ln)
+            used += add
+        elif not kept:
+            kept.append(_condense_item_line(ln, budget))
+            break
+        else:
+            break
+    return kept
 
 
 def _trim_at_sentence(text, limit):
     text = str(text or "").strip()
     if limit <= 0 or len(text) <= limit:
         return text[:max(0, limit)].strip()
-    # d91/d91c: If text introduces a compact table/checklist ("以下是待填模板：\n· ..."), preserve the
-    # structured `· ` rows FIRST and compact the prose intro around them so saveable XHS checklists/tables
-    # are never chopped off while leaving a dangling "下面是验证表模板" lead-in behind.
-    if "\n· " in text or text.startswith("· "):
-        all_lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-        first_item = next((i for i, ln in enumerate(all_lines) if ln.startswith("· ")), -1)
-        if first_item >= 0:
-            prose_part = "\n".join(all_lines[:first_item]).strip()
-            item_lines = all_lines[first_item:]
-            kept_items = []
-            items_budget = limit if not prose_part else max(min(limit, len("\n".join(item_lines))), int(limit * 0.72))
-            used_items = 0
-            for ln in item_lines:
-                add = len(ln) + (1 if kept_items else 0)
-                if used_items + add <= items_budget:
-                    kept_items.append(ln)
-                    used_items += add
-                elif not kept_items:
-                    kept_items.append(ln[:items_budget].strip())
-                    used_items = len(kept_items[0])
-                    break
-                else:
-                    break
-            if kept_items:
-                items_str = "\n".join(kept_items)
-                if not prose_part:
-                    return items_str
-                prose_budget = limit - len(items_str) - 1
-                if prose_budget >= 18:
-                    # Keep the trailing lead-in sentence or compact intro within prose_budget,
-                    # NEVER slicing mid-clause right before a `· ` checklist/table block (d95).
-                    if len(prose_part) <= prose_budget:
-                        return prose_part + "\n" + items_str
-                    # Prefer the last sentence (closest lead-in to the table) if it fits cleanly.
-                    sents = [s.strip() for s in re.split(r"(?<=[。！？!?])", prose_part) if s.strip()]
-                    if sents and 8 <= len(sents[-1]) <= prose_budget:
-                        return sents[-1] + "\n" + items_str
-                    cut_p = max(prose_part.rfind(m, 0, prose_budget + 1) for m in "。！？!?；;：:")
-                    lead = prose_part[:cut_p + 1].strip() if cut_p >= 12 else ""
-                    if not lead:
-                        cut_c = max(prose_part.rfind(m, 0, prose_budget + 1) for m in "，,")
-                        if cut_c >= 12:
-                            lead = prose_part[:cut_c].strip().rstrip("：:") + "："
-                    if lead and len(lead) <= prose_budget:
-                        return lead + "\n" + items_str
+    # d91/d91c/d108: Preserve structured checklist/table blocks ('· ', '- ', '• ', '1. ') FIRST,
+    # water-fill condensing long items so all promised states/rows survive instead of dropping tail items.
+    all_lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    structured_indices = [i for i, ln in enumerate(all_lines) if _is_structured_item(ln)]
+    if structured_indices:
+        first_item, last_item = structured_indices[0], structured_indices[-1]
+        prose_part = "\n".join(all_lines[:first_item]).strip()
+        item_lines = all_lines[first_item:last_item + 1]
+        items_budget = limit if not prose_part else max(min(limit, len("\n".join(item_lines))), int(limit * 0.78))
+        kept_items = _fit_structured_lines(item_lines, items_budget)
+        if kept_items:
+            items_str = "\n".join(kept_items)
+            if not prose_part:
                 return items_str
+            prose_budget = limit - len(items_str) - 1
+            if prose_budget >= 18:
+                # Keep the trailing lead-in sentence or compact intro within prose_budget,
+                # NEVER slicing mid-clause right before a structured checklist/table block (d95).
+                if len(prose_part) <= prose_budget:
+                    return prose_part + "\n" + items_str
+                # Prefer the last sentence (closest lead-in to the table) if it fits cleanly.
+                sents = [s.strip() for s in re.split(r"(?<=[。！？!?])", prose_part) if s.strip()]
+                if sents and 8 <= len(sents[-1]) <= prose_budget:
+                    return sents[-1] + "\n" + items_str
+                cut_p = max(prose_part.rfind(m, 0, prose_budget + 1) for m in "。！？!?；;：:")
+                lead = prose_part[:cut_p + 1].strip() if cut_p >= 12 else ""
+                if not lead:
+                    cut_c = max(prose_part.rfind(m, 0, prose_budget + 1) for m in "，,")
+                    if cut_c >= 12:
+                        lead = prose_part[:cut_c].strip().rstrip("：:") + "："
+                if lead and len(lead) <= prose_budget:
+                    return lead + "\n" + items_str
+            return items_str
     cut = max(text.rfind(mark, 0, limit + 1) for mark in "。！？!?；;")
     if cut >= max(24, limit // 2) and not text[:cut + 1].rstrip().endswith(("：", ":")):
         return text[:cut + 1].strip()
@@ -183,7 +239,13 @@ def _note_blocks_tagged(body):
         if all(line.startswith("|") for line in lines):
             rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in lines]
             rows = [row for row in rows if not all(re.fullmatch(r":?-{2,}:?", cell) for cell in row if cell)]
-            lines = ["· " + "｜".join(_plain(cell) for cell in row if cell) for row in rows]
+            lines = [
+                "· " + "｜".join(
+                    "（待填）" if re.fullmatch(r"_{2,}", cell) else _plain(cell)
+                    for cell in row if cell
+                )
+                for row in rows
+            ]
         lines = [line for line in lines if not _STANDALONE_DIVIDER_RE.fullmatch(line)]
         if not lines:
             continue
@@ -297,9 +359,12 @@ def _note_text(hook, body):
             n_sec = len(usable_sections)
             if n_sec:
                 # Two-pass fair allocation: short sections keep full length; checklist/table sections
-                # ("· " rows) receive 2.2x share priority so saveable XHS templates survive intact (d96).
+                # ("· " / "- " / numbered rows) receive 2.6x share priority so saveable XHS templates survive intact (d96/d108).
                 raw_lens = [len(b) for _, b in usable_sections]
-                weights = [2.2 if ("\n· " in b or b.startswith("· ")) else 1.0 for _, b in usable_sections]
+                weights = [
+                    2.6 if any(_is_structured_item(ln) for ln in b.splitlines()) else 1.0
+                    for _, b in usable_sections
+                ]
                 shares = [0] * n_sec
                 rem_b = body_budget
                 open_idx = list(range(n_sec))

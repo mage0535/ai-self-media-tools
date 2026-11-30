@@ -911,7 +911,7 @@ class MediaBridge:
     def _generate_image(self, job, output_dir, cfg,*,semantic_requirements=None):
         meta=job.get('draft_meta') or {}
         if (not semantic_requirements and meta.get('content_form') in {'image_text','image_text_post'}
-                and not any(p in {'kuaishou','douyin','shipinhao','tiktok','youtube','bilibili'} for p in job.get('platforms') or [])):
+                and not any(str(p).casefold() in {'kuaishou','douyin','shipinhao','tiktok','youtube','bilibili','wechat','weixin','wechat_official'} for p in job.get('platforms') or [])):
             return self._render_current_image_text(job,output_dir)
         if (job.get('brief') or {}).get('content_mode')=='original_knowledge':
             from .original_knowledge import validate_original_asset_inputs

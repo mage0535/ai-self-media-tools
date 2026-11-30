@@ -905,8 +905,13 @@ class DraftGenerator:
         # MED65 (11-09 CST): Zhihu's native rule 2000_5000_words failed both drafts at 1812/1872 Han characters and
         # passed every Zhihu draft from 2085 up, so Zhihu aims higher while staying under the 3000 article gate.
         # MED73 (11-10 CST): a Zhihu article came back with 1997 Han characters; English terms and code filled the rest.
-        size = ("2400-2900 characters, at least 2200 of them Chinese 汉字 (English terms, code and numbers do not count; "
-                "keep them short),") if "zhihu" in platforms else "1600-2600 Chinese characters"
+        if "zhihu" in platforms:
+            size = ("2400-2900 characters, at least 2200 of them Chinese 汉字 (English terms, code and numbers do not count; "
+                    "keep them short),")
+        elif "xiaohongshu" in platforms or "rednote" in platforms:
+            size = "1250-1500 Chinese characters"
+        else:
+            size = "1600-2600 Chinese characters"
         extra = ""
         if platforms & {"zhihu", "juejin", "wechat"}:
             extra += (
@@ -935,7 +940,8 @@ class DraftGenerator:
                 "as '假设情境/拟议方案（待现场验证）' in the note body, and accurately distinguish reported source figures "
                 "(e.g., coverage rate) from unverified production outcomes instead of broadly saying '没有公布结果'. "
                 "Keep any decision/classification checklist compact (at most 4 concise rows with explicit anomaly/"
-                "escalation branches, never referencing an external '下表')."
+                "escalation branches, never referencing an external '下表'). Use '（待填）' instead of raw underscores "
+                "'____' for blank template fields so plain-text note formatting stays clean."
             )
         extra += (
             " Never include internal production/cover meta-notes (such as '封面计划用…' or layout promises) "

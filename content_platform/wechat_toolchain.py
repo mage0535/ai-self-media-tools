@@ -433,10 +433,17 @@ def _build_packet_fields(job: dict[str, Any], draft: dict[str, Any], body: str, 
         {"candidate": f"{short_base[:12]}：先做离线回放清单"[:24], "chars": len(f"{short_base[:12]}：先做离线回放清单"[:24]), "fatigue_term_count": sum(1 for t in fatigue_terms if t in short_base[:12]), "selected": False, "reason": "checklist framing alternative"},
         {"candidate": f"{short_base[:12]}为什么不能直接放行"[:24], "chars": len(f"{short_base[:12]}为什么不能直接放行"[:24]), "fatigue_term_count": sum(1 for t in fatigue_terms if t in short_base[:12]), "selected": False, "reason": "risk-question framing alternative"},
     ]
+    slot_form = str(
+        (job.get("brief") or {}).get("content_form")
+        or (job.get("draft_meta") or {}).get("content_form")
+        or (draft.get("draft_meta") or {}).get("content_form")
+        or ""
+    ).casefold()
+    is_image_post = slot_form in {"image_text_post", "wechat_image_post", "newspic"}
     return {
         "preflight_manifest": build_preflight_manifest(
             channel="wechat",
-            content_type="long_article",
+            content_type="wechat_image_post" if is_image_post else "long_article",
             strategy_source="hermes_writer" if hermes_selected else "wewrite_llm_write",
             strategy_result_path=str(run_dir / "brief.md"),
             strategy_summary=strategy_reason,
@@ -484,7 +491,7 @@ def _build_packet_fields(job: dict[str, Any], draft: dict[str, Any], body: str, 
         "concrete_case": topic_label,
         "actionable_checklist": checklist,
         "tool_invocations": {writer_slug: invocation},
-        "wechat_image_post_plan": _wechat_image_post_plan(title, sections, required=False),
+        "wechat_image_post_plan": _wechat_image_post_plan(title, sections, required=is_image_post),
     }
 
 

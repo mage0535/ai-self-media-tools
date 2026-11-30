@@ -92,11 +92,11 @@ def generate_cover(
         except Exception:
             layout = "hero"
 
-    fintech_width = 940 if orientation == "vertical" else 1360
+    fintech_width = 888 if orientation == "vertical" else 1360
     if layout == "premium_fintech":
         title_lines = [part.strip() for part in h1.replace("<br>", "\n").splitlines() if part.strip()]
         max_line_chars = max((len(line) for line in title_lines), default=1)
-        fintech_font_px = 104 if highlight else min(124, max(78, int((fintech_width - 80) / max(max_line_chars, 1))))
+        fintech_font_px = 104 if highlight else min(88, max(72, int((fintech_width - 80) / max(max_line_chars, 1))))
     else:
         title_lines = []
         fintech_font_px = 104
@@ -139,7 +139,7 @@ def generate_cover(
         content_css = "position:absolute; left:80px; right:80px; top:80px; z-index:2; display:flex; flex-direction:column; align-items:flex-start; padding:0;"
         overlay_css = "position:absolute; inset:0; background:linear-gradient(145deg,rgba(10,18,30,.4),rgba(10,18,30,.12) 35%,transparent 70%);"
     elif layout == "premium_fintech":
-        content_css = f"position:absolute; left:70px; top:260px; width:{fintech_width}px; z-index:2; display:flex; flex-direction:column; align-items:flex-start; padding:0;"
+        content_css = f"position:absolute; left:96px; top:260px; width:{fintech_width}px; z-index:2; display:flex; flex-direction:column; align-items:flex-start; padding:0;"
         overlay_css = "position:absolute; inset:0; background:linear-gradient(180deg,rgba(4,12,18,.46) 0%,rgba(4,12,18,.34) 44%,rgba(4,12,18,.08) 76%,transparent 100%);"
     else:
         content_css = f"position:absolute; inset:0; z-index:2; display:flex; flex-direction:column; justify-content:center; padding:{padding};"
