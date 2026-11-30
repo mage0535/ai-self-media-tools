@@ -2225,11 +2225,19 @@ class Pipeline:
             meta["asset_mix_plan"] = self._rendered_asset_mix(list(provenance.values()), draft, data_dir=self.data_dir)
             # The pre-render plan claimed rights-cleared real photos for every image; gates now read what was made.
             plan = meta.get("real_scene_background_plan")
-            if isinstance(plan, dict) and "wechat" not in {str(item).casefold() for item in platforms}:  # WeChat cards bind their own photos.
-                plan["backgrounds"] = [self._rendered_background(row) for row in provenance.values()]
-                if plan["backgrounds"] and not any(b.get("real_scene") for b in plan["backgrounds"]):
+            content_form = str(meta.get("content_form") or (draft.get("brief") or {}).get("content_form") or "").casefold()
+            is_wechat_newspic = (
+                "wechat" in {str(item).casefold() for item in platforms}
+                and content_form in {"image_text_post", "wechat_image_post", "newspic"}
+            )
+            if isinstance(plan, dict) and not is_wechat_newspic:
+                rendered_bgs = [self._rendered_background(row) for row in provenance.values()]
+                plan["backgrounds"] = rendered_bgs
+                if "per_slide_backgrounds" in plan:
+                    plan["per_slide_backgrounds"] = rendered_bgs
+                if rendered_bgs and not any(b.get("real_scene") for b in rendered_bgs):
                     plan["primary_background_kind"] = "declared_generated_illustration"
-                elif plan["backgrounds"] and any(not b.get("real_scene") for b in plan["backgrounds"]):
+                elif rendered_bgs and any(not b.get("real_scene") for b in rendered_bgs):
                     plan["primary_background_kind"] = "mixed_real_photo_and_declared_generated_illustration"
             if mappings:
                 meta["section_image_map"] = mappings

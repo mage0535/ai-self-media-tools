@@ -158,9 +158,18 @@ def render_wechat_knowledge_cards(store,data_dir,job_id,draft,config):
                 checksum=hashlib.sha256(png.read_bytes()).hexdigest()
                 store.add_artifact(job_id,'knowledge_card',png,checksum)
                 store.add_artifact(job_id,'knowledge_card_html',document,hashlib.sha256(document.read_bytes()).hexdigest())
-                proof['cards'].append({'section':section,'path':str(png),'sha256':checksum,
-                    'html_sha256':hashlib.sha256(document.read_bytes()).hexdigest(),
-                    'input_sha256':hashlib.sha256(json.dumps({'section':section,'paragraphs':paragraphs,'background_sha256':hashlib.sha256(background.read_bytes()).hexdigest()},ensure_ascii=False,sort_keys=True).encode()).hexdigest()})
+                proof['cards'].append({
+                    'section': section,
+                    'path': str(png),
+                    'sha256': checksum,
+                    'origin': 'self_rendered_knowledge_card_from_bound_asset',
+                    'background_path': str(background),
+                    'background_sha256': artifact['checksum'],
+                    'renderer_sha256': proof['renderer_sha256'],
+                    'skill_sha256': proof['skill_sha256'],
+                    'html_sha256': hashlib.sha256(document.read_bytes()).hexdigest(),
+                    'input_sha256': hashlib.sha256(json.dumps({'section':section,'paragraphs':paragraphs,'background_sha256':hashlib.sha256(background.read_bytes()).hexdigest()},ensure_ascii=False,sort_keys=True).encode()).hexdigest(),
+                })
         finally:browser.close()
     proof_path=output/'execution.json';proof_path.write_text(json.dumps(proof,ensure_ascii=False,indent=2),encoding='utf-8')
     draft['draft_meta']['rendered_knowledge_cards']=proof['cards']

@@ -96,7 +96,7 @@ def generate_cover(
     if layout == "premium_fintech":
         title_lines = [part.strip() for part in h1.replace("<br>", "\n").splitlines() if part.strip()]
         max_line_chars = max((len(line) for line in title_lines), default=1)
-        fintech_font_px = 104 if highlight else min(104, max(72, int((fintech_width - 60) / max(max_line_chars, 1))))
+        fintech_font_px = 104 if highlight else min(124, max(78, int((fintech_width - 80) / max(max_line_chars, 1))))
     else:
         title_lines = []
         fintech_font_px = 104
@@ -108,7 +108,7 @@ def generate_cover(
     elif layout == "premium_fintech":
         # MED100/d93: keep full-width high-contrast plate, crisp zero-shadow glyphs, and adaptive font sizing
         # inside the safe zone so 7-9 char CJK lines pass both full-size and 270px thumbnail OCR cleanly.
-        letter_spacing = "-0.025em" if highlight else "0em"
+        letter_spacing = "-0.025em" if highlight else "0.06em"
         title_color = "#f4f1e8" if highlight else "#ffffff"
         title_shadow = "text-shadow:0 5px 18px rgba(0,0,0,0.72);" if highlight else "text-shadow:none;"
         title_style = f"font-size:{fintech_font_px}px; line-height:1.12; font-weight:900; letter-spacing:{letter_spacing}; color:{title_color}; {title_shadow} margin:0;"
@@ -139,8 +139,8 @@ def generate_cover(
         content_css = "position:absolute; left:80px; right:80px; top:80px; z-index:2; display:flex; flex-direction:column; align-items:flex-start; padding:0;"
         overlay_css = "position:absolute; inset:0; background:linear-gradient(145deg,rgba(10,18,30,.4),rgba(10,18,30,.12) 35%,transparent 70%);"
     elif layout == "premium_fintech":
-        content_css = f"position:absolute; left:70px; top:290px; width:{fintech_width}px; z-index:2; display:flex; flex-direction:column; align-items:flex-start; padding:0;"
-        overlay_css = "position:absolute; inset:0; background:linear-gradient(90deg,rgba(4,12,18,.4) 0%,rgba(4,12,18,.2) 48%,transparent 76%);"
+        content_css = f"position:absolute; left:70px; top:260px; width:{fintech_width}px; z-index:2; display:flex; flex-direction:column; align-items:flex-start; padding:0;"
+        overlay_css = "position:absolute; inset:0; background:linear-gradient(180deg,rgba(4,12,18,.46) 0%,rgba(4,12,18,.34) 44%,rgba(4,12,18,.08) 76%,transparent 100%);"
     else:
         content_css = f"position:absolute; inset:0; z-index:2; display:flex; flex-direction:column; justify-content:center; padding:{padding};"
         overlay_css = "position:absolute; inset:0; background:linear-gradient(180deg,rgba(10,18,30,.4),rgba(10,18,30,.12) 35%,transparent 70%);"
@@ -159,14 +159,14 @@ def generate_cover(
     html = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>
 * {{ margin:0; padding:0; box-sizing:border-box; }}
 body {{ width:{W}px; height:{H}px; overflow:hidden; font-family:'Noto Sans CJK SC',sans-serif; }}
-.bg {{ position:absolute; inset:0; background:url(data:image/jpeg;base64,{b64}) center/cover no-repeat; }}
+.bg {{ position:absolute; inset:0; background:url(data:image/jpeg;base64,{b64}) center/cover no-repeat; filter:brightness(0.92) contrast(0.92); }}
 .overlay {{ {overlay_css} }}
 .functional-role-sprite {{ position:absolute;right:64px;bottom:280px;z-index:3;filter:drop-shadow(0 9px 12px rgba(0,0,0,.25)); }}
 .content {{ {content_css} }}
 .tag {{ display:inline-block; align-self:flex-start; padding:16px 38px; background:rgba(255,255,255,0.14); border:1px solid rgba(255,255,255,0.35); border-radius:50px; color:#fff; font-size:30px; font-weight:600; margin-bottom:46px; }}
 .title {{ {title_style} }}
-.title-line {{ {title_style} display:block; width:max-content; max-width:{fintech_width}px; white-space:nowrap; background:rgba(4,12,18,0.90); padding:8px 18px 10px 14px; margin-bottom:12px; border-radius:4px; }}
-.title-line:nth-child(2) {{ color:#f4c95d; }}
+.title-line {{ {title_style} display:block; width:max-content; max-width:{fintech_width}px; white-space:nowrap; background:#06101a; padding:16px 38px 18px 34px; margin-bottom:20px; border-radius:6px; }}
+.title-line:nth-child(2) {{ color:#ffe082; }}
 .hl {{ color:#ffd54d; }}
 .sub {{ {sub_style} }}
 .hookbox {{ {hook_style} }}

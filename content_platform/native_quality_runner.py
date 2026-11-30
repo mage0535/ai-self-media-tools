@@ -89,7 +89,7 @@ def collect_material(store,context):
         material['artifact_inventory'][part]=[]
         for pin in pins:
             checked=_pin(pin,'native_review_part');path=Path(checked['path']);material['artifact_inventory'][part].append({**checked,'bytes':path.stat().st_size})
-            if part not in VISUAL_PARTS|{'narration','voice_segments','bgm'}:
+            if part not in (VISUAL_PARTS - {'article_render'}) | {'narration','voice_segments','bgm'}:
                 try:material['text_parts'].setdefault(part,[]).append({'pin':checked,'text':path.read_text(encoding='utf-8-sig')})
                 except UnicodeError:material['text_parts'].setdefault(part,[]).append({'pin':checked,'unsupported_binary':True})
     # Read the original cross-channel index, not a new empty ledger. No truncation can qualify dedup.
@@ -511,6 +511,15 @@ def review_prompt(material,channel):
         instruction+=(' 分通道审查边界（d90）：当前为auto文本/规则/来源审核通道，本通道按设计不分配像素看图权限（visual_files_to_observe为空属正常），'
             '紧随其后的必经vlm通道将逐张实看全部当前视觉件像素并把关无伪字/假UI/水印/纯色卡/畸形；'
             '因此auto通道对视觉相关规则仅核验版权清单、SHA绑定、尺寸/OCR预读、AI声明与图文锚点一致性，不得仅因auto通道未看像素而判失败或阻断进入vlm通道。')
+    if channel=='auto' and context.get('platform')=='wechat':
+        instruction+=(' 公众号投前阶段边界（d104）：text_parts.article_render 为本地已渲染的 wechat_review.html（含内联CSS与全部段图/知识卡<img>标签），'
+            '请结合 publication_copy.html 与 text_parts.article_render 实查 css_inline 与 inline_img_tags_in_body。'
+            '微信远端 CDN 上传（cover_cdn_required 的 thumb_media_id、media/uploadimg 远端图片URL、draft/batchget 回查）以及推送排期窗口'
+            '（wechat_editorial_frequency_control / wechat_14_day_recovery_frequency_control 的实际发出时间）均按架构严格发生在 native_quality 通过之后'
+            '（由 OLD 白名单 wechat-relay 仅推送草稿箱并执行 batchget 回查，不公开发布），因此投前 auto 通道核验本地封面SHA、本地HTML/锚点与14日state.db历史频控，'
+            '不得因远端上传尚未执行而阻断进入草稿箱链路。若当前槽位为长文（long_article/long_form_article），贴图/newspic 专用规则'
+            '（wechat_image_post_*、image_text_card_recipe_required、image_text_card_recipe_cli_gate）按长文形态不适用。'
+            '三张嵌入知识卡（article_cards）的版权衍生链见 draft_meta.rendered_knowledge_cards（每张卡的 background_sha256 绑定至 rights 清单内原图与 renderer_sha256/skill_sha256）。')
     instruction+=' 当前规则材料已经隐藏凭据示例，原字节SHA保留；禁止读取auth.json、.env、cookie或密钥，不要打印任何token。'
     encoded=compact_review_material(material)
     instruction+=' 材料采用无损共享源编码：material内仅有reference_key单键的对象指向unique_sources中同短ID的完整原文/对象；该ID不是SHA和审核结论。'+\

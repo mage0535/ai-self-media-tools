@@ -326,10 +326,9 @@ def _write_brief(path: Path, topic: str, draft: dict[str, Any], job: dict[str, A
         "- First 200 chars: include reader pain, concrete payoff, and why this matters now.",
         f"- Retention: add a new conflict, example, checklist, or decision point about every {playbook.get('article_structure', {}).get('retention_hook_interval_chars', 350)} Chinese chars.",
         "- Structure: rotate among story-driven case, contrast test, contrarian opinion, reader Q&A, and open-source note; do not reuse the old 痛点-先说结论-三条路线-踩坑-建议 template.",
-        "- Interaction: end with one specific comment question plus one keyword reply CTA; do not stack multiple CTAs.",
-        f"- Backend reply keywords to use when natural: {', '.join(interaction.get('backend_reply_keywords') or ['工具箱', '清单', 'GitHub', '自动化'])}.",
-        f"- Search intent keywords to weave naturally: {', '.join(seo_geo.get('primary_keywords') or ['AI效率工具', 'AI自动化', '开源项目', 'GitHub精选', 'AI工作流'])}.",
-        "- Review fallback: if WeChat data APIs are unavailable, require a manual backend metrics row after publishing.",
+        "- Interaction: end with ONE single primary CTA (one specific reader discussion question + one concrete reason to share/save with colleagues); do NOT stack a second keyword auto-reply CTA or promise unconfigured backend templates.",
+        f"- Search intent keywords to weave naturally into opening and headings: {', '.join(seo_geo.get('primary_keywords') or ['AI效率工具', 'AI自动化', '开源项目', 'GitHub精选', 'AI工作流'])}.",
+        "- Reader-facing hygiene: output ONLY clean reader-facing Markdown; NEVER include HTML comments (`<!-- ... -->`), internal editorial notes, or backend data-collection instructions. Never invent company or client names not present in the verified source (use anonymized roles like '某制造企业排产调度员（假设设例）' and label illustrative walkthroughs clearly in the opening). Include a concise '## 参考来源' section citing only verified URLs from the brief.",
         "",
         "## Topic",
         topic,
@@ -355,15 +354,16 @@ def _extract_run_id(stdout: str) -> str:
 
 
 def _split_article(text: str) -> tuple[str, str]:
-    lines = [line.rstrip() for line in text.strip().splitlines()]
+    cleaned = re.sub(r"<!--.*?-->", "", str(text or ""), flags=re.DOTALL).strip()
+    lines = [line.rstrip() for line in cleaned.splitlines()]
     while lines and not lines[0].strip():
         lines.pop(0)
     if not lines:
         return "", ""
     first = lines[0].strip().lstrip("#").strip()
-    if len(first) <= 80 and len(lines) > 1:
+    if first and len(first) <= 80 and len(lines) > 1 and not first.startswith("<!--"):
         return first, "\n".join(lines[1:]).strip()
-    return "", text.strip()
+    return "", cleaned
 
 
 def _build_packet_fields(job: dict[str, Any], draft: dict[str, Any], body: str, invocation: dict[str, Any], run_dir: Path) -> dict[str, Any]:
@@ -389,6 +389,22 @@ def _build_packet_fields(job: dict[str, Any], draft: dict[str, Any], body: str, 
     ]
     strategy_reason = f"{writer_label} long-form article with theme and inline image planning"
     growth_strategy = build_growth_strategy(["wechat"], "long_article", (job.get("historical_feedback") or {}))
+    card_layouts = ["split_comparison", "step_checklist", "decision_matrix"]
+    topic_label = str(job.get("topic") or title).strip()
+    checklist = [s for s in sections[:3] if s and not s.startswith("section_")]
+    if len(checklist) < 3:
+        checklist = [
+            f"核对「{title[:16]}」前置条件与授权边界",
+            "使用脱敏样本完成离线对照验证",
+            "保留人工复核签字与异常回退记录",
+        ]
+    fatigue_terms = ("实测", "自动化", "工具", "AI")
+    short_base = re.split(r"[：:？?！!｜|]", title)[0].strip() or title[:12]
+    title_candidates = [
+        {"candidate": title[:24], "chars": len(title[:24]), "fatigue_term_count": sum(1 for t in fatigue_terms if t in title[:24]), "selected": True, "reason": "keyword-frontloaded reader payoff within 24-char cap"},
+        {"candidate": f"{short_base[:12]}：先做离线回放清单"[:24], "chars": len(f"{short_base[:12]}：先做离线回放清单"[:24]), "fatigue_term_count": sum(1 for t in fatigue_terms if t in short_base[:12]), "selected": False, "reason": "checklist framing alternative"},
+        {"candidate": f"{short_base[:12]}为什么不能直接放行"[:24], "chars": len(f"{short_base[:12]}为什么不能直接放行"[:24]), "fatigue_term_count": sum(1 for t in fatigue_terms if t in short_base[:12]), "selected": False, "reason": "risk-question framing alternative"},
+    ]
     return {
         "preflight_manifest": build_preflight_manifest(
             channel="wechat",
@@ -396,7 +412,7 @@ def _build_packet_fields(job: dict[str, Any], draft: dict[str, Any], body: str, 
             strategy_source="hermes_writer" if hermes_selected else "wewrite_llm_write",
             strategy_result_path=str(run_dir / "brief.md"),
             strategy_summary=strategy_reason,
-            selected_topic=str(job.get("topic") or title),
+            selected_topic=topic_label,
             selection_reason="selected by channel-specific operation analysis or provided job topic",
             content_angle="case-led operational long article",
             required_assets=["cover", "inline_images", "embedded_knowledge_cards"],
@@ -408,14 +424,15 @@ def _build_packet_fields(job: dict[str, Any], draft: dict[str, Any], body: str, 
         "visual_content_policy": policy,
         "opening_hook": _opening_hook(body),
         "hook_type": "case_conflict_reader_payoff",
+        "title_candidates": title_candidates,
         "sections": sections[:5] if len(sections) >= 5 else sections + [f"section_{i}" for i in range(len(sections) + 1, 6)],
         "visual_template_selection": {"selected": f"{writer_slug}_case_feature_109_theme", "ranked_scores": [{"template": f"{writer_slug}_case_feature_109_theme", "score": 92}], "recent_same_platform_templates": [], "penalties": {}},
-        "strategy_brief": {"target_user": "AI operators", "channel_lane": "AI operations", "topic_basis": str(job.get("topic") or title), "click_reason": "specific mistake and repair path", "reader_payoff": "a reusable operational checklist", "chosen_structure": "case-breakdown-method", "content_form": "longform article", "seo_geo_intent": "WeChat search and recommendation intent for AI operations", "selected_theme_reason": strategy_reason, "growth_goal": growth_strategy.get("wechat_growth_playbook", {}).get("primary_goal", "")},
+        "strategy_brief": {"target_user": "AI operators", "channel_lane": "AI operations", "topic_basis": topic_label, "click_reason": "specific mistake and repair path", "reader_payoff": "a reusable operational checklist", "chosen_structure": "case-breakdown-method", "content_form": "longform article", "seo_geo_intent": "WeChat search and recommendation intent for AI operations", "selected_theme_reason": strategy_reason, "growth_goal": growth_strategy.get("wechat_growth_playbook", {}).get("primary_goal", "")},
         "growth_strategy": growth_strategy,
         "section_image_map": section_map,
-        "real_scene_background_plan": {"required": True, "source_policy": "licensed_or_verified_real_scene_assets", "primary_background_kind": "real_scene_photo", "no_css_gradient_primary": True, "per_slide_backgrounds": backgrounds},
+        "real_scene_background_plan": {"required": True, "source_policy": "licensed_or_verified_real_scene_assets", "primary_background_kind": "declared_generated_illustration", "no_css_gradient_primary": True, "per_slide_backgrounds": backgrounds},
         "knowledge_card_plan": {"skill": KNOWLEDGE_CARD_SKILL, "card_type": "knowledge_summary", "platform": "wechat", "audience": "operators", "visual_scheme": "professional", "typography_hierarchy": "4:2:1", "self_check": ["readability", "attraction", "information_density", "share_or_save_value", "visual_match", "mobile_safe_boundaries"]},
-        "embedded_knowledge_cards": [{"section": item["section"], "card_type": "step_tutorial", "layout": "timeline", "visual_subject": item["purpose"], "information_value": "explains adjacent article point", "self_check": ["readability", "attraction", "information_density", "visual_match"]} for item in section_map],
+        "embedded_knowledge_cards": [{"section": item["section"], "card_type": "step_tutorial", "layout": card_layouts[idx % len(card_layouts)], "visual_subject": item["purpose"], "information_value": "explains adjacent article point", "self_check": ["readability", "attraction", "information_density", "visual_match"]} for idx, item in enumerate(section_map)],
         "image_text_card_recipe": build_image_text_card_recipe(
             platform="wechat",
             content_type="wechat_image_post",
@@ -428,7 +445,7 @@ def _build_packet_fields(job: dict[str, Any], draft: dict[str, Any], body: str, 
                         zip(section_map, ["split", "timeline", "checklist"], ["warm_field", "minimal_ink", "fresh_green"])
                     )
                 ],
-                {"role": "cta", "title": "comment or keyword reply CTA", "layout": "summary_cta", "palette": "dark_focus", "visual_subject": "reader next step"},
+                {"role": "cta", "title": "single comment discussion CTA", "layout": "summary_cta", "palette": "dark_focus", "visual_subject": "reader next step"},
             ],
             sections=sections,
             content_goal="increase WeChat open rate, full-read rate, saves, comments, and follow conversion",
@@ -436,16 +453,18 @@ def _build_packet_fields(job: dict[str, Any], draft: dict[str, Any], body: str, 
         "cover_design": {"title_text": title, "visual_subject": title[:40], "topic_alignment": "matches article promise", "mobile_readable": True, "visual_hierarchy": "title, pain point, method cue", "template_family": "casebook"},
         "differentiation_dimensions": [f"{writer_slug} professional draft", "case-led structure", "inline visual plan"],
         "reader_payoff": "reader can apply the checklist today",
-        "concrete_case": str(job.get("topic") or title),
-        "actionable_checklist": ["remove duplicate tools", "assign a unique tool role", "set admission rules"],
+        "concrete_case": topic_label,
+        "actionable_checklist": checklist,
         "tool_invocations": {writer_slug: invocation},
-        "wechat_image_post_plan": _wechat_image_post_plan(title, sections),
+        "wechat_image_post_plan": _wechat_image_post_plan(title, sections, required=False),
     }
 
 
-def _wechat_image_post_plan(title: str, sections: list[str]) -> dict[str, Any]:
+def _wechat_image_post_plan(title: str, sections: list[str], *, required: bool = False) -> dict[str, Any]:
     return {
-        "required": True,
+        "required": bool(required),
+        "applicable_to_current_slot": bool(required),
+        "current_slot_content_form": "wechat_image_post" if required else "long_article",
         "content_type": "wechat_image_post",
         "article_type": "newspic",
         "publish_target": "wechat_newspic_draft",

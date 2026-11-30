@@ -37,8 +37,41 @@ def _html_anything(markdown: str) -> str | None:
     return None
 
 
+def _strip_html_comments(text):
+    return re.sub(r"<!--.*?-->", "", str(text or ""), flags=re.DOTALL).strip()
+
+
 def _plain(text):
-    return re.sub(r"[#*_`>]+", "", str(text)).strip()
+    cleaned = _strip_html_comments(text)
+    cleaned = re.sub(r"^\s*\*[^*\n]{1,32}\*\s*$", "", cleaned, flags=re.MULTILINE)
+    return re.sub(r"[#*_`>]+", "", cleaned).strip()
+
+
+def _wechat_digest(title, body, limit=54):
+    """Build a clean reader-facing WeChat digest <= 54 chars without internal comments or headings."""
+    cleaned = _strip_html_comments(body)
+    title_norm = re.sub(r"\s+", "", str(title or ""))
+    candidates = []
+    for raw in cleaned.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith("|") or line.startswith("---"):
+            continue
+        if re.fullmatch(r"\*[^*\n]{1,32}\*", line):
+            continue
+        plain = re.sub(r"[#*_`>\[\]]+", "", line)
+        plain = re.sub(r"\(https?://[^)]+\)", "", plain).strip()
+        if not plain or (title_norm and re.sub(r"\s+", "", plain) == title_norm):
+            continue
+        candidates.append(plain)
+        if sum(len(c) for c in candidates) >= limit * 2:
+            break
+    joined = " ".join(candidates).strip() or _plain(title)
+    if len(joined) <= limit:
+        return joined
+    cut = max(joined.rfind(mark, 0, limit + 1) for mark in "。！？!?；;，,：:")
+    if cut >= max(16, int(limit * 0.45)):
+        return joined[:cut + 1].rstrip("，,：:；; ")
+    return joined[:limit].rstrip("，,：:；; ")
 
 
 XHS_TITLE_LIMIT, XHS_TEXT_LIMIT = 20, 950
@@ -306,19 +339,100 @@ def _hashtags(job):
     return ["#" + word.replace(" ", "") for word in tags]
 
 
+def _inline_wechat_md(text):
+    escaped = html.escape(str(text or ""))
+    escaped = re.sub(r"\*\*(.+?)\*\*", r'<strong style="color:#111827;font-weight:700;">\1</strong>', escaped)
+    escaped = re.sub(r"`([^`]+)`", r'<code style="background:#f3f4f6;color:#111827;padding:1px 5px;border-radius:3px;font-size:14px;">\1</code>', escaped)
+    escaped = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r'<a href="\2" style="color:#1d4ed8;text-decoration:underline;">\1</a>', escaped)
+    return escaped
+
+
 def _html_article(body):
+    cleaned_body = _strip_html_comments(body)
+    lines = cleaned_body.splitlines()
     sections = []
-    for block in str(body).split("\n\n"):
-        clean = block.strip()
-        if not clean:
+    i = 0
+    n = len(lines)
+    while i < n:
+        line = lines[i].strip()
+        if not line:
+            i += 1
             continue
-        if clean.startswith("# "):
-            sections.append(f"<h1>{html.escape(clean[2:])}</h1>")
-        elif clean.startswith("## "):
-            sections.append(f"<h2>{html.escape(clean[3:])}</h2>")
-        else:
-            sections.append(f"<p>{html.escape(_plain(clean)).replace(chr(10), '<br>')}</p>")
-    return "".join(sections)
+        # Markdown pipe table -> styled HTML table
+        if line.startswith("|") and line.endswith("|") and i + 1 < n and re.fullmatch(r"\|[\s:\-|]+\|", lines[i + 1].strip()):
+            header_cells = [c.strip() for c in line.strip("|").split("|")]
+            i += 2
+            body_rows = []
+            while i < n and lines[i].strip().startswith("|") and lines[i].strip().endswith("|"):
+                body_rows.append([c.strip() for c in lines[i].strip().strip("|").split("|")])
+                i += 1
+            ths = "".join(
+                f'<th style="border:1px solid #d1d5db;background:#f3f4f6;padding:8px 10px;text-align:left;font-weight:700;color:#111827;">{_inline_wechat_md(c)}</th>'
+                for c in header_cells
+            )
+            trs = []
+            for r_idx, row in enumerate(body_rows):
+                bg = "#ffffff" if r_idx % 2 == 0 else "#f9fafb"
+                tds = "".join(
+                    f'<td style="border:1px solid #d1d5db;background:{bg};padding:8px 10px;vertical-align:top;color:#1f2937;">{_inline_wechat_md(c)}</td>'
+                    for c in row
+                )
+                trs.append(f"<tr>{tds}</tr>")
+            sections.append(
+                '<table style="width:100%;border-collapse:collapse;margin:16px 0;font-size:14px;line-height:1.6;">'
+                f"<thead><tr>{ths}</tr></thead><tbody>{''.join(trs)}</tbody></table>"
+            )
+            continue
+        if line.startswith("# ") and not line.startswith("## "):
+            sections.append(f'<h1 style="font-size:22px;font-weight:700;line-height:1.4;color:#111827;margin:20px 0 14px;">{_inline_wechat_md(line[2:].strip())}</h1>')
+            i += 1
+            continue
+        if line.startswith("## ") and not line.startswith("### "):
+            sections.append(f'<h2 style="font-size:18px;font-weight:700;line-height:1.45;color:#111827;border-left:4px solid #2563eb;padding-left:10px;margin:24px 0 12px;">{_inline_wechat_md(line[3:].strip())}</h2>')
+            i += 1
+            continue
+        if line.startswith("### "):
+            sections.append(f'<h3 style="font-size:16px;font-weight:700;line-height:1.5;color:#1f2937;margin:18px 0 10px;">{_inline_wechat_md(line[4:].strip())}</h3>')
+            i += 1
+            continue
+        if line.startswith(">"):
+            q_lines = []
+            while i < n and lines[i].strip().startswith(">"):
+                q_lines.append(lines[i].strip().lstrip(">").strip())
+                i += 1
+            inner = "<br>".join(_inline_wechat_md(q) for q in q_lines if q)
+            sections.append(f'<blockquote style="margin:16px 0;padding:12px 14px;background:#f8fafc;border-left:4px solid #3b82f6;color:#334155;font-size:15px;line-height:1.75;">{inner}</blockquote>')
+            continue
+        if re.match(r"^(?:[-*+]\s+|\[[ xX]\]\s+|\d+[.．、]\s+)", line):
+            items = []
+            while i < n and re.match(r"^(?:[-*+]\s+|\[[ xX]\]\s+|\d+[.．、]\s+)", lines[i].strip()):
+                item_text = re.sub(r"^(?:[-*+]\s+(?:\[[ xX]\]\s+)?|\[[ xX]\]\s+|\d+[.．、]\s+)", "", lines[i].strip())
+                items.append(f'<li style="margin:6px 0;line-height:1.75;color:#1f2937;">{_inline_wechat_md(item_text)}</li>')
+                i += 1
+            sections.append(f'<ul style="margin:12px 0 16px;padding-left:22px;">{"".join(items)}</ul>')
+            continue
+        if line in ("---", "***", "___"):
+            sections.append('<hr style="border:none;border-top:1px solid #e5e7eb;margin:20px 0;">')
+            i += 1
+            continue
+        para = [line]
+        i += 1
+        while i < n:
+            nxt = lines[i].strip()
+            if (not nxt or nxt.startswith("#") or nxt.startswith(">") or nxt.startswith("|")
+                    or nxt in ("---", "***", "___")
+                    or re.match(r"^(?:[-*+]\s+|\[[ xX]\]\s+|\d+[.．、]\s+)", nxt)):
+                break
+            para.append(nxt)
+            i += 1
+        sections.append(f'<p style="margin:0 0 14px;font-size:16px;line-height:1.8;color:#1f2937;">{"<br>".join(_inline_wechat_md(p) for p in para)}</p>')
+    return (
+        '<section style="max-width:680px;margin:0 auto;padding:8px 12px;'
+        'font-family:-apple-system,BlinkMacSystemFont,Helvetica Neue,PingFang SC,Microsoft YaHei,sans-serif;'
+        'font-size:16px;line-height:1.8;color:#1f2937;">'
+        + "".join(sections)
+        + "</section>"
+    )
 
 
 def format_threads_copy(job, *, phase='generation'):
@@ -410,8 +524,9 @@ def format_for_platform(job, platform,*,audio_phase='rendered'):
     draft_meta = job.get("draft_meta", {})
     base = {"platform": platform, "sources": job.get("brief", {}).get("sources", []), "profile": profile}
     if platform in {"wechat", "weixin", "wechat_official"}:
-        html_body = _html_anything(body) or _html_article(body)
-        return {**base, "kind": "article", "title": title[:64], "summary": _plain(body)[:120], "html": html_body}
+        clean_body = _strip_html_comments(body)
+        html_body = _html_article(clean_body)
+        return {**base, "kind": "article", "title": title[:64], "summary": _wechat_digest(title, clean_body, limit=54), "html": html_body}
     if platform in {"xiaohongshu", "rednote"}:
         return {**base, "kind": "note", "title": _note_title(title), "text": _note_text(draft_meta.get("hook", ""), body),
                 "hashtags": _hashtags(job), "ai_assisted_disclosure": XHS_AI_DISCLOSURE}

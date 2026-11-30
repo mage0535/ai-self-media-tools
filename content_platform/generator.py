@@ -52,12 +52,14 @@ def strip_model_image_links(text: str) -> str:
 
 
 def strip_web_residue(text: str) -> str:
-    """移除 AI 生成内容中的网页抓取残留（JS 代码 + 导航文本）。
+    """移除 AI 生成内容中的网页抓取残留（HTML 注释 + JS 代码 + 导航文本）。
 
     按行过滤：含 JS 变量/导航词的行整体删除；保留正文行。
     """
+    import html as _html
     import re
-    text = str(text or "")
+    text = re.sub(r"<!--.*?-->", "", str(text or ""), flags=re.DOTALL)
+    text = _html.unescape(text)
     kept: list[str] = []
     for raw_line in text.split("\n"):
         line = raw_line.strip()
