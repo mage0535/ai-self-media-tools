@@ -197,6 +197,7 @@ def build_due_tasks(
     trend_evidence_mode: str = "",
     report_path: str = "runtime:overnight_trend_collection",
     reserved_topic_fingerprints: set[str] | None = None,
+    reserved_directions: set[str] | None = None,
     runtime_capabilities: dict[str, Any] | None = None,
     stage_payload_binder: Any | None = None,
     topic_analyzer: Any | None = None,
@@ -218,6 +219,8 @@ def build_due_tasks(
     # moves on to its next candidate, and an analysis is shared by lanes using the same prompt family.
     analyses: dict[tuple[str, str], Any] = {}
     reserved_topic_fingerprints = {str(value).strip() for value in (reserved_topic_fingerprints or set()) if str(value).strip()}
+    reserved_directions = {str(value).strip() for value in (reserved_directions or set()) if str(value).strip()}
+    from .ops_run import _normalized_direction as _ops_normalized_direction
     trend_evidence_mode = str(trend_evidence_mode or ("enforce" if strict_trend_evidence else "off")).casefold()
     growth_strategy_status = growth_strategy_status or {}
     if runtime_capabilities is None:
@@ -282,6 +285,13 @@ def build_due_tasks(
                     identity = _topic_identity(candidate)
                     if identity in reserved_topic_fingerprints:
                         continue
+                    if reserved_directions:
+                        cand_dir = _ops_normalized_direction(
+                            str(candidate.get("title") or ""),
+                            str(candidate.get("direction") or ""),
+                        )
+                        if cand_dir in reserved_directions:
+                            continue
                     previous = selected_topics.get(identity)
                     if trend_evidence_mode in {"shadow", "enforce"} and not _candidate_has_native_source(platform, candidate):
                         rejected_candidate = rejected_candidate or candidate
@@ -355,6 +365,13 @@ def build_due_tasks(
                     identity = _topic_identity(candidate)
                     if identity in reserved_topic_fingerprints:
                         continue
+                    if reserved_directions:
+                        cand_dir = _ops_normalized_direction(
+                            str(candidate.get("title") or ""),
+                            str(candidate.get("direction") or ""),
+                        )
+                        if cand_dir in reserved_directions:
+                            continue
                     previous = selected_topics.get(identity)
                     if trend_evidence_mode in {"shadow", "enforce"} and not _candidate_has_native_source(platform, candidate):
                         rejected_candidate = rejected_candidate or candidate

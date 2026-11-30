@@ -1011,6 +1011,25 @@ def execute(args):
             )
 
         from .creative_strategy import recent_combinations
+        from .ops_run import _recent_records as _ops_recent_records
+        from .overnight_batch import _topic_identity as _overnight_topic_identity
+
+        ops_date_raw = str(os.environ.get("OVERNIGHT_RUN_DATE") or "").strip() or datetime.now().date().isoformat()
+        ops_date_compact = ops_date_raw.replace("-", "")
+        ops_root = Path(config.get("data_dir", Path(args.db).parent)).resolve().parent
+        try:
+            ops_recent = _ops_recent_records(ops_root, ops_date_compact, 7, include_date=True)
+        except (OSError, ValueError):
+            ops_recent = []
+        reserved_topics = set(store.used_topics(lookback_days=14))
+        reserved_directions = set()
+        for rec in ops_recent:
+            rec_topic = str(rec.get("topic") or "").strip()
+            rec_dir = str(rec.get("direction") or "").strip()
+            if rec_topic:
+                reserved_topics.add(_overnight_topic_identity({"title": rec_topic}))
+            if rec_dir:
+                reserved_directions.add(rec_dir)
 
         prepared = build_due_tasks(
             slots,
@@ -1026,7 +1045,8 @@ def execute(args):
             ),
             trend_evidence_mode=(args.trend_evidence_mode or str(config.get("feature_flags", {}).get("real_platform_trend_evidence_mode", "shadow"))).casefold(),
             report_path=str(snapshot_path),
-            reserved_topic_fingerprints=store.used_topics(lookback_days=14),
+            reserved_topic_fingerprints=reserved_topics,
+            reserved_directions=reserved_directions,
             topic_analyzer=lambda platform, candidate, slot: analyze_topic(config.get("generator", {}), platform, candidate, slot),
             topic_analysis_workers=3,
             creative_history={platform: recent_combinations(store, platform)

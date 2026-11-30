@@ -1133,12 +1133,35 @@ def _run_main(argv: list[str] | None = None) -> int:
                 if configured_cover_evidence
                 else output_dir / "cover_evidence.json"
             )
+            from scripts.cover_quality_gate import validate_cover
             if cover_path.is_file() and cover_evidence_path.is_file():
                 manifest["cover"] = str(cover_path)
                 manifest["cover_evidence"] = str(cover_evidence_path)
                 manifest["cover_source"] = "independent_existing_cover"
+                cover_result = validate_cover(Path(str(manifest["cover"])), Path(str(manifest["cover_evidence"])))
+                cover_failures = _cover_gate_failures(cover_result)
             else:
-                if not bg_for_cover or not Path(str(bg_for_cover)).is_file():
+                cover_bg_candidates: list[tuple[str, str]] = []
+                seen_bgs: set[str] = set()
+                for cand_path, cand_src in [
+                    (bg_for_cover, bg_source),
+                    *[
+                        (b.get("background_image") or b.get("path"), str(b.get("source") or b.get("provider") or "materialized_background"))
+                        for b in (materialized_backgrounds or [])
+                        if isinstance(b, dict)
+                    ],
+                ]:
+                    if not cand_path:
+                        continue
+                    cand_p = Path(str(cand_path))
+                    if not cand_p.is_file():
+                        continue
+                    resolved_str = str(cand_p.resolve())
+                    if resolved_str in seen_bgs:
+                        continue
+                    seen_bgs.add(resolved_str)
+                    cover_bg_candidates.append((resolved_str, cand_src))
+                if not cover_bg_candidates:
                     raise RuntimeError("cover_background_missing_or_unreadable")
                 sys.path.insert(0, str(ROOT / "scripts"))
                 from gen_cover import generate_cover
@@ -1166,40 +1189,47 @@ def _run_main(argv: list[str] | None = None) -> int:
 
                 cover_title, cover_subtitle, cover_hook, cover_layout, cover_tag = _cover_text(
                     plan, title, script_body, _clip_cover_text)
-                cover = generate_cover(
-                    title=cover_title,
-                    subtitle=cover_subtitle,
-                    hook=cover_hook,
-                    bg_image=str(bg_for_cover),
-                    output_path=str(cover_path),
-                    orientation=orientation,
-                    tag=cover_tag,
-                    cta="",
-                    badge="",
-                    layout=cover_layout,
-                    functional_role_atlas_record=plan.get('functional_role_atlas_record'),
-                )
-                if not cover or not Path(str(cover)).is_file():
+                cover_result = None
+                cover_failures = ["cover_renderer_produced_no_file"]
+                for bg_idx, (cand_bg, cand_src) in enumerate(cover_bg_candidates):
+                    cover = generate_cover(
+                        title=cover_title,
+                        subtitle=cover_subtitle,
+                        hook=cover_hook,
+                        bg_image=cand_bg,
+                        output_path=str(cover_path),
+                        orientation=orientation,
+                        tag=cover_tag,
+                        cta="",
+                        badge="",
+                        layout=cover_layout,
+                        functional_role_atlas_record=plan.get('functional_role_atlas_record'),
+                    )
+                    if not cover or not Path(str(cover)).is_file():
+                        continue
+                    _write_generated_cover_evidence(
+                        cover_path=Path(cover),
+                        evidence_path=cover_evidence_path,
+                        platform=_primary_platform(plan),
+                        title=cover_title,
+                        subtitle=cover_subtitle,
+                        background_path=cand_bg,
+                        background_source=cand_src,
+                        layout_key=cover_layout,
+                        semantic_subject=_cover_subject(plan, title)[0],
+                        supporting_visual_evidence=_cover_subject(plan, title)[1],
+                    )
+                    manifest["cover"] = str(cover)
+                    manifest["cover_evidence"] = str(cover_evidence_path)
+                    manifest["cover_source"] = "independent_generated_cover"
+                    cover_result = validate_cover(Path(str(manifest["cover"])), Path(str(manifest["cover_evidence"])))
+                    cover_failures = _cover_gate_failures(cover_result)
+                    if not cover_failures:
+                        if bg_idx > 0:
+                            manifest["cover_background_fallback_index"] = bg_idx
+                        break
+                if cover_result is None:
                     raise RuntimeError("cover_renderer_produced_no_file")
-                _write_generated_cover_evidence(
-                    cover_path=Path(cover),
-                    evidence_path=cover_evidence_path,
-                    platform=_primary_platform(plan),
-                    title=cover_title,
-                    subtitle=cover_subtitle,
-                    background_path=str(bg_for_cover),
-                    background_source=bg_source,
-                    layout_key=cover_layout,
-                    semantic_subject=_cover_subject(plan, title)[0],
-                    supporting_visual_evidence=_cover_subject(plan, title)[1],
-                )
-                manifest["cover"] = str(cover)
-                manifest["cover_evidence"] = str(cover_evidence_path)
-                manifest["cover_source"] = "independent_generated_cover"
-
-            from scripts.cover_quality_gate import validate_cover
-            cover_result = validate_cover(Path(str(manifest["cover"])), Path(str(manifest["cover_evidence"])))
-            cover_failures = _cover_gate_failures(cover_result)
             manifest["cover_quality_gate"] = cover_result
             if cover_failures:
                 raise RuntimeError("cover_quality_gate_failed:" + ",".join(cover_failures))
