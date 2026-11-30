@@ -81,7 +81,7 @@ def prepare_wechat_professional_draft(job_id: str, job: dict[str, Any], draft: d
     if invocation.get("status") == "used" and article_path.is_file():
         title, article_body = _split_article(article_path.read_text(encoding="utf-8", errors="ignore"))
         if title:
-            draft["title"] = title[:80]
+            draft["title"] = _fit_wechat_title(title)
         if article_body:
             draft["body"] = article_body
             body = article_body
@@ -92,7 +92,7 @@ def prepare_wechat_professional_draft(job_id: str, job: dict[str, Any], draft: d
         if fallback.get("status") == "used" and article_path.is_file():
             title, article_body = _split_article(article_path.read_text(encoding="utf-8", errors="ignore"))
             if title:
-                draft["title"] = title[:80]
+                draft["title"] = _fit_wechat_title(title)
             if article_body:
                 draft["body"] = article_body
                 body = article_body
@@ -351,6 +351,34 @@ def _extract_run_id(stdout: str) -> str:
     except json.JSONDecodeError:
         match = re.search(r"\b\d{8}-\d{6}-[a-f0-9]{6}\b", text)
         return match.group(0) if match else ""
+
+
+def _fit_wechat_title(title: str, max_non_ws: int = 24) -> str:
+    """Keep WeChat article titles within the 24 non-whitespace character hard cap cleanly."""
+    clean = re.sub(r"\s+", " ", str(title or "")).strip()
+    if len(re.sub(r"\s+", "", clean)) <= max_non_ws:
+        return clean
+    # Strip trailing parenthetical tag like （附提示词）/（附模板） first.
+    stripped = re.sub(r"[（(][^（）()]{1,12}[）)]\s*$", "", clean).strip()
+    if stripped and len(re.sub(r"\s+", "", stripped)) <= max_non_ws:
+        return stripped
+    base = stripped or clean
+    # Collect prefix up to max_non_ws non-whitespace characters, then break cleanly if a clause end is nearby.
+    non_ws = 0
+    end_idx = len(base)
+    for idx, ch in enumerate(base):
+        if not ch.isspace():
+            non_ws += 1
+        if non_ws >= max_non_ws:
+            end_idx = idx + 1
+            break
+    prefix = base[:end_idx].rstrip(" ：:，,；;。！？!?｜|")
+    cut = max(prefix.rfind(m) for m in "。！？!?：:，,；;｜|")
+    if cut >= int(len(prefix) * 0.55):
+        candidate = prefix[:cut].rstrip(" ：:，,；;｜|")
+        if len(re.sub(r"\s+", "", candidate)) >= 12:
+            return candidate
+    return prefix
 
 
 def _split_article(text: str) -> tuple[str, str]:

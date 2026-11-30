@@ -235,16 +235,6 @@ def _md_to_html(md: str, title: str, c: dict, theme: str) -> str:
                     f'<span leaf="">{_fmt(txt)}</span></p>'
                 )
 
-    # 作者签名
-    parts.append(
-        f'<section style="margin:40px 0 10px;padding:20px;border-radius:8px;'
-        f'background:{c_light};text-align:center;font-size:14px;color:{c_text};">'
-        f'<span leaf="">我是 <strong>{{作者名}}</strong>，{{一句话简介}}</span>'
-        f'<br><span leaf="" style="color:#999;font-size:13px;">'
-        f'如果觉得有收获，欢迎 <strong>点赞、在看、转发</strong> 三连</span>'
-        f'</section>'
-    )
-
     parts.append("</section>")
     return "\n".join(parts)
 
