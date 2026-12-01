@@ -1869,6 +1869,34 @@ class DraftGenerator:
             + json.dumps(requested, ensure_ascii=False) + ". " + correction_context
         )
 
+    @staticmethod
+    def _format_targeted_revision_block(brief) -> str:
+        """Format Evaluator-Optimizer targeted self-refine feedback from Round 1 review (d116)."""
+        fb = (brief or {}).get("targeted_revision_feedback")
+        if not isinstance(fb, dict):
+            return ""
+        failed = fb.get("failed_checks") if isinstance(fb.get("failed_checks"), list) else []
+        prev_body = str(fb.get("previous_body") or "").strip()
+        if not failed or not prev_body:
+            return ""
+        lines = [
+            f"TARGETED SELF-REFINE MODE (Round 2): The previous draft already passed {fb.get('passed_count', 0)}/{fb.get('total_count', 0)} quality checks.",
+            "DO NOT rewrite from scratch or break passing sections, tables, runnable code blocks, or facts.",
+            "Surgically revise the previous draft below to fix ONLY the exact failed checks listed here (never invent unverified measurements or fake logs):",
+        ]
+        for idx, item in enumerate(failed[:10], start=1):
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "check")
+            fails = "; ".join(str(x) for x in (item.get("failures") or []) if str(x).strip())
+            obs = str(item.get("observations") or "").strip()[:260]
+            lines.append(f"  {idx}. [{name}] Failure: {fails or obs}")
+            if obs and fails:
+                lines.append(f"     Reviewer observation: {obs}")
+        lines.append(f"Previous draft title: {str(fb.get('previous_title') or '').strip()}")
+        lines.append("Previous draft body (revise in place and return the complete revised JSON):\n" + prev_body[:7000])
+        return "\n".join(lines) + "\n\n"
+
     def _hermes(self, topic, brief, context):
         normal=self._normal_draft_generation(topic,brief)
         platform_rules=context.get('platform_rules','')
@@ -1897,6 +1925,11 @@ class DraftGenerator:
                 if brief.get("juejin_code_retry_required") else ""
             )
         )
+        from .source_enrichment import format_primary_source_evidence
+        enriched_block = format_primary_source_evidence(brief.get("primary_source_evidence"))
+        if enriched_block:
+            enriched_block = f"Primary source full-text evidence (verified):\n{enriched_block}\n\n"
+        targeted_revision_block = self._format_targeted_revision_block(brief)
         prompt = (
             "Return only JSON. Do not use markdown fences. "
             "Required keys: title, body. Optional keys: hook, cta, hashtags. "
@@ -1912,6 +1945,8 @@ class DraftGenerator:
             f"{factual_boundary}"
             f"{retry_instruction}"
             f"{body_requirement}\n"
+            f"{enriched_block}"
+            f"{targeted_revision_block}"
             f"Platform rules (must follow for this channel):\n{platform_rules if normal else platform_rules[:800]}\n\n"
             f"Viral hook templates (pick one and adapt for your title/opening):\n{hook_samples if normal else hook_samples[:600]}\n\n"
             f"Executable viral reference policy (must be applied, not merely described):\n{execution_policy if normal else execution_policy[:2600]}\n"

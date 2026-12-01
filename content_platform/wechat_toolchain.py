@@ -335,9 +335,29 @@ def _write_brief(path: Path, topic: str, draft: dict[str, Any], job: dict[str, A
         "## Topic",
         topic,
         "",
+    ]
+    job_brief = job.get("brief") if isinstance(job.get("brief"), dict) else {}
+    from .source_enrichment import format_primary_source_evidence
+    enriched_text = format_primary_source_evidence(job_brief.get("primary_source_evidence"))
+    if enriched_text:
+        lines.extend(["## Verified primary source full-text evidence", enriched_text, ""])
+    rev_fb = job_brief.get("targeted_revision_feedback")
+    if isinstance(rev_fb, dict) and rev_fb.get("failed_checks"):
+        lines.append(
+            f"## Targeted self-refine fixes (previous draft passed {rev_fb.get('passed_count', 0)}/{rev_fb.get('total_count', 0)} checks — preserve passing sections and fix ONLY these failed items):"
+        )
+        for idx, item in enumerate((rev_fb.get("failed_checks") or [])[:10], start=1):
+            if isinstance(item, dict):
+                fails = "; ".join(str(x) for x in (item.get("failures") or []) if str(x).strip())
+                obs = str(item.get("observations") or "").strip()[:260]
+                lines.append(f"{idx}. [{item.get('name', 'check')}] {fails or obs}")
+                if obs and fails:
+                    lines.append(f"   Observation: {obs}")
+        lines.append("")
+    lines.extend([
         "## Existing draft or material",
         current or str(job.get("brief") or {}),
-    ]
+    ])
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 

@@ -25,6 +25,8 @@ from content_platform.image_provider import ImageProviderError, load_secret
 
 API_URL = "https://pixabay.com/api/videos/"
 LICENSE_URL = "https://pixabay.com/service/license-summary/"
+PEXELS_API_URL = "https://api.pexels.com/videos/search"
+PEXELS_LICENSE_URL = "https://www.pexels.com/license/"
 CACHE_TTL_SECONDS = 24 * 60 * 60
 MAX_RESULTS = 8
 USER_AGENT = "ai-self-media-tools/pixabay-video/1.0"
@@ -230,8 +232,162 @@ def search_videos(
     return results
 
 
+def search_pexels_videos(
+    query: str,
+    count: int = 1,
+    *,
+    min_width: int = 640,
+    min_height: int = 360,
+    output_dir: str | Path | None = None,
+    orientation: str = "",
+) -> list[dict[str, Any]]:
+    """Search Pexels royalty-free commercial videos and optionally download local copies (d116)."""
+    key = load_secret("PEXELS_API_KEY")
+    if not key:
+        raise ImageProviderError("PEXELS_API_KEY is not configured")
+    clean_query = " ".join(str(query or "").split()).strip()
+    if not clean_query:
+        raise ImageProviderError("Pexels video query is empty")
+    count = max(1, min(int(count), MAX_RESULTS))
+    params: dict[str, str] = {"query": clean_query[:100], "per_page": str(max(3, count * 2))}
+    if orientation in {"portrait", "landscape", "square"}:
+        params["orientation"] = orientation
+    url = PEXELS_API_URL + "?" + urllib.parse.urlencode(params)
+    req = urllib.request.Request(url, headers={"Authorization": key, "User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="ignore")[:240]
+        raise ImageProviderError(f"Pexels video search failed: HTTP {exc.code} {detail}") from exc
+    except (OSError, ValueError) as exc:
+        raise ImageProviderError(f"Pexels video search failed: {type(exc).__name__}: {exc}") from exc
+    videos = body.get("videos") if isinstance(body, dict) else None
+    if not isinstance(videos, list) or not videos:
+        raise ImageProviderError("Pexels video search returned no videos")
+
+    root = Path(output_dir) if output_dir else None
+    results: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for item in videos:
+        if not isinstance(item, dict):
+            continue
+        vid = str(item.get("id") or "").strip()
+        if not vid or vid in seen_ids:
+            continue
+        files = [
+            vf for vf in (item.get("video_files") or [])
+            if isinstance(vf, dict) and str(vf.get("link") or "").strip()
+            and "mp4" in str(vf.get("file_type") or "video/mp4").casefold()
+        ]
+        if not files:
+            continue
+        seen_ids.add(vid)
+        best = max(
+            files,
+            key=lambda vf: (
+                int(int(vf.get("width") or 0) >= min_width and int(vf.get("height") or 0) >= min_height),
+                -(abs(int(vf.get("width") or 0) - min_width) + abs(int(vf.get("height") or 0) - min_height))
+                if (int(vf.get("width") or 0) >= min_width and int(vf.get("height") or 0) >= min_height)
+                else int(vf.get("width") or 0) * int(vf.get("height") or 0),
+            ),
+        )
+        dl_url = str(best["link"])
+        record: dict[str, Any] = {
+            "provider": "pexels",
+            "kind": "stock_video",
+            "mode": "search_download" if root else "search",
+            "video_id": vid,
+            "query": clean_query,
+            "source_url": str(item.get("url") or f"https://www.pexels.com/video/{vid}/"),
+            "download_url": dl_url,
+            "user": str(((item.get("user") or {}).get("name") or "")),
+            "license": "Pexels License",
+            "license_url": PEXELS_LICENSE_URL,
+            "license_verified": True,
+            "rights_cleared": True,
+            "duration": float(item.get("duration") or 0),
+            "dimensions": {
+                "width": int(best.get("width") or item.get("width") or 0),
+                "height": int(best.get("height") or item.get("height") or 0),
+            },
+            "rendition": str(best.get("quality") or "hd"),
+            "thumbnail_url": str(item.get("image") or ""),
+            "semantic_match_score": None,
+            "match_reason": "Pexels royalty-free candidate selected by query; downstream semantic gate required",
+            "semantic_tags": [],
+            "downloaded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+        if root:
+            target = root / f"pexels_{vid}_{record['rendition']}.mp4"
+            req_dl = urllib.request.Request(dl_url, headers={"User-Agent": USER_AGENT})
+            try:
+                with urllib.request.urlopen(req_dl, timeout=180) as dl_resp:
+                    content_type = str(dl_resp.headers.get("Content-Type") or "")
+                    payload = dl_resp.read()
+            except urllib.error.HTTPError as exc:
+                detail = exc.read().decode("utf-8", errors="ignore")[:180]
+                raise ImageProviderError(f"Pexels video download failed: HTTP {exc.code} {detail}") from exc
+            except OSError as exc:
+                raise ImageProviderError(f"Pexels video download failed: {type(exc).__name__}: {exc}") from exc
+            if len(payload) < 4096:
+                raise ImageProviderError("downloaded Pexels video was too small")
+            if "video" not in content_type.casefold() and b"ftyp" not in payload[:32]:
+                raise ImageProviderError(f"Pexels download was not a video: {content_type}")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp_file = target.with_suffix(target.suffix + ".tmp")
+            tmp_file.write_bytes(payload)
+            os.replace(tmp_file, target)
+            record["path"] = str(target)
+            record["sha256"] = hashlib.sha256(target.read_bytes()).hexdigest()
+            record["bytes"] = target.stat().st_size
+        results.append(record)
+        if len(results) >= count:
+            break
+    if not results:
+        raise ImageProviderError("Pexels video search returned no usable videos")
+    return results
+
+
+def search_stock_videos(
+    query: str,
+    count: int = 1,
+    *,
+    min_width: int = 640,
+    min_height: int = 360,
+    output_dir: str | Path | None = None,
+    order: str = "popular",
+    orientation: str = "",
+) -> list[dict[str, Any]]:
+    """Search royalty-free stock videos: Pixabay Video API first, then Pexels Video API fallback (d116)."""
+    errors: list[str] = []
+    try:
+        return search_videos(
+            query,
+            count=count,
+            min_width=min_width,
+            min_height=min_height,
+            output_dir=output_dir,
+            order=order,
+        )
+    except Exception as exc:
+        errors.append(f"pixabay: {exc}")
+    try:
+        return search_pexels_videos(
+            query,
+            count=count,
+            min_width=min_width,
+            min_height=min_height,
+            output_dir=output_dir,
+            orientation=orientation,
+        )
+    except Exception as exc:
+        errors.append(f"pexels: {exc}")
+    raise ImageProviderError("All stock video providers failed: " + " | ".join(errors))
+
+
 def get_videos_for_video(topic: str, output_dir: str | Path, count: int = 1) -> list[dict[str, Any]]:
-    return search_videos(topic, count=count, output_dir=output_dir, min_width=640, min_height=360)
+    return search_stock_videos(topic, count=count, output_dir=output_dir, min_width=640, min_height=360)
 
 
 def main() -> int:

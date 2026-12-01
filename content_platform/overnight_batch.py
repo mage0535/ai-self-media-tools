@@ -258,6 +258,16 @@ def build_due_tasks(
         candidates = list(rank_for_platform(platform, items, raw) or [])
         if candidate_filter is not None:
             candidates = [candidate for candidate in candidates if candidate_filter(platform, candidate, raw)]
+        # d116: For deep article lanes, softly prefer full-text/GitHub sources over thin video blurbs
+        # while preserving original rank order within each richness tier.
+        if platform in {"wechat", "juejin", "zhihu"} and len(candidates) > 1:
+            from .source_enrichment import source_richness_tier
+
+            candidates = sorted(
+                candidates,
+                key=lambda cand: 1 if source_richness_tier(cand) > 0 else 0,
+                reverse=True,
+            )
         research_attempts: list[dict[str, int]] = []
         if not candidates and requery_for_platform is not None:
             for round_number in range(1, max(0, int(max_research_rounds)) + 1):
@@ -524,9 +534,17 @@ def build_due_tasks(
                                         video_pacing_plan(platform, str(selected["title"]), scenario))
                 # The prompt compiler reads the structured scenario from the brief.
                 # Douyin account gates require account_key and content_line (the scenario domain).
-                analyzed_brief = {"lane": "pet_healing", "account_key": "douyin_pet",
-                                  "content_line": str(scenario.get("domain") or ""),
-                                  "scenario": scenario} if platform == "douyin_pet" else {
+                # d116: Wire douyin_pet to royalty-free Pixabay/Pexels real pet video clips (original edit, never raw TikTok reposts).
+                pet_stock_query = _derive_pet_stock_video_query(str(selected["title"]), scenario) if platform == "douyin_pet" else ""
+                analyzed_brief = {
+                    "lane": "pet_healing",
+                    "account_key": "douyin_pet",
+                    "content_line": str(scenario.get("domain") or ""),
+                    "scenario": scenario,
+                    "stock_video_query": pet_stock_query,
+                    "stock_video_count": 3,
+                    "footage_source_policy": "royalty_free_stock_video_pixabay_pexels_original_edit",
+                } if platform == "douyin_pet" else {
                     "lane": "real_world_ai_implementation",
                     "policy_profile": "real_world_ai_implementation_v1",
                     **({"account_key": "douyin_ai",
@@ -608,6 +626,14 @@ def build_due_tasks(
                 _topic_identity(selected),
                 {"platform": platform, "adaptation": adaptation, "signal": signal, "stage": str(raw.get("stage") or "")},
             )
+            primary_source_evidence = None
+            if platform in {"wechat", "juejin", "zhihu", "xiaohongshu"} and os.environ.get("CONTENT_PLATFORM_DISABLE_SOURCE_ENRICHMENT") != "1":
+                from .source_enrichment import enrich_primary_source
+
+                primary_source_evidence = enrich_primary_source(
+                    str(selected.get("url") or ""),
+                    fallback_summary=str(selected.get("summary") or selected.get("description") or ""),
+                )
             row.update({
                 "topic": selected["title"],
                 "topic_fingerprint": selected.get("fingerprint", ""),
@@ -615,6 +641,7 @@ def build_due_tasks(
                     "source": selected.get("source"),
                     "sources": [selected["url"]] if selected.get("url") else [],
                     "platform_source_matrix": matrix,
+                    **({"primary_source_evidence": primary_source_evidence} if isinstance(primary_source_evidence, dict) else {}),
                     "topic_decision": {
                         "score": selected.get("score", 0),
                         "engagement_quality": selected.get("engagement_quality"),
@@ -1386,9 +1413,29 @@ def execute_batch(
             wall_spent += est
             again.append(task)
     for task in again:
+        prior_job_id = str(task.get("job_id") or "")
+        prior_platform = str(task.get("platform") or "")
         task["first_attempt"] = {key: task.pop(key, None) for key in ("job_id", "state", "reason", "pipeline_state", "acceptance")}
+        revision_feedback = _extract_targeted_revision_feedback(
+            store,
+            prior_job_id,
+            prior_platform,
+            Path(getattr(pipeline, "data_dir", "data")),
+        )
+        if revision_feedback:
+            task_brief = dict(task.get("brief") or {})
+            task_brief["targeted_revision_feedback"] = revision_feedback
+            task["brief"] = task_brief
         task["state"] = "queued"
-        journal.append("platform_second_attempt", str(task.get("platform") or ""), dict(task["first_attempt"], acceptance=None))
+        journal.append(
+            "platform_second_attempt",
+            prior_platform,
+            {
+                **dict(task["first_attempt"], acceptance=None),
+                "targeted_revision_attached": bool(revision_feedback),
+                "targeted_revision_failed_count": len((revision_feedback or {}).get("failed_checks") or []),
+            },
+        )
     if again:
         _write_state(state_file, state)
         return execute_batch(pipeline, plan, state_path=state_file, journal=journal, store=store,
@@ -1414,6 +1461,95 @@ def execute_batch(
         sync_batch_state(state, store, summary_path=state_file.parent / "acceptance_summary.json")
         _write_state(state_file, state)
     return state
+
+
+def _derive_pet_stock_video_query(topic: str, scenario: dict[str, Any] | None = None) -> str:
+    """Derive a concrete English royalty-free stock-video search query for douyin_pet (d116)."""
+    blob = f"{topic} {json.dumps(scenario or {}, ensure_ascii=False)}".casefold()
+    has_cat = any(tok in blob for tok in ("猫", "喵", "cat", "kitten", "布偶", "橘猫", "英短", "美短"))
+    has_dog = any(tok in blob for tok in ("狗", "汪", "犬", "dog", "puppy", "金毛", "柯基", "柴犬", "萨摩耶", "边牧", "泰迪", "哈士奇"))
+    if has_cat and has_dog:
+        return "cute cat and dog playing"
+    if has_cat:
+        if any(tok in blob for tok in ("睡", "困", "sleep", "nap")):
+            return "cute cat sleeping"
+        if any(tok in blob for tok in ("吃", "粮", "零食", "eat", "food")):
+            return "cute cat eating"
+        return "cute cat playing"
+    if has_dog:
+        if any(tok in blob for tok in ("睡", "sleep")):
+            return "cute dog sleeping"
+        if any(tok in blob for tok in ("散步", "跑", "walk", "run")):
+            return "happy dog running"
+        return "cute dog playing"
+    return "cute cat dog pet"
+
+
+def _extract_targeted_revision_feedback(
+    store: Any,
+    job_id: str,
+    platform: str,
+    data_dir: Path,
+) -> dict[str, Any] | None:
+    """Extract Round 1 draft + exact failed native_quality checks for Evaluator-Optimizer targeted self-refine (d116)."""
+    if store is None or not job_id or not platform:
+        return None
+    try:
+        prior_job = store.get_job(job_id) or {}
+    except Exception:
+        return None
+    prev_title = str(prior_job.get("title") or "").strip()
+    prev_body = str(prior_job.get("body") or "").strip()
+    if len(prev_body) < 120:
+        return None
+    qdir = Path(data_dir) / "quality_runtime" / str(job_id) / str(platform) / "attempts"
+    if not qdir.is_dir():
+        return None
+    attempts = sorted((p for p in qdir.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime, reverse=True)
+    checks_list: list[dict[str, Any]] = []
+    for att in attempts[:2]:
+        for fname in ("auto.typed-submission.payload.json", "auto.typed-submission.arguments.json", "auto.execution.json"):
+            fp = att / fname
+            if not fp.is_file():
+                continue
+            try:
+                payload = json.loads(fp.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            raw_checks = payload.get("checks")
+            if isinstance(raw_checks, list) and raw_checks:
+                checks_list = [c for c in raw_checks if isinstance(c, dict)]
+                break
+            if isinstance(raw_checks, dict) and raw_checks:
+                checks_list = [dict(v, name=v.get("name") or k) for k, v in raw_checks.items() if isinstance(v, dict)]
+                break
+        if checks_list:
+            break
+    if not checks_list:
+        return None
+    failed_items = []
+    passed_count = 0
+    for chk in checks_list:
+        if chk.get("passed") is True:
+            passed_count += 1
+        elif chk.get("passed") is False:
+            failed_items.append({
+                "name": str(chk.get("name") or chk.get("check_name") or "unknown")[:80],
+                "failures": [str(x)[:220] for x in (chk.get("failures") or []) if str(x).strip()][:4],
+                "observations": str(chk.get("observations") or "")[:360],
+            })
+    # Engage surgical targeted self-refine only when a real draft passed the majority of checks (1..10 failures).
+    if not (1 <= len(failed_items) <= 10):
+        return None
+    return {
+        "mode": "evaluator_optimizer_targeted_revision_v1",
+        "previous_job_id": str(job_id),
+        "previous_title": prev_title,
+        "previous_body": prev_body[:8000],
+        "passed_count": passed_count,
+        "total_count": len(checks_list),
+        "failed_checks": failed_items,
+    }
 
 
 def _handoff_media_problem(platform: str, result: dict[str, Any]) -> str:

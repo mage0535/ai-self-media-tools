@@ -519,7 +519,15 @@ def review_prompt(material,channel):
             '（由 OLD 白名单 wechat-relay 仅推送草稿箱并执行 batchget 回查，不公开发布），因此投前 auto 通道核验本地封面SHA、本地HTML/锚点与14日state.db历史频控，'
             '不得因远端上传尚未执行而阻断进入草稿箱链路。若当前槽位为长文（long_article/long_form_article），贴图/newspic 专用规则'
             '（wechat_image_post_*、image_text_card_recipe_required、image_text_card_recipe_cli_gate）按长文形态不适用。'
-            '三张嵌入知识卡（article_cards）的版权衍生链见 draft_meta.rendered_knowledge_cards（每张卡的 background_sha256 绑定至 rights 清单内原图与 renderer_sha256/skill_sha256）。')
+            '三张嵌入知识卡（article_cards）的版权衍生链见 draft_meta.rendered_knowledge_cards（每张卡的 background_sha256 绑定至 rights 清单内原图与 renderer_sha256/skill_sha256）。'
+            ' 草稿箱人工终审与硬/软分级边界（d116，owner授权）：公众号文章通过后仅推入草稿箱由账号主人工审阅再决定是否发布，不公开发布。'
+            '硬门禁（必须严格拦截）包括：编造事实/实测数字/虚构亲历或日志、合规安全风险、未经核实的外链或侵权、7/14日同题重复、HTML/表格/Markdown星号残留/封面或配图锚点损坏、缺失真实读者互动CTA或越权公开宣称。'
+            '当一手来源本身为公开概览或场景线索（不含现场实测日志）且正文已明确区分「选题背景线索」与「明示边界的拟议推演/可执行核对清单」且零编造数据时，不得仅因来源缺少实测个案而否定 content_blueprint / platform_policy / current_source_and_strategy；'
+            '对非致命的措辞润色或次要互动话术偏好，可在 observations 中记录为草稿箱审阅建议（Suggest），不阻断进入草稿箱。')
+    elif channel=='auto':
+        instruction+=(' 来源与推演诚实边界（d116，owner授权）：严禁编造来源中不存在的实测数据、日志或亲历。'
+            '当已核验输入来源为公开技术概览或场景线索（无第一方现场实测数据）且正文已如实区分背景线索与明示边界的可复核推演/核对清单（含明确责任角色、验收步骤与失败边界）时，'
+            '应按推演逻辑自洽性、步骤可执行性与来源诚实度评审，不得仅因公开来源未附现场日志而阻断。')
     instruction+=' 当前规则材料已经隐藏凭据示例，原字节SHA保留；禁止读取auth.json、.env、cookie或密钥，不要打印任何token。'
     encoded=compact_review_material(material)
     instruction+=' 材料采用无损共享源编码：material内仅有reference_key单键的对象指向unique_sources中同短ID的完整原文/对象；该ID不是SHA和审核结论。'+\

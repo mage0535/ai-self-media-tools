@@ -2219,15 +2219,39 @@ class MediaBridge:
         selected_pipeline = str((plan or {}).get("selected_pipeline") or "")
         if selected_pipeline == "localized_repost_video":
             return {}
-        if plan.get('video_asset_requirements'):
-            return self._prepare_semantic_video_assets(job,output_dir,plan)
-        stock_video_assets = []
         stock_video_query = str(
             job.get("stock_video_query")
+            or (job.get("brief") or {}).get("stock_video_query")
             or (job.get("draft_meta") or {}).get("stock_video_query")
             or (plan or {}).get("stock_video_query")
             or ""
         ).strip()
+        is_pet_lane = "douyin_pet" in {str(p).casefold() for p in (job.get("platforms") or [])}
+        if plan.get('video_asset_requirements'):
+            sem_result = self._prepare_semantic_video_assets(job, output_dir, plan)
+            # d116: Also resolve royalty-free Pixabay/Pexels pet stock video clips for douyin_pet (fail-open).
+            if stock_video_query and is_pet_lane and isinstance(sem_result, dict):
+                try:
+                    from scripts.pixabay_video_search import search_stock_videos
+
+                    pet_clips = search_stock_videos(
+                        stock_video_query,
+                        count=max(1, min(int((job.get("stock_video_count") or (job.get("brief") or {}).get("stock_video_count") or 3)), 3)),
+                        output_dir=Path(output_dir) / "stock_video",
+                        orientation="portrait",
+                    )
+                    if pet_clips:
+                        provider_tag = str(pet_clips[0].get("provider") or "pixabay") + "_video"
+                        (Path(output_dir) / "stock_video_assets.json").write_text(
+                            json.dumps({"source": provider_tag, "query": stock_video_query, "assets": pet_clips}, ensure_ascii=False, indent=2),
+                            encoding="utf-8",
+                        )
+                        sem_result["video_assets"] = pet_clips
+                        sem_result["stock_video_source"] = provider_tag
+                except Exception:
+                    pass
+            return sem_result
+        stock_video_assets = []
         if stock_video_query:
             from .media_source_router import plan_source_route
             job["stock_video_source_plan"] = plan_source_route(
@@ -2235,17 +2259,19 @@ class MediaBridge:
                 content_form=str(job.get("content_form") or "short_video"),
             )
             try:
-                from scripts.pixabay_video_search import search_videos
+                from scripts.pixabay_video_search import search_stock_videos
 
-                stock_video_assets = search_videos(
+                stock_video_assets = search_stock_videos(
                     stock_video_query,
-                    count=max(1, min(int((job.get("stock_video_count") or 1)), 3)),
+                    count=max(1, min(int((job.get("stock_video_count") or (job.get("brief") or {}).get("stock_video_count") or 1)), 3)),
                     output_dir=Path(output_dir) / "stock_video",
+                    orientation="portrait" if is_pet_lane else "",
                 )
             except Exception as exc:
-                raise RuntimeError(f"Pixabay stock-video resolution failed: {type(exc).__name__}: {str(exc)[:180]}") from exc
+                raise RuntimeError(f"Stock-video resolution failed: {type(exc).__name__}: {str(exc)[:180]}") from exc
+            provider_tag = (str(stock_video_assets[0].get("provider") or "pixabay") + "_video") if stock_video_assets else "pixabay_video"
             (Path(output_dir) / "stock_video_assets.json").write_text(
-                json.dumps({"source": "pixabay_video", "query": stock_video_query, "assets": stock_video_assets}, ensure_ascii=False, indent=2),
+                json.dumps({"source": provider_tag, "query": stock_video_query, "assets": stock_video_assets}, ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
         image_paths = self._existing_image_paths(job, output_dir)
