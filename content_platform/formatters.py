@@ -268,8 +268,8 @@ def _note_blocks_tagged(body):
             rows = [row for row in rows if not all(re.fullmatch(r":?-{2,}:?", cell) for cell in row if cell)]
             lines = [
                 "· " + "｜".join(
-                    "（待填）" if re.fullmatch(r"_{2,}", cell) else _plain(cell)
-                    for cell in row if cell
+                    "（待填）" if (not cell or re.fullmatch(r"_{2,}", cell)) else _plain(cell)
+                    for cell in row
                 )
                 for row in rows
             ]

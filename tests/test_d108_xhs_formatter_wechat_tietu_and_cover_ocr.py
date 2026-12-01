@@ -127,7 +127,7 @@ def test_generator_xhs_requirements_use_compact_length_and_clean_placeholder():
     req, _ = DraftGenerator._generation_requirements(
         {"strategy": {"primary_platforms": ["xiaohongshu"], "content_form": "manual_carousel"}}
     )
-    assert "1250-1500 Chinese characters" in req
+    assert "720-860 Chinese characters" in req  # updated in d113 to fit verbatim inside XHS_TEXT_LIMIT=950
     assert "（待填）" in req
 
 

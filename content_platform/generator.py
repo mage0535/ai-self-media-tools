@@ -924,7 +924,7 @@ class DraftGenerator:
             size = ("2400-2900 characters, at least 2200 of them Chinese 汉字 (English terms, code and numbers do not count; "
                     "keep them short),")
         elif "xiaohongshu" in platforms or "rednote" in platforms:
-            size = "1250-1500 Chinese characters"
+            size = "720-860 Chinese characters (MUST fit cleanly under 950 chars total without truncation)"
         else:
             size = "1600-2600 Chinese characters"
         extra = ""
@@ -1038,9 +1038,13 @@ class DraftGenerator:
             "cornerstone_mode": context.get("cornerstone_mode", False),
             "viral_execution_policy": context.get("viral_execution_policy", {}),
         }
-        self._attach_article_packet_evidence(topic, brief, body, context, draft_meta)
+        # d113: Bind article packet metadata/cover/blueprint to the sanitized final title instead of raw unverified source topic headlines.
+        packet_topic = str(draft.get("title") or topic or "").strip() or str(topic or "")
+        if topic and packet_topic != str(topic).strip():
+            draft_meta["source_topic_clue"] = str(topic).strip()
+        self._attach_article_packet_evidence(packet_topic, brief, body, context, draft_meta)
         if not draft_meta.get("cover_design"):
-            draft_meta["cover_design"] = self._default_cover_design(topic, draft, brief, draft_meta)
+            draft_meta["cover_design"] = self._default_cover_design(packet_topic, draft, brief, draft_meta)
         self._attach_growth_recipe(brief, context, draft_meta)
         self._inherit_workflow_inputs(brief, draft_meta,stage_store=self.stage_store,stage_job_id=self._stage_job_id)
         if 'wechat' in (brief.get('platforms') or []):

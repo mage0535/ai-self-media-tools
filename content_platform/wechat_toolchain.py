@@ -329,8 +329,8 @@ def _write_brief(path: Path, topic: str, draft: dict[str, Any], job: dict[str, A
         f"- Retention: add a new conflict, example, checklist, or decision point about every {playbook.get('article_structure', {}).get('retention_hook_interval_chars', 350)} Chinese chars.",
         "- Structure: rotate among story-driven case, contrast test, contrarian opinion, reader Q&A, and open-source note; do not reuse the old 痛点-先说结论-三条路线-踩坑-建议 template.",
         "- Interaction: end with ONE single primary CTA (one specific reader discussion question + one concrete reason to share/save with colleagues); do NOT stack a second keyword auto-reply CTA or promise unconfigured backend templates.",
-        f"- Search intent keywords to weave naturally into opening and headings: {', '.join(seo_geo.get('primary_keywords') or ['AI效率工具', 'AI自动化', '开源项目', 'GitHub精选', 'AI工作流'])}.",
-        "- Reader-facing hygiene: output ONLY clean reader-facing Markdown with balanced bold markers (NEVER leave stray/unmatched `*` or `**`), NEVER include HTML comments (`<!-- ... -->`), internal editorial notes, or backend data-collection instructions. Never invent company or client names not present in the verified source (use anonymized roles like '某制造企业排产调度员（假设设例）' and label illustrative walkthroughs clearly BEFORE describing the scene). Include a concise '## 参考来源' section citing verbatim verified https:// URLs from the brief.",
+        "- Search intent keywords: weave ONLY topic-relevant domain terms from the actual article scenario naturally into the title, opening, and headings (NEVER force off-topic generic buzzwords like 'GitHub精选' or '开源项目' into an industrial/operational scenario article).",
+        "- Reader-facing hygiene: output ONLY clean reader-facing Markdown with balanced bold markers (NEVER leave stray/unmatched `*` or `**`), NEVER include HTML comments (`<!-- ... -->`), internal editorial notes, draft-editing markers, or phrases like '无外部链接' / '未附外链'. Never invent company or client names not present in the verified source (use anonymized roles like '某制造企业排产调度员（假设设例）' and label illustrative walkthroughs clearly BEFORE describing the scene). Include ONE concise '## 参考来源' section citing verbatim verified https:// URLs from the brief and explicitly separating (a) what the public source actually covers vs (b) the article's proposed checklist/walkthrough.",
         "",
         "## Topic",
         topic,
@@ -476,6 +476,14 @@ def _build_packet_fields(job: dict[str, Any], draft: dict[str, Any], body: str, 
     ]
     strategy_reason = f"{writer_label} long-form article with theme and inline image planning"
     growth_strategy = build_growth_strategy(["wechat"], "long_article", (job.get("historical_feedback") or {}))
+    # d113: Truthfully record single-primary-CTA mode when backend keyword auto-reply is not configured.
+    wc_pb = growth_strategy.get("wechat_growth_playbook")
+    if isinstance(wc_pb, dict) and isinstance(wc_pb.get("interaction_conversion"), dict):
+        wc_pb["interaction_conversion"] = {
+            **wc_pb["interaction_conversion"],
+            "backend_auto_reply_configured": False,
+            "active_slot_cta_mode": "single_primary_comment_and_share_cta_only",
+        }
     card_layouts = ["split_comparison", "step_checklist", "decision_matrix"]
     topic_label = str(job.get("topic") or title).strip()
     checklist = [s for s in sections[:3] if s and not s.startswith("section_")]
@@ -514,7 +522,16 @@ def _build_packet_fields(job: dict[str, Any], draft: dict[str, Any], body: str, 
         "hook_type": "case_conflict_reader_payoff",
         "title_candidates": title_candidates,
         "sections": sections[:5] if len(sections) >= 5 else sections + [f"section_{i}" for i in range(len(sections) + 1, 6)],
-        "visual_template_selection": {"selected": f"{writer_slug}_case_feature_109_theme", "ranked_scores": [{"template": f"{writer_slug}_case_feature_109_theme", "score": 92}], "recent_same_platform_templates": [], "penalties": {}},
+        "visual_template_selection": {
+            "selected": f"{writer_slug}_case_feature_109_theme",
+            "ranked_scores": [{"template": f"{writer_slug}_case_feature_109_theme", "score": 92}],
+            "recent_same_platform_templates": [],
+            "penalties": {},
+            "batch_slot_scope": "single_active_wechat_slot_per_day (long_article only; tietu deferred)",
+            "cover_layout_key": "casebook",
+        },
+        "author": "马吉克AI工作台",
+        "editorial_workflow": "owner_review_required_in_wechat_draft_box_before_any_publish",
         "strategy_brief": {"target_user": "AI operators", "channel_lane": "AI operations", "topic_basis": topic_label, "click_reason": "specific mistake and repair path", "reader_payoff": "a reusable operational checklist", "chosen_structure": "case-breakdown-method", "content_form": "longform article", "seo_geo_intent": "WeChat search and recommendation intent for AI operations", "selected_theme_reason": strategy_reason, "growth_goal": growth_strategy.get("wechat_growth_playbook", {}).get("primary_goal", "")},
         "growth_strategy": growth_strategy,
         "section_image_map": section_map,

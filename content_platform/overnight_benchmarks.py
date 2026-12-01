@@ -222,7 +222,7 @@ def _attach_wechat_observed_inputs(task: dict[str, Any], items: list[dict[str, A
     ai_repos = [
         row for row in repositories
         if re.search(
-            r"\b(ai|agent|llm|gpt|claude|copilot|rag|mcp|workflow)\b|人工智能|大模型|智能体",
+            r"\b(ai|agent|llm|gpt|claude|copilot|rag|mcp|workflow|skill|skills|prompt|codex|openai|anthropic|cursor|gemini|deepseek|ollama|vllm|langchain|autogen|crewai|hermes|claw)\b|人工智能|大模型|智能体",
             f"{row.get('title') or ''} {row.get('summary') or ''} {row.get('repo') or ''}",
             re.IGNORECASE,
         )
@@ -244,13 +244,33 @@ def _attach_wechat_observed_inputs(task: dict[str, Any], items: list[dict[str, A
         "github_non_ai_projects": non_ai_repos,
         "hot_content_items": external_samples[:20],
     })
+    weekly_pair = {
+        "ai_candidate": str((ai_repos[0] if ai_repos else {}).get("repo") or ""),
+        "ai_url": str((ai_repos[0] if ai_repos else {}).get("url") or ""),
+        "non_ai_candidate": str((non_ai_repos[0] if non_ai_repos else {}).get("repo") or ""),
+        "non_ai_url": str((non_ai_repos[0] if non_ai_repos else {}).get("url") or ""),
+    }
     brief.setdefault("content_channels", {
         "github_selection": bool(selected_project and ai_repos and non_ai_repos),
         "hot_content_generation": len(external_samples) >= 3,
+        "active_slot_channel": "hot_content_generation",
+        "weekly_github_pair": weekly_pair,
+        "slot_channel_rationale": (
+            "Current WeChat long_article slot executes a real-world scenario case from live trend collection; "
+            "weekly AI + non-AI GitHub showcase pairing is tracked separately in weekly_github_pair for the open-source column."
+        ),
     })
+    ref_plat = str(brief.get("cross_platform_source") or "juejin")
     brief.setdefault("cross_platform_trend_analysis", {
         "source": "overnight_trend_collector",
         "wechat_same_lane_samples": observed_samples,
+        "wechat_same_lane_samples_origin": "declared_cross_platform_reference",
+        "wechat_same_lane_reference_platform": ref_plat,
+        "wechat_native_hot_scrape_available": False,
+        "sample_platform_note": (
+            f"Samples in wechat_same_lane_samples are declared sibling-platform references from {ref_plat} "
+            "(not native WeChat MP scrape); kept under this key for schema compatibility."
+        ),
         "external_platform_samples": external_samples[:20],
         "hot_topics": [row["title"] for row in external_samples[:10]],
         "hot_content_items": external_samples[:20],
