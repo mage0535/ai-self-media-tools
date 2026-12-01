@@ -438,6 +438,11 @@ def _hashtags(job):
 
 def _inline_wechat_md(text):
     escaped = html.escape(str(text or ""))
+    escaped = re.sub(
+        r"&lt;(https?://(?:(?!(?:&gt;|&quot;|&#x27;))\S)+)&gt;",
+        r'<a href="\1" style="color:#1d4ed8;text-decoration:underline;">\1</a>',
+        escaped,
+    )
     escaped = re.sub(r"\*\*(.+?)\*\*", r'<strong style="color:#111827;font-weight:700;">\1</strong>', escaped)
     escaped = escaped.replace("**", "")
     escaped = re.sub(r"`([^`]+)`", r'<code style="background:#f3f4f6;color:#111827;padding:1px 5px;border-radius:3px;font-size:14px;">\1</code>', escaped)

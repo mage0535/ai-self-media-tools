@@ -2420,6 +2420,20 @@ class Pipeline:
             if 'juejin' in platforms and '```' in str(item.get('body') or '') and '```' not in str(result.get('body') or ''):
                 self.store.record_event(job_id,'humanize_rejected_code_dropped',{'body_chars':{'before':before_chars,'after':after_chars}})
                 continue
+            before_h2 = re.findall(r'(?m)^##\s+', str(item.get('body') or ''))
+            after_h2 = re.findall(r'(?m)^##\s+', str(result.get('body') or ''))
+            if ('示例推演' in str(item.get('body') or '') and '示例推演' not in str(result.get('body') or '')) or (
+                'article' in content_form and len(before_h2) >= 4 and len(after_h2) < len(before_h2)
+            ):
+                self.store.record_event(
+                    job_id,
+                    'humanize_rejected_section_dropped',
+                    {
+                        'body_chars': {'before': before_chars, 'after': after_chars},
+                        'h2_counts': {'before': len(before_h2), 'after': len(after_h2)},
+                    },
+                )
+                continue
             new_title=str(result['title'] or '').translate(str.maketrans({'「':'“','」':'”','『':'“','』':'”'}))
             if platforms & {'wechat', 'weixin', 'wechat_official'}:
                 from .wechat_toolchain import _fit_wechat_title
@@ -2478,6 +2492,31 @@ class Pipeline:
         wc_plan = meta.get("wechat_image_post_plan")
         if final_title and isinstance(wc_plan, dict) and "source_article_title" in wc_plan:
             wc_plan["source_article_title"] = final_title
+        if isinstance(meta.get("sections"), list) and len(re.findall(r"(?m)^##\s+", body)) >= 3:
+            synced_sections = DraftGenerator._article_sections(body, topic)
+            meta["sections"] = synced_sections
+            if isinstance(meta.get("article_recipe"), dict):
+                from .content_recipe import build_article_recipe
+
+                old_recipe = meta["article_recipe"]
+                new_recipe = build_article_recipe(
+                    platform=str(old_recipe.get("platform") or ""),
+                    content_type=str(old_recipe.get("content_type") or "article"),
+                    title=final_title or topic,
+                    body=body,
+                    sections=synced_sections,
+                    section_image_map=meta.get("section_image_map"),
+                    embedded_knowledge_cards=meta.get("embedded_knowledge_cards"),
+                    visual_template_selection=meta.get("visual_template_selection"),
+                )
+                old_kcs = old_recipe.get("knowledge_card_summary")
+                if isinstance(old_kcs, dict) and old_kcs.get("applied_to_rendered_images") is False:
+                    new_kcs = new_recipe.setdefault("knowledge_card_summary", {})
+                    if isinstance(new_kcs, dict):
+                        new_kcs["applied_to_rendered_images"] = False
+                        if old_kcs.get("actual_delivery_asset_mode"):
+                            new_kcs["actual_delivery_asset_mode"] = old_kcs["actual_delivery_asset_mode"]
+                meta["article_recipe"] = new_recipe
 
     def _media_generation_job(self,job_id,draft=None):
         """Fresh reviewed content, without publishing or mutating the leased Store row."""

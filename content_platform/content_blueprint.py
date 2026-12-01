@@ -196,11 +196,15 @@ def _analysis_fields(blueprint: dict[str, Any], slot: dict[str, Any], matrix: di
     if intended_topic and intended_topic != topic:
         blueprint["analysis_input_error"] = "selected_topic_current_intent_mismatch"
     if complete:
+        reader_pain = (
+            f"{scenario['actor']}在处理{scenario['inputs'][:60]}并推进{scenario['process'][:60]}时，"
+            f"缺少可核对标准与明确人工接管点（围绕：{scenario['human_handoff'][:60]}）"
+        )
         if not _text(slot.get("audience")):
             blueprint["audience"] = scenario["actor"]
             blueprint["target_audience"] = scenario["actor"]
         if not _text(slot.get("user_pain")):
-            blueprint["user_pain"] = scenario["boundaries"]
+            blueprint["user_pain"] = reader_pain
         if not _text(slot.get("content_goal")):
             blueprint["content_goal"] = scenario["outcome"]
         blueprint["scenario_contract"] = scenario
@@ -208,7 +212,9 @@ def _analysis_fields(blueprint: dict[str, Any], slot: dict[str, Any], matrix: di
         blueprint.setdefault("reader_or_viewer_payoff", scenario["outcome"])
         blueprint.setdefault("hook_plan", {
             "topic": topic, "audience": blueprint["audience"],
-            "problem_or_boundary": scenario["boundaries"], "payoff": scenario["outcome"],
+            "problem_or_boundary": reader_pain,
+            "unverified_boundary": scenario["boundaries"],
+            "payoff": scenario["outcome"],
             "source_copy_forbidden": True,
         })
         blueprint.setdefault("knowledge_depth_plan", {
@@ -255,14 +261,28 @@ def _analysis_fields(blueprint: dict[str, Any], slot: dict[str, Any], matrix: di
             "unverified_outcomes_must_not_be_shown_as_success": True,
         })
         handoff_focus = str(scenario.get("human_handoff") or "").strip()[:120]
+        is_wechat_bp = str(blueprint.get("platform") or "").casefold() in {"wechat", "weixin", "wechat_official"}
+        cta_specific = (
+            {
+                "reader_action": "在评论区留言你最难对齐的一项，作者逐条人工回复排查思路；并转发给一起负责验收或交接的同事收藏对照（未配置后台关键词自动回复，不承诺自动发资料）",
+                "comment_prompt": f"围绕「{topic}」的验收或人工接管环节提出一个具体的多选一评论区讨论问题",
+                "share_trigger": "转发给共同负责工位验收、流程交接或质量复核的同事一起对照检查",
+                "follow_up_handling": "作者在评论区人工逐条回复排查思路（backend_auto_reply_configured=false，不宣称其他平台专题合集已上线）",
+                "cross_channel_handoff": "后续按同专题持续更新（不宣称其他平台专题合集已上线）",
+            }
+            if is_wechat_bp
+            else {
+                "reader_action": f"对照本文核对清单自查当前流程中「{handoff_focus or topic}」最容易漏核的一项，或在评论区分享你的核验做法（backend_auto_reply_configured=false）",
+                "comment_prompt": f"围绕「{topic}」的验收或人工接管环节提出一个具体的工程自查或评论区讨论问题",
+                "share_trigger": "转发给共同负责流程交接或质量验收的同事对照自查",
+                "follow_up_handling": "以读者对照自查与评论区开放交流为主（不承诺后台自动回复，不宣称其他平台专题合集已上线）",
+                "cross_channel_handoff": "无强制跨平台引流承诺",
+            }
+        )
         blueprint.setdefault("cta_plan", {
             "topic": topic,
             "question_about": f"读者在「{topic}」落地时最难对齐的复核证据或人工接管卡点（围绕：{handoff_focus}）",
-            "reader_action": "在评论区留言你最难对齐的一项，作者逐条人工回复排查思路；并转发给一起负责验收或交接的同事收藏对照（未配置后台关键词自动回复，不承诺自动发资料）",
-            "comment_prompt": f"围绕「{topic}」的验收或人工接管环节提出一个具体的多选一评论区讨论问题",
-            "share_trigger": "转发给共同负责工位验收、流程交接或质量复核的同事一起对照检查",
-            "follow_up_handling": "作者在评论区人工逐条回复排查思路，并同步沉淀到公众号专题合集与知乎/掘金工程笔记（backend_auto_reply_configured=false）",
-            "cross_channel_handoff": "公众号专题合集 + 知乎/掘金同专题工程复盘笔记",
+            **cta_specific,
             "backend_auto_reply_configured": False,
             "unverified_boundary": scenario["boundaries"],
         })

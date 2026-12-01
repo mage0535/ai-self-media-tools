@@ -941,7 +941,11 @@ class DraftGenerator:
                 "the blueprint's exact human review and handoff roles on the normal path (never downgrade mandatory "
                 "review to exception-only), and preserve every specific handoff trigger, escalation role, and "
                 "verification step promised in the blueprint explicitly in the final body (never silently narrow or "
-                "omit a blueprint step)."
+                "omit a blueprint step). "
+                "Align the single closing reader action/question directly with cta_plan (do not promise unconfigured "
+                "auto-reply or already-live cross-platform collections). Include the AI-generated illustration "
+                "disclaimer ONCE at most (never repeat it), and NEVER include internal production-mode notes "
+                "(such as '不用图片知识卡' or '未渲染知识卡') in reader-facing copy."
             )
         if "juejin" in platforms:
             extra += (
@@ -1514,12 +1518,23 @@ class DraftGenerator:
             observed_gen_brief.setdefault("article_plan", blueprint or {"sections": [s["title"] for s in sections]})
             observed_gen_brief.setdefault("headline_hook", str(blueprint.get("user_pain") or opening or topic_text))
             ops_reg = brief.get("ops_run_registration") if isinstance(brief.get("ops_run_registration"), dict) else None
+            bmi = brief.get("bounded_model_input") if isinstance(brief.get("bounded_model_input"), dict) else {}
+            pre_gen_binding = (
+                {
+                    "stage": str(bmi.get("stage") or "generate"),
+                    "contract_sha256": str(bmi.get("contract_sha256") or ""),
+                    "payload_sha256": str(bmi.get("payload_sha256") or ""),
+                }
+                if (bmi.get("payload_sha256") or bmi.get("contract_sha256"))
+                else None
+            )
             strategy_brief.update({
                 "full_ops_workflow": {
                     "required": True,
                     "platforms": [platform],
                     "cross_platform_sources": sources,
                     **({"ops_run_registration": ops_reg} if ops_reg else {}),
+                    **({"pre_generation_input_binding": pre_gen_binding} if pre_gen_binding else {}),
                 },
                 "account_analysis": observed_account,
                 "same_lane_account_analysis": observed_same_lane,
@@ -1641,6 +1656,23 @@ class DraftGenerator:
             sections=sections,
             content_goal="increase opens, saves, shares, comments, and follow conversion with platform-matched visual cards",
         )
+        if not is_wechat_platform:
+            # Non-WeChat articles render text-free scene illustrations only; mark schema card plans
+            # explicitly as plan-only metadata so downstream reviewers never confuse them with rendered card assets.
+            _non_wc_card_flags = {
+                "applied_to_rendered_images": False,
+                "rendered_as_card_assets": False,
+                "actual_delivery_asset_mode": "text_free_scene_illustrations_only",
+                "plan_only_not_rendered_cards": True,
+            }
+            draft_meta["knowledge_card_plan"].update(_non_wc_card_flags)
+            draft_meta["knowledge_card_recipe"].update(_non_wc_card_flags)
+            draft_meta["image_text_card_recipe"].update(_non_wc_card_flags)
+            if isinstance(draft_meta["article_recipe"].get("knowledge_card_summary"), dict):
+                draft_meta["article_recipe"]["knowledge_card_summary"].update({
+                    "applied_to_rendered_images": False,
+                    "actual_delivery_asset_mode": "text_free_scene_illustrations_only",
+                })
         planned_tools = {
             "generator_normalize": "content_platform.generator",
             "preflight_manifest": "content_platform.preflight_manifest",
@@ -1699,7 +1731,7 @@ class DraftGenerator:
             "Execution checklist",
             "Risks and review points",
         ]
-        titles = (md_headings + candidates + defaults)[:5]
+        titles = md_headings[:5] if len(md_headings) >= 3 else (md_headings + candidates + defaults)[:5]
         return [{"id": f"section_{idx}", "title": title, "role": role} for idx, (title, role) in enumerate(zip(titles, ["hook", "problem", "method", "checklist", "review"]), start=1)]
 
     @staticmethod

@@ -6,6 +6,7 @@ Official Account packets instead of relying on prompt-only discipline.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -21,6 +22,29 @@ from .content_recipe import build_image_text_card_recipe
 from .visual_content_policy import KNOWLEDGE_CARD_SKILL, visual_content_policy
 
 WECHAT_ALIASES = {"wechat", "weixin", "wechat_official"}
+ALLOWED_ADAPTIVE_COVER_LAYOUTS = (
+    "hero_subject",
+    "hero_conflict",
+    "split_comparison",
+    "diagonal_split",
+    "before_after",
+    "triptych_story",
+    "magazine_story",
+    "evidence_interface",
+    "checklist_poster",
+    "result_reveal",
+    "premium_fintech",
+    "character_showdown",
+    "cat_dog_interaction",
+)
+DEFAULT_WECHAT_COVER_LAYOUTS = (
+    "hero_conflict",
+    "diagonal_split",
+    "evidence_interface",
+    "checklist_poster",
+    "magazine_story",
+    "result_reveal",
+)
 TOOLCHAIN_META_KEYS = {
     "preflight_manifest",
     "visual_content_policy",
@@ -59,6 +83,11 @@ def requires_wechat_toolchain(config: dict[str, Any], platforms: list[str] | tup
     return bool(cfg.get("required")) or flags.get("channel_auto_workflow_gate") == "enforce"
 
 
+def _normalize_wechat_markdown_links(text: str) -> str:
+    """Convert Markdown angle-bracket autolinks <https://...> into plain URLs so local HTML renderers never drop them."""
+    return re.sub(r"<(https?://[^<>\s]+)>", r"\1", str(text or ""))
+
+
 def prepare_wechat_professional_draft(job_id: str, job: dict[str, Any], draft: dict[str, Any], config: dict[str, Any], data_dir: Path) -> dict[str, Any]:
     """Run WeWrite and attach the packet evidence required by the WeChat adapter."""
     if not has_wechat(job.get("platforms")):
@@ -83,6 +112,7 @@ def prepare_wechat_professional_draft(job_id: str, job: dict[str, Any], draft: d
         if title:
             draft["title"] = _fit_wechat_title(title)
         if article_body:
+            article_body = _normalize_wechat_markdown_links(article_body)
             draft["body"] = article_body
             body = article_body
     elif _hermes_writer_fallback_enabled(cfg):
@@ -94,6 +124,7 @@ def prepare_wechat_professional_draft(job_id: str, job: dict[str, Any], draft: d
             if title:
                 draft["title"] = _fit_wechat_title(title)
             if article_body:
+                article_body = _normalize_wechat_markdown_links(article_body)
                 draft["body"] = article_body
                 body = article_body
         elif required:
@@ -104,6 +135,10 @@ def prepare_wechat_professional_draft(job_id: str, job: dict[str, Any], draft: d
         return draft
     if draft.get("title"):
         draft["title"] = _fit_wechat_title(str(draft["title"]))
+    if body:
+        body = _normalize_wechat_markdown_links(body)
+        if draft.get("body"):
+            draft["body"] = body
     packet_invocation = meta["tool_invocations"].get("hermes_writer", invocation) if cfg.get("selected_writer") == "hermes" else invocation
     packet = _build_packet_fields(job, draft, body, packet_invocation, run_dir)
     packet["tool_invocations"] = meta["tool_invocations"]
@@ -328,9 +363,9 @@ def _write_brief(path: Path, topic: str, draft: dict[str, Any], job: dict[str, A
         "- First 200 chars: include reader pain, concrete payoff, and why this matters now; if using an illustrative scenario, place the explicit disclaimer BEFORE the illustrative scene description.",
         f"- Retention: add a new conflict, example, checklist, or decision point about every {playbook.get('article_structure', {}).get('retention_hook_interval_chars', 350)} Chinese chars.",
         "- Structure: rotate among story-driven case, contrast test, contrarian opinion, reader Q&A, and open-source note; do not reuse the old 痛点-先说结论-三条路线-踩坑-建议 template.",
-        "- Interaction: end with ONE single primary CTA block that explicitly includes: (1) a specific comment-section question with manual author follow-up ('欢迎在评论区留言你最难对齐的一项，我会逐条人工回复排查思路'), (2) a clear colleague share motivation ('可以把这篇转给一起负责验收或交接的同事收藏对照'), and (3) follow/cross-channel continuation ('关注后可在公众号合集与知乎/掘金同专题继续查看真实岗位 AI 落地核对模板；本文未配置后台关键词自动回复，不承诺自动发资料').",
+        "- Interaction: end with ONE single primary CTA block that explicitly includes: (1) a specific comment-section question with manual author follow-up ('欢迎在评论区留言你最难对齐的一项，我会逐条人工回复排查思路'), (2) a clear colleague share motivation ('可以把这篇转给一起负责验收或交接的同事收藏对照'), and (3) follow/cross-channel continuation ('关注本号，后续继续分享真实岗位的 AI 落地核对方法与避坑复盘；本文未配置后台关键词自动回复，不承诺自动发资料').",
         "- Search intent keywords: weave ONLY topic-relevant domain terms from the actual article scenario naturally into the title, opening, and headings (NEVER force off-topic generic buzzwords like 'GitHub精选' or '开源项目' into an industrial/operational scenario article).",
-        "- Reader-facing hygiene: output ONLY clean reader-facing Markdown with balanced bold/italic markers (NEVER leave stray/unmatched `*` or `**`), NEVER include HTML comments (`<!-- ... -->`), internal editorial notes, draft-editing markers, or phrases like '无外部链接' / '未附外链'. Never invent company or client names not present in the verified source (use anonymized roles like '某制造企业排产调度员（假设设例）' and label illustrative walkthroughs clearly BEFORE describing the scene). Include ONE concise '## 参考来源' section citing verbatim verified https:// URLs from the brief and explicitly labeling each public link as '选题背景线索（仅作业务场景与议题参考，非本文工位案例、岗位权限或实测数据来源）' so background clues and the article's proposed checklist/walkthrough are strictly separated.",
+        "- Reader-facing hygiene: output ONLY clean reader-facing Markdown with balanced bold/italic markers (NEVER leave stray/unmatched `*` or `**`), NEVER include HTML comments (`<!-- ... -->`), internal editorial notes, draft-editing markers, or phrases like '无外部链接' / '未附外链'. Never invent company or client names not present in the verified source (use anonymized roles like '某制造企业排产调度员（假设设例）' and label illustrative walkthroughs clearly BEFORE describing the scene). Never invent column issue numbers (e.g. '第12期' copied from a source video's EP12), never claim cross-platform collections/templates are already live, and write verified URLs as plain https://... or [label](https://...) (NEVER angle brackets <https://...>). Include ONE concise '## 参考来源' section citing verbatim verified https:// URLs from the brief and explicitly labeling each public link as '选题背景线索（仅作业务场景与议题参考，非本文工位案例、岗位权限或实测数据来源）' so background clues and the article's proposed checklist/walkthrough are strictly separated.",
         "",
         "## Topic",
         topic,
@@ -515,7 +550,7 @@ def _build_packet_fields(job: dict[str, Any], draft: dict[str, Any], body: str, 
                 "comment_question_focus": f"读者在「{title[:20]}」场景中最难对齐的复核证据或人工接管卡点",
                 "share_target": "转发给一起负责工位验收、流程交接或质量复核的同事收藏对照",
                 "manual_reply_handling": "作者在评论区人工逐条回复排查思路与核对建议",
-                "cross_channel_handoff": "同步沉淀至公众号专题合集及知乎/掘金同专题工程复盘笔记",
+                "cross_channel_handoff": "后续按同专题持续更新（不宣称其他平台专题合集已上线）",
                 "backend_auto_reply_configured": False,
             },
         }
@@ -537,6 +572,22 @@ def _build_packet_fields(job: dict[str, Any], draft: dict[str, Any], body: str, 
     ).casefold()
     is_image_post = slot_form in {"image_text_post", "wechat_image_post", "newspic"}
     job_brief = job.get("brief") if isinstance(job.get("brief"), dict) else {}
+    _bp_cc = (
+        (job_brief.get("creative_combination") if isinstance(job_brief.get("creative_combination"), dict) else None)
+        or (
+            (job_brief.get("content_blueprint") or {}).get("creative_combination")
+            if isinstance(job_brief.get("content_blueprint"), dict)
+            else None
+        )
+        or {}
+    )
+    _planned_cover_style = str(_bp_cc.get("cover_style") or "").strip()
+    if _planned_cover_style in ALLOWED_ADAPTIVE_COVER_LAYOUTS:
+        cover_layout_key = _planned_cover_style
+    else:
+        cover_layout_key = DEFAULT_WECHAT_COVER_LAYOUTS[
+            int(hashlib.sha256(topic_label.encode("utf-8")).hexdigest()[:8], 16) % len(DEFAULT_WECHAT_COVER_LAYOUTS)
+        ]
     raw_orig = job_brief.get("trend_originality_strategy")
     orig_summary = (
         {
@@ -575,7 +626,7 @@ def _build_packet_fields(job: dict[str, Any], draft: dict[str, Any], body: str, 
             "recent_same_platform_templates": [],
             "penalties": {},
             "batch_slot_scope": "single_active_wechat_slot_per_day (long_article only; tietu deferred)",
-            "cover_layout_key": "casebook",
+            "cover_layout_key": cover_layout_key,
         },
         "author": "马吉克AI工作台",
         "editorial_workflow": "owner_review_required_in_wechat_draft_box_before_any_publish",
@@ -614,7 +665,16 @@ def _build_packet_fields(job: dict[str, Any], draft: dict[str, Any], body: str, 
             sections=sections,
             content_goal="increase WeChat open rate, full-read rate, saves, comments, and follow conversion",
         ),
-        "cover_design": {"title_text": title, "visual_subject": title[:40], "topic_alignment": "matches article promise", "mobile_readable": True, "visual_hierarchy": "title, pain point, method cue", "template_family": "casebook"},
+        "cover_design": {
+            "title_text": title,
+            "visual_subject": title[:40],
+            "topic_alignment": "matches article promise",
+            "mobile_readable": True,
+            "visual_hierarchy": "title, pain point, method cue",
+            "template_family": "casebook",
+            "layout_key": cover_layout_key,
+            "adaptive_cover_layout_policy_compliant": True,
+        },
         "differentiation_dimensions": [f"{writer_slug} professional draft", "case-led structure", "inline visual plan"],
         "reader_payoff": "reader can apply the checklist today",
         "concrete_case": topic_label,

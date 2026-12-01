@@ -25,7 +25,7 @@ ADJACENT_PLATFORMS = {
     "kuaishou": {"douyin", "tiktok", "xiaohongshu", "shipinhao", "youtube"},
     "tiktok": {"douyin", "kuaishou", "xiaohongshu", "youtube"},
     "xiaohongshu": {"douyin", "kuaishou", "tiktok", "bilibili", "wechat"},
-    "shipinhao": {"douyin", "kuaishou", "xiaohongshu", "youtube"},
+    "shipinhao": {"douyin", "douyin_ai", "kuaishou", "xiaohongshu", "youtube", "bilibili"},
     "youtube": {"tiktok", "douyin", "kuaishou", "bilibili", "shipinhao"},
     "bilibili": {"youtube", "xiaohongshu", "douyin"},
     "wechat": {"juejin", "zhihu", "xiaohongshu"},
