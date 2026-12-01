@@ -1929,6 +1929,10 @@ class DraftGenerator:
         enriched_block = format_primary_source_evidence(brief.get("primary_source_evidence"))
         if enriched_block:
             enriched_block = f"Primary source full-text evidence (verified):\n{enriched_block}\n\n"
+        from .trend_originality_strategy import format_trend_originality_strategy
+        originality_block = format_trend_originality_strategy(brief.get("trend_originality_strategy"))
+        if originality_block:
+            originality_block = f"Trend-to-original creation strategy (d117):\n{originality_block}\n\n"
         targeted_revision_block = self._format_targeted_revision_block(brief)
         prompt = (
             "Return only JSON. Do not use markdown fences. "
@@ -1946,6 +1950,7 @@ class DraftGenerator:
             f"{retry_instruction}"
             f"{body_requirement}\n"
             f"{enriched_block}"
+            f"{originality_block}"
             f"{targeted_revision_block}"
             f"Platform rules (must follow for this channel):\n{platform_rules if normal else platform_rules[:800]}\n\n"
             f"Viral hook templates (pick one and adapt for your title/opening):\n{hook_samples if normal else hook_samples[:600]}\n\n"

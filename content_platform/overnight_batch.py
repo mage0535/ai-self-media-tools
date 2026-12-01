@@ -217,6 +217,7 @@ def build_due_tasks(
         return bound_stage_payload(contract,stage,prepared)
     tasks: list[dict[str, Any]] = []
     selected_topics: dict[str, dict[str, str]] = {}
+    selected_originality_strategies: list[str] = []
     # r43: nine lanes each analysed the same ineligible top topic and were all blocked.  A lane now
     # moves on to its next candidate, and an analysis is shared by lanes using the same prompt family.
     analyses: dict[tuple[str, str], Any] = {}
@@ -258,22 +259,24 @@ def build_due_tasks(
         candidates = list(rank_for_platform(platform, items, raw) or [])
         if candidate_filter is not None:
             candidates = [candidate for candidate in candidates if candidate_filter(platform, candidate, raw)]
-        # d116: For deep article lanes, softly prefer full-text/GitHub sources over thin video blurbs
-        # while preserving original rank order within each richness tier.
+        # d117: Broaden WeChat/Juejin/Zhihu topic sourcing by round-robin interleaving
+        # across distinct source families (Zhihu, Juejin, Bilibili, Douyin, GitHub, web)
+        # while honoring rank_for_platform's #1 candidate first so no single source
+        # monopolizes top slots or confines articles to GitHub/tech repos only.
         if platform in {"wechat", "juejin", "zhihu"} and len(candidates) > 1:
-            from .source_enrichment import source_richness_tier
+            from .trend_originality_strategy import interleave_diverse_sources
 
-            candidates = sorted(
-                candidates,
-                key=lambda cand: 1 if source_richness_tier(cand) > 0 else 0,
-                reverse=True,
-            )
+            candidates = interleave_diverse_sources(candidates)
         research_attempts: list[dict[str, int]] = []
         if not candidates and requery_for_platform is not None:
             for round_number in range(1, max(0, int(max_research_rounds)) + 1):
                 researched = list(requery_for_platform(platform, items, raw, round_number) or [])
                 if candidate_filter is not None:
                     researched = [candidate for candidate in researched if candidate_filter(platform, candidate, raw)]
+                if platform in {"wechat", "juejin", "zhihu"} and len(researched) > 1:
+                    from .trend_originality_strategy import interleave_diverse_sources
+
+                    researched = interleave_diverse_sources(researched)
                 research_attempts.append({"round": round_number, "candidate_count": len(researched)})
                 if researched:
                     candidates = researched
@@ -634,6 +637,18 @@ def build_due_tasks(
                     str(selected.get("url") or ""),
                     fallback_summary=str(selected.get("summary") or selected.get("description") or ""),
                 )
+            from .trend_originality_strategy import select_trend_originality_strategy
+
+            trend_originality_strategy = select_trend_originality_strategy(
+                platform,
+                str(selected["title"]),
+                source=str(selected.get("source") or ""),
+                url=str(selected.get("url") or ""),
+                source_richness=str((primary_source_evidence or {}).get("source_richness") or ""),
+                recent_strategies=selected_originality_strategies,
+            )
+            if trend_originality_strategy.get("playbook_id"):
+                selected_originality_strategies.insert(0, str(trend_originality_strategy["playbook_id"]))
             row.update({
                 "topic": selected["title"],
                 "topic_fingerprint": selected.get("fingerprint", ""),
@@ -642,6 +657,7 @@ def build_due_tasks(
                     "sources": [selected["url"]] if selected.get("url") else [],
                     "platform_source_matrix": matrix,
                     **({"primary_source_evidence": primary_source_evidence} if isinstance(primary_source_evidence, dict) else {}),
+                    "trend_originality_strategy": trend_originality_strategy,
                     "topic_decision": {
                         "score": selected.get("score", 0),
                         "engagement_quality": selected.get("engagement_quality"),

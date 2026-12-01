@@ -341,6 +341,10 @@ def _write_brief(path: Path, topic: str, draft: dict[str, Any], job: dict[str, A
     enriched_text = format_primary_source_evidence(job_brief.get("primary_source_evidence"))
     if enriched_text:
         lines.extend(["## Verified primary source full-text evidence", enriched_text, ""])
+    from .trend_originality_strategy import format_trend_originality_strategy
+    originality_text = format_trend_originality_strategy(job_brief.get("trend_originality_strategy"))
+    if originality_text:
+        lines.extend(["## Trend-to-original transformation strategy", originality_text, ""])
     rev_fb = job_brief.get("targeted_revision_feedback")
     if isinstance(rev_fb, dict) and rev_fb.get("failed_checks"):
         lines.append(
@@ -532,6 +536,18 @@ def _build_packet_fields(job: dict[str, Any], draft: dict[str, Any], body: str, 
         or ""
     ).casefold()
     is_image_post = slot_form in {"image_text_post", "wechat_image_post", "newspic"}
+    job_brief = job.get("brief") if isinstance(job.get("brief"), dict) else {}
+    raw_orig = job_brief.get("trend_originality_strategy")
+    orig_summary = (
+        {
+            "playbook_id": raw_orig.get("playbook_id", ""),
+            "label": raw_orig.get("label", ""),
+            "method": raw_orig.get("method", ""),
+            "source_family": raw_orig.get("source_family", ""),
+        }
+        if isinstance(raw_orig, dict) and raw_orig.get("playbook_id")
+        else None
+    )
     return {
         "preflight_manifest": build_preflight_manifest(
             channel="wechat",
@@ -563,7 +579,19 @@ def _build_packet_fields(job: dict[str, Any], draft: dict[str, Any], body: str, 
         },
         "author": "马吉克AI工作台",
         "editorial_workflow": "owner_review_required_in_wechat_draft_box_before_any_publish",
-        "strategy_brief": {"target_user": "AI operators", "channel_lane": "AI operations", "topic_basis": topic_label, "click_reason": "specific mistake and repair path", "reader_payoff": "a reusable operational checklist", "chosen_structure": "case-breakdown-method", "content_form": "longform article", "seo_geo_intent": "WeChat search and recommendation intent for AI operations", "selected_theme_reason": strategy_reason, "growth_goal": growth_strategy.get("wechat_growth_playbook", {}).get("primary_goal", "")},
+        "strategy_brief": {
+            "target_user": "AI operators",
+            "channel_lane": "AI operations",
+            "topic_basis": topic_label,
+            "click_reason": "specific mistake and repair path",
+            "reader_payoff": "a reusable operational checklist",
+            "chosen_structure": "case-breakdown-method",
+            "content_form": "longform article",
+            "seo_geo_intent": "WeChat search and recommendation intent for AI operations",
+            "selected_theme_reason": strategy_reason,
+            "growth_goal": growth_strategy.get("wechat_growth_playbook", {}).get("primary_goal", ""),
+            **({"trend_originality_strategy": orig_summary} if orig_summary else {}),
+        },
         "growth_strategy": growth_strategy,
         "section_image_map": section_map,
         "real_scene_background_plan": {"required": True, "source_policy": "licensed_or_verified_real_scene_assets", "primary_background_kind": "declared_generated_illustration", "no_css_gradient_primary": True, "per_slide_backgrounds": backgrounds},
