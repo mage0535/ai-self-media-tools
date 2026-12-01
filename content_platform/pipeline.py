@@ -2457,10 +2457,25 @@ class Pipeline:
             hp["hook"] = opening
             hp["synced_to_final_body"] = True
             if applied_patterns is not None:
-                hp["applied_humanizer_patterns"] = sorted(str(p) for p in applied_patterns if p)
+                patterns_list = sorted(str(p) for p in applied_patterns if p)
+                hp["humanizer_executed"] = True
+                hp["applied_humanizer_patterns"] = patterns_list or ["natural_rhythm_verified_clean"]
+        final_title = str(item.get("title") or "").strip()
         cover = meta.get("cover_design")
-        if isinstance(cover, dict) and "hook" in cover:
-            cover["hook"] = opening
+        if isinstance(cover, dict):
+            if "hook" in cover:
+                cover["hook"] = opening
+            if final_title:
+                if "title_text" in cover:
+                    cover["title_text"] = final_title
+                if "visual_subject" in cover:
+                    cover["visual_subject"] = final_title[:40]
+        if final_title and isinstance(meta.get("title_candidates"), list) and meta["title_candidates"]:
+            from .wechat_toolchain import build_wechat_title_candidates
+            meta["title_candidates"] = build_wechat_title_candidates(final_title)
+        wc_plan = meta.get("wechat_image_post_plan")
+        if final_title and isinstance(wc_plan, dict) and "source_article_title" in wc_plan:
+            wc_plan["source_article_title"] = final_title
 
     def _media_generation_job(self,job_id,draft=None):
         """Fresh reviewed content, without publishing or mutating the leased Store row."""

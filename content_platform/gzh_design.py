@@ -126,10 +126,30 @@ def _md_to_html(md: str, title: str, c: dict, theme: str) -> str:
     chapter_num = 0
     total = sum(1 for l in lines if l.lstrip().startswith("## ") and not l.lstrip().startswith("### "))
 
-    for raw in lines:
-        s = raw.strip()
+    idx = 0
+    n_lines = len(lines)
+    while idx < n_lines:
+        s = lines[idx].strip()
         if not s:
-            flush(); continue
+            flush()
+            idx += 1
+            continue
+        # d111: Parse Markdown pipe tables into real structured HTML tables instead of literal "|...|" paragraphs.
+        if (
+            s.startswith("|")
+            and s.endswith("|")
+            and idx + 1 < n_lines
+            and re.fullmatch(r"\|[\s:\-|]+\|", lines[idx + 1].strip())
+        ):
+            flush()
+            header_cells = [c.strip() for c in s.strip("|").split("|")]
+            idx += 2
+            body_rows = []
+            while idx < n_lines and lines[idx].strip().startswith("|") and lines[idx].strip().endswith("|"):
+                body_rows.append([c.strip() for c in lines[idx].strip().strip("|").split("|")])
+                idx += 1
+            blocks.append({"type": "table", "headers": header_cells, "rows": body_rows})
+            continue
         if s.startswith("# ") and not s.startswith("## "):
             flush()
             blocks.append({"type": "title", "text": s[2:].strip()})
@@ -160,6 +180,7 @@ def _md_to_html(md: str, title: str, c: dict, theme: str) -> str:
             blocks.append({"type": "li", "text": re.sub(r'^\d+[.．、]\s', '', s)})
         else:
             buf.append(s)
+        idx += 1
 
     flush()
 
@@ -222,6 +243,25 @@ def _md_to_html(md: str, title: str, c: dict, theme: str) -> str:
                 f'<section style="margin:30px 0;text-align:center;">'
                 f'<span leaf="" style="color:{c_light};">— · · · —</span></section>'
             )
+        elif t == "table":
+            ths = "".join(
+                f'<th style="border:1px solid {c["a"]};background:{c_light};padding:8px 10px;'
+                f'text-align:left;font-weight:700;color:{c_text};"><span leaf="">{_fmt(cell)}</span></th>'
+                for cell in b["headers"]
+            )
+            trs = []
+            for r_idx, row in enumerate(b["rows"]):
+                bg = c_bg if r_idx % 2 == 0 else "#F9FAFB"
+                tds = "".join(
+                    f'<td style="border:1px solid {c["a"]};background:{bg};padding:8px 10px;'
+                    f'vertical-align:top;color:{c_text};"><span leaf="">{_fmt(cell)}</span></td>'
+                    for cell in row
+                )
+                trs.append(f"<tr>{tds}</tr>")
+            parts.append(
+                '<table style="width:100%;border-collapse:collapse;margin:16px 0;font-size:14px;line-height:1.6;">'
+                f"<thead><tr>{ths}</tr></thead><tbody>{''.join(trs)}</tbody></table>"
+            )
         elif t == "li":
             parts.append(
                 f'<p style="margin:6px 0;padding-left:18px;line-height:1.8;font-size:15px;color:{c_text};">'
@@ -242,6 +282,8 @@ def _md_to_html(md: str, title: str, c: dict, theme: str) -> str:
 def _fmt(text: str) -> str:
     """Markdown 内联语法 → HTML + <span leaf> 包裹"""
     text = re.sub(r'\*\*(.+?)\*\*', r'<strong>\1</strong>', text)
+    text = text.replace('**', '')
+    text = re.sub(r'(?<!\*)\*([^*\n]{1,40})\*(?!\*)', r'<em>\1</em>', text)
     text = re.sub(r'`(.+?)`',
                   r'<code style="background:#F3F4F6;padding:2px 6px;border-radius:3px;font-size:14px;">\1</code>', text)
     text = re.sub(r'\[(.+?)\]\((.+?)\)',

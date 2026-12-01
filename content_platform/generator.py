@@ -933,12 +933,15 @@ class DraftGenerator:
                 " Include one clearly labeled illustrative worked walkthrough "
                 "(e.g., '示例推演（非真实实测）：输入 → 易错初稿 → 复核修订') showing a concrete domain sample input, "
                 "a realistic failure mode, and the corrected verified output, without inventing real-world metrics or "
-                "claiming production measurement. If the opening hook uses an illustrative dialogue or failure scene "
-                "not directly quoted from a verified source, explicitly label it in-place in the opening paragraph "
-                "(e.g., '假设遇到这样一个常见场景（以下为演示设例，非实测记录）：…'). Preserve the blueprint's exact "
-                "human review and handoff roles on the normal path (never downgrade mandatory review to exception-only), "
-                "and preserve every specific handoff trigger, escalation role, and verification step promised in the "
-                "blueprint explicitly in the final body (never silently narrow or omit a blueprint step)."
+                "claiming production measurement; inside the walkthrough, never claim unstated failure causes already "
+                "occurred in the sample text—state hypothetical error assumptions or risks-to-verify explicitly, and "
+                "clearly distinguish snapshot-cutoff time vs post-hoc reconciliation time. If the opening hook uses an "
+                "illustrative dialogue or failure scene not directly quoted from a verified source, place the explicit "
+                "disclaimer BEFORE describing the scene (e.g., '（以下为演示设例，非实测记录）假设遇到…'). Preserve "
+                "the blueprint's exact human review and handoff roles on the normal path (never downgrade mandatory "
+                "review to exception-only), and preserve every specific handoff trigger, escalation role, and "
+                "verification step promised in the blueprint explicitly in the final body (never silently narrow or "
+                "omit a blueprint step)."
             )
         if "juejin" in platforms:
             extra += (
@@ -953,12 +956,16 @@ class DraftGenerator:
                 " For Xiaohongshu notes, keep the title within 20 Chinese characters and state a concrete pain point, "
                 "result, or checklist promise (never a bare topic label or a bare question without a concrete result "
                 "or checklist promise, e.g., include '3步清单' / '复检表' / '避坑步骤'). When the opening scene or "
-                "workflow table is illustrative/proposed rather than a published audit log, explicitly label it in-place "
-                "as '假设情境/拟议方案（待现场验证）' in the note body, and accurately distinguish reported source figures "
-                "(e.g., coverage rate) from unverified production outcomes instead of broadly saying '没有公布结果'. "
-                "Keep any decision/classification checklist compact (at most 4 concise rows with explicit anomaly/"
-                "escalation branches, never referencing an external '下表'). Use '（待填）' instead of raw underscores "
-                "'____' for blank template fields so plain-text note formatting stays clean."
+                "workflow table is illustrative/proposed rather than a published audit log, state that naturally ONCE "
+                "in the opening paragraph (e.g., '以下按公开案例整理，上线前需在现场用独立样本实测验证') rather than "
+                "repeating slash-style tags like '假设情境/拟议方案（待现场验证）'. Explicitly define any referenced "
+                "operating parameter (never write undefined terms like '题设的目标线速'), and accurately distinguish "
+                "reported source figures from unverified production outcomes. Put every core acceptance rule (such as "
+                "independent non-training sample separation, dual-negative blind sampling, denominator definitions, "
+                "and anomaly/escalation exclusion) as compact structured bullet lines ('- ') inside the checklist "
+                "section so plain-text note condensing preserves 100% of the calculation and verification rules intact "
+                "within 950 characters (never referencing an external '下表'). Use '（待填）' instead of raw underscores "
+                "'____' for blank template fields and keep bold markers ('**...**') strictly balanced."
             )
         extra += (
             " Never include internal production/cover meta-notes (such as '封面计划用…' or layout promises) "
@@ -993,6 +1000,11 @@ class DraftGenerator:
         # 2026-08-17 新增：先清网页残留再 humanize，防止 JS/导航文本混入成稿
         body = strip_web_residue(body)
         body = strip_model_image_links(body)
+        # d111: Clean stray unmatched '**' delimiters per line so neither reference Markdown nor HTML leaks raw asterisks.
+        body = "\n".join(
+            re.sub(r"\*\*$", "", ln.rstrip()) if ln.count("**") % 2 == 1 else ln
+            for ln in body.splitlines()
+        )
         rewrite = naturalize_copy(body, context)
         body = self._fit_article_length(rewrite["body"], context)
         strategy = context["strategy"]

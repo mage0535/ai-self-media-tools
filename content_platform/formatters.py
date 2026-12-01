@@ -236,10 +236,16 @@ def _trim_at_sentence(text, limit):
         return text[:cut + 1].strip()
     cut = max(text.rfind(mark, 0, limit + 1) for mark in "，,、 ")
     if cut >= max(24, limit // 2):
-        return text[:cut].strip()
+        trimmed = text[:cut].rstrip("，,、：: ").strip()
+        if trimmed and trimmed[-1] not in "。！？!?；;":
+            trimmed += "。"
+        return trimmed
     cut_any = max(text.rfind(mark, 0, limit + 1) for mark in "。！？!?；;，,")
     if cut_any >= 12:
-        return text[:cut_any + (1 if text[cut_any] in "。！？!?；;" else 0)].strip()
+        trimmed = text[:cut_any + (1 if text[cut_any] in "。！？!?；;" else 0)].rstrip("，,、：: ").strip()
+        if trimmed and trimmed[-1] not in "。！？!?；;":
+            trimmed += "。"
+        return trimmed
     return text[:limit].strip()
 
 
@@ -427,6 +433,7 @@ def _hashtags(job):
 def _inline_wechat_md(text):
     escaped = html.escape(str(text or ""))
     escaped = re.sub(r"\*\*(.+?)\*\*", r'<strong style="color:#111827;font-weight:700;">\1</strong>', escaped)
+    escaped = escaped.replace("**", "")
     escaped = re.sub(r"`([^`]+)`", r'<code style="background:#f3f4f6;color:#111827;padding:1px 5px;border-radius:3px;font-size:14px;">\1</code>', escaped)
     escaped = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r'<a href="\2" style="color:#1d4ed8;text-decoration:underline;">\1</a>', escaped)
     return escaped
@@ -610,6 +617,24 @@ def format_for_platform(job, platform,*,audio_phase='rendered'):
     base = {"platform": platform, "sources": job.get("brief", {}).get("sources", []), "profile": profile}
     if platform in {"wechat", "weixin", "wechat_official"}:
         clean_body = _strip_html_comments(body)
+        # d111: Ensure verified source URLs and SEO hashtags are visible in reader-facing WeChat HTML
+        # (consistent with Zhihu/Juejin visible source citations and wechat_search_seo_layout).
+        raw_sources = base.get("sources")
+        src_list = list(raw_sources) if isinstance(raw_sources, (list, tuple)) else []
+        visible_sources = []
+        for src in src_list:
+            s = str(src).strip()
+            if s.startswith(("http://", "https://")) and s not in clean_body and s not in visible_sources:
+                visible_sources.append(s)
+        if visible_sources:
+            clean_body = (
+                clean_body.rstrip()
+                + "\n\n### 参考来源\n> 说明：以下公开链接仅作场景与方法线索参考，文中示例推演与核对清单均非实测结果。\n"
+                + "\n".join(f"- [{s}]({s})" for s in visible_sources[:5])
+            )
+        tags = _hashtags(job)
+        if tags and not any(tag in clean_body for tag in tags[:2]):
+            clean_body = clean_body.rstrip() + "\n\n" + " ".join(tags[:5])
         html_body = _html_article(clean_body)
         return {**base, "kind": "article", "title": title[:64], "summary": _wechat_digest(title, clean_body, limit=54), "html": html_body}
     if platform in {"xiaohongshu", "rednote"}:

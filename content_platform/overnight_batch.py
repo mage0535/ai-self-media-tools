@@ -197,6 +197,7 @@ def build_due_tasks(
     trend_evidence_mode: str = "",
     report_path: str = "runtime:overnight_trend_collection",
     reserved_topic_fingerprints: set[str] | None = None,
+    reserved_topics_by_platform: dict[str, set[str]] | None = None,
     reserved_directions: set[str] | None = None,
     reserved_directions_by_platform: dict[str, set[str]] | None = None,
     runtime_capabilities: dict[str, Any] | None = None,
@@ -220,6 +221,10 @@ def build_due_tasks(
     # moves on to its next candidate, and an analysis is shared by lanes using the same prompt family.
     analyses: dict[tuple[str, str], Any] = {}
     reserved_topic_fingerprints = {str(value).strip() for value in (reserved_topic_fingerprints or set()) if str(value).strip()}
+    reserved_topics_by_platform = {
+        str(k).casefold(): {str(v).strip() for v in (vs or set()) if str(v).strip()}
+        for k, vs in (reserved_topics_by_platform or {}).items()
+    }
     reserved_directions = {str(value).strip() for value in (reserved_directions or set()) if str(value).strip()}
     reserved_directions_by_platform = {
         str(k).casefold(): {str(v).strip() for v in (vs or set()) if str(v).strip()}
@@ -237,8 +242,12 @@ def build_due_tasks(
         platform = str(raw.get("platform") or "").casefold()
         row = {**raw, "platform": platform}
         strategy = growth_strategy_status.get(platform) or {}
+        if raw.get("enabled") is False:
+            row.update({"state": "deferred", "reason": "slot disabled"})
+            tasks.append(row)
+            continue
         due_days = raw.get("weekdays")
-        if isinstance(due_days, list) and due_days and weekday not in {int(day) for day in due_days}:
+        if isinstance(due_days, list) and weekday not in {int(day) for day in due_days}:
             row.update({"state": "deferred", "reason": "not scheduled for this weekday"})
             tasks.append(row)
             continue
@@ -285,11 +294,12 @@ def build_due_tasks(
                     else ("en" if platform in ENGLISH_PLATFORMS
                           else ("zh_real_photo" if platform in REAL_PHOTO_TOPIC_PLATFORMS else "zh"))
                 )
+                slot_reserved_topics = reserved_topic_fingerprints | reserved_topics_by_platform.get(platform, set())
                 slot_reserved_dirs = reserved_directions | reserved_directions_by_platform.get(platform, set())
                 pool_entries: list[tuple[dict[str, Any], dict[str, Any], tuple[str, str]]] = []
                 for candidate in candidates:
                     identity = _topic_identity(candidate)
-                    if identity in reserved_topic_fingerprints:
+                    if identity in slot_reserved_topics:
                         continue
                     if slot_reserved_dirs:
                         cand_dir = _ops_normalized_direction(
@@ -369,10 +379,11 @@ def build_due_tasks(
                     selected_matrix = matrix
                     break
             else:
+                slot_reserved_topics = reserved_topic_fingerprints | reserved_topics_by_platform.get(platform, set())
                 slot_reserved_dirs = reserved_directions | reserved_directions_by_platform.get(platform, set())
                 for candidate in candidates:
                     identity = _topic_identity(candidate)
-                    if identity in reserved_topic_fingerprints:
+                    if identity in slot_reserved_topics:
                         continue
                     if slot_reserved_dirs:
                         cand_dir = _ops_normalized_direction(

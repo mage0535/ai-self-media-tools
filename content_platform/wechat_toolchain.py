@@ -324,13 +324,13 @@ def _write_brief(path: Path, topic: str, draft: dict[str, Any], job: dict[str, A
         "- Column mix: 马吉克开源笔记 / 我的 AI 工作台 / AI 说人话 / 你问我答或工具箱回访. Pick one column only and make the article clearly belong to it.",
         "- GitHub selection: write one carefully tested open-source project per issue unless the ops strategy proves a bundle is stronger.",
         f"- Topic dedup: block topics and title frames similar to the last {recovery.get('topic_dedup_window_days', 14)} days. Do not continue 自动化实测/办公自动化实测/重复劳动自动化 during the recovery window.",
-        f"- Title: ideal {title_rules.get('ideal_chars', '12-22')} Chinese chars, hard max {title_rules.get('max_chars', 24)}; put the core keyword in the first {title_rules.get('keyword_first_chars', 15)} chars; do not use more than {title_rules.get('reject_if_fatigue_terms_exceed', 1)} fatigue term from 实测/自动化/工具/AI.",
-        "- First 200 chars: include reader pain, concrete payoff, and why this matters now.",
+        f"- Title: ideal {title_rules.get('ideal_chars', '14-22')} Chinese chars, hard max {title_rules.get('max_chars', 24)} non-whitespace chars; MUST be a complete, natural sentence/question (NEVER leave a truncated tail); put the core technical/scenario keyword in the first {title_rules.get('keyword_first_chars', 15)} chars; do not use more than {title_rules.get('reject_if_fatigue_terms_exceed', 1)} fatigue term from 实测/自动化/工具/AI.",
+        "- First 200 chars: include reader pain, concrete payoff, and why this matters now; if using an illustrative scenario, place the explicit disclaimer BEFORE the illustrative scene description.",
         f"- Retention: add a new conflict, example, checklist, or decision point about every {playbook.get('article_structure', {}).get('retention_hook_interval_chars', 350)} Chinese chars.",
         "- Structure: rotate among story-driven case, contrast test, contrarian opinion, reader Q&A, and open-source note; do not reuse the old 痛点-先说结论-三条路线-踩坑-建议 template.",
         "- Interaction: end with ONE single primary CTA (one specific reader discussion question + one concrete reason to share/save with colleagues); do NOT stack a second keyword auto-reply CTA or promise unconfigured backend templates.",
         f"- Search intent keywords to weave naturally into opening and headings: {', '.join(seo_geo.get('primary_keywords') or ['AI效率工具', 'AI自动化', '开源项目', 'GitHub精选', 'AI工作流'])}.",
-        "- Reader-facing hygiene: output ONLY clean reader-facing Markdown; NEVER include HTML comments (`<!-- ... -->`), internal editorial notes, or backend data-collection instructions. Never invent company or client names not present in the verified source (use anonymized roles like '某制造企业排产调度员（假设设例）' and label illustrative walkthroughs clearly in the opening). Include a concise '## 参考来源' section citing only verified URLs from the brief.",
+        "- Reader-facing hygiene: output ONLY clean reader-facing Markdown with balanced bold markers (NEVER leave stray/unmatched `*` or `**`), NEVER include HTML comments (`<!-- ... -->`), internal editorial notes, or backend data-collection instructions. Never invent company or client names not present in the verified source (use anonymized roles like '某制造企业排产调度员（假设设例）' and label illustrative walkthroughs clearly BEFORE describing the scene). Include a concise '## 参考来源' section citing verbatim verified https:// URLs from the brief.",
         "",
         "## Topic",
         topic,
@@ -355,8 +355,28 @@ def _extract_run_id(stdout: str) -> str:
         return match.group(0) if match else ""
 
 
+def _safe_prefix(text: str, max_chars: int) -> str:
+    """Truncate text without splitting an ASCII/alphanumeric token (e.g. 'AI' -> 'A') (d111)."""
+    if max_chars <= 0:
+        return ""
+    s = str(text or "").strip()
+    if len(s) <= max_chars:
+        return s
+    head = s[:max_chars]
+    if max_chars < len(s) and re.match(r"[A-Za-z0-9]", s[max_chars - 1]) and re.match(r"[A-Za-z0-9]", s[max_chars]):
+        trimmed = re.sub(r"[A-Za-z0-9]+$", "", head).rstrip(" ：:，,；;｜|-—")
+        if trimmed:
+            return trimmed
+    return head.rstrip(" ：:，,；;｜|-—")
+
+
+_DANGLING_TITLE_TAIL_RE = re.compile(
+    r"(?:怎么|如何|为什么|为何|什么|能否|是否|怎样|哪些|多少|到底|的|了|把|被|在|和|与|对|让|从|到)$"
+)
+
+
 def _fit_wechat_title(title: str, max_non_ws: int = 24) -> str:
-    """Keep WeChat article titles within the 24 non-whitespace character hard cap cleanly."""
+    """Keep WeChat article titles within the 24 non-whitespace character hard cap without mid-sentence truncation."""
     clean = re.sub(r"\s+", " ", str(title or "")).strip()
     if len(re.sub(r"\s+", "", clean)) <= max_non_ws:
         return clean
@@ -365,7 +385,17 @@ def _fit_wechat_title(title: str, max_non_ws: int = 24) -> str:
     if stripped and len(re.sub(r"\s+", "", stripped)) <= max_non_ws:
         return stripped
     base = stripped or clean
-    # Collect prefix up to max_non_ws non-whitespace characters, then break cleanly if a clause end is nearby.
+    # d111: If dropping a short lead-in clause before a comma/colon/bar leaves a complete sentence
+    # within max_non_ws (e.g. "模型能跑，质检就能签字吗？昇腾310离线验收怎么做" -> 19 chars), prefer it
+    # over slicing the main clause mid-question.
+    for sep in ("，", ",", "：", ":", "｜", "|"):
+        pos = base.find(sep)
+        if 2 <= pos <= 9:
+            tail = base[pos + 1:].strip()
+            tail_len = len(re.sub(r"\s+", "", tail))
+            if 10 <= tail_len <= max_non_ws:
+                return tail
+    # Collect prefix up to max_non_ws non-whitespace characters.
     non_ws = 0
     end_idx = len(base)
     for idx, ch in enumerate(base):
@@ -374,13 +404,40 @@ def _fit_wechat_title(title: str, max_non_ws: int = 24) -> str:
         if non_ws >= max_non_ws:
             end_idx = idx + 1
             break
-    prefix = base[:end_idx].rstrip(" ：:，,；;。！？!?｜|")
-    cut = max(prefix.rfind(m) for m in "。！？!?：:，,；;｜|")
-    if cut >= int(len(prefix) * 0.55):
-        candidate = prefix[:cut].rstrip(" ：:，,；;｜|")
-        if len(re.sub(r"\s+", "", candidate)) >= 12:
-            return candidate
-    return prefix
+    prefix = base[:end_idx]
+    # Prefer cutting at a complete terminal sentence mark ('？'/'！'/'。') keeping the mark.
+    term_cut = max(prefix.rfind(m) for m in "。！？!?")
+    if term_cut >= 0:
+        cand = prefix[:term_cut + 1].strip()
+        if len(re.sub(r"\s+", "", cand)) >= 10:
+            return cand
+    # Next prefer cutting at a clause boundary ('：'/'，'/'；'/'｜').
+    clause_cut = max(prefix.rfind(m) for m in "：:，,；;｜|")
+    if clause_cut >= 0:
+        cand = prefix[:clause_cut].rstrip(" ：:，,；;｜|")
+        if len(re.sub(r"\s+", "", cand)) >= 10:
+            return cand
+    # Avoid splitting an ASCII token or leaving a dangling question/function word like "...怎么".
+    cand = _safe_prefix(prefix, len(prefix)).rstrip(" ：:，,；;｜|")
+    cand2 = _DANGLING_TITLE_TAIL_RE.sub("", cand).rstrip(" ：:，,；;｜|")
+    if len(re.sub(r"\s+", "", cand2)) >= 10:
+        return cand2
+    return cand
+
+
+def build_wechat_title_candidates(title: str) -> list[dict[str, Any]]:
+    """Build 3 synced WeChat title candidates anchored to the final fitted article title (d111)."""
+    fitted = _fit_wechat_title(title)
+    fatigue_terms = ("实测", "自动化", "工具", "AI")
+    short_base = re.split(r"[：:？?！!｜|]", fitted)[0].strip() or fitted
+    base12 = _safe_prefix(short_base, 12) or _safe_prefix(fitted, 12)
+    alt1 = _fit_wechat_title(f"{base12}：先做离线回放清单")
+    alt2 = _fit_wechat_title(f"{base12}为什么不能直接放行")
+    return [
+        {"candidate": fitted, "chars": len(re.sub(r"\s+", "", fitted)), "fatigue_term_count": sum(1 for t in fatigue_terms if t in fitted), "selected": True, "reason": "keyword-frontloaded reader payoff within 24-char cap"},
+        {"candidate": alt1, "chars": len(re.sub(r"\s+", "", alt1)), "fatigue_term_count": sum(1 for t in fatigue_terms if t in alt1), "selected": False, "reason": "checklist framing alternative"},
+        {"candidate": alt2, "chars": len(re.sub(r"\s+", "", alt2)), "fatigue_term_count": sum(1 for t in fatigue_terms if t in alt2), "selected": False, "reason": "risk-question framing alternative"},
+    ]
 
 
 def _split_article(text: str) -> tuple[str, str]:
@@ -428,13 +485,7 @@ def _build_packet_fields(job: dict[str, Any], draft: dict[str, Any], body: str, 
             "使用脱敏样本完成离线对照验证",
             "保留人工复核签字与异常回退记录",
         ]
-    fatigue_terms = ("实测", "自动化", "工具", "AI")
-    short_base = re.split(r"[：:？?！!｜|]", title)[0].strip() or title[:12]
-    title_candidates = [
-        {"candidate": title[:24], "chars": len(title[:24]), "fatigue_term_count": sum(1 for t in fatigue_terms if t in title[:24]), "selected": True, "reason": "keyword-frontloaded reader payoff within 24-char cap"},
-        {"candidate": f"{short_base[:12]}：先做离线回放清单"[:24], "chars": len(f"{short_base[:12]}：先做离线回放清单"[:24]), "fatigue_term_count": sum(1 for t in fatigue_terms if t in short_base[:12]), "selected": False, "reason": "checklist framing alternative"},
-        {"candidate": f"{short_base[:12]}为什么不能直接放行"[:24], "chars": len(f"{short_base[:12]}为什么不能直接放行"[:24]), "fatigue_term_count": sum(1 for t in fatigue_terms if t in short_base[:12]), "selected": False, "reason": "risk-question framing alternative"},
-    ]
+    title_candidates = build_wechat_title_candidates(title)
     slot_form = str(
         (job.get("brief") or {}).get("content_form")
         or (job.get("draft_meta") or {}).get("content_form")

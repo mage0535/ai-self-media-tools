@@ -189,7 +189,7 @@ def render_wechat_local_article(store,data_dir,job_id,draft,config):
     if mapping.is_symlink():raise ValueError('wechat_local_mapping_untrusted')
     rows=json.loads(mapping.read_text(encoding='utf-8'))
     images={row.get('checksum'):row for row in store.artifacts(job_id) if row.get('kind')=='image'}
-    body=str(draft.get('body') or '')
+    body=re.sub(r'<!--.*?-->','',str(draft.get('body') or ''),flags=re.S)
     # Existing native article fixtures can be HTML. Convert layout to Markdown
     # without trusting provider image URLs; actual images come from Store below.
     body=re.sub(r'<h([1-6])\b[^>]*>(.*?)</h\1>',lambda match:'\n'+'#'*int(match.group(1))+' '+re.sub(r'<[^>]+>','',match.group(2))+'\n',body,flags=re.I|re.S)
@@ -220,6 +220,21 @@ def render_wechat_local_article(store,data_dir,job_id,draft,config):
             raise ValueError('knowledge_card_embedding_changed')
         inserts.append((matches[0].end(),'\n\n![]('+path.as_posix()+')\n'))
     for offset,image in sorted(inserts,reverse=True):body=body[:offset]+image+body[offset:]
+    # d111: Append verified source URLs and SEO hashtags after image/card anchors so heading offsets stay untouched.
+    raw_sources=(draft.get('brief') or {}).get('sources') or []
+    visible_sources=[]
+    for src in (raw_sources if isinstance(raw_sources,(list,tuple)) else []):
+        s=str(src).strip()
+        if s.startswith(('http://','https://')) and s not in body and s not in visible_sources:
+            visible_sources.append(s)
+    if visible_sources:
+        body=(body.rstrip()
+              +'\n\n### 参考来源\n> 说明：以下公开链接仅作场景与方法线索参考，文中示例推演与核对清单均非实测结果。\n'
+              +'\n'.join(f'- [{s}]({s})' for s in visible_sources[:5]))
+    from .formatters import _hashtags
+    tags=_hashtags(draft)
+    if tags and not any(tag in body for tag in tags[:2]):
+        body=body.rstrip()+'\n\n'+' '.join(tags[:5])
     selection=select_theme('wechat',str(draft.get('title') or '')+' '+body,
                            str((draft.get('draft_meta') or {}).get('content_form') or 'article'),
                            (draft.get('draft_meta') or {}).get('recent_theme_ids') or [])

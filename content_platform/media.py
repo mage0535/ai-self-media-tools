@@ -1315,7 +1315,10 @@ class MediaBridge:
         design = (job.get('draft_meta') or {}).get('cover_design')
         if platform == 'xiaohongshu':  # The cover shows the same 20-character title as the note.
             from .formatters import _note_title
-            title = _note_title(title); design = dict(design or {}, title_text=title)
+            title = _note_title(title)
+        # d111: Always keep cover overlay title synced to the final article title instead of a stale pre-humanize cover_design title.
+        if title:
+            design = dict(design or {}, title_text=title)
         try:
             result = render_wechat_cover(
                 cover['path'], Path(output_dir) / 'cover-titled.png', artifact_root=output_dir,

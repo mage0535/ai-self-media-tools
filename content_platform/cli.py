@@ -1018,12 +1018,18 @@ def execute(args):
         ops_date_compact = ops_date_raw.replace("-", "")
         ops_root = Path(config.get("data_dir", Path(args.db).parent)).resolve().parent
         try:
-            ops_recent = _ops_recent_records(ops_root, ops_date_compact, 7, include_date=True)
+            ops_recent = _ops_recent_records(ops_root, ops_date_compact, 14, include_date=True)
         except (OSError, ValueError):
             ops_recent = []
+        try:
+            ops_target_ordinal = datetime.strptime(ops_date_compact, "%Y%m%d").date().toordinal()
+        except ValueError:
+            ops_target_ordinal = datetime.now().date().toordinal()
         reserved_topics = set(store.used_topics(lookback_days=14))
         reserved_directions = set()
         same_day_records: list[tuple[str, str, str]] = []
+        wechat_extended_topics: set[str] = set()
+        wechat_extended_dirs: set[str] = set()
         for rec in ops_recent:
             if rec.get("accepted") is False:
                 continue
@@ -1036,14 +1042,38 @@ def execute(args):
                 # record blocks OTHER platforms, not the same platform's own retry.
                 same_day_records.append((rec_plat, rec_dir, rec_topic))
                 continue
+            age_days = 0
+            if rec_date:
+                try:
+                    age_days = ops_target_ordinal - datetime.strptime(rec_date, "%Y%m%d").date().toordinal()
+                except ValueError:
+                    age_days = 0
+            if age_days > 7:
+                # Days 8..14 apply specifically to WeChat's 14-day topic dedup window (d111).
+                if rec_topic:
+                    wechat_extended_topics.add(_overnight_topic_identity({"title": rec_topic}))
+                if rec_dir:
+                    wechat_extended_dirs.add(rec_dir)
+                continue
             if rec_topic:
                 reserved_topics.add(_overnight_topic_identity({"title": rec_topic}))
             if rec_dir:
                 reserved_directions.add(rec_dir)
         all_slot_platforms = {str(slot.get("platform") or "").casefold() for slot in slots if isinstance(slot, dict)}
+        reserved_topics_by_platform: dict[str, set[str]] = {}
         reserved_directions_by_platform: dict[str, set[str]] = {}
         for slot_plat in all_slot_platforms:
+            other_topics = {
+                _overnight_topic_identity({"title": t})
+                for p, _, t in same_day_records
+                if t and p != slot_plat
+            }
             other_dirs = {d for p, d, _ in same_day_records if d and p != slot_plat}
+            if slot_plat in {"wechat", "weixin", "wechat_official"}:
+                other_topics |= wechat_extended_topics
+                other_dirs |= wechat_extended_dirs
+            if other_topics:
+                reserved_topics_by_platform[slot_plat] = other_topics
             if other_dirs:
                 reserved_directions_by_platform[slot_plat] = other_dirs
 
@@ -1062,6 +1092,7 @@ def execute(args):
             trend_evidence_mode=(args.trend_evidence_mode or str(config.get("feature_flags", {}).get("real_platform_trend_evidence_mode", "shadow"))).casefold(),
             report_path=str(snapshot_path),
             reserved_topic_fingerprints=reserved_topics,
+            reserved_topics_by_platform=reserved_topics_by_platform,
             reserved_directions=reserved_directions,
             reserved_directions_by_platform=reserved_directions_by_platform,
             topic_analyzer=lambda platform, candidate, slot: analyze_topic(config.get("generator", {}), platform, candidate, slot),
