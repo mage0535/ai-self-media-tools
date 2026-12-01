@@ -229,12 +229,15 @@ def render_wechat_local_article(store,data_dir,job_id,draft,config):
             visible_sources.append(s)
     if visible_sources:
         body=re.sub(r'（?(?:无外部链接|不含外部链接|未附外部链接)）?','',body)
-        bullet_lines='\n'.join(f'- [{s}]({s})' for s in visible_sources[:5])
+        bullet_lines='\n'.join(
+            f'- 选题背景线索（仅作业务场景与议题参考，非本文工位案例、岗位权限或实测数据来源）：[{s}]({s})'
+            for s in visible_sources[:5]
+        )
         if re.search(r'^#{2,3}\s+参考来源\s*$',body,flags=re.M):
             body=body.rstrip()+'\n'+bullet_lines
         else:
             body=(body.rstrip()
-                  +'\n\n### 参考来源\n> 说明：以下公开链接仅作场景与方法线索参考，文中示例推演与核对清单均非实测结果。\n'
+                  +'\n\n### 参考来源\n> 说明：以下公开链接仅作选题背景与业务场景线索参考，文中示例推演与核对清单均非实测结果。\n'
                   +bullet_lines)
     from .formatters import _hashtags
     tags=_hashtags(draft)

@@ -517,14 +517,22 @@ def _codex_image(prompt, output, model='', size='1024x1024', quality='low', inpu
                '--model', model, '--size', size, '--quality', quality]
     if input_image:
         command += ['--input-image', str(input_image)]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=330)
-    try:
-        info = json.loads(result.stdout)
-    except (ValueError, TypeError):
-        raise ImageProviderError('Codex image bridge returned no valid result') from None
-    if result.returncode or info.get('ok') is not True:
-        raise ImageProviderError('Codex image bridge failed: ' + str(info.get('error_code')))
-    return info
+    last_error = 'Codex image bridge returned no valid result'
+    for attempt in range(2):
+        result = subprocess.run(command, capture_output=True, text=True, timeout=330)
+        try:
+            info = json.loads(result.stdout)
+        except (ValueError, TypeError):
+            info = None
+        if info is not None and result.returncode == 0 and info.get('ok') is True:
+            return info
+        if info is None:
+            last_error = 'Codex image bridge returned no valid result'
+        else:
+            last_error = 'Codex image bridge failed: ' + str(info.get('error_code'))
+        if attempt == 0:
+            time.sleep(3)
+    raise ImageProviderError(last_error)
 
 
 def _openai_image(

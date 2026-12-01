@@ -328,9 +328,9 @@ def _write_brief(path: Path, topic: str, draft: dict[str, Any], job: dict[str, A
         "- First 200 chars: include reader pain, concrete payoff, and why this matters now; if using an illustrative scenario, place the explicit disclaimer BEFORE the illustrative scene description.",
         f"- Retention: add a new conflict, example, checklist, or decision point about every {playbook.get('article_structure', {}).get('retention_hook_interval_chars', 350)} Chinese chars.",
         "- Structure: rotate among story-driven case, contrast test, contrarian opinion, reader Q&A, and open-source note; do not reuse the old 痛点-先说结论-三条路线-踩坑-建议 template.",
-        "- Interaction: end with ONE single primary CTA (one specific reader discussion question + one concrete reason to share/save with colleagues); do NOT stack a second keyword auto-reply CTA or promise unconfigured backend templates.",
+        "- Interaction: end with ONE single primary CTA block that explicitly includes: (1) a specific comment-section question with manual author follow-up ('欢迎在评论区留言你最难对齐的一项，我会逐条人工回复排查思路'), (2) a clear colleague share motivation ('可以把这篇转给一起负责验收或交接的同事收藏对照'), and (3) follow/cross-channel continuation ('关注后可在公众号合集与知乎/掘金同专题继续查看真实岗位 AI 落地核对模板；本文未配置后台关键词自动回复，不承诺自动发资料').",
         "- Search intent keywords: weave ONLY topic-relevant domain terms from the actual article scenario naturally into the title, opening, and headings (NEVER force off-topic generic buzzwords like 'GitHub精选' or '开源项目' into an industrial/operational scenario article).",
-        "- Reader-facing hygiene: output ONLY clean reader-facing Markdown with balanced bold markers (NEVER leave stray/unmatched `*` or `**`), NEVER include HTML comments (`<!-- ... -->`), internal editorial notes, draft-editing markers, or phrases like '无外部链接' / '未附外链'. Never invent company or client names not present in the verified source (use anonymized roles like '某制造企业排产调度员（假设设例）' and label illustrative walkthroughs clearly BEFORE describing the scene). Include ONE concise '## 参考来源' section citing verbatim verified https:// URLs from the brief and explicitly separating (a) what the public source actually covers vs (b) the article's proposed checklist/walkthrough.",
+        "- Reader-facing hygiene: output ONLY clean reader-facing Markdown with balanced bold/italic markers (NEVER leave stray/unmatched `*` or `**`), NEVER include HTML comments (`<!-- ... -->`), internal editorial notes, draft-editing markers, or phrases like '无外部链接' / '未附外链'. Never invent company or client names not present in the verified source (use anonymized roles like '某制造企业排产调度员（假设设例）' and label illustrative walkthroughs clearly BEFORE describing the scene). Include ONE concise '## 参考来源' section citing verbatim verified https:// URLs from the brief and explicitly labeling each public link as '选题背景线索（仅作业务场景与议题参考，非本文工位案例、岗位权限或实测数据来源）' so background clues and the article's proposed checklist/walkthrough are strictly separated.",
         "",
         "## Topic",
         topic,
@@ -476,13 +476,24 @@ def _build_packet_fields(job: dict[str, Any], draft: dict[str, Any], body: str, 
     ]
     strategy_reason = f"{writer_label} long-form article with theme and inline image planning"
     growth_strategy = build_growth_strategy(["wechat"], "long_article", (job.get("historical_feedback") or {}))
-    # d113: Truthfully record single-primary-CTA mode when backend keyword auto-reply is not configured.
+    # d113/d114: Truthfully bind article-specific comment/share/cross-channel CTA handling when
+    # backend keyword auto-reply is not configured (never leave stale unconfigured keywords active).
     wc_pb = growth_strategy.get("wechat_growth_playbook")
     if isinstance(wc_pb, dict) and isinstance(wc_pb.get("interaction_conversion"), dict):
         wc_pb["interaction_conversion"] = {
             **wc_pb["interaction_conversion"],
             "backend_auto_reply_configured": False,
+            "backend_keyword_auto_reply_promised": False,
+            "active_backend_keywords": [],
             "active_slot_cta_mode": "single_primary_comment_and_share_cta_only",
+            "active_slot_cta_plan": {
+                "article_title": title,
+                "comment_question_focus": f"读者在「{title[:20]}」场景中最难对齐的复核证据或人工接管卡点",
+                "share_target": "转发给一起负责工位验收、流程交接或质量复核的同事收藏对照",
+                "manual_reply_handling": "作者在评论区人工逐条回复排查思路与核对建议",
+                "cross_channel_handoff": "同步沉淀至公众号专题合集及知乎/掘金同专题工程复盘笔记",
+                "backend_auto_reply_configured": False,
+            },
         }
     card_layouts = ["split_comparison", "step_checklist", "decision_matrix"]
     topic_label = str(job.get("topic") or title).strip()

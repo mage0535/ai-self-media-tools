@@ -290,6 +290,13 @@ def _probe_browser_backend_route(
                 try:
                     page.goto(url, wait_until="domcontentloaded", timeout=int(config.get("timeout_ms") or 45000))
                     page.wait_for_timeout(int(config.get("settle_ms") or 8000))
+                    req_parsed = urllib.parse.urlparse(str(url))
+                    landed_parsed = urllib.parse.urlparse(str(getattr(page, "url", "") or ""))
+                    req_path = (req_parsed.path or "").strip("/")
+                    landed_path = (landed_parsed.path or "").strip("/")
+                    if req_path and not landed_path and not landed_parsed.query:
+                        errors.append("redirected_to_public_homepage")
+                        continue
                     text = page.locator("body").inner_text(timeout=8000)
                     lower = text.casefold()
                     if _backend_login_required(page, text, config):

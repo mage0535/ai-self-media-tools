@@ -57,13 +57,21 @@ def build_content_depth_plan(
         action_steps.extend(item for item in candidates if item not in action_steps)
     action_steps = action_steps[:5]
     evidence_rows = [str(item).strip() for item in (evidence or []) if str(item).strip()]
+    first_evidence = evidence_rows[0] if evidence_rows else ""
+    if first_evidence.startswith(("http://", "https://")) and "选题背景线索" not in first_evidence:
+        case_or_demo = f"选题背景线索（非实测个案）：{first_evidence}；正文以明示假设的落地推演与可复核清单展开"
+        evidence_level = "topic_background_clue_with_illustrative_walkthrough"
+    else:
+        case_or_demo = first_evidence
+        evidence_level = "verified_receipt_or_declared_evidence" if first_evidence else "missing"
     return {
         "version": "content_depth_plan_v1",
         "title": str(title or "").strip(),
         "core_question": str(title or "").strip(),
         "user_pain": lines[0] if lines else "",
         "knowledge_points": action_steps[:3],
-        "case_or_demo": evidence_rows[0] if evidence_rows else "",
+        "case_or_demo": case_or_demo,
+        "evidence_level": evidence_level,
         "steps": action_steps,
         "counterexample": "Do not replace missing evidence with a plausible-looking claim.",
         "takeaway": action_steps[-1] if action_steps else "",

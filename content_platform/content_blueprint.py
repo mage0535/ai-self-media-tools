@@ -254,9 +254,17 @@ def _analysis_fields(blueprint: dict[str, Any], slot: dict[str, Any], matrix: di
             "payoff_or_boundary": scenario["boundaries"], "platform": blueprint["platform"],
             "unverified_outcomes_must_not_be_shown_as_success": True,
         })
+        handoff_focus = str(scenario.get("human_handoff") or "").strip()[:120]
         blueprint.setdefault("cta_plan", {
-            "topic": topic, "question_about": scenario["human_handoff"],
-            "reader_action": scenario["process"], "unverified_boundary": scenario["boundaries"],
+            "topic": topic,
+            "question_about": f"读者在「{topic}」落地时最难对齐的复核证据或人工接管卡点（围绕：{handoff_focus}）",
+            "reader_action": "在评论区留言你最难对齐的一项，作者逐条人工回复排查思路；并转发给一起负责验收或交接的同事收藏对照（未配置后台关键词自动回复，不承诺自动发资料）",
+            "comment_prompt": f"围绕「{topic}」的验收或人工接管环节提出一个具体的多选一评论区讨论问题",
+            "share_trigger": "转发给共同负责工位验收、流程交接或质量复核的同事一起对照检查",
+            "follow_up_handling": "作者在评论区人工逐条回复排查思路，并同步沉淀到公众号专题合集与知乎/掘金工程笔记（backend_auto_reply_configured=false）",
+            "cross_channel_handoff": "公众号专题合集 + 知乎/掘金同专题工程复盘笔记",
+            "backend_auto_reply_configured": False,
+            "unverified_boundary": scenario["boundaries"],
         })
     if matrix.get("evidence_domain") == "original_method":
         blueprint["evidence_domain"] = "original_method"

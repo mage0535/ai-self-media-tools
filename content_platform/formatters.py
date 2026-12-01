@@ -442,6 +442,7 @@ def _inline_wechat_md(text):
     escaped = escaped.replace("**", "")
     escaped = re.sub(r"`([^`]+)`", r'<code style="background:#f3f4f6;color:#111827;padding:1px 5px;border-radius:3px;font-size:14px;">\1</code>', escaped)
     escaped = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r'<a href="\2" style="color:#1d4ed8;text-decoration:underline;">\1</a>', escaped)
+    escaped = re.sub(r"(?<!\*)\*(?!\s)([^*\n]+?)(?<!\s)\*(?!\*)", r"<em>\1</em>", escaped)
     return escaped
 
 
@@ -634,13 +635,16 @@ def format_for_platform(job, platform,*,audio_phase='rendered'):
                 visible_sources.append(s)
         if visible_sources:
             clean_body = re.sub(r"（?(?:无外部链接|不含外部链接|未附外部链接)）?", "", clean_body)
-            bullet_lines = "\n".join(f"- [{s}]({s})" for s in visible_sources[:5])
+            bullet_lines = "\n".join(
+                f"- 选题背景线索（仅作业务场景与议题参考，非本文工位案例、岗位权限或实测数据来源）：[{s}]({s})"
+                for s in visible_sources[:5]
+            )
             if re.search(r"^#{2,3}\s+参考来源\s*$", clean_body, flags=re.MULTILINE):
                 clean_body = clean_body.rstrip() + "\n" + bullet_lines
             else:
                 clean_body = (
                     clean_body.rstrip()
-                    + "\n\n### 参考来源\n> 说明：以下公开链接仅作场景与方法线索参考，文中示例推演与核对清单均非实测结果。\n"
+                    + "\n\n### 参考来源\n> 说明：以下公开链接仅作选题背景与业务场景线索参考，文中示例推演与核对清单均非实测结果。\n"
                     + bullet_lines
                 )
         tags = _hashtags(job)
