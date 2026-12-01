@@ -31,6 +31,10 @@ _PROMO_AD_RE = re.compile(
     r"课程推荐|免费领取|加微信|训练营|转岗.{0,6}课|扫码领|全套资料|领资料|公开课|体验课|付费课|资料包|私信领|点击下方卡片|知乎知学堂|大厂.{0,6}课",
     re.IGNORECASE,
 )
+_OVERVIEW_OR_LIST_RE = re.compile(
+    r"通解|综述|概念科普|入门科普|一文读懂|免费\s*API|工具合集|资源汇总|资料合集|全家桶|盘点",
+    re.IGNORECASE,
+)
 
 
 def search(platform: str, out_dir: str | Path, *, keywords: tuple[str, ...] | None = None, limit: int = 15,
@@ -82,7 +86,12 @@ def zhihu_samples(rows: list[dict[str, Any]], *, limit: int = 3) -> list[dict[st
         if not classify_discovery_text(title, text[:800])["accepted"]:
             continue
         kept.append(row)
-    kept.sort(key=lambda row: int(row.get("voteup_count") or 0), reverse=True)
+    # d115: Prefer concrete practical workflow/case answers over broad concept overviews or free-API lists.
+    concrete = [r for r in kept if not _OVERVIEW_OR_LIST_RE.search(str(r.get("title") or ""))]
+    overviews = [r for r in kept if _OVERVIEW_OR_LIST_RE.search(str(r.get("title") or ""))]
+    concrete.sort(key=lambda row: int(row.get("voteup_count") or 0), reverse=True)
+    overviews.sort(key=lambda row: int(row.get("voteup_count") or 0), reverse=True)
+    kept = concrete + overviews
     selected: list[dict[str, Any]] = []
     seen_snippets: set[str] = set()
     for row in kept:

@@ -980,6 +980,32 @@ class DraftGenerator:
                 "Organize it under 3-6 Markdown section headings that start with '## '; each heading must be unique and followed by its own paragraphs."
                 + extra), 5000
 
+    @staticmethod
+    def _split_long_shortform_paragraphs(body: str) -> str:
+        """Break any >3-sentence prose line in short_post/short_video drafts into <=3-sentence paragraphs (d115)."""
+        out_lines = []
+        in_code = False
+        for raw in str(body or "").splitlines():
+            s = raw.strip()
+            if s.startswith("```"):
+                in_code = not in_code
+                out_lines.append(raw)
+                continue
+            if in_code or not s or s.startswith(("#", "|", ">", "- ", "* ")):
+                out_lines.append(raw)
+                continue
+            zh_parts = [p for p in re.split(r"(?<=[。！？])", s) if p.strip()]
+            en_parts = [p for p in re.split(r"(?<=[.!?])\s+", s) if p.strip()]
+            if len(en_parts) > 3 and len(en_parts) >= len(zh_parts):
+                chunks = [" ".join(en_parts[i:i + 3]) for i in range(0, len(en_parts), 3)]
+                out_lines.append("\n\n".join(chunks))
+            elif len(zh_parts) > 3:
+                chunks = ["".join(zh_parts[i:i + 3]) for i in range(0, len(zh_parts), 3)]
+                out_lines.append("\n\n".join(chunks))
+            else:
+                out_lines.append(raw)
+        return "\n".join(out_lines)
+
     def _normalize(self, draft, context, provider, topic="", brief=None):
         brief = brief or {}
         provider_input={"title":str(draft.get("title")or""),"body":str(draft.get("body")or"")}
@@ -1008,6 +1034,13 @@ class DraftGenerator:
         rewrite = naturalize_copy(body, context)
         body = self._fit_article_length(rewrite["body"], context)
         strategy = context["strategy"]
+        short_platforms = {str(p).casefold() for p in (strategy.get("primary_platforms") or [])}
+        if (
+            short_platforms & {"twitter", "x", "threads", "bluesky"}
+            or str(strategy.get("content_form") or "").casefold()
+            in {"short_post", "micro_post", "tweet", "short_video", "edited_short_video", "knowledge_card_video", "microcase_video"}
+        ):
+            body = self._split_long_shortform_paragraphs(body)
         draft_meta = {
             "language": context.get("language", "zh"),
             "trend_stage": context["trend_stage"],
