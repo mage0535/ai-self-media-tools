@@ -64,7 +64,7 @@ def _close_unbalanced_openers(text):
 
 
 def _wechat_digest(title, body, limit=54):
-    """Build a clean reader-facing WeChat digest <= 54 chars without internal comments, kickers, or unclosed quotes."""
+    """Build a clean reader-facing WeChat digest <= 54 chars aligned with title search intent."""
     cleaned = _strip_html_comments(body)
     title_norm = re.sub(r"\s+", "", str(title or ""))
     candidates = []
@@ -72,23 +72,29 @@ def _wechat_digest(title, body, limit=54):
         line = raw.strip()
         if not line or line.startswith("#") or line.startswith("|") or line.startswith("---"):
             continue
-        if re.fullmatch(r"\*[^*\n]{1,32}\*", line):
+        if re.fullmatch(r"\*[^*\n]{1,40}\*", line):
             continue
         plain = re.sub(r"[#*_`>\[\]]+", "", line)
         plain = re.sub(r"\(https?://[^)]+\)", "", plain).strip()
         if not plain or (title_norm and re.sub(r"\s+", "", plain) == title_norm):
             continue
-        if not candidates and len(plain) <= 24 and ("｜" in plain or "|" in plain) and not re.search(r"[。！？!?]", plain):
-            continue
+        # Skip short column/subtitle kickers before the first substantive sentence (d110/d112).
+        if not candidates and len(plain) <= 28 and not re.search(r"[。！？!?]", plain):
+            if "｜" in plain or "|" in plain or plain.startswith(("【", "栏目", "专题", "系列")) or len(plain) <= 18:
+                continue
         candidates.append(plain)
         if sum(len(c) for c in candidates) >= limit * 2:
             break
     joined = " ".join(candidates).strip() or _plain(title)
     if len(joined) <= limit:
         return _close_unbalanced_openers(joined)
-    cut = max(joined.rfind(mark, 0, limit + 1) for mark in "。！？!?；;，,：:")
-    if cut >= max(16, int(limit * 0.45)):
+    cut = max(joined.rfind(mark, 0, limit + 1) for mark in "。！？!?；;")
+    if cut >= max(16, int(limit * 0.40)):
         return _close_unbalanced_openers(joined[:cut + 1].rstrip("，,：:；; "))
+    cut = max(joined.rfind(mark, 0, limit + 1) for mark in "，,：:")
+    if cut >= max(16, int(limit * 0.45)):
+        res = _close_unbalanced_openers(joined[:cut].rstrip("，,：:；; "))
+        return res + "。" if res and res[-1] not in "。！？!?" and len(res) < limit else res
     return _close_unbalanced_openers(joined[:limit].rstrip("，,：:；; "))
 
 
@@ -617,8 +623,8 @@ def format_for_platform(job, platform,*,audio_phase='rendered'):
     base = {"platform": platform, "sources": job.get("brief", {}).get("sources", []), "profile": profile}
     if platform in {"wechat", "weixin", "wechat_official"}:
         clean_body = _strip_html_comments(body)
-        # d111: Ensure verified source URLs and SEO hashtags are visible in reader-facing WeChat HTML
-        # (consistent with Zhihu/Juejin visible source citations and wechat_search_seo_layout).
+        # d111/d112: Ensure verified source URLs and SEO hashtags are visible without duplicating headings
+        # or contradicting self-claims like "无外部链接".
         raw_sources = base.get("sources")
         src_list = list(raw_sources) if isinstance(raw_sources, (list, tuple)) else []
         visible_sources = []
@@ -627,16 +633,37 @@ def format_for_platform(job, platform,*,audio_phase='rendered'):
             if s.startswith(("http://", "https://")) and s not in clean_body and s not in visible_sources:
                 visible_sources.append(s)
         if visible_sources:
-            clean_body = (
-                clean_body.rstrip()
-                + "\n\n### 参考来源\n> 说明：以下公开链接仅作场景与方法线索参考，文中示例推演与核对清单均非实测结果。\n"
-                + "\n".join(f"- [{s}]({s})" for s in visible_sources[:5])
-            )
+            clean_body = re.sub(r"（?(?:无外部链接|不含外部链接|未附外部链接)）?", "", clean_body)
+            bullet_lines = "\n".join(f"- [{s}]({s})" for s in visible_sources[:5])
+            if re.search(r"^#{2,3}\s+参考来源\s*$", clean_body, flags=re.MULTILINE):
+                clean_body = clean_body.rstrip() + "\n" + bullet_lines
+            else:
+                clean_body = (
+                    clean_body.rstrip()
+                    + "\n\n### 参考来源\n> 说明：以下公开链接仅作场景与方法线索参考，文中示例推演与核对清单均非实测结果。\n"
+                    + bullet_lines
+                )
         tags = _hashtags(job)
         if tags and not any(tag in clean_body for tag in tags[:2]):
             clean_body = clean_body.rstrip() + "\n\n" + " ".join(tags[:5])
         html_body = _html_article(clean_body)
-        return {**base, "kind": "article", "title": title[:64], "summary": _wechat_digest(title, clean_body, limit=54), "html": html_body}
+        digest = _wechat_digest(title, clean_body, limit=54)
+        author = str(draft_meta.get("author") or (job.get("brief") or {}).get("author") or "马吉克AI工作台").strip()
+        geo_tag = str(
+            draft_meta.get("geo_tag")
+            or (draft_meta.get("strategy_brief") or {}).get("seo_geo_intent")
+            or "AI实用工作流"
+        ).strip()[:64]
+        return {
+            **base,
+            "kind": "article",
+            "title": title[:64],
+            "summary": digest,
+            "digest": digest,
+            "author": author,
+            "geo_tag": geo_tag,
+            "html": html_body,
+        }
     if platform in {"xiaohongshu", "rednote"}:
         return {**base, "kind": "note", "title": _note_title(title), "text": _note_text(draft_meta.get("hook", ""), body),
                 "hashtags": _hashtags(job), "ai_assisted_disclosure": XHS_AI_DISCLOSURE}

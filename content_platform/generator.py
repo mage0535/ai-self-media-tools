@@ -1326,7 +1326,16 @@ class DraftGenerator:
         platform = platforms[0] if platforms else "wechat"
         topic_text = str(topic or "content topic")
         cover_layouts = ["hero_conflict", "diagonal_split", "evidence_interface", "checklist_poster", "magazine_story", "result_reveal"]
-        cover_layout = cover_layouts[int(hashlib.sha256(topic_text.encode("utf-8")).hexdigest()[:8], 16) % len(cover_layouts)]
+        # d112: Honor creative_combination/blueprint cover_style when present instead of overwriting it with a hash-picked layout.
+        _bp_cc = (brief.get("creative_combination") if isinstance(brief.get("creative_combination"), dict) else None) or (
+            (brief.get("content_blueprint") or {}).get("creative_combination")
+            if isinstance(brief.get("content_blueprint"), dict) else None
+        ) or {}
+        _planned_cover_style = str(_bp_cc.get("cover_style") or "").strip()
+        if _planned_cover_style:
+            cover_layout = _planned_cover_style
+        else:
+            cover_layout = cover_layouts[int(hashlib.sha256(topic_text.encode("utf-8")).hexdigest()[:8], 16) % len(cover_layouts)]
         sections = self._article_sections(body, topic_text)
         backgrounds = []
         image_map = []
@@ -1498,6 +1507,7 @@ class DraftGenerator:
                 draft_meta["anti_spam_similarity_plan"] = anti_spam_plan
             if form_diff_plan:
                 draft_meta["content_form_differentiation_plan"] = form_diff_plan
+        is_wechat_platform = platform in {"wechat", "weixin", "wechat_official"}
         draft_meta.update({
             "preflight_manifest": build_preflight_manifest(
                 channel=platform,
@@ -1508,8 +1518,12 @@ class DraftGenerator:
                 selected_topic=topic_text,
                 selection_reason="ranked trend plus platform-specific history filter",
                 content_angle=strategy.get("reason", {}).get("trend_stage") or context.get("trend_angle") or "practical guide",
-                required_assets=["cover", "inline_images", "knowledge_cards"],
-                extra_skills=["content/knowledge-card-designer", "content/visual-quality-standards"],
+                required_assets=["cover", "inline_images", "knowledge_cards"] if is_wechat_platform else ["cover", "inline_images"],
+                extra_skills=(
+                    ["content/knowledge-card-designer", "content/visual-quality-standards"]
+                    if is_wechat_platform
+                    else ["content/visual-quality-standards"]
+                ),
             ),
             "visual_content_policy": visual_content_policy([platform], content_form or "article"),
             "growth_strategy": build_growth_strategy([platform], content_form or "article", draft_meta.get("niche_report", {})),

@@ -220,7 +220,7 @@ def render_wechat_local_article(store,data_dir,job_id,draft,config):
             raise ValueError('knowledge_card_embedding_changed')
         inserts.append((matches[0].end(),'\n\n![]('+path.as_posix()+')\n'))
     for offset,image in sorted(inserts,reverse=True):body=body[:offset]+image+body[offset:]
-    # d111: Append verified source URLs and SEO hashtags after image/card anchors so heading offsets stay untouched.
+    # d111/d112: Append verified source URLs and SEO hashtags after image/card anchors without duplicating headings.
     raw_sources=(draft.get('brief') or {}).get('sources') or []
     visible_sources=[]
     for src in (raw_sources if isinstance(raw_sources,(list,tuple)) else []):
@@ -228,9 +228,14 @@ def render_wechat_local_article(store,data_dir,job_id,draft,config):
         if s.startswith(('http://','https://')) and s not in body and s not in visible_sources:
             visible_sources.append(s)
     if visible_sources:
-        body=(body.rstrip()
-              +'\n\n### 参考来源\n> 说明：以下公开链接仅作场景与方法线索参考，文中示例推演与核对清单均非实测结果。\n'
-              +'\n'.join(f'- [{s}]({s})' for s in visible_sources[:5]))
+        body=re.sub(r'（?(?:无外部链接|不含外部链接|未附外部链接)）?','',body)
+        bullet_lines='\n'.join(f'- [{s}]({s})' for s in visible_sources[:5])
+        if re.search(r'^#{2,3}\s+参考来源\s*$',body,flags=re.M):
+            body=body.rstrip()+'\n'+bullet_lines
+        else:
+            body=(body.rstrip()
+                  +'\n\n### 参考来源\n> 说明：以下公开链接仅作场景与方法线索参考，文中示例推演与核对清单均非实测结果。\n'
+                  +bullet_lines)
     from .formatters import _hashtags
     tags=_hashtags(draft)
     if tags and not any(tag in body for tag in tags[:2]):

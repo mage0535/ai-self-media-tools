@@ -2409,9 +2409,11 @@ class Pipeline:
             if 'article' in content_form and (after_chars<before_chars*0.7 or (before_chars>=1200>after_chars)):
                 self.store.record_event(job_id,'humanize_rejected_short',{'body_chars':{'before':before_chars,'after':after_chars}})
                 continue
-            # Video narration is gated on short paragraphs (G2); r58: the rewrite merged a pet script into long lines.
+            # Short-video narration & short_post (Twitter/Threads) are gated on short paragraphs (G2);
+            # r58/d112: reject a humanize rewrite that merges short paragraphs and breaks G2_geo.
             platforms={str(p).casefold() for p in ((item.get('draft_meta') or {}).get('strategy') or {}).get('primary_platforms') or []}
-            if platforms&SHORT_VIDEO_PLATFORMS and geo_check(str(item.get('body') or ''))['checks'].get('short_paragraphs') \
+            if (platforms & SHORT_VIDEO_PLATFORMS or platforms & {'twitter', 'x', 'threads'} or content_form == 'short_post') \
+                    and geo_check(str(item.get('body') or ''))['checks'].get('short_paragraphs') \
                     and not geo_check(str(result['body']))['checks'].get('short_paragraphs'):
                 self.store.record_event(job_id,'humanize_rejected_structure',{'body_chars':{'before':before_chars,'after':after_chars}})
                 continue

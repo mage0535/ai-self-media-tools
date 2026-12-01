@@ -162,9 +162,11 @@ def _md_to_html(md: str, title: str, c: dict, theme: str) -> str:
         elif s.startswith("### "):
             flush()
             blocks.append({"type": "h3", "text": s[4:].strip()})
-        elif s.startswith("> "):
+        elif s.startswith(">"):
             flush()
-            blocks.append({"type": "quote", "text": s[2:].strip()})
+            q_text = s.lstrip(">").strip()
+            if q_text:
+                blocks.append({"type": "quote", "text": q_text})
         elif "![" in s and ")" in s:
             flush()
             for alt, url in re.findall(r'!\[(.*?)\]\((.*?)\)', s):
@@ -172,12 +174,14 @@ def _md_to_html(md: str, title: str, c: dict, theme: str) -> str:
         elif s in ("---", "***", "___"):
             flush()
             blocks.append({"type": "hr"})
-        elif s.startswith("- ") or s.startswith("* "):
+        elif re.match(r"^(?:[-*+]\s+|\[[ xX]\]\s+)", s):
             flush()
-            blocks.append({"type": "li", "text": s[2:].strip()})
+            li_text = re.sub(r"^(?:[-*+]\s+(?:\[[ xX]\]\s+)?|\[[ xX]\]\s+)", "", s).strip()
+            if li_text:
+                blocks.append({"type": "li", "text": li_text})
         elif re.match(r'^\d+[.．、]\s', s):
             flush()
-            blocks.append({"type": "li", "text": re.sub(r'^\d+[.．、]\s', '', s)})
+            blocks.append({"type": "li", "text": re.sub(r'^\d+[.．、]\s+', '', s)})
         else:
             buf.append(s)
         idx += 1
