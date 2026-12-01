@@ -50,8 +50,21 @@ def _plain(text):
     return re.sub(r"[#*_`>]+", "", cleaned).strip()
 
 
+def _close_unbalanced_openers(text):
+    """Trim any dangling unclosed opening quotes/brackets left by hard digest truncation (d110)."""
+    pairs = (("「", "」"), ("『", "』"), ("“", "”"), ("（", "）"), ("(", ")"))
+    for opener, closer in pairs:
+        if text.count(opener) > text.count(closer):
+            idx = text.rfind(opener)
+            if idx >= 12:
+                text = text[:idx].rstrip("，,：:；;、 ")
+            else:
+                text = text.replace(opener, "")
+    return text.rstrip("，,：:；;、 ")
+
+
 def _wechat_digest(title, body, limit=54):
-    """Build a clean reader-facing WeChat digest <= 54 chars without internal comments or headings."""
+    """Build a clean reader-facing WeChat digest <= 54 chars without internal comments, kickers, or unclosed quotes."""
     cleaned = _strip_html_comments(body)
     title_norm = re.sub(r"\s+", "", str(title or ""))
     candidates = []
@@ -65,16 +78,18 @@ def _wechat_digest(title, body, limit=54):
         plain = re.sub(r"\(https?://[^)]+\)", "", plain).strip()
         if not plain or (title_norm and re.sub(r"\s+", "", plain) == title_norm):
             continue
+        if not candidates and len(plain) <= 24 and ("｜" in plain or "|" in plain) and not re.search(r"[。！？!?]", plain):
+            continue
         candidates.append(plain)
         if sum(len(c) for c in candidates) >= limit * 2:
             break
     joined = " ".join(candidates).strip() or _plain(title)
     if len(joined) <= limit:
-        return joined
+        return _close_unbalanced_openers(joined)
     cut = max(joined.rfind(mark, 0, limit + 1) for mark in "。！？!?；;，,：:")
     if cut >= max(16, int(limit * 0.45)):
-        return joined[:cut + 1].rstrip("，,：:；; ")
-    return joined[:limit].rstrip("，,：:；; ")
+        return _close_unbalanced_openers(joined[:cut + 1].rstrip("，,：:；; "))
+    return _close_unbalanced_openers(joined[:limit].rstrip("，,：:；; "))
 
 
 XHS_TITLE_LIMIT, XHS_TEXT_LIMIT = 20, 950
@@ -279,15 +294,20 @@ def _note_text(hook, body):
     _generic_cta_re = re.compile(r"^(?:建议)?收藏(?:备用)?[，,。！!]?.*(?:评论区|留言|分享|补充)")
     if len(tagged) > 2 and not tagged[-1][1] and not tagged[-2][1]:
         closing = tagged.pop()[0]
-        # d99: If the trailing paragraph is only a generic save/comment CTA while the preceding block ends
-        # with a specific topic-bound interaction question, promote that specific question into closing.
+        # d99/d110: If the trailing paragraph is only a generic save/comment CTA while the preceding block
+        # contains a specific topic-bound interaction question (even if followed by one wrap-up sentence),
+        # promote that specific question into closing so XHS never degrades to generic boilerplate.
         if _generic_cta_re.search(closing) and "？" not in closing and "?" not in closing:
             prev_body = tagged[-1][0]
-            q_prev = re.search(r"([^\n。！？!?]{6,90}[？?])\s*$", prev_body)
-            if q_prev:
+            q_matches = list(re.finditer(r"([^\n。！？!?]{6,90}[？?])", prev_body))
+            if q_matches:
+                q_prev = q_matches[-1]
                 closing = q_prev.group(1).strip()
-                if q_prev.start() >= 20:
-                    tagged[-1] = (prev_body[:q_prev.start()].rstrip(), False)
+                prefix = prev_body[:q_prev.start()].rstrip()
+                suffix = prev_body[q_prev.end():].strip()
+                remaining = (prefix + ("\n" if prefix and suffix else "") + suffix).strip()
+                if len(remaining) >= 20:
+                    tagged[-1] = (remaining, False)
                 else:
                     tagged.pop()
     elif len(tagged) > 1 and not tagged[-1][1] and not any(is_h for _, is_h in tagged):

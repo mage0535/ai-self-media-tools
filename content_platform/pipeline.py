@@ -2415,7 +2415,14 @@ class Pipeline:
                     and not geo_check(str(result['body']))['checks'].get('short_paragraphs'):
                 self.store.record_event(job_id,'humanize_rejected_structure',{'body_chars':{'before':before_chars,'after':after_chars}})
                 continue
-            item['title']=result['title'];item['body']=result['body']
+            if 'juejin' in platforms and '```' in str(item.get('body') or '') and '```' not in str(result.get('body') or ''):
+                self.store.record_event(job_id,'humanize_rejected_code_dropped',{'body_chars':{'before':before_chars,'after':after_chars}})
+                continue
+            new_title=str(result['title'] or '').translate(str.maketrans({'「':'“','」':'”','『':'“','』':'”'}))
+            if platforms & {'wechat', 'weixin', 'wechat_official'}:
+                from .wechat_toolchain import _fit_wechat_title
+                new_title=_fit_wechat_title(new_title)
+            item['title']=new_title;item['body']=result['body']
             # The rewrite has no length bound; apply the generator's article fit again.
             item['body']=DraftGenerator._fit_article_length(item['body'],{'strategy':{'content_form':content_form}})
             self._sync_draft_opening_metadata(item, applied_patterns=list((result.get('patterns_detected') or {}).keys()))

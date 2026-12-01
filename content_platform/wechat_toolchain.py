@@ -102,6 +102,8 @@ def prepare_wechat_professional_draft(job_id: str, job: dict[str, Any], draft: d
     elif required:
         evidence_path.write_text(json.dumps({"tool_invocations": meta.get("tool_invocations", {})}, ensure_ascii=False, indent=2), encoding="utf-8")
         return draft
+    if draft.get("title"):
+        draft["title"] = _fit_wechat_title(str(draft["title"]))
     packet_invocation = meta["tool_invocations"].get("hermes_writer", invocation) if cfg.get("selected_writer") == "hermes" else invocation
     packet = _build_packet_fields(job, draft, body, packet_invocation, run_dir)
     packet["tool_invocations"] = meta["tool_invocations"]

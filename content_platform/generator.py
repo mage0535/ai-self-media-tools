@@ -981,13 +981,15 @@ class DraftGenerator:
         body_is_cjk = bool(re.search(r"[\u4e00-\u9fff]", body))
         if body_is_cjk and cta:
             # Never append a duplicate CTA/question (ASCII or Chinese) when the article body already ends
-            # with a reader-facing question or single action prompt (d96/d109).
-            if re.search(r"[？?]\s*$", body) or any(tok in body[-180:] for tok in ("收藏", "评论", "留言", "关注", "回放", "分享")):
+            # with a reader-facing question or single action prompt (d96/d109/d110).
+            if "？" in body[-240:] or "?" in body[-240:] or any(tok in body[-180:] for tok in ("收藏", "评论", "留言", "关注", "回放", "分享")):
                 cta = ""
             elif cta.isascii():
                 cta = "建议收藏备用，欢迎在评论区补充你的实操做法。"
         if cta and cta not in body:
             body = body.rstrip() + f"\n\n{cta}"
+        if draft.get("title"):
+            draft = {**draft, "title": str(draft["title"]).translate(str.maketrans({"「": "“", "」": "”", "『": "“", "』": "”"}))}
         # 2026-08-17 新增：先清网页残留再 humanize，防止 JS/导航文本混入成稿
         body = strip_web_residue(body)
         body = strip_model_image_links(body)
@@ -1030,8 +1032,8 @@ class DraftGenerator:
         self._attach_growth_recipe(brief, context, draft_meta)
         self._inherit_workflow_inputs(brief, draft_meta,stage_store=self.stage_store,stage_job_id=self._stage_job_id)
         if 'wechat' in (brief.get('platforms') or []):
-            visible=re.sub(r'<[^>]+>','',body)
-            draft_meta['digest']=' '.join(visible.split())[:54]
+            from .formatters import _wechat_digest
+            draft_meta['digest'] = _wechat_digest(draft.get("title") or topic, body, limit=54)
         platforms = list(strategy.get("primary_platforms") or brief.get("platforms") or [])
         platform = str(platforms[0] if platforms else brief.get("platform") or "")
         prompt_platform = platform or "generic_image"

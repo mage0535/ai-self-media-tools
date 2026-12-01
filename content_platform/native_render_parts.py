@@ -36,7 +36,10 @@ def bind_actual_video_parts(store,data_dir,job_id,platform,artifact):
         raise ValueError('native_render_original_video_row_missing_or_changed')
 
     legacy=artifact.get('render_manifest')
-    if isinstance(legacy,dict)and (legacy.get('audio_evidence')or{}).get('version')=='audio_release_evidence_v1':
+    job_dm=((store.get_job(job_id) or {}).get('draft_meta') or {})
+    if (isinstance(legacy,dict)
+            and (legacy.get('audio_evidence')or{}).get('version')=='audio_release_evidence_v1'
+            and isinstance(job_dm.get('native_metadata_revision'),dict)):
         # Existing rendered material only. No legacy checker flag is imported as QA.
         def canonical(value):return json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False).encode()
         producers=[]
