@@ -312,9 +312,15 @@ def prepare_generation_strategy_inputs(topic, brief, *, content_form=None):
     references=list((scoped.get('viral_breakdown') or {}).get('samples') or [])
     evidence=[str(row.get('canonical_url') or row.get('url') or '') for row in references if row.get('url') or row.get('canonical_url')]
     evidence=list(dict.fromkeys(evidence+[str(row) for row in scoped.get('evidence') or [] if str(row).strip()]))
+    is_video_form=(
+        'video' in form.casefold()
+        or platform in {'douyin_pet','douyin_ai','kuaishou','bilibili','shipinhao','tiktok','youtube'}
+    )
+    default_goal='提高完播、收藏和评论质量' if is_video_form else '提高深度阅读、收藏和专业评论质量'
+    default_duration='20-60秒' if is_video_form else '深度图文（非视频时长）'
     spec={'platform':platform,'content_type':form,'topic':topic,'audience':str(scoped.get('audience') or '内容用户'),
-        'goal':str(scoped.get('goal') or '提高完播、收藏和评论质量'),'evidence':evidence,
-        'visual_style':str(scoped.get('visual_style') or '真实工作场景与可核验画面'),'duration':str(scoped.get('duration') or '20-60秒'),
+        'goal':str(scoped.get('goal') or default_goal),'evidence':evidence,
+        'visual_style':str(scoped.get('visual_style') or '真实工作场景与可核验画面'),'duration':str(scoped.get('duration') or default_duration),
         'constraints':['不得把AI画面伪装成真实事件','画面必须与主题匹配','数字与事实必须绑定真实来源']}
     if is_real_world_ai_context(scoped):
         policy=load_real_world_ai_positioning()

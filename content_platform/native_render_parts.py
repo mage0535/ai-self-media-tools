@@ -260,8 +260,18 @@ def bind_actual_video_parts(store,data_dir,job_id,platform,artifact):
     with os.fdopen(fd,'w') as f:json.dump(decode,f,ensure_ascii=False,indent=2);f.flush();os.fsync(f.fileno())
     # Normal renderer v2: retain its exact prosody/word events, not legacy source_text rows.
     from .current_audio_review_runtime import read_prepared_audio_records, _spoken_key
+    preflight_candidate=base/'jobs'/str(job_id)/'video-preflight'
+    preflight_root=(
+        preflight_candidate.resolve(strict=True)
+        if (preflight_candidate.is_dir() and not preflight_candidate.is_symlink() and not any(x.is_symlink() for x in preflight_candidate.parents))
+        else None
+    )
     for row in records:
-        plan_ref=row.get('voice_plan_source')or{};plan_path=_file(plan_ref.get('path')or'',root)
+        plan_ref=row.get('voice_plan_source')or{};raw_plan_path=plan_ref.get('path')or''
+        try:plan_path=_file(raw_plan_path,root)
+        except ValueError:
+            if preflight_root is None:raise
+            plan_path=_file(raw_plan_path,preflight_root)
         if _sha(plan_path)!=plan_ref.get('sha256'):raise ValueError('native_render_current_original_voice_plan_changed')
     material_view=read_prepared_audio_records(_pin(prosody_path),tts_records_ref=_pin(records_path))
     if _spoken_key(material_view['source_text'])!=_spoken_key(script.read_text(encoding='utf-8-sig')):

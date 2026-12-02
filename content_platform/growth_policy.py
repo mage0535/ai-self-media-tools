@@ -565,17 +565,25 @@ def build_wechat_pre_generation_workflow_inputs(
     }
     playbook["interaction_conversion"] = interaction_plan
     existing_channels = brief_dict.get("content_channels")
-    channels = (
-        copy.deepcopy(existing_channels)
-        if isinstance(existing_channels, dict) and existing_channels
-        else {
-            "github_selection": False,
-            "hot_content_generation": True,
-            "active_slot_mode": "single_long_article_per_day",
-        }
+    source_data = brief_dict.get("source_data") if isinstance(brief_dict.get("source_data"), dict) else {}
+    has_github_dual = bool(
+        brief_dict.get("selected_project")
+        and source_data.get("github_ai_projects")
+        and source_data.get("github_non_ai_projects")
     )
+    channels_field: dict[str, Any] = {}
+    if isinstance(existing_channels, dict) and existing_channels:
+        channels_field = {"content_channels": copy.deepcopy(existing_channels)}
+    elif has_github_dual:
+        channels_field = {
+            "content_channels": {
+                "github_selection": True,
+                "hot_content_generation": True,
+                "active_slot_mode": "single_long_article_per_day",
+            }
+        }
     return {
-        "content_channels": channels,
+        **channels_field,
         "growth_optimization_strategy": playbook,
         "content_mix_plan": copy.deepcopy(playbook.get("content_mix") or {}),
         "column_plan": {
