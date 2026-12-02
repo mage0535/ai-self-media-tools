@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 
@@ -542,6 +543,71 @@ def build_growth_strategy(
     if platform == "zhihu" and isinstance(rules.get("zhihu_growth_playbook"), dict):
         strategy["zhihu_growth_playbook"] = rules["zhihu_growth_playbook"]
     return strategy
+
+
+def build_wechat_pre_generation_workflow_inputs(
+    topic: str,
+    brief: dict[str, Any] | None = None,
+    historical_feedback: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build deterministic pre-generation WeChat workflow inputs bound before drafting."""
+    brief_dict = brief if isinstance(brief, dict) else {}
+    growth = build_growth_strategy(["wechat"], "long_article", historical_feedback or {})
+    playbook = copy.deepcopy(growth.get("wechat_growth_playbook") or {})
+    interaction_plan = {
+        **(playbook.get("interaction_conversion") or {}),
+        "backend_auto_reply_configured": False,
+        "backend_keyword_auto_reply_promised": False,
+        "active_backend_keywords": [],
+        "active_slot_cta_mode": "single_primary_comment_and_share_cta_only",
+        "manual_reply_handling": "作者在评论区人工逐条回复排查思路与核对建议",
+        "cross_channel_handoff": "后续按同专题持续更新（不宣称其他平台专题合集已上线）",
+    }
+    playbook["interaction_conversion"] = interaction_plan
+    existing_channels = brief_dict.get("content_channels")
+    channels = (
+        copy.deepcopy(existing_channels)
+        if isinstance(existing_channels, dict) and existing_channels
+        else {
+            "github_selection": False,
+            "hot_content_generation": True,
+            "active_slot_mode": "single_long_article_per_day",
+        }
+    )
+    return {
+        "content_channels": channels,
+        "growth_optimization_strategy": playbook,
+        "content_mix_plan": copy.deepcopy(playbook.get("content_mix") or {}),
+        "column_plan": {
+            "columns": copy.deepcopy(playbook.get("columns") or []),
+            "single_column_per_article": True,
+            "topic": str(topic or "").strip(),
+        },
+        "frequency_plan": copy.deepcopy(playbook.get("publishing_frequency") or {}),
+        "title_seo_plan": {
+            "title_rules": copy.deepcopy(playbook.get("title_rules") or {}),
+            "seo_geo": copy.deepcopy(playbook.get("seo_geo") or {}),
+        },
+        "interaction_conversion_plan": interaction_plan,
+        "post_publish_metric_plan": copy.deepcopy(playbook.get("post_publish_review") or {}),
+        "content_workflow_inputs": {
+            "provided_before_generation": True,
+            "source_inputs": [
+                "account_analysis",
+                "same_lane_account_analysis",
+                "cross_platform_trend_analysis",
+                "topic_selection",
+                "content_channels",
+                "growth_optimization_strategy",
+                "content_mix_plan",
+                "column_plan",
+                "frequency_plan",
+                "title_seo_plan",
+                "interaction_conversion_plan",
+                "post_publish_metric_plan",
+            ],
+        },
+    }
 
 
 def validate_growth_strategy(plan: dict[str, Any], platform: str = "", content_type: str = "") -> dict[str, Any]:

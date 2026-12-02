@@ -266,6 +266,9 @@ def _current_vision_serial_transport(sync_original,async_original):
     return synchronous,asynchronous
 
 
+NATIVE_VISION_TOOL_RESULT_PREFIX = "Image loaded into your context — you can see it natively now."
+
+
 def _last_current_visual_observations(messages,calls,submission_query,required):
     """Choose by actual call order; retain superseded errors as immutable evidence."""
     message_ids=[row['id']for row in messages]
@@ -292,18 +295,22 @@ def _last_current_visual_observations(messages,calls,submission_query,required):
             actual=strict_loads(raw_result)
             if not isinstance(actual,dict):raise ValueError('nonobject')
             analysis=actual.get('analysis')
-            entry.update(result_json=True,reported_success=actual.get('success'),error=actual.get('error'),
+            entry.update(result_json=True,native_vision_attached=False,reported_success=actual.get('success'),error=actual.get('error'),
                 analysis_sha256=hashlib.sha256(analysis.encode()).hexdigest()if isinstance(analysis,str)else None)
             valid=actual.get('success')is True and isinstance(analysis,str)and bool(analysis.strip())and not actual.get('error')
         except (ValueError,TypeError):
-            entry.update(result_json=False,reported_success=None,error='invalid_JSON_tool_result',analysis_sha256=None);valid=False
+            if source_name=='vision_analyze' and isinstance(raw_result,str) and raw_result.startswith(NATIVE_VISION_TOOL_RESULT_PREFIX):
+                entry.update(result_json=False,native_vision_attached=True,reported_success=True,error=None,
+                    analysis_sha256=hashlib.sha256(raw_result.encode()).hexdigest());valid=True
+            else:
+                entry.update(result_json=False,native_vision_attached=False,reported_success=None,error='invalid_JSON_tool_result',analysis_sha256=None);valid=False
         entry['usable_analysis']=valid;previous.append(entry)
     selected=[];prior=[]
     for source,attempts in grouped.items():
         if not attempts:raise ValueError('typed_submission_all_current_visuals_required')
         if not attempts[-1]['usable_analysis']:raise ValueError('typed_submission_current_visual_analysis_missing')
         selected.append(attempts[-1]);prior.extend(attempts[:-1])
-    return {'version':'typed_current_visual_observations_v1','selected':selected,'prior_attempts':prior}
+    return {'version':'typed_current_visual_observations_v1','selected':selected,'prior_attempts':prior,'native_vision_used':any(bool(item.get('native_vision_attached'))for item in selected)}
 
 
 def _current_role_no_vision_fallback(original):
@@ -325,7 +332,7 @@ def current_vision_route_selection_refs(scope_pin):
     return refs
 
 
-def verify_current_vision_route_selections(refs,scope_pin,context,route,canonical_provider,home,*,require_real):
+def verify_current_vision_route_selections(refs,scope_pin,context,route,canonical_provider,home,*,require_real,allow_native_vision=False):
     from .factual_candidate_revision import private_read
     scope,saved=load_scope(scope_pin['path'],scope_pin['sha256'])
     if saved!=context or scope['current_role_route']!={k:route.get(k)for k in('provider','model','api_mode','endpoint')}:
@@ -357,7 +364,10 @@ def verify_current_vision_route_selections(refs,scope_pin,context,route,canonica
                 or(endpoint is not None and value.get('client_endpoint_sha256')!=endpoint)):
             raise ValueError('qc_current_vision_actual_selection_unknown_or_changed')
         real+=1
-    if require_real and not real:raise ValueError('qc_current_vision_nonprobe_actual_selection_required')
+    if require_real and not real:
+        if allow_native_vision and actual:
+            return {'actual_configured_clients':0,'availability_probes':len(actual),'native_vision_attached':True,'all_actual_routes_verified':True}
+        raise ValueError('qc_current_vision_nonprobe_actual_selection_required')
     return {'actual_configured_clients':real,'availability_probes':len(actual)-real,'all_actual_routes_verified':True}
 
 

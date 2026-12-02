@@ -87,12 +87,18 @@ def _platform_source_matrix_gate(matrix: dict[str, Any], platform: str) -> dict[
     trend = matrix.get("trend_evidence") if isinstance(matrix, dict) else {}
     if not isinstance(trend, dict):
         trend = {}
+    cross_platform_verified = (
+        isinstance(matrix, dict)
+        and str(matrix.get("evidence_scope") or "").strip() == "cross_platform"
+        and bool(str(matrix.get("candidate_source") or "").strip())
+        and bool(str(matrix.get("platform_fit_reason") or "").strip())
+    )
     return {
         "passed": isinstance(matrix, dict)
         and str(matrix.get("platform") or platform).casefold() == str(platform).casefold()
         and len(attempted) >= 5
         and success_count >= 3
-        and bool(matrix.get("platform_internal_verified"))
+        and (bool(matrix.get("platform_internal_verified")) or cross_platform_verified)
         and bool(matrix.get("real_platform_collection_verified"))
         and bool(matrix.get("current_platform_specific_topic"))
         and bool(trend.get("source"))

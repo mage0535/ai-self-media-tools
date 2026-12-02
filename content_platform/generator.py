@@ -1528,6 +1528,28 @@ class DraftGenerator:
                 if (bmi.get("payload_sha256") or bmi.get("contract_sha256"))
                 else None
             )
+            is_wechat_platform = platform in {"wechat", "weixin", "wechat_official"}
+            workflow_source_inputs = [
+                "account_analysis", "content_brief", "cross_platform_trend_analysis",
+                "quantity_plan", "same_lane_account_analysis", "topic_selection",
+            ]
+            if is_wechat_platform:
+                workflow_source_inputs = [
+                    "account_analysis", "same_lane_account_analysis", "cross_platform_trend_analysis",
+                    "topic_selection", "quantity_plan", "content_brief",
+                    "content_channels", "growth_optimization_strategy", "content_mix_plan",
+                    "column_plan", "frequency_plan", "title_seo_plan",
+                    "interaction_conversion_plan", "post_publish_metric_plan",
+                ]
+            wechat_workflow_extras = {
+                key: brief[key]
+                for key in (
+                    "content_channels", "growth_optimization_strategy", "content_mix_plan",
+                    "column_plan", "frequency_plan", "title_seo_plan",
+                    "interaction_conversion_plan", "post_publish_metric_plan", "wechat_workflow_inputs",
+                )
+                if is_wechat_platform and brief.get(key)
+            }
             strategy_brief.update({
                 "full_ops_workflow": {
                     "required": True,
@@ -1543,7 +1565,8 @@ class DraftGenerator:
                 "platform_source_matrix": platform_source_matrix,
                 "quantity_plan": self._slot_quantity(brief, content_form),
                 "content_generation_brief": observed_gen_brief,
-                "content_workflow_inputs": {"source_inputs": ["account_analysis", "content_brief", "cross_platform_trend_analysis", "quantity_plan", "same_lane_account_analysis", "topic_selection"], **{f"{k}_required": True for k in handoff}},
+                "content_workflow_inputs": {"source_inputs": workflow_source_inputs, **{f"{k}_required": True for k in handoff}},
+                **wechat_workflow_extras,
                 **({"anti_spam_similarity_plan": anti_spam_plan} if platform in {"zhihu", "juejin"} else {}),
                 **({"content_form_differentiation_plan": form_diff_plan} if form_diff_plan else {}),
             })
@@ -1552,14 +1575,17 @@ class DraftGenerator:
             draft_meta["humanization_plan"] = {"hook": opening, "body": "vary paragraph rhythm and use concrete case language", "voice": "human editor"}
             if ops_reg:
                 draft_meta["ops_run_registration"] = ops_reg
-            for passthrough in ("source_data", "selected_project", "content_channels", "publishing_plan", "batch_plan"):
+            for passthrough in (
+                "source_data", "selected_project", "content_channels", "publishing_plan", "batch_plan",
+                "growth_optimization_strategy", "content_mix_plan", "column_plan", "frequency_plan",
+                "title_seo_plan", "interaction_conversion_plan", "post_publish_metric_plan", "wechat_workflow_inputs",
+            ):
                 if brief.get(passthrough):
                     draft_meta.setdefault(passthrough, brief[passthrough])
             if platform in {"zhihu", "juejin"}:
                 draft_meta["anti_spam_similarity_plan"] = anti_spam_plan
             if form_diff_plan:
                 draft_meta["content_form_differentiation_plan"] = form_diff_plan
-        is_wechat_platform = platform in {"wechat", "weixin", "wechat_official"}
         draft_meta.update({
             "preflight_manifest": build_preflight_manifest(
                 channel=platform,
@@ -1858,14 +1884,36 @@ class DraftGenerator:
             for row in attempted
         )
         trend_evidence = supplied.get("trend_evidence") if isinstance(supplied.get("trend_evidence"), dict) else {}
-        real_collection = (
-            bool(supplied.get("real_platform_collection_verified"))
-            and platform_evidence
-            and bool(trend_evidence.get("source"))
+        trend_evidence_complete = (
+            bool(trend_evidence.get("source"))
             and bool(trend_evidence.get("collected_at"))
             and bool(trend_evidence.get("samples"))
         )
-        internally_verified = bool(supplied.get("platform_internal_verified")) and real_collection
+        supplied_scope = str(supplied.get("evidence_scope") or "").strip()
+        candidate_source = str(supplied.get("candidate_source") or "").strip()
+        cross_platform_evidence = any(
+            row.get("status") == "ok" and bool(row.get("collected_at"))
+            for row in attempted
+        )
+        native_collection = (
+            bool(supplied.get("real_platform_collection_verified"))
+            and platform_evidence
+            and trend_evidence_complete
+        )
+        cross_platform_verified = (
+            supplied_scope == "cross_platform"
+            and bool(supplied.get("real_platform_collection_verified"))
+            and cross_platform_evidence
+            and trend_evidence_complete
+            and bool(candidate_source)
+        )
+        real_collection = native_collection or cross_platform_verified
+        internally_verified = bool(supplied.get("platform_internal_verified")) and native_collection
+        resolved_scope = (
+            "platform_native"
+            if internally_verified
+            else ("cross_platform" if cross_platform_verified else supplied_scope)
+        )
         return {
             "platform": platform,
             "attempted_sources": attempted,
@@ -1874,7 +1922,10 @@ class DraftGenerator:
             "real_platform_collection_verified": real_collection,
             "current_platform_specific_topic": real_collection,
             "platform_strategy_verified": bool(supplied.get("platform_strategy_verified")),
-            "shared_trend_only": not internally_verified,
+            "shared_trend_only": not (internally_verified or cross_platform_verified),
+            "candidate_source": candidate_source,
+            "evidence_scope": resolved_scope,
+            "platform_fit_reason": str(supplied.get("platform_fit_reason") or "").strip(),
             "report_path": str(supplied.get("report_path") or "runtime:strategy_brief.platform_source_matrix"),
             "trend_evidence": trend_evidence if real_collection else {"source": "", "collected_at": "", "samples": []},
         }

@@ -649,6 +649,12 @@ def build_due_tasks(
             )
             if trend_originality_strategy.get("playbook_id"):
                 selected_originality_strategies.insert(0, str(trend_originality_strategy["playbook_id"]))
+            wechat_brief_fields: dict[str, Any] = {}
+            if platform == "wechat":
+                from .growth_policy import build_wechat_pre_generation_workflow_inputs
+
+                wc_inputs = build_wechat_pre_generation_workflow_inputs(str(selected["title"]), analyzed_brief)
+                wechat_brief_fields = {**wc_inputs, "wechat_workflow_inputs": wc_inputs}
             row.update({
                 "topic": selected["title"],
                 "topic_fingerprint": selected.get("fingerprint", ""),
@@ -673,6 +679,7 @@ def build_due_tasks(
                     **({"publishing_plan": {"mode": "manual_handoff_package", "manual_review_required": True}}
                        if platform in MANUAL_HANDOFF_PLATFORMS else {}),
                     **analyzed_brief,
+                    **wechat_brief_fields,
                     **({"editorial_evidence": editorial_evidence} if selection_mode == "editorial_calendar" else {}),
                     **({"source_collection_required": True} if platform in SOURCE_COLLECTED_PLATFORMS else {}),
                     **({"original_knowledge_intent": str(raw["original_knowledge_intent"]), "source_collection_required": True}
@@ -876,7 +883,7 @@ def _platform_evidence_matrix(
         "attempted_sources": attempted,
         "sources_attempted": len(attempted),
         "sources_succeeded": sum(str(item.get("status") or "").casefold() in {"ok", "success", "saved", "usable"} for item in attempted),
-        "platform_internal_verified": verified,
+        "platform_internal_verified": bool(verified and candidate_prefix in native_names),
         "real_platform_collection_verified": verified,
         "current_platform_specific_topic": verified,
         "platform_strategy_verified": strategy_ok,

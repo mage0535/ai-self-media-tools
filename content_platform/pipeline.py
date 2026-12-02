@@ -320,9 +320,16 @@ class Pipeline:
                 self.store.record_event(job_id, "owned_learning_treatment_resolved", {"arm": resolution.get("arm"), "reason": resolution.get("reason", "")})
             from .task_source_inputs import project_task_source_brief,persist_task_source_inputs
             from .intelligence import prepare_generation_strategy_inputs
-            platform_briefs={platform:self._bind_platform_source_inputs(job_id,
-                prepare_generation_strategy_inputs(job['topic'],project_task_source_brief(brief,platform)),platform,context,owner)
-                for platform,context in platform_contexts.items()}
+            from .growth_policy import build_wechat_pre_generation_workflow_inputs
+            prepared_platform_briefs={}
+            for platform,context in platform_contexts.items():
+                scoped_in=prepare_generation_strategy_inputs(job['topic'],project_task_source_brief(brief,platform))
+                if platform=='wechat':
+                    wc_inputs=build_wechat_pre_generation_workflow_inputs(job['topic'],scoped_in,scoped_in.get('historical_feedback'))
+                    scoped_in.update(wc_inputs)
+                    scoped_in['wechat_workflow_inputs']=wc_inputs
+                prepared_platform_briefs[platform]=self._bind_platform_source_inputs(job_id,scoped_in,platform,context,owner)
+            platform_briefs=prepared_platform_briefs
             for platform,scoped in platform_briefs.items():
                 # Video lanes embed a licensed library track unless source inputs already resolved one (Kuaishou).
                 if platform in {'douyin_pet','kuaishou','douyin_ai','bilibili','shipinhao','tiktok','youtube'} and not scoped.get('audio_plan'):
@@ -335,8 +342,20 @@ class Pipeline:
             brief['platform_workflow_inputs']=copy.deepcopy(platform_briefs)
             if brief.get('source_collection_audit'):
                 job=persist_task_source_inputs(self.store,job,owner,brief)
+            elif owner and brief.get('bounded_model_input') and hasattr(self.store,'connect'):
+                from datetime import datetime,timezone
+                with self.store.connect() as connection:
+                    changed=connection.execute(
+                        'UPDATE jobs SET brief_json=?,updated_at=? WHERE id=? AND state=? AND lease_owner=?',
+                        (json.dumps(brief,ensure_ascii=False,sort_keys=True),datetime.now(timezone.utc).isoformat(),job['id'],'generating',owner),
+                    ).rowcount
+                if changed==1:
+                    job=self.store.get_job(job['id'])
             runner.succeeded("run_operation_strategy", {"historical_feedback": bool(brief.get("historical_feedback")),
                 "platform_strategy_evidence":{platform:scoped['strategy_evidence_gate'] for platform,scoped in platform_briefs.items()},
+                "bounded_model_input_keys": sorted((brief.get("bounded_model_input") or {}).keys()),
+                "pre_generation_inputs_persisted": True,
+                **({"wechat_workflow_input_keys": sorted((brief.get("wechat_workflow_inputs") or {}).keys())} if isinstance(brief.get("wechat_workflow_inputs"), dict) else {}),
                 **({"ops_run_registrations":ops_registrations} if ops_registrations else {})}, depends_on=["load_content_strategy"])
         # Check if job has pre-populated body content (manually written, not a stub)
         existing_body = (job.get("body") or "").strip()
@@ -1819,7 +1838,11 @@ class Pipeline:
                         "claim_ledger": list(brief.get("claim_ledger") or []),
                         "audio_plan": brief.get("audio_plan") or {},
                         "tool_selection_plan": dict(brief.get("tool_selection_plan") or {}),
-                        "strategy": compiled,
+                        "strategy": (
+                            dict(compiled, wechat_workflow_inputs=brief["wechat_workflow_inputs"])
+                            if platform == "wechat" and isinstance(brief.get("wechat_workflow_inputs"), dict)
+                            else compiled
+                        ),
                         "positioning": _bounded_ai_positioning(platform_context.get("positioning")),
                         "platform_intelligence_constraints": platform_context.get("platform_intelligence_constraints") or {},
                         "external_discovery_candidates": platform_context.get("external_discovery_candidates") or {},

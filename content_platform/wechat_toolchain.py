@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .growth_policy import build_growth_strategy
+from .growth_policy import build_growth_strategy, build_wechat_pre_generation_workflow_inputs
 from .preflight_manifest import build_preflight_manifest
 from .content_recipe import build_image_text_card_recipe
 from .visual_content_policy import KNOWLEDGE_CARD_SKILL, visual_content_policy
@@ -335,13 +335,25 @@ def _load_env_file(env: dict[str, str], env_file: str) -> None:
 
 def _write_brief(path: Path, topic: str, draft: dict[str, Any], job: dict[str, Any]) -> None:
     current = str(draft.get("body") or "").strip()
-    growth = build_growth_strategy(["wechat"], "long_article", (job.get("historical_feedback") or {}))
-    playbook = growth.get("wechat_growth_playbook") or {}
-    frequency = playbook.get("publishing_frequency") or {}
+    job_brief = job.get("brief") if isinstance(job.get("brief"), dict) else {}
+    wc_inputs = (
+        job_brief.get("wechat_workflow_inputs")
+        if isinstance(job_brief.get("wechat_workflow_inputs"), dict)
+        else build_wechat_pre_generation_workflow_inputs(topic, job_brief, (job.get("historical_feedback") or {}))
+    )
+    playbook = (
+        wc_inputs.get("growth_optimization_strategy")
+        if isinstance(wc_inputs.get("growth_optimization_strategy"), dict)
+        else {}
+    ) or (build_growth_strategy(["wechat"], "long_article", (job.get("historical_feedback") or {})).get("wechat_growth_playbook") or {})
+    frequency = wc_inputs.get("frequency_plan") or playbook.get("publishing_frequency") or {}
     recovery = playbook.get("recovery_topic_policy") or {}
-    title_rules = playbook.get("title_rules") or {}
-    seo_geo = playbook.get("seo_geo") or {}
-    interaction = playbook.get("interaction_conversion") or {}
+    title_rules = (wc_inputs.get("title_seo_plan") or {}).get("title_rules") or playbook.get("title_rules") or {}
+    seo_geo = (wc_inputs.get("title_seo_plan") or {}).get("seo_geo") or playbook.get("seo_geo") or {}
+    interaction = wc_inputs.get("interaction_conversion_plan") or playbook.get("interaction_conversion") or {}
+    mix_plan = wc_inputs.get("content_mix_plan") or playbook.get("content_mix") or {}
+    metric_plan = wc_inputs.get("post_publish_metric_plan") or playbook.get("post_publish_review") or {}
+    bound_inputs = ((wc_inputs.get("content_workflow_inputs") or {}).get("source_inputs") or [])
     lines = [
         f"# WeChat professional long-form brief: {topic}",
         "",
@@ -365,7 +377,10 @@ def _write_brief(path: Path, topic: str, draft: dict[str, Any], job: dict[str, A
         "- Structure: rotate among story-driven case, contrast test, contrarian opinion, reader Q&A, and open-source note; do not reuse the old 痛点-先说结论-三条路线-踩坑-建议 template.",
         "- Interaction: end with ONE single primary CTA block that explicitly includes: (1) a specific comment-section question with manual author follow-up ('欢迎在评论区留言你最难对齐的一项，我会逐条人工回复排查思路'), (2) a clear colleague share motivation ('可以把这篇转给一起负责验收或交接的同事收藏对照'), and (3) follow/cross-channel continuation ('关注本号，后续继续分享真实岗位的 AI 落地核对方法与避坑复盘；本文未配置后台关键词自动回复，不承诺自动发资料').",
         "- Search intent keywords: weave ONLY topic-relevant domain terms from the actual article scenario naturally into the title, opening, and headings (NEVER force off-topic generic buzzwords like 'GitHub精选' or '开源项目' into an industrial/operational scenario article).",
-        "- Reader-facing hygiene: output ONLY clean reader-facing Markdown with balanced bold/italic markers (NEVER leave stray/unmatched `*` or `**`), NEVER include HTML comments (`<!-- ... -->`), internal editorial notes, draft-editing markers, or phrases like '无外部链接' / '未附外链'. Never invent company or client names not present in the verified source (use anonymized roles like '某制造企业排产调度员（假设设例）' and label illustrative walkthroughs clearly BEFORE describing the scene). Never invent column issue numbers (e.g. '第12期' copied from a source video's EP12), never claim cross-platform collections/templates are already live, and write verified URLs as plain https://... or [label](https://...) (NEVER angle brackets <https://...>). Include ONE concise '## 参考来源' section citing verbatim verified https:// URLs from the brief and explicitly labeling each public link as '选题背景线索（仅作业务场景与议题参考，非本文工位案例、岗位权限或实测数据来源）' so background clues and the article's proposed checklist/walkthrough are strictly separated.",
+        "- Reader-facing hygiene: output ONLY clean reader-facing Markdown with balanced bold/italic markers (NEVER leave stray/unmatched `*` or `**`), NEVER include HTML comments (`<!-- ... -->`), internal editorial notes, draft-editing markers, or phrases like '无外部链接' / '未附外链'. Never invent company or client names not present in the verified source (use anonymized roles like '某制造企业排产调度员（假设设例）' and label illustrative walkthroughs clearly BEFORE describing the scene). Never invent column issue numbers (e.g. '第12期' copied from a source video's EP12), never claim cross-platform collections/templates are already live, and write verified URLs as plain https://... or [label](https://...) (NEVER angle brackets <https://...>). Include ONE concise '## 参考来源' section citing verbatim verified https:// URLs from the brief and explicitly labeling each public link as '选题背景线索（仅作业务场景与议题参考，非本文工位案例、岗位权限或实测数据来源）' so background clues and the article's proposed checklist/walkthrough are strictly separated; if a link summary omits details, explicitly write '已核阅的简介摘要未见…' rather than claiming full-source nonexistence or using templated '原摘要未披露'.",
+        f"- Content mix plan: {json.dumps(mix_plan, ensure_ascii=False, sort_keys=True)}",
+        f"- Post-publish metric review plan: cadence={metric_plan.get('review_cadence', 'weekly')}, manual_backend_export_required={metric_plan.get('manual_backend_export_required', True)}, metrics={','.join(metric_plan.get('required_metrics') or [])}, api_unavailable_policy={metric_plan.get('api_unavailable_policy', 'record_48001_or_backend_unavailable_reason_and_use_manual_export')}",
+        f"- Bound pre-generation workflow inputs: {', '.join(str(x) for x in bound_inputs)}",
         "",
         "## Topic",
         topic,

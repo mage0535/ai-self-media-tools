@@ -595,6 +595,7 @@ def _verify_native_session(native, session, context, subset, raw_pin, *, channel
         _fail("native_actual_session_database_missing")
     raw = Path(raw_pin["path"]).read_text(encoding="utf-8-sig")
     sid = session.get("session_id")
+    from .quality_review_submission import NATIVE_VISION_TOOL_RESULT_PREFIX
     capabilities = {"text"}
     try:
         db = sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
@@ -626,15 +627,13 @@ def _verify_native_session(native, session, context, subset, raw_pin, *, channel
         else:
             protocol = session.get('submission_protocol')
             if protocol is not None:
-                from .quality_review_submission import PROTOCOL, load_scope, read_session_submission, strict_loads,verify_current_vision_route_selections
+                from .quality_review_submission import PROTOCOL, load_scope, read_session_submission, strict_loads, verify_current_vision_route_selections
                 if protocol != PROTOCOL:_fail('native_typed_submission_protocol_unknown')
                 scope_pin = _pin(session.get('submission_scope_ref'), 'native_typed_submission_scope')
                 scope, unused = load_scope(scope_pin['path'], scope_pin['sha256'])
                 if scope.get('task_job_id') != task_id:_fail('native_typed_submission_task_mismatch')
                 if scope.get('current_role_route') != {key:route.get(key)for key in('provider','model','api_mode','endpoint')}:
                     _fail('native_typed_submission_current_role_route_mismatch')
-                verify_current_vision_route_selections(session.get('vision_route_selection_refs'),scope_pin,context,route,
-                    provenance['provider'],home,require_real=scope['channel']=='vlm'or(scope['channel']=='watch'and'silent_readability'in context['required_checks'].get('watch',[])))
                 if channel is not None and scope.get('channel') != channel:_fail('native_typed_submission_channel_mismatch')
                 cursor = db.execute('SELECT * FROM sessions WHERE id=?', (sid,))
                 actual_session = dict(zip([x[0] for x in cursor.description], cursor.fetchone()))
@@ -642,6 +641,38 @@ def _verify_native_session(native, session, context, subset, raw_pin, *, channel
                 columns = [x[0] for x in cursor.description]
                 actual_messages = [dict(zip(columns, row)) for row in cursor.fetchall()]
                 submitted = read_session_submission(actual_messages, actual_session, context, scope['channel'], scope_pin)
+                selected_visuals = (submitted.get('observation') or {}).get('visual_observations', {}).get('selected') or []
+                watch_vision_obs = [
+                    obs for obs in (observations or [])
+                    if isinstance(obs, dict) and obs.get('tool_name') == 'vision_analyze'
+                ]
+                native_vision_verified = (
+                    scope['channel'] == 'vlm'
+                    and bool(selected_visuals)
+                    and all(
+                        item.get('tool_name') == 'vision_analyze' and bool(item.get('native_vision_attached'))
+                        for item in selected_visuals
+                    )
+                ) or (
+                    scope['channel'] == 'watch'
+                    and 'silent_readability' in context['required_checks'].get('watch', [])
+                    and bool(watch_vision_obs)
+                    and all(
+                        isinstance(_native_call(db, sid, obs)[1], str)
+                        and _native_call(db, sid, obs)[1].startswith(NATIVE_VISION_TOOL_RESULT_PREFIX)
+                        for obs in watch_vision_obs
+                    )
+                )
+                verify_current_vision_route_selections(
+                    session.get('vision_route_selection_refs'),
+                    scope_pin,
+                    context,
+                    route,
+                    provenance['provider'],
+                    home,
+                    require_real=scope['channel']=='vlm'or(scope['channel']=='watch'and'silent_readability'in context['required_checks'].get('watch',[])),
+                    allow_native_vision=native_vision_verified,
+                )
                 if (submitted['observation'] != session.get('submission_observation')
                         or session.get('result_message_id') != submitted['observation']['result_message_id']
                         or strict_loads(raw) != submitted['review']):
@@ -683,6 +714,11 @@ def _verify_native_session(native, session, context, subset, raw_pin, *, channel
                             or args.get('context_sha256')!=canonical_sha(context)):
                         _fail('native_audio_actual_input_context_or_sha_mismatch')
                     _pin(inputs[source], "native_actual_media_source")
+                    if (observation.get("tool_name") == "vision_analyze"
+                            and isinstance(actual, str)
+                            and actual.startswith(NATIVE_VISION_TOOL_RESULT_PREFIX)):
+                        observed.add(source)
+                        continue
                     tool_result = json.loads(actual)
                     if tool_result.get("success") is not True or not str(tool_result.get("analysis") or "").strip():
                         _fail("native_actual_media_analysis_missing")
