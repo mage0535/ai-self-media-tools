@@ -63,10 +63,10 @@ def _real_photo_rule(platform: str) -> str:
             "real photos' or '仅用实拍' into boundaries or requirements. "
             "Return {\"eligible\": false} when the source's core is only digital or abstract (AI search visibility or "
             "citations, chatbot answers, rankings, algorithms, strategy concepts) with no physical scene to show. "
-            # MED61 (r130): AI+APS scheduling passed as "a factory" but its photos scored 0.52-0.62 for not showing the AI work.
-            "The AI's own work must be visible too (a vision camera over a line, a robot arm picking): return "
-            "{\"eligible\": false} when the AI work happens only on a screen (scheduling, planning, forecasting, "
-            "knowledge bases, agents, reports), even in a physical industry such as a factory or warehouse.\n")
+            "Allow concrete workplace or daily-life AI workflows where a camera can clearly photograph the real role, "
+            "hands-on activity, physical tools/documents/products, and surrounding workplace environment (even when AI "
+            "assists behind the scenes via a workflow, checklist, or tool — focus the scenario on the tangible physical "
+            "scene and human handoff, never rely on legible screen UI or text on paper in the photo).\n")
 
 
 def build_prompt(platform: str, candidate: dict[str, Any], slot: dict[str, Any]) -> str:

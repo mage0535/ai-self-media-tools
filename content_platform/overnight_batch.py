@@ -1457,6 +1457,7 @@ def execute_batch(
                 **dict(task["first_attempt"], acceptance=None),
                 "targeted_revision_attached": bool(revision_feedback),
                 "targeted_revision_failed_count": len((revision_feedback or {}).get("failed_checks") or []),
+                "targeted_revision_visual_failed_count": len((revision_feedback or {}).get("visual_failed_checks") or []),
             },
         )
     if again:
@@ -1508,13 +1509,49 @@ def _derive_pet_stock_video_query(topic: str, scenario: dict[str, Any] | None = 
     return "cute cat dog pet"
 
 
+def _load_latest_checks(attempts: list[Path], filenames: tuple[str, ...]) -> list[dict[str, Any]]:
+    """Load the most recent review check list across typed submission artifacts."""
+    for att in attempts[:2]:
+        for fname in filenames:
+            fp = att / fname
+            if not fp.is_file():
+                continue
+            try:
+                payload = json.loads(fp.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            raw_checks = payload.get("checks")
+            if isinstance(raw_checks, list) and raw_checks:
+                return [c for c in raw_checks if isinstance(c, dict)]
+            if isinstance(raw_checks, dict) and raw_checks:
+                return [dict(v, name=v.get("name") or k) for k, v in raw_checks.items() if isinstance(v, dict)]
+    return []
+
+
+def _partition_checks(checks: list[dict[str, Any]]) -> tuple[int, list[dict[str, Any]]]:
+    failed_items: list[dict[str, Any]] = []
+    passed_count = 0
+    for chk in checks:
+        if chk.get("passed") is True:
+            passed_count += 1
+        elif chk.get("passed") is False:
+            raw_fails = chk.get("failures")
+            fail_list = raw_fails if isinstance(raw_fails, list) else ([raw_fails] if raw_fails else [])
+            failed_items.append({
+                "name": str(chk.get("name") or chk.get("check_name") or "unknown")[:80],
+                "failures": [str(x)[:220] for x in fail_list if str(x).strip()][:4],
+                "observations": str(chk.get("observations") or "")[:360],
+            })
+    return passed_count, failed_items
+
+
 def _extract_targeted_revision_feedback(
     store: Any,
     job_id: str,
     platform: str,
     data_dir: Path,
 ) -> dict[str, Any] | None:
-    """Extract Round 1 draft + exact failed native_quality checks for Evaluator-Optimizer targeted self-refine (d116)."""
+    """Extract Round 1 draft + exact failed auto/vlm native_quality checks for targeted self-refine (d116/d122)."""
     if store is None or not job_id or not platform:
         return None
     try:
@@ -1529,40 +1566,23 @@ def _extract_targeted_revision_feedback(
     if not qdir.is_dir():
         return None
     attempts = sorted((p for p in qdir.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime, reverse=True)
-    checks_list: list[dict[str, Any]] = []
-    for att in attempts[:2]:
-        for fname in ("auto.typed-submission.payload.json", "auto.typed-submission.arguments.json", "auto.execution.json"):
-            fp = att / fname
-            if not fp.is_file():
-                continue
-            try:
-                payload = json.loads(fp.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            raw_checks = payload.get("checks")
-            if isinstance(raw_checks, list) and raw_checks:
-                checks_list = [c for c in raw_checks if isinstance(c, dict)]
-                break
-            if isinstance(raw_checks, dict) and raw_checks:
-                checks_list = [dict(v, name=v.get("name") or k) for k, v in raw_checks.items() if isinstance(v, dict)]
-                break
-        if checks_list:
-            break
-    if not checks_list:
+    checks_list = _load_latest_checks(
+        attempts,
+        ("auto.typed-submission.payload.json", "auto.typed-submission.arguments.json", "auto.execution.json"),
+    )
+    vlm_checks_list = _load_latest_checks(
+        attempts,
+        ("vlm.typed-submission.payload.json", "vlm.typed-submission.arguments.json", "vlm.execution.json"),
+    )
+    if not checks_list and not vlm_checks_list:
         return None
-    failed_items = []
-    passed_count = 0
-    for chk in checks_list:
-        if chk.get("passed") is True:
-            passed_count += 1
-        elif chk.get("passed") is False:
-            failed_items.append({
-                "name": str(chk.get("name") or chk.get("check_name") or "unknown")[:80],
-                "failures": [str(x)[:220] for x in (chk.get("failures") or []) if str(x).strip()][:4],
-                "observations": str(chk.get("observations") or "")[:360],
-            })
-    # Engage surgical targeted self-refine only when a real draft passed the majority of checks (1..10 failures).
-    if not (1 <= len(failed_items) <= 10):
+    passed_count, failed_items = _partition_checks(checks_list)
+    vlm_passed_count, visual_failed_items = _partition_checks(vlm_checks_list)
+    if len(failed_items) > 10:
+        return None
+    has_auto_target = 1 <= len(failed_items) <= 10
+    has_vlm_only_target = len(failed_items) == 0 and 1 <= len(visual_failed_items) <= 10
+    if not (has_auto_target or has_vlm_only_target):
         return None
     return {
         "mode": "evaluator_optimizer_targeted_revision_v1",
@@ -1572,6 +1592,9 @@ def _extract_targeted_revision_feedback(
         "passed_count": passed_count,
         "total_count": len(checks_list),
         "failed_checks": failed_items,
+        "visual_failed_checks": visual_failed_items,
+        "vlm_passed_count": vlm_passed_count,
+        "vlm_total_count": len(vlm_checks_list),
     }
 
 

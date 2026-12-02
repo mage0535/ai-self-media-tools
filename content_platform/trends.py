@@ -542,6 +542,8 @@ class DirectTrendSource:
                     seen_urls.add(url)
                 items.append({
                     "title": f"{name}: {desc}" if desc else name,
+                    "description": desc,
+                    "summary": desc,
                     "source": "github",
                     "url": url,
                     "points": int(row.get("stargazers_count") or 0),

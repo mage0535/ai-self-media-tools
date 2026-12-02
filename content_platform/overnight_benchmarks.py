@@ -149,16 +149,33 @@ def reference_samples(rows: list[dict[str, Any]], lane: str) -> list[dict[str, A
     return samples
 
 
-def _fetch_github_og_image(url: str) -> str:
-    """Fetch a GitHub repo's real og:image meta URL (bounded timeout, proxy-aware, never fabricated)."""
+_AI_REPO_RE = None
+
+
+def _get_ai_repo_regex():
+    global _AI_REPO_RE
+    if _AI_REPO_RE is None:
+        import re
+
+        _AI_REPO_RE = re.compile(
+            r"\b(ai|agent|llm|gpt|claude|copilot|rag|mcp|workflow|skill|skills|prompt|codex|openai|anthropic|cursor|gemini|deepseek|ollama|vllm|langchain|autogen|crewai|hermes|claw)\b|人工智能|大模型|智能体",
+            re.IGNORECASE,
+        )
+    return _AI_REPO_RE
+
+
+def _fetch_github_repo_metadata(url: str) -> dict[str, str]:
+    """Fetch a GitHub repo's observed og:image and meta description (bounded timeout, proxy-aware, never fabricated)."""
+    import html
     import re
     import urllib.error
     import urllib.request
     from urllib.parse import urlparse
 
+    empty = {"og_image": "", "description": ""}
     parsed = urlparse(str(url or ""))
     if parsed.scheme != "https" or parsed.hostname != "github.com":
-        return ""
+        return empty
     proxy = str(os.environ.get("US_PROXY") or os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy") or "").strip()
     opener = (
         urllib.request.build_opener(urllib.request.ProxyHandler({"https": proxy, "http": proxy}))
@@ -169,23 +186,64 @@ def _fetch_github_og_image(url: str) -> str:
         req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
         with opener.open(req, timeout=10) as resp:
             page = resp.read(160_000).decode("utf-8", errors="ignore")
-        for pattern in (
-            r'<meta\b[^>]*property=["\']og:image["\'][^>]*content=["\']([^"\']+)',
-            r'<meta\b[^>]*content=["\']([^"\']+)["\'][^>]*property=["\']og:image["\']',
-            r'<meta\b[^>]*name=["\']twitter:image(?::src)?["\'][^>]*content=["\']([^"\']+)',
-            r'<meta\b[^>]*content=["\']([^"\']+)["\'][^>]*name=["\']twitter:image(?::src)?["\']',
-        ):
-            match = re.search(pattern, page, re.IGNORECASE)
-            if match and match.group(1).strip().startswith(("https://", "http://")):
-                return match.group(1).strip()
     except (OSError, urllib.error.URLError, ValueError):
-        pass
+        return empty
+
+    og_image = ""
+    for pattern in (
+        r'<meta\b[^>]*property=["\']og:image["\'][^>]*content=["\']([^"\']+)',
+        r'<meta\b[^>]*content=["\']([^"\']+)["\'][^>]*property=["\']og:image["\']',
+        r'<meta\b[^>]*name=["\']twitter:image(?::src)?["\'][^>]*content=["\']([^"\']+)',
+        r'<meta\b[^>]*content=["\']([^"\']+)["\'][^>]*name=["\']twitter:image(?::src)?["\']',
+    ):
+        match = re.search(pattern, page, re.IGNORECASE)
+        if match and match.group(1).strip().startswith(("https://", "http://")):
+            og_image = match.group(1).strip()
+            break
+
+    description = ""
+    for pattern in (
+        r'<meta\b[^>]*name=["\']description["\'][^>]*content=["\']([^"\']+)',
+        r'<meta\b[^>]*content=["\']([^"\']+)["\'][^>]*name=["\']description["\']',
+        r'<meta\b[^>]*property=["\']og:description["\'][^>]*content=["\']([^"\']+)',
+        r'<meta\b[^>]*content=["\']([^"\']+)["\'][^>]*property=["\']og:description["\']',
+    ):
+        match = re.search(pattern, page, re.IGNORECASE)
+        if match:
+            candidate = " ".join(html.unescape(match.group(1)).split()).strip()
+            if (
+                candidate
+                and not candidate.startswith("Contribute to ")
+                and "creating an account on GitHub." not in candidate
+            ):
+                description = candidate[:240]
+                break
+
+    return {"og_image": og_image, "description": description}
+
+
+def _fetch_github_og_image(url: str) -> str:
+    """Fetch a GitHub repo's real og:image meta URL (bounded timeout, proxy-aware, never fabricated)."""
+    return _fetch_github_repo_metadata(url).get("og_image", "")
+
+
+def _repo_description(row: dict[str, Any]) -> str:
+    """Return observed repository summary/description text without inventing unverified claims."""
+    for key in ("description", "summary"):
+        val = str(row.get(key) or "").strip()
+        if val:
+            return val[:240]
+    repo = str(row.get("repo") or "").strip()
+    title = str(row.get("title") or "").strip()
+    if repo and title.casefold().startswith(f"{repo.casefold()}:"):
+        suffix = title[len(repo) + 1 :].strip()
+        if suffix:
+            return suffix[:240]
     return ""
 
 
 def _attach_wechat_observed_inputs(task: dict[str, Any], items: list[dict[str, Any]]) -> None:
     """Populate WeChat overnight packet inputs strictly from observed trends & benchmark samples."""
-    import re
     from urllib.parse import urlparse
 
     brief = task.setdefault("brief", {})
@@ -218,16 +276,48 @@ def _attach_wechat_observed_inputs(task: dict[str, Any], items: list[dict[str, A
             if repo.casefold() in seen_repos:
                 continue
             seen_repos.add(repo.casefold())
-            repositories.append({**item, "repo": repo})
-    ai_repos = [
-        row for row in repositories
-        if re.search(
-            r"\b(ai|agent|llm|gpt|claude|copilot|rag|mcp|workflow|skill|skills|prompt|codex|openai|anthropic|cursor|gemini|deepseek|ollama|vllm|langchain|autogen|crewai|hermes|claw)\b|人工智能|大模型|智能体",
-            f"{row.get('title') or ''} {row.get('summary') or ''} {row.get('repo') or ''}",
-            re.IGNORECASE,
+            row = {**item, "repo": repo}
+            desc = _repo_description(row)
+            if desc:
+                row.setdefault("description", desc)
+                row.setdefault("summary", desc)
+            repositories.append(row)
+
+    # Prefer repositories that already carry observed descriptions and direct source=='github' rows over bare external links.
+    repositories.sort(
+        key=lambda row: (
+            0 if _repo_description(row) else 1,
+            0 if str(row.get("source") or "").casefold() == "github" else 1,
         )
+    )
+    ai_pattern = _get_ai_repo_regex()
+
+    def _is_ai_repo(row: dict[str, Any]) -> bool:
+        blob = " ".join(
+            str(row.get(k) or "") for k in ("title", "description", "summary", "repo")
+        )
+        return bool(ai_pattern.search(blob))
+
+    # If candidate non-AI repos lack observed descriptions (e.g., HN submission link), enrich up to 3 via real GitHub meta tags
+    # so AI repos disguised behind bare titles (e.g. 'heretic') are reclassified accurately instead of failing dual_content_channels.
+    undescribed_candidates = [
+        row for row in repositories
+        if not _repo_description(row) and not _is_ai_repo(row)
     ]
+    has_described_non_ai = any(_repo_description(row) and not _is_ai_repo(row) for row in repositories)
+    if undescribed_candidates and not has_described_non_ai:
+        for row in undescribed_candidates[:3]:
+            meta = _fetch_github_repo_metadata(str(row.get("url") or ""))
+            if meta.get("description"):
+                row["description"] = meta["description"]
+                row["summary"] = meta["description"]
+            if meta.get("og_image") and not (row.get("og_image") or row.get("image_url")):
+                row["og_image"] = meta["og_image"]
+
+    ai_repos = [row for row in repositories if _is_ai_repo(row)]
     non_ai_repos = [row for row in repositories if row not in ai_repos]
+    non_ai_repos.sort(key=lambda row: 0 if _repo_description(row) else 1)
+
     selected_project: dict[str, Any] = {}
     for candidate in ai_repos[:3]:
         og_image = str(candidate.get("og_image") or candidate.get("image_url") or "").strip()
@@ -247,8 +337,10 @@ def _attach_wechat_observed_inputs(task: dict[str, Any], items: list[dict[str, A
     weekly_pair = {
         "ai_candidate": str((ai_repos[0] if ai_repos else {}).get("repo") or ""),
         "ai_url": str((ai_repos[0] if ai_repos else {}).get("url") or ""),
+        "ai_description": _repo_description(ai_repos[0]) if ai_repos else "",
         "non_ai_candidate": str((non_ai_repos[0] if non_ai_repos else {}).get("repo") or ""),
         "non_ai_url": str((non_ai_repos[0] if non_ai_repos else {}).get("url") or ""),
+        "non_ai_description": _repo_description(non_ai_repos[0]) if non_ai_repos else "",
     }
     brief.setdefault("content_channels", {
         "github_selection": bool(selected_project and ai_repos and non_ai_repos),

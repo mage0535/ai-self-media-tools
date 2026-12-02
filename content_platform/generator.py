@@ -1977,20 +1977,29 @@ class DraftGenerator:
 
     @staticmethod
     def _format_targeted_revision_block(brief) -> str:
-        """Format Evaluator-Optimizer targeted self-refine feedback from Round 1 review (d116)."""
+        """Format Evaluator-Optimizer targeted self-refine feedback from Round 1 auto/vlm review (d116/d122)."""
         fb = (brief or {}).get("targeted_revision_feedback")
         if not isinstance(fb, dict):
             return ""
         failed = fb.get("failed_checks") if isinstance(fb.get("failed_checks"), list) else []
+        visual_failed = fb.get("visual_failed_checks") if isinstance(fb.get("visual_failed_checks"), list) else []
         prev_body = str(fb.get("previous_body") or "").strip()
-        if not failed or not prev_body:
+        if not prev_body or (not failed and not visual_failed):
             return ""
-        lines = [
-            f"TARGETED SELF-REFINE MODE (Round 2): The previous draft already passed {fb.get('passed_count', 0)}/{fb.get('total_count', 0)} quality checks.",
-            "DO NOT rewrite from scratch or break passing sections, tables, runnable code blocks, or facts.",
-            "Surgically revise the previous draft below to fix ONLY the exact failed checks listed here (never invent unverified measurements or fake logs):",
-        ]
-        for idx, item in enumerate(failed[:10], start=1):
+        if failed:
+            lines = [
+                f"TARGETED SELF-REFINE MODE (Round 2): The previous draft already passed {fb.get('passed_count', 0)}/{fb.get('total_count', 0)} quality checks.",
+                "DO NOT rewrite from scratch or break passing sections, tables, runnable code blocks, or facts.",
+                "Surgically revise the previous draft below to fix ONLY the exact failed checks listed here (never invent unverified measurements or fake logs):",
+            ]
+            active_items = failed
+        else:
+            lines = [
+                f"TARGETED VISUAL-PRESERVE MODE (Round 2): The previous draft already PASSED all {fb.get('passed_count', 0)}/{fb.get('total_count', 0)} rule checks and only failed VLM visual review ({fb.get('vlm_passed_count', 0)}/{fb.get('vlm_total_count', 0)}).",
+                "KEEP the previous title, body, structure, tables, runnable code blocks, and facts intact — only tighten wording slightly if needed so each section describes a visually distinct physical scene for image regeneration:",
+            ]
+            active_items = visual_failed
+        for idx, item in enumerate(active_items[:10], start=1):
             if not isinstance(item, dict):
                 continue
             name = str(item.get("name") or "check")
