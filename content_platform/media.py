@@ -189,18 +189,39 @@ class MediaBridge:
         output_dir = self.data_dir / "artifacts" / job["id"]
         if kind == "video":
             from .platform_video_run import build_platform_video_run
+            from .video_platform_profile import resolve_video_platform_id
             requested_platforms = [str(item).strip() for item in job.get("platforms", []) if str(item).strip()]
             if len(requested_platforms) != 1:
                 raise RuntimeError("video generation requires one independent platform run; shared multi-platform output is forbidden")
+            brief = job.get("brief") or {}
+            dm = job.get("draft_meta") or {}
+            bp = brief.get("content_blueprint") or {}
+            strategy = dm.get("strategy") or {}
+            vplan = dm.get("video_toolchain_plan") or {}
+            content_form = str(
+                brief.get("content_form")
+                or dm.get("content_form")
+                or (bp.get("content_form") if isinstance(bp, dict) else "")
+                or (strategy.get("content_form") if isinstance(strategy, dict) else "")
+                or brief.get("stage")
+                or ""
+            )
+            video_platform = resolve_video_platform_id(
+                requested_platforms[0],
+                content_form=content_form,
+                format_profile=str(vplan.get("format_profile") or "") if isinstance(vplan, dict) else "",
+                aspect_ratio=str(vplan.get("aspect_ratio") or "") if isinstance(vplan, dict) else "",
+            )
             platform_run = build_platform_video_run(
                 data_dir=self.data_dir,
                 job_id=str(job["id"]),
-                platform=requested_platforms[0],
+                platform=video_platform,
                 attempt_id=str(job.get("attempt_id") or "attempt-1"),
             )
             output_dir = platform_run.output_dir
             job["platform_run_id"] = platform_run.platform_run_id
             job["platform_profile_revision"] = platform_run.profile_revision
+            job["video_platform_profile_id"] = platform_run.platform
         output_dir.mkdir(parents=True, exist_ok=True)
         if kind == "audio":
             return self._generate_audio(job, output_dir, cfg)
@@ -1151,8 +1172,10 @@ class MediaBridge:
             # r59: one Juejin section image scored 0.68 < 0.72 and failed the article artifact contract.
             # A low semantic score gets one regeneration; the kept review is reused by the provenance record.
             review = self._semantic_review(output, job, item, provider_result)
-            # MED90-b: record each evaluated candidate (stock-first search + retries) with score and rejection reason.
-            candidate_attempts = [self._candidate_attempt_record(provider_result, review, kept=True)]
+            # MED90-b + d124: record each evaluated candidate (stock-first search, fallback errors, and retries).
+            candidate_attempts = self._fallback_error_attempt_records(provider_result) + [
+                self._candidate_attempt_record(provider_result, review, kept=True)
+            ]
             # A beat bound to a semantic requirement is rejected unless the pixels match it; it gets two
             # regenerations (11-02: abstract hook/step beats drew generic topic scenes, 0.65-0.70), each told
             # what the reviewer saw. The gate itself is unchanged.
@@ -1257,6 +1280,7 @@ class MediaBridge:
                                 prev["kept"] = False
                             provider_result, checksum, visual_signature = retry_result, retry_checksum, retry_signature
                             review = retry_review
+                        candidate_attempts.extend(self._fallback_error_attempt_records(retry_result))
                         candidate_attempts.append(self._candidate_attempt_record(retry_result, retry_review, kept=accepted))
                 if not accepted:
                     # MED41 (r109): a rejected retry (a stock photo repeating an earlier beat) overwrote the kept image.
@@ -1436,6 +1460,32 @@ class MediaBridge:
         return review
 
     @staticmethod
+    def _fallback_error_attempt_records(provider_result):
+        """Convert image_provider fallback_errors into structured unkept candidate_attempts entries (d124)."""
+        if not isinstance(provider_result, dict):
+            return []
+        errors = provider_result.get("fallback_errors")
+        if not isinstance(errors, list):
+            return []
+        records = []
+        for entry in errors:
+            text = str(entry or "").strip()
+            if not text:
+                continue
+            prov, sep, detail = text.partition(":")
+            prov = prov.strip() if sep else "unknown"
+            detail = detail.strip() if sep else text
+            records.append({
+                "provider": prov,
+                "origin": "real_photo" if prov in STOCK_PROVIDERS else "ai_generated",
+                "source_url": "",
+                "score": None,
+                "reason": detail[:200],
+                "kept": False,
+            })
+        return records
+
+    @staticmethod
     def _candidate_attempt_record(provider_result, review, *, kept):
         """MED90-b: verifiable per-candidate retrieval/generation record for asset_provenance."""
         pr = provider_result if isinstance(provider_result, dict) else {}
@@ -1588,6 +1638,8 @@ class MediaBridge:
                 record['semantic_tags']=[admit_review(path,record['review_topic'],requirement,semantic_review)]
             if isinstance(image.get("candidate_attempts"), list) and image["candidate_attempts"]:
                 record["candidate_attempts"] = image["candidate_attempts"]
+            if isinstance(provider_result.get("fallback_errors"), list) and provider_result["fallback_errors"]:
+                record["fallback_errors"] = list(provider_result["fallback_errors"])
             for key in ("photographer", "input_image_sha256", "protocol", "endpoint"):
                 if provider_result.get(key):
                     record["generation_evidence"][key] = provider_result[key]
@@ -1632,7 +1684,7 @@ class MediaBridge:
         platforms = {str(item).lower() for item in job.get("platforms", [])}
         body_length = len(str(job.get("body") or ""))
         video_platforms = platforms.intersection(
-            {"kuaishou", "douyin", "douyin_ai", "douyin_pet", "tiktok", "shipinhao", "youtube", "youtube_shorts", "bilibili"}
+            {"kuaishou", "douyin", "douyin_ai", "douyin_pet", "tiktok", "shipinhao", "youtube", "youtube_shorts", "youtube_long_form", "bilibili"}
         )
         # Short-video knowledge cards need one distinct real-scene background
         # per scene (8 scenes), never 1-3 reused images. When semantic beat
@@ -2050,7 +2102,7 @@ class MediaBridge:
             platforms = job.get("platforms") or plan.get("platforms") or []
             if len(platforms) != 1:
                 raise ValueError("video_prompt_requires_single_platform")
-            platform = {"douyin": "douyin_ai", "youtube_shorts": "youtube"}.get(platforms[0], platforms[0])
+            platform = {"douyin": "douyin_ai", "youtube_shorts": "youtube", "youtube_long_form": "youtube"}.get(platforms[0], platforms[0])
             profile = PromptRegistry.from_default().platform(platform)
             for key in ("policy_revision", "prompt_profile"):
                 if plan.get(key) in (None, "", [], {}):
@@ -2065,8 +2117,23 @@ class MediaBridge:
             json.dumps(script_contract, ensure_ascii=False, indent=2), encoding="utf-8"
         )
         plan = self._video_prompt_plan(job, job.get("draft_meta", {}).get("video_toolchain_plan") or {})
+        brief = job.get("brief") or {}
+        dm = job.get("draft_meta") or {}
+        bp = brief.get("content_blueprint") or {}
+        strategy = dm.get("strategy") or {}
+        resolved_form = str(
+            plan.get("content_form")
+            or brief.get("content_form")
+            or dm.get("content_form")
+            or (bp.get("content_form") if isinstance(bp, dict) else "")
+            or (strategy.get("content_form") if isinstance(strategy, dict) else "")
+            or brief.get("stage")
+            or ""
+        )
         plan.update(job_id=str(job.get('id') or ''),platform_run_id=str(job.get('platform_run_id') or ''),
             attempt_id=str(job.get('attempt_id') or 'attempt-1'),platforms=[str(item) for item in job.get('platforms') or []],
+            video_platform_profile_id=str(job.get('video_platform_profile_id') or plan.get('video_platform_profile_id') or ''),
+            content_form=resolved_form,
             quality_evidence_required=bool(job.get('quality_evidence_required')))
         run_contract = (job.get("brief") or {}).get("run_contract") or (job.get("draft_meta") or {}).get("run_contract")
         if run_contract:plan['run_contract']=run_contract
@@ -2756,7 +2823,7 @@ class MediaBridge:
         narration = job.get("draft_meta", {}).get("narration_script")
         video_platforms = {
             "kuaishou", "douyin", "douyin_ai", "douyin_pet", "shipinhao",
-            "bilibili", "youtube", "youtube_shorts", "tiktok",
+            "bilibili", "youtube", "youtube_shorts", "youtube_long_form", "tiktok",
         }
         if set(str(item).casefold() for item in job.get("platforms", [])) & video_platforms:
             # Keep the full article for text channels, but feed video renderers

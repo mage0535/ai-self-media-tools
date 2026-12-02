@@ -991,7 +991,11 @@ class DraftGenerator:
                 "independent non-training sample separation, dual-negative blind sampling, denominator definitions, "
                 "and anomaly/escalation exclusion) as compact structured bullet lines ('- ') inside the checklist "
                 "section so plain-text note condensing preserves 100% of the calculation and verification rules intact "
-                "within 950 characters (never referencing an external '下表'). Use '（待填）' instead of raw underscores "
+                "within 950 characters (never referencing an external '下表'). Whenever the blueprint specifies error-rate "
+                "or unclassifiable-trial rejection thresholds, engineer diagnostics (framing/triggers/config), "
+                "independent-sample retesting, and keeping pre-adjustment raw logs, state those exact threshold and "
+                "retest steps concisely inside the note while keeping total body under 850 Chinese characters so no "
+                "trailing step is truncated. Use '（待填）' instead of raw underscores "
                 "'____' for blank template fields and keep bold markers ('**...**') strictly balanced."
             )
         extra += (
@@ -1433,6 +1437,8 @@ class DraftGenerator:
             cover_layout = _planned_cover_style
         else:
             cover_layout = cover_layouts[int(hashlib.sha256(topic_text.encode("utf-8")).hexdigest()[:8], 16) % len(cover_layouts)]
+        is_wechat_platform = platform in {"wechat", "weixin", "wechat_official"}
+        wechat_card_layouts = ("split_comparison", "step_checklist", "decision_matrix")
         sections = self._article_sections(body, topic_text)
         backgrounds = []
         image_map = []
@@ -1471,14 +1477,25 @@ class DraftGenerator:
                 "adjacent_to_text": section["title"],
                 "match_reason": "section title and adjacent text intent",
             })
-            cards.append({
-                "section": section["id"],
-                "card_type": "step_tutorial",
-                "layout": "timeline" if idx == 1 else "card_stack",
-                "visual_subject": f"{section['title']} workflow card",
-                "information_value": "turns the section into a reusable checklist",
-                "self_check": ["readability", "attraction", "information_density", "visual_match", "mobile_safe_boundaries"],
-            })
+            if is_wechat_platform:
+                cards.append({
+                    "section": section["id"],
+                    "card_type": "step_tutorial",
+                    "layout": wechat_card_layouts[(idx - 1) % 3],
+                    "visual_subject": f"{section['title']} workflow card",
+                    "information_value": "turns the section into a reusable checklist",
+                    "self_check": ["readability", "attraction", "information_density", "visual_match", "mobile_safe_boundaries"],
+                })
+            else:
+                cards.append({
+                    "section": section["id"],
+                    "card_type": "scene_illustration_plan",
+                    "layout": "text_free_scene_illustration",
+                    "rendered": False,
+                    "visual_subject": f"{section['title']} text-free editorial scene",
+                    "information_value": "visualizes the section scene without rendered card text",
+                    "self_check": ["readability", "attraction", "information_density", "visual_match", "mobile_safe_boundaries"],
+                })
         opening = self._opening_hook(body, topic_text)
         selected_structure = self._select_article_structure(content_form, topic_text)
         strategy_brief = {
@@ -1813,7 +1830,7 @@ class DraftGenerator:
             "Execution checklist",
             "Risks and review points",
         ]
-        titles = md_headings[:5] if len(md_headings) >= 3 else (md_headings + candidates + defaults)[:5]
+        titles = md_headings[:5] if len(md_headings) >= 5 else (md_headings + candidates + defaults)[:5]
         return [{"id": f"section_{idx}", "title": title, "role": role} for idx, (title, role) in enumerate(zip(titles, ["hook", "problem", "method", "checklist", "review"]), start=1)]
 
     @staticmethod

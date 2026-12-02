@@ -15,6 +15,7 @@ from .run_contract import validate_audio_plan
 from .video_run import ArtifactRole, ArtifactSpec, RunManifest, RunSpec
 from .video_platform_profile import (
     UnknownVideoPlatform,
+    resolve_video_platform_id,
     resolve_video_platform_profile,
 )
 
@@ -90,7 +91,13 @@ def compile_generation_contract(
     if not cover_name or cover_path.name != cover_name or cover_path.suffix.casefold() not in {".png", ".jpg", ".jpeg", ".webp"}:
         raise InvalidGenerationContract("canonical_cover_name must be a plain image filename")
 
-    platform = str(plan["platforms"][0]).strip()
+    raw_platform = str(plan["platforms"][0]).strip()
+    platform = str(plan.get("video_platform_profile_id") or "").strip() or resolve_video_platform_id(
+        raw_platform,
+        content_form=str(plan.get("content_form") or ""),
+        format_profile=str(plan.get("format_profile") or ""),
+        aspect_ratio=str(plan.get("aspect_ratio") or ""),
+    )
     try:
         platform_profile = resolve_video_platform_profile(platform)
     except UnknownVideoPlatform as exc:

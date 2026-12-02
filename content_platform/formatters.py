@@ -391,11 +391,15 @@ def _note_text(hook, body):
             n_sec = len(usable_sections)
             if n_sec:
                 # Two-pass fair allocation: short sections keep full length; checklist/table sections
-                # ("· " / "- " / numbered rows) receive 2.6x share priority so saveable XHS templates survive intact (d96/d108).
+                # ("· " / "- " / numbered rows) receive 2.6x and handoff/retest/boundary modules receive
+                # 2.0x share priority so saveable XHS templates & escalation steps survive intact (d96/d108/d124).
                 raw_lens = [len(b) for _, b in usable_sections]
+                handoff_tokens = ("接管", "排查", "复测", "复核", "留存", "原记录", "边界", "拒收", "签收", "不替代", "阈值")
                 weights = [
-                    2.6 if any(_is_structured_item(ln) for ln in b.splitlines()) else 1.0
-                    for _, b in usable_sections
+                    2.6
+                    if any(_is_structured_item(ln) for ln in b.splitlines())
+                    else (2.0 if any(tok in h or tok in b for tok in handoff_tokens) else 1.0)
+                    for h, b in usable_sections
                 ]
                 shares = [0] * n_sec
                 rem_b = body_budget
@@ -418,11 +422,36 @@ def _note_text(hook, body):
                     if consumed == 0 or len(next_open) == len(open_idx):
                         break
                     open_idx = next_open
-                for (h, b), limit in zip(usable_sections, shares):
+                kept_section_indices: list[tuple[int, float]] = []
+                intro_idx = 0 if (kept and full_intro) else None
+                for (h, b), limit, weight in zip(usable_sections, shares, weights):
                     trimmed = _trim_at_sentence(b, max(30, limit))
                     if trimmed:
                         kept.append(h)
+                        kept_section_indices.append((len(kept), weight))
                         kept.append(trimmed)
+                # d124: If _trim_at_sentence floor or multi-row rounding nudged total past XHS_TEXT_LIMIT,
+                # proportionally trim the longest low-priority block instead of truncating the tail section.
+                while len("\n\n".join(kept + tail)) > XHS_TEXT_LIMIT:
+                    overflow = len("\n\n".join(kept + tail)) - XHS_TEXT_LIMIT
+                    candidates_trim = []
+                    if intro_idx is not None and len(kept[intro_idx]) > 36:
+                        candidates_trim.append((0.5, len(kept[intro_idx]), intro_idx))
+                    for k_idx, w in kept_section_indices:
+                        if len(kept[k_idx]) > 36:
+                            candidates_trim.append((w, len(kept[k_idx]), k_idx))
+                    if not candidates_trim:
+                        break
+                    # Shrink lowest weight first, breaking ties by longest block length
+                    candidates_trim.sort(key=lambda item: (item[0], -item[1]))
+                    _, cur_len, target_idx = candidates_trim[0]
+                    new_cap = max(30, cur_len - max(overflow, 8))
+                    shorter = _trim_at_sentence(kept[target_idx], new_cap)
+                    if not shorter or len(shorter) >= cur_len:
+                        shorter = kept[target_idx][:new_cap].rstrip()
+                    if len(shorter) >= cur_len:
+                        break
+                    kept[target_idx] = shorter
     text = "\n\n".join(kept + tail)
     return text if len(text) <= XHS_TEXT_LIMIT else text[:XHS_TEXT_LIMIT - len(XHS_AI_DISCLOSURE) - 2].rsplit("\n", 1)[0] + "\n\n" + XHS_AI_DISCLOSURE
 

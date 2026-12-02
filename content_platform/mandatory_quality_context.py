@@ -22,7 +22,7 @@ SHA = re.compile(r"^[0-9a-f]{64}$")
 VIDEO_FORMS = {"short_video", "edited_short_video", "microcase_video", "cat_knowledge_video",
     "knowledge_image_video", "knowledge_card_video", "image_card_knowledge_video",
     "visual_card_voiceover", "tutorial_video", "short_viral_video", "long_form_tutorial",
-    "shorts_tip", "practical_workflow_demo"}
+    "shorts_tip", "practical_workflow_demo", "handoff_video", "knowledge_short_video"}
 ARTICLE_FORMS = {"long_form_article", "image_text_article", "technical_longform", "tutorial",
     "reasoned_longform", "column_article", "technical_article", "short_article", "email_newsletter",
     "long_article", "evidence_answer"}  # overnight slot forms (10-31)

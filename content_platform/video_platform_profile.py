@@ -47,6 +47,26 @@ _AMBIGUOUS = {
 }
 
 
+def resolve_video_platform_id(
+    platform_id: str,
+    *,
+    content_form: str = "",
+    format_profile: str = "",
+    aspect_ratio: str = "",
+) -> str:
+    """Resolve an explicit video profile id from platform plus runtime format/form cues."""
+    key = str(platform_id or "").strip().casefold().replace("-", "_")
+    if key == "youtube":
+        form = str(content_form or "").strip().casefold()
+        fmt = str(format_profile or "").strip().casefold()
+        ratio = str(aspect_ratio or "").strip().casefold()
+        if "short" in form or "short" in fmt or "vertical" in fmt or ratio == "9:16":
+            return "youtube_shorts"
+        if form or fmt or ratio:
+            return "youtube_long_form"
+    return key
+
+
 def resolve_video_platform_profile(platform_id: str) -> VideoPlatformProfile:
     key = str(platform_id or "").strip().casefold().replace("-", "_")
     if key in _AMBIGUOUS:

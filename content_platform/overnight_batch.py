@@ -259,13 +259,11 @@ def build_due_tasks(
         candidates = list(rank_for_platform(platform, items, raw) or [])
         if candidate_filter is not None:
             candidates = [candidate for candidate in candidates if candidate_filter(platform, candidate, raw)]
-        # d117+d123: Broaden multi-source topic sourcing by round-robin interleaving
-        # across distinct source families while honoring rank_for_platform's #1 candidate first
-        # so SearXNG marketing summaries or GitHub repos don't crowd out real workflow cases.
+        # d117+d123+d124: Broaden multi-source topic sourcing by round-robin interleaving
+        # across distinct source families, while keeping English/case priority tiers intact
+        # on international lanes so Chinese/non-case fallback items don't crowd the pool.
         if platform in {"wechat", "juejin", "zhihu", "xiaohongshu", "twitter", "youtube", "tiktok"} and len(candidates) > 1:
-            from .trend_originality_strategy import interleave_diverse_sources
-
-            candidates = interleave_diverse_sources(candidates)
+            candidates = _interleave_platform_candidates(platform, candidates)
         research_attempts: list[dict[str, int]] = []
         if not candidates and requery_for_platform is not None:
             for round_number in range(1, max(0, int(max_research_rounds)) + 1):
@@ -273,9 +271,7 @@ def build_due_tasks(
                 if candidate_filter is not None:
                     researched = [candidate for candidate in researched if candidate_filter(platform, candidate, raw)]
                 if platform in {"wechat", "juejin", "zhihu", "xiaohongshu", "twitter", "youtube", "tiktok"} and len(researched) > 1:
-                    from .trend_originality_strategy import interleave_diverse_sources
-
-                    researched = interleave_diverse_sources(researched)
+                    researched = _interleave_platform_candidates(platform, researched)
                 research_attempts.append({"round": round_number, "candidate_count": len(researched)})
                 if researched:
                     candidates = researched
@@ -1043,6 +1039,30 @@ def ai_topic_case_first(platform: str, candidates: list[dict[str, Any]]) -> list
     visible_first = str(platform).casefold() in {"xiaohongshu", "rednote"}
     return sorted(candidates, key=lambda c: (visible_first and c.get("query") not in CAMERA_VISIBLE_AI_QUERIES,
                                              overnight_topic_fit(str(c.get("title") or "")) != "case"))
+
+
+def _interleave_platform_candidates(platform: str, candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Interleave candidates by source family while preserving EN/case priority tiers on international lanes (d124)."""
+    if len(candidates) <= 1:
+        return list(candidates)
+    from .trend_originality_strategy import interleave_diverse_sources
+
+    normalized = str(platform or "").casefold()
+    if normalized not in {"twitter", "x", "youtube", "tiktok"}:
+        return interleave_diverse_sources(candidates)
+    from .real_world_ai_policy import overnight_topic_fit
+
+    lang_platform = "twitter" if normalized == "x" else normalized
+    tiers: tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]] = ([], [], [], [])
+    for cand in candidates:
+        is_en = candidate_matches_platform_language(lang_platform, cand)
+        is_case = overnight_topic_fit(str(cand.get("title") or "")) == "case"
+        tier_idx = (0 if is_en else 2) + (0 if is_case else 1)
+        tiers[tier_idx].append(cand)
+    ordered: list[dict[str, Any]] = []
+    for tier in tiers:
+        ordered.extend(interleave_diverse_sources(tier))
+    return ordered
 
 
 def candidate_matches_platform_language(platform: str, candidate: dict[str, Any]) -> bool:

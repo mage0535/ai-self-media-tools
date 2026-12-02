@@ -444,7 +444,7 @@ def _run_main(argv: list[str] | None = None) -> int:
     elif not dry_run:
         raise RuntimeError("real video render requires plan.platforms and platform workflow context")
     prompt_platform = workflow_platform or _primary_platform(plan) or "generic_image"
-    prompt_aliases = {"douyin": "douyin_ai", "youtube_shorts": "youtube"}
+    prompt_aliases = {"douyin": "douyin_ai", "youtube_shorts": "youtube", "youtube_long_form": "youtube"}
     prompt_platform = prompt_aliases.get(prompt_platform, prompt_platform)
     try:
         prompt_spec = {
@@ -1839,7 +1839,7 @@ def _publication_description(plan: dict,script_body: str) -> str:
 
 def _renderer_command(renderer: Path, output_dir: Path, theme: str, title: str, script_body: str, plan: dict, bgm_style: str) -> list[str]:
     platform = _primary_platform(plan).casefold()
-    landscape = platform in {"bilibili", "youtube_long", "youtube_long_video"}
+    landscape = platform in {"bilibili", "youtube", "youtube_long", "youtube_long_form", "youtube_long_video"}
     default_width, default_height = (1920, 1080) if landscape else (1080, 1920)
     width = int(plan.get("width") or default_width)
     height = int(plan.get("height") or default_height)

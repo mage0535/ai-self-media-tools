@@ -109,6 +109,8 @@ def generate_image(
         cached = None if excluding else _read_cache(prompt, output_path, name, model=cache_model, size=size, input_image=input_image)
         if cached:
             _match_suffix(output_path)
+            if errors:
+                cached["fallback_errors"] = list(errors)
             return cached
         try:
             if name in SHORT_PROMPT_PROVIDERS and not input_image:

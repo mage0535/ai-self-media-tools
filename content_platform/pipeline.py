@@ -2087,12 +2087,23 @@ class Pipeline:
         generated = [row for row in assets if row.get("origin") in {"ai_generated", "ai_edited"}]
         cover = next((row for row in assets if row.get("scene_id") == "cover"), {})
         original = ((draft.get("draft_meta") or {}).get("brief") or {}).get("content_mode") == "original_knowledge"
-        # MED90-b: include verifiable per-image stock/retry candidate scores when recorded in asset_provenance.
+        # MED90-b + d124: include verifiable per-image stock/retry/fallback candidate scores when recorded in asset_provenance.
+        def _fmt_attempt(attempt):
+            prov = attempt.get("provider") or "?"
+            orig = attempt.get("origin") or "?"
+            score = attempt.get("score")
+            if score is None:
+                reason = str(attempt.get("reason") or "")[:60]
+                detail = f"status=failed:{reason}" if reason else "status=failed"
+            else:
+                detail = f"score={score}"
+            return f"{prov}({orig}:{detail},kept={bool(attempt.get('kept'))})"
+
         attempt_notes = []
         for row in assets:
             attempts = row.get("candidate_attempts")
             if isinstance(attempts, list) and attempts:
-                parts = [f"{a.get('provider') or '?'}({a.get('origin') or '?'}:score={a.get('score')},kept={bool(a.get('kept'))})" for a in attempts[:4] if isinstance(a, dict)]
+                parts = [_fmt_attempt(a) for a in attempts[:6] if isinstance(a, dict)]
                 if parts:
                     attempt_notes.append(f"{row.get('scene_id') or 'image'}: " + " -> ".join(parts))
         retrieval_detail = ("; candidates: " + "; ".join(attempt_notes))[:500] if attempt_notes else ""
@@ -2279,6 +2290,17 @@ class Pipeline:
                     ]
                     if rendered_sections:
                         meta["article_recipe"]["sections"] = rendered_sections
+                    rendered_bindings = [
+                        {
+                            "section": str(item.get("section") or f"section_{idx}"),
+                            "visual": str(item.get("image") or item.get("path") or f"rendered_visual_{idx}"),
+                            "match_reason": str(item.get("purpose") or item.get("match_reason") or "visual must explain adjacent section"),
+                        }
+                        for idx, item in enumerate(mappings, start=1)
+                        if isinstance(item, dict) and str(item.get("section") or "").strip()
+                    ]
+                    if rendered_bindings:
+                        meta["article_recipe"]["section_to_visual_binding"] = rendered_bindings
                 if "wechat" not in {str(item).casefold() for item in platforms} and isinstance(meta.get("knowledge_card_plan"), dict):
                     meta["knowledge_card_plan"]["applied_to_rendered_images"] = False
                     meta["knowledge_card_plan"]["rendered_visual_mode"] = "text_free_scene_illustrations_bound_to_section_headings"

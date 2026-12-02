@@ -14,7 +14,7 @@ from .tool_selection import build_tool_selection_evidence
 from .video_recipe import build_visual_recipe
 
 
-VIDEO_FORMS = {"short_video", "knowledge_card_video", "edited_short_video", "microcase_video", "article_explainer_video"}
+VIDEO_FORMS = {"short_video", "knowledge_card_video", "edited_short_video", "microcase_video", "article_explainer_video", "handoff_video", "knowledge_short_video"}
 MIXED_VIDEO_FORMS = {"image_text_knowledge_card_short_video_mix"}
 VIDEO_ASSETS = {"short_video", "source_video", "human_voiceover", "background_music", "knowledge_cards"}
 

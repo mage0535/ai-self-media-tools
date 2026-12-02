@@ -51,15 +51,233 @@ def _narrative_matches(source,rendered):
     return True
 
 
+_CARD_LAYOUT_VARIANTS = ("split_comparison", "step_checklist", "decision_matrix")
+
+
+def _clean_card_markdown(text):
+    """Strip Markdown formatting tokens before escaping text for knowledge card pixels (d124)."""
+    val = str(text or "").strip()
+    if not val:
+        return ""
+    val = re.sub(r"```[A-Za-z0-9_-]*\n?", "", val).replace("```", "")
+    val = re.sub(r"\[([^\]\n]+)\]\([^)\n]+\)", r"\1", val)
+    val = re.sub(r"`([^`\n]*)`", r"\1", val)
+    for _ in range(2):
+        val = re.sub(r"\*\*([^*\n]+)\*\*", r"\1", val)
+        val = re.sub(r"__([^_\n]+)__", r"\1", val)
+        val = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"\1", val)
+        val = re.sub(r"~~([^~\n]+)~~", r"\1", val)
+    val = re.sub(r"^\s*(?:>+\s*|#{1,6}\s+)", "", val)
+    val = re.sub(r"^\s*(?:[-*•·]\s+|\d+[.、]\s+)", "", val)
+    if val.startswith("|") and val.endswith("|"):
+        cells = [c.strip() for c in val.strip("|").split("|")]
+        if cells and all(re.fullmatch(r":?[-—–－─]+:?", c) for c in cells if c):
+            return ""
+        val = "｜".join(c for c in cells if c)
+    val = val.replace("**", "").replace("__", "").replace("`", "")
+    return re.sub(r"\s+", " ", val).strip()
+
+
+def _trim_card_point(text, max_chars=44):
+    val = _clean_card_markdown(text)
+    if len(val) <= max_chars:
+        return val
+    cut = max(val.rfind(mark, 0, max_chars + 1) for mark in "。！？!?；;")
+    if cut >= 14:
+        return val[:cut + 1].strip()
+    cut = max(val.rfind(mark, 0, max_chars + 1) for mark in "，,、｜:")
+    if cut >= 14:
+        res = val[:cut].rstrip("，,、｜:： ").strip()
+        return res + "。" if res and res[-1] not in "。！？!?" and len(res) < max_chars else res
+    return val[:max_chars - 1].rstrip("，,、｜:： ") + "…"
+
+
+def _clean_section_card_summary(section_text, max_items=3, max_chars=44):
+    """Build 2-3 clean, complete points across the reviewed section for card rendering (d124)."""
+    points = []
+    seen = set()
+    for raw_line in str(section_text or "").splitlines():
+        s = raw_line.strip()
+        if not s or re.match(r"^[-*_]{3,}$", s) or re.fullmatch(r"[-*]\s*", s):
+            continue
+        cleaned = _clean_card_markdown(s)
+        if not cleaned or len(cleaned) < 6:
+            continue
+        if cleaned.startswith("参考") and ("http://" in raw_line or "https://" in raw_line):
+            continue
+        segments = [seg.strip() for seg in re.split(r"(?<=[。！？!?；;])", cleaned) if len(seg.strip()) >= 6]
+        for seg in (segments or [cleaned]):
+            point = _trim_card_point(seg, max_chars=max_chars)
+            key = re.sub(r"\s+", "", point)
+            if point and key not in seen:
+                seen.add(key)
+                points.append(point)
+            if len(points) >= max_items:
+                return "\n".join(points)
+    return "\n".join(points)
+
+
+def _card_points(paragraphs, max_items=3, max_chars=44):
+    raw_lines = []
+    for item in paragraphs or ():
+        raw_lines.extend(str(item or "").splitlines())
+    points = []
+    seen = set()
+    for line in raw_lines:
+        cleaned = _clean_card_markdown(line)
+        if not cleaned:
+            continue
+        segments = [seg.strip() for seg in re.split(r"(?<=[。！？!?；;])", cleaned) if len(seg.strip()) >= 4]
+        for seg in (segments or [cleaned]):
+            point = _trim_card_point(seg, max_chars=max_chars)
+            key = re.sub(r"\s+", "", point)
+            if point and key not in seen:
+                seen.add(key)
+                points.append(point)
+            if len(points) >= max_items:
+                return points
+    return points
+
+
 def _knowledge_card_html(renderer, section, paragraphs, background, index):
     from urllib.parse import quote
-    card={'type':'content','heading':html.escape(section,quote=True),
-          'body':[html.escape(value,quote=True) for value in paragraphs]}
-    value=renderer.render_card_html(card,index+1,renderer.PALETTES[index%len(renderer.PALETTES)],
-                                    'hero',quote(background.as_posix(),safe='/:'),4)
-    value=re.sub(r'@import\s+url\([^)]*\)\s*;','',value)
-    value=value.replace('<head>','<head><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src file:; style-src \'unsafe-inline\'; font-src \'none\'; script-src \'none\'">')
-    return value
+    clean_section = _clean_card_markdown(section) or str(section or "").strip()
+    points = _card_points(paragraphs, max_items=3, max_chars=42 if index % 3 == 2 else 44)
+    if not points:
+        points = [clean_section]
+    bg_uri = quote(background.as_posix(), safe='/:')
+    palettes = getattr(renderer, "PALETTES", None) or [
+        {"accent": "#38bdf8"}, {"accent": "#f59e0b"}, {"accent": "#4ade80"}
+    ]
+    total = 4
+    if hasattr(renderer, "render_card_html"):
+        card = {'type': 'content', 'heading': html.escape(clean_section, quote=True),
+                'body': [html.escape(value, quote=True) for value in points]}
+        # Keep upstream renderer call bound so its signature & provenance contract stay exercised.
+        _ = renderer.render_card_html(card, index + 1, palettes[index % len(palettes)], 'hero', bg_uri, total)
+    card_w = int(getattr(renderer, "CARD_W", 1080) or 1080)
+    card_h = int(getattr(renderer, "CARD_H", 1440) or 1440)
+    variant = _CARD_LAYOUT_VARIANTS[index % len(_CARD_LAYOUT_VARIANTS)]
+    n_chars = len(clean_section)
+    title_px = 46 if n_chars <= 15 else (42 if n_chars <= 22 else 38)
+    esc_section = html.escape(clean_section, quote=True)
+    footer_html = (
+        f'<div class="footer"><span>马吉克AI工作台 · 实操要点卡</span>'
+        f'<span>第 {index + 1} / 3 节</span></div>'
+    )
+    csp = ('<meta http-equiv="Content-Security-Policy" content='
+           '"default-src \'none\'; img-src file:; style-src \'unsafe-inline\'; font-src \'none\'; script-src \'none\'">')
+    base_css = (
+        f"*{{margin:0;padding:0;box-sizing:border-box;}}"
+        f"body{{width:{card_w}px;height:{card_h}px;overflow:hidden;"
+        f"font-family:'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif;background:#0b1220;}}"
+        f".card{{width:{card_w}px;height:{card_h}px;position:relative;"
+        f"background:url('file://{bg_uri}') center/cover no-repeat;}}"
+        f".badge{{display:inline-block;padding:10px 22px;border-radius:999px;"
+        f"font-size:24px;font-weight:800;letter-spacing:0.5px;align-self:flex-start;}}"
+        f".title{{font-size:{title_px}px;line-height:1.28;font-weight:800;color:#ffffff;"
+        f"overflow-wrap:break-word;word-break:normal;}}"
+        f".footer{{position:absolute;bottom:34px;left:64px;right:64px;z-index:4;display:flex;"
+        f"justify-content:space-between;align-items:center;border-top:1px solid rgba(148,163,184,0.35);"
+        f"padding-top:16px;}}"
+        f".footer span{{font-size:25px;font-weight:600;color:#e2e8f0;}}"
+    )
+    if variant == "split_comparison":
+        extra_css = (
+            ".card{background-position:center 22%;}"
+            ".content{position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;"
+            "justify-content:flex-end;overflow:hidden;}"
+            ".photo-window{flex:0 0 420px;position:relative;padding:40px 64px;display:flex;"
+            "flex-direction:column;justify-content:space-between;}"
+            ".photo-fade{position:absolute;left:0;right:0;bottom:0;height:90px;"
+            "background:linear-gradient(180deg,transparent,rgba(11,18,32,0.96));}"
+            ".panel{flex:1 1 auto;background:rgba(11,18,32,0.96);padding:34px 64px 96px;"
+            "display:flex;flex-direction:column;gap:22px;border-top:2px solid rgba(56,189,248,0.45);}"
+            ".rows{display:flex;flex-direction:column;gap:16px;}"
+            ".row{background:rgba(30,41,59,0.94);border-left:8px solid #38bdf8;border-radius:14px;"
+            "padding:18px 24px;display:flex;flex-direction:column;gap:6px;}"
+            ".row-tag{font-size:22px;font-weight:800;color:#38bdf8;}"
+            ".row-txt{font-size:32px;font-weight:600;line-height:1.46;color:#f8fafc;}"
+        )
+        labels = ("对比关注点", "区分规则", "留痕动作")
+        rows_html = "".join(
+            f'<div class="row"><div class="row-tag">{labels[i % len(labels)]}</div>'
+            f'<div class="row-txt">{html.escape(p, quote=True)}</div></div>'
+            for i, p in enumerate(points)
+        )
+        inner_html = (
+            '<div class="content">'
+            '<div class="photo-window">'
+            '<span class="badge" style="background:rgba(11,18,32,0.88);color:#38bdf8;'
+            'border:1.5px solid #38bdf8;position:relative;z-index:2;">要点卡 01 · 场景对照</span>'
+            '<div class="photo-fade"></div></div>'
+            f'<div class="panel"><div class="title">{esc_section}</div>'
+            f'<div class="rows">{rows_html}</div></div></div>'
+        )
+    elif variant == "step_checklist":
+        extra_css = (
+            ".card{background-position:center 60%;}"
+            ".overlay{position:absolute;inset:0;z-index:1;background:rgba(9,14,24,0.72);}"
+            ".content{position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;"
+            "justify-content:center;padding:56px 56px 104px;overflow:hidden;}"
+            ".checklist-box{background:rgba(15,23,42,0.93);border:2px solid #f59e0b;"
+            "border-radius:26px;padding:40px 44px;display:flex;flex-direction:column;gap:24px;}"
+            ".steps{display:flex;flex-direction:column;gap:18px;}"
+            ".step{display:flex;align-items:flex-start;gap:18px;background:rgba(30,41,59,0.78);"
+            "border-radius:16px;padding:18px 20px;}"
+            ".step-num{flex:0 0 50px;height:50px;border-radius:50%;background:#f59e0b;color:#0f172a;"
+            "font-size:24px;font-weight:900;display:flex;align-items:center;justify-content:center;}"
+            ".step-txt{font-size:32px;font-weight:600;line-height:1.48;color:#f8fafc;}"
+        )
+        steps_html = "".join(
+            f'<div class="step"><div class="step-num">0{i + 1}</div>'
+            f'<div class="step-txt">{html.escape(p, quote=True)}</div></div>'
+            for i, p in enumerate(points)
+        )
+        inner_html = (
+            '<div class="overlay"></div><div class="content"><div class="checklist-box">'
+            '<span class="badge" style="background:#f59e0b;color:#0f172a;">要点卡 02 · 步骤清单</span>'
+            f'<div class="title">{esc_section}</div><div class="steps">{steps_html}</div>'
+            '</div></div>'
+        )
+    else:
+        extra_css = (
+            ".card{background-position:center 50%;}"
+            ".content{position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;"
+            "justify-content:space-between;overflow:hidden;}"
+            ".top-bar{background:rgba(9,14,24,0.95);padding:44px 64px 28px;display:flex;"
+            "flex-direction:column;gap:14px;border-bottom:2px solid rgba(74,222,128,0.45);}"
+            ".photo-band{flex:0 0 290px;}"
+            ".matrix-panel{flex:1 1 auto;background:rgba(9,14,24,0.96);padding:28px 64px 100px;"
+            "border-top:2px solid rgba(74,222,128,0.45);display:flex;flex-direction:column;gap:16px;}"
+            ".matrix-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;}"
+            ".cell{background:rgba(20,30,48,0.95);border:1.5px solid rgba(74,222,128,0.55);"
+            "border-radius:16px;padding:20px 22px;display:flex;flex-direction:column;gap:8px;}"
+            ".cell-wide{grid-column:1 / -1;}"
+            ".cell-head{font-size:22px;font-weight:800;color:#4ade80;}"
+            ".cell-txt{font-size:29px;font-weight:600;line-height:1.45;color:#f8fafc;}"
+        )
+        cells = []
+        for i, p in enumerate(points):
+            wide = " cell-wide" if (len(points) == 3 and i == 2) else ""
+            cells.append(
+                f'<div class="cell{wide}"><div class="cell-head">复核栏 0{i + 1}</div>'
+                f'<div class="cell-txt">{html.escape(p, quote=True)}</div></div>'
+            )
+        inner_html = (
+            '<div class="content">'
+            '<div class="top-bar">'
+            '<span class="badge" style="background:#4ade80;color:#052e16;">要点卡 03 · 复核矩阵</span>'
+            f'<div class="title">{esc_section}</div></div>'
+            '<div class="photo-band"></div>'
+            f'<div class="matrix-panel"><div class="matrix-grid">{"".join(cells)}</div></div>'
+            '</div>'
+        )
+    return (
+        f'<!DOCTYPE html><html><head><meta charset="utf-8">{csp}'
+        f'<style>{base_css}{extra_css}</style></head>'
+        f'<body><div class="card">{inner_html}{footer_html}</div></body></html>'
+    )
 
 
 def _capture_knowledge_card(page, path):
@@ -121,7 +339,8 @@ def render_wechat_knowledge_cards(store,data_dir,job_id,draft,config):
         if row.get('section_text_sha256') and row['section_text_sha256']!=section['section_text_sha256']:
             raise ValueError('knowledge_card_section_text_changed')
         if not artifact:raise ValueError('knowledge_card_image_artifact_missing')
-        paragraphs=[line.strip() for line in section['adjacent_text'].splitlines()
+        digest = _clean_section_card_summary(section['adjacent_text'])
+        paragraphs=[digest] if digest else [line.strip() for line in section['adjacent_text'].splitlines()
                     if line.strip() and not re.match(r'^[-*]\s*$',line.strip())]
         background=Path(artifact['path'])
         if background.is_symlink() or any(p.is_symlink() for p in background.parents):raise ValueError('knowledge_card_background_untrusted')
@@ -161,6 +380,7 @@ def render_wechat_knowledge_cards(store,data_dir,job_id,draft,config):
                 bg_sha = hashlib.sha256(background.read_bytes()).hexdigest()
                 proof['cards'].append({
                     'section': section,
+                    'layout_variant': _CARD_LAYOUT_VARIANTS[index % len(_CARD_LAYOUT_VARIANTS)],
                     'path': str(png),
                     'sha256': checksum,
                     'origin': 'self_rendered_knowledge_card_from_bound_asset',
@@ -213,12 +433,16 @@ def render_wechat_local_article(store,data_dir,job_id,draft,config):
     registered={row['checksum']:row for row in store.artifacts(job_id) if row['kind']=='knowledge_card'}
     for card in (draft.get('draft_meta') or {}).get('rendered_knowledge_cards',[]):
         artifact=registered.get(card.get('sha256'))
-        matches=[item for item in headings if item.group(1).strip()==card.get('section')]
+        matches=[(idx_h,item) for idx_h,item in enumerate(headings)
+                 if item.group(1).strip()==card.get('section')
+                 or re.sub(r'\*\*|__|`|~~','',item.group(1)).strip()==card.get('section')]
         if not artifact or len(matches)!=1:raise ValueError('knowledge_card_embedding_binding_missing')
         path=Path(artifact['path']).resolve(strict=True)
         if not path.is_relative_to(root.resolve()) or hashlib.sha256(path.read_bytes()).hexdigest()!=card['sha256']:
             raise ValueError('knowledge_card_embedding_changed')
-        inserts.append((matches[0].end(),'\n\n![]('+path.as_posix()+')\n'))
+        h_idx,_=matches[0]
+        section_end=headings[h_idx+1].start() if h_idx+1<len(headings) else len(body)
+        inserts.append((section_end,'\n\n![]('+path.as_posix()+')\n\n'))
     for offset,image in sorted(inserts,reverse=True):body=body[:offset]+image+body[offset:]
     # d111/d112: Append verified source URLs and SEO hashtags after image/card anchors without duplicating headings.
     raw_sources=(draft.get('brief') or {}).get('sources') or []

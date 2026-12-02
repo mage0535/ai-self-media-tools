@@ -672,7 +672,7 @@ def _build_packet_fields(job: dict[str, Any], draft: dict[str, Any], body: str, 
                 *[
                     {"role": "content", "title": item["section"], "layout": layout, "palette": palette, "visual_subject": item["purpose"], "background": backgrounds[idx]}
                     for idx, (item, layout, palette) in enumerate(
-                        zip(section_map, ["split", "timeline", "checklist"], ["warm_field", "minimal_ink", "fresh_green"])
+                        zip(section_map, card_layouts, ["warm_field", "minimal_ink", "fresh_green"])
                     )
                 ],
                 {"role": "cta", "title": "single comment discussion CTA", "layout": "summary_cta", "palette": "dark_focus", "visual_subject": "reader next step"},
