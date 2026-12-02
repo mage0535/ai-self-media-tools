@@ -170,10 +170,21 @@ def _prompt_sections(
     audience = _text(spec.get("audience"))
     goal = _text(spec.get("goal"))
     evidence = _list(spec.get("evidence"))
+    style_refs = _list(spec.get("style_references"))
     style = _text(spec.get("visual_style"))
     duration = _text(spec.get("duration"))
     constraints = _list(spec.get("constraints"))
     evidence_text = "、".join(evidence) or "只使用可验证证据"
+    style_ref_topic = (
+        f"\n写作结构对标（仅作表达与结构参考，非本题事实来源）：{'；'.join(style_refs)}"
+        if style_refs
+        else ""
+    )
+    style_ref_copy = (
+        f"写作结构仅参考以下同赛道对标（不得当作本题事实依据）：{'；'.join(style_refs)}。"
+        if style_refs
+        else ""
+    )
     constraint_text = "、".join(constraints) or "不得使用随机占位素材"
     scenario_text = ""
     if scenario:
@@ -186,12 +197,12 @@ def _prompt_sections(
 
     topic_prompt = (
         f"平台：{platform}\n内容类型：{content_type}\n主题：{topic}\n"
-        f"受众：{audience}\n目标：{goal}\n证据：{evidence_text}\n"
+        f"受众：{audience}\n目标：{goal}\n证据：{evidence_text}{style_ref_topic}\n"
         f"硬约束：{constraint_text}{scenario_text}"
     )
     copy_prompt = (
         f"围绕“{topic}”为{audience}写{content_type}。目标是{goal}。"
-        f"先给具体结果或冲突，再给方法和证据；只使用以下证据：{evidence_text}。"
+        f"先给具体结果或冲突，再给方法和证据；只使用以下证据：{evidence_text}。{style_ref_copy}"
         f"语气要口语、具体、像真实操作者，不写空泛的效率宣言。"
     )
     visual_prompt = (
@@ -256,6 +267,7 @@ def compile_prompt_bundle(spec: Mapping[str, Any]) -> dict[str, Any]:
             effective_aspect_ratio = "9:16"
         elif effective_content_type in {"youtube_long_form", "long_video", "longform_video", "video"}:
             effective_aspect_ratio = "16:9" if effective_content_type != "video" else None
+    style_references = _list(spec.get("style_references"))
     normalized = {
         "platform": platform_id,
         "content_type": effective_content_type,
@@ -270,6 +282,8 @@ def compile_prompt_bundle(spec: Mapping[str, Any]) -> dict[str, Any]:
         "language": _text(profile.get("language")),
         "aspect_ratio": effective_aspect_ratio,
     }
+    if style_references:
+        normalized["style_references"] = style_references
     keywords = {
         "platform": _platform_terms(normalized["platform"], profile),
         "topic": _topic_terms(normalized["topic"], scenario if is_ai_lane else None),

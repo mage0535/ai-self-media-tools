@@ -307,11 +307,32 @@ def prepare_generation_strategy_inputs(topic, brief, *, content_form=None):
     if not platform or requested not in ([],[platform]):
         raise ValueError('strategy_evidence_single_platform_required')
     profile=PromptRegistry.from_default().platform(platform)
-    form=str(content_form or scoped.get('content_form') or scoped.get('preferred_content_form') or profile.get('content_type') or '')
+    blueprint=scoped.get('content_blueprint') if isinstance(scoped.get('content_blueprint'),dict) else {}
+    form=str(content_form or scoped.get('content_form') or blueprint.get('content_form') or scoped.get('preferred_content_form') or profile.get('content_type') or '')
     lane=str(scoped.get('lane') or scoped.get('niche') or '').strip()
     references=list((scoped.get('viral_breakdown') or {}).get('samples') or [])
-    evidence=[str(row.get('canonical_url') or row.get('url') or '') for row in references if row.get('url') or row.get('canonical_url')]
-    evidence=list(dict.fromkeys(evidence+[str(row) for row in scoped.get('evidence') or [] if str(row).strip()]))
+    style_references=list(dict.fromkeys(str(row.get('canonical_url') or row.get('url') or '').strip() for row in references if isinstance(row,dict) and str(row.get('canonical_url') or row.get('url') or '').strip()))
+    factual_evidence=[]
+    for key in ('evidence','sources','source_urls'):
+        raw_items=scoped.get(key)
+        items=[raw_items] if isinstance(raw_items,str) else (list(raw_items) if isinstance(raw_items,(list,tuple)) else [])
+        for item in items:
+            text=str(item.get('canonical_url') or item.get('url') or '').strip() if isinstance(item,dict) else str(item or '').strip()
+            if text and text not in factual_evidence:
+                factual_evidence.append(text)
+    for key in ('topic_selection','trend_candidate'):
+        candidate=scoped.get(key)
+        if isinstance(candidate,dict):
+            for url_key in ('canonical_url','source_url','url'):
+                text=str(candidate.get(url_key) or '').strip()
+                if text and text not in factual_evidence:
+                    factual_evidence.append(text)
+    if factual_evidence:
+        evidence=factual_evidence
+        used_style_refs=style_references
+    else:
+        evidence=style_references
+        used_style_refs=[]
     is_video_form=(
         'video' in form.casefold()
         or platform in {'douyin_pet','douyin_ai','kuaishou','bilibili','shipinhao','tiktok','youtube'}
@@ -322,6 +343,8 @@ def prepare_generation_strategy_inputs(topic, brief, *, content_form=None):
         'goal':str(scoped.get('goal') or default_goal),'evidence':evidence,
         'visual_style':str(scoped.get('visual_style') or '真实工作场景与可核验画面'),'duration':str(scoped.get('duration') or default_duration),
         'constraints':['不得把AI画面伪装成真实事件','画面必须与主题匹配','数字与事实必须绑定真实来源']}
+    if used_style_refs:
+        spec['style_references']=used_style_refs
     if is_real_world_ai_context(scoped):
         policy=load_real_world_ai_positioning()
         package=scoped.get('real_world_ai_package') or {}
@@ -355,7 +378,7 @@ def prepare_generation_strategy_inputs(topic, brief, *, content_form=None):
             raise ValueError('strategy_evidence_observed_breakdown_changed')
     contract=build_strategy_evidence_contract(platform=platform,lane=lane,
         viral_collection=scoped.get('viral_collection'),viral_breakdown=breakdown,keyword_tool=keywords,
-        prompt_bundle={'validation':bundle_gate,'fingerprint':bundle.get('fingerprint'),'evidence':evidence},
+        prompt_bundle={'validation':bundle_gate,'fingerprint':bundle.get('fingerprint'),'evidence':evidence,**({'style_references':used_style_refs} if used_style_refs else {})},
         reference_platform=source_platform)
     gate=validate_strategy_evidence_contract(contract)
     if strict and not gate['passed']:
@@ -388,9 +411,11 @@ def build_generation_context(topic, brief):
     viral_score = score_topic_candidate(topic, brief, research_references, niche_report)
     viral_growth_report = build_viral_report(research_catalog or research_references, brief.get("recent_by_account", {}))
     strategy = choose_content_strategy(topic, brief, viral_score, niche_report, viral_growth_report)
-    if str(brief.get("content_form") or "").strip():
+    blueprint_value = brief.get("content_blueprint") if isinstance(brief.get("content_blueprint"), dict) else {}
+    explicit_form = str(brief.get("content_form") or blueprint_value.get("content_form") or "").strip()
+    if explicit_form:
         strategy = dict(strategy)
-        strategy["content_form"] = str(brief["content_form"]).strip()
+        strategy["content_form"] = explicit_form
     if strict and (brief['prompt_bundle'].get('input') or {}).get('content_type')!=strategy['content_form']:
         brief=prepare_generation_strategy_inputs(topic,brief,content_form=strategy['content_form'])
         strategy=choose_content_strategy(topic,brief,viral_score,niche_report,viral_growth_report)

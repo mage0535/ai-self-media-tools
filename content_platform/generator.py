@@ -124,6 +124,8 @@ def _hermes_failure_fields(stdout, stderr, finished_unix):
                 if isinstance(headers, dict):
                     retry = next((v for k, v in headers.items() if str(k).casefold() == 'retry-after'), retry)
         match = re.search(r'(?im)^\s*(?:HTTP(?:/\d(?:\.\d)?)?\s+|Error code:\s*)([45]\d{2})\b', text)
+        if match is None:
+            match = re.search(r'(?im)\bProvider said:\s*HTTP(?:/\d(?:\.\d)?)?\s+([45]\d{2})\b', text)
         if match:
             status = int(match.group(1))
         header = re.search(r'(?im)^\s*Retry-After\s*:\s*([^\r\n]{1,128})\s*$', text)
@@ -145,13 +147,34 @@ def _hermes_failure_fields(stdout, stderr, finished_unix):
                     seconds = max(0, retry_at - finished_unix)
             except (ValueError, TypeError, OverflowError):
                 pass
+    retry_source = 'explicit_captured_header' if seconds is not None else 'unknown'
+    if seconds is None:
+        reset_patterns = (
+            r'(?i)Limit resets[^(\r\n]*\(in\s+(?:(\d+)\s*h(?:\s*(\d+)\s*m)?|(\d+)\s*m)\b',
+            r'(?i)resets\s+in\s+~?(?:(\d+)\s*h(?:\s*(\d+)\s*m)?|(\d+)\s*m)\b',
+        )
+        decoded_streams = [raw.decode('utf-8', errors='replace') for raw in (stdout, stderr)]
+        for pattern in reset_patterns:
+            for stream_text in decoded_streams:
+                reset_match = re.search(pattern, stream_text)
+                if reset_match:
+                    hours = int(reset_match.group(1) or 0)
+                    minutes = int(reset_match.group(2) or reset_match.group(3) or 0)
+                    total_seconds = hours * 3600 + minutes * 60
+                    if total_seconds > 0:
+                        seconds = float(total_seconds)
+                        retry_at = finished_unix + seconds
+                        retry_source = 'provider_message'
+                        break
+            if seconds is not None:
+                break
     if status == 429:
         reason = 'rate_limit'
     elif reason is None:
         reason = 'provider_http_' + str(status) if status is not None else 'hermes_cli_failure_unknown'
     return {'failure_reason': reason, 'http_status': status, 'provider_error_code': provider_code, 'failure_retryable': retryable,
             'retry_after_seconds': seconds, 'retry_at_unix': retry_at,
-            'retry_after_source': 'explicit_captured_header' if seconds is not None else 'unknown',
+            'retry_after_source': retry_source,
             'automatic_replay': False, 'api_count_is_not_http_count': True}
 
 

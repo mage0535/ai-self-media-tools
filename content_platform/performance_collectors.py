@@ -35,6 +35,26 @@ BACKEND_EXPORT_PLATFORMS = {
 
 LOGIN_STATE_PLATFORMS = {"douyin", "shipinhao", "xiaohongshu", "tiktok"}
 MAX_REASONABLE_VISIBLE_METRIC = 100_000_000
+_PUBLIC_HOMEPAGE_HOSTS = {
+    "juejin.cn",
+    "www.juejin.cn",
+    "zhihu.com",
+    "www.zhihu.com",
+    "bilibili.com",
+    "www.bilibili.com",
+    "douyin.com",
+    "www.douyin.com",
+    "xiaohongshu.com",
+    "www.xiaohongshu.com",
+    "kuaishou.com",
+    "www.kuaishou.com",
+    "tiktok.com",
+    "www.tiktok.com",
+    "youtube.com",
+    "www.youtube.com",
+    "mp.weixin.qq.com",
+    "weixin.qq.com",
+}
 
 BACKEND_BROWSER_TARGETS: dict[str, dict[str, Any]] = {
     "wechat": {
@@ -297,6 +317,9 @@ def _probe_browser_backend_route(
                     landed_path = (landed_parsed.path or "").strip("/")
                     if req_path and not landed_path:
                         errors.append("redirected_to_public_homepage")
+                        continue
+                    elif not landed_path and (landed_parsed.hostname or "").casefold() in _PUBLIC_HOMEPAGE_HOSTS:
+                        errors.append("public_homepage_not_creator_backend")
                         continue
                     lower = text.casefold()
                     if _backend_login_required(page, text, config):
