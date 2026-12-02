@@ -4,8 +4,13 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sys
+
+
+def _sanitize_error_detail(message: str) -> str:
+    return re.sub(r'(?i)(bearer\s+\S+|sk-[A-Za-z0-9_-]+)', '[REDACTED]', str(message or ''))[:200]
 
 
 SHAPE_HINTS = {
@@ -63,7 +68,8 @@ def main():
         if not source or not source.is_file():
             error = str(result.get('error', ''))
             print(json.dumps({'ok': False, 'error_code': result.get('error_code') or 'codex_image_failed',
-                              'http_status': next((v for v in ['401','403','404','429','500','503'] if v in error), None)}))
+                              'http_status': next((v for v in ['401','403','404','429','500','502','503','504'] if v in error), None),
+                              'detail': _sanitize_error_detail(error)}))
             return 2
         target = Path(args.output)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -73,7 +79,8 @@ def main():
                           'reported_quality': result.get('reported_quality')}))
         return 0
     except Exception as exc:
-        print(json.dumps({'ok': False, 'error_code': type(exc).__name__}))
+        print(json.dumps({'ok': False, 'error_code': type(exc).__name__,
+                          'detail': _sanitize_error_detail(str(exc))}))
         return 2
 
 

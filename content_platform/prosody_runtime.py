@@ -25,6 +25,11 @@ def capability(cfg:dict)->dict:
          'auxiliary_tts_audio_tags':aux,'supported_controls':['rate','pitch','pause_after_ms'],
          'freeform_instructions_supported':False}
 
+def _is_transient_tts_error(exc:Exception)->bool:
+ if isinstance(exc,(OSError,TimeoutError,asyncio.TimeoutError,ConnectionError)):return True
+ mod=str(getattr(type(exc),'__module__','') or '').casefold()
+ return mod.startswith(('aiohttp','edge_tts')) or str(exc)=='edge_actual_audio_missing'
+
 async def synthesize_edge_plan(segments:list[str],plan:list[dict],output_dir:str,
                                current_capability_resolver:Callable[[],dict],*,proxy:str|None=None,connector_factory:Callable|None=None)->dict:
  import edge_tts,importlib.metadata
@@ -40,20 +45,26 @@ async def synthesize_edge_plan(segments:list[str],plan:list[dict],output_dir:str
   current=capability(current_capability_resolver())
   if current!=initial:raise RuntimeError('current_tts_capability_changed_mid_task')
   target=out/f'segment-{index+1:02d}.mp3';words=[];chunks=[]
-  connector=connector_factory() if connector_factory else None
-  communicate=edge_tts.Communicate(row['text'],initial['voice'],rate=row['rate'],pitch=row['pitch'],
-             boundary='WordBoundary',proxy=proxy,connector=connector,connect_timeout=15,receive_timeout=45)
-  try:
-   async for chunk in communicate.stream():
-    if chunk['type']=='audio':chunks.append(chunk['data'])
-    elif chunk['type']=='WordBoundary':words.append({'word':chunk['text'],'start':chunk['offset']/1e7,
-                      'end':(chunk['offset']+chunk['duration'])/1e7})
-  except Exception:
-   target.with_suffix('.failed.mp3').write_bytes(b''.join(chunks))
-   raise
-  finally:
-   if connector is not None:await connector.close()
-  if not chunks:raise RuntimeError('edge_actual_audio_missing')
+  for attempt in range(3):
+   words=[];chunks=[]
+   connector=connector_factory() if connector_factory else None
+   communicate=edge_tts.Communicate(row['text'],initial['voice'],rate=row['rate'],pitch=row['pitch'],
+              boundary='WordBoundary',proxy=proxy,connector=connector,connect_timeout=15,receive_timeout=45)
+   try:
+    async for chunk in communicate.stream():
+     if chunk['type']=='audio':chunks.append(chunk['data'])
+     elif chunk['type']=='WordBoundary':words.append({'word':chunk['text'],'start':chunk['offset']/1e7,
+                       'end':(chunk['offset']+chunk['duration'])/1e7})
+    if not chunks:raise RuntimeError('edge_actual_audio_missing')
+    break
+   except Exception as exc:
+    if attempt<2 and _is_transient_tts_error(exc):
+     await asyncio.sleep(2*(attempt+1))
+     continue
+    target.with_suffix('.failed.mp3').write_bytes(b''.join(chunks))
+    raise
+   finally:
+    if connector is not None:await connector.close()
   target.write_bytes(b''.join(chunks));target.chmod(0o600);seconds=duration(target)
   if not words:raise RuntimeError('edge_actual_word_boundaries_missing')
   wave=out/f'segment-{index+1:02d}.wav'

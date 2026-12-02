@@ -240,9 +240,9 @@ def _analysis_fields(blueprint: dict[str, Any], slot: dict[str, Any], matrix: di
             if "video" in str(blueprint.get("content_form") or "").casefold()
             else [
                 {"role": "cover", "source_policy": "stock_first_then_cloudflare_then_gpt_with_title_overlay", "purpose": f"Cover visual for {topic}"},
-                {"role": "section_01", "source_policy": "text_free_scene_illustration", "purpose": f"Illustrate inputs/problem: {scenario['inputs'][:120]}"},
-                {"role": "section_02", "source_policy": "text_free_scene_illustration", "purpose": f"Illustrate workflow/process: {scenario['process'][:120]}"},
-                {"role": "section_03", "source_policy": "text_free_scene_illustration", "purpose": f"Illustrate verification/boundary: {scenario['outcome'][:120]}"},
+                {"role": "section_01", "source_policy": "text_free_scene_illustration", "purpose": f"Text-free editorial scene showing the physical workplace context and human inputs for: {scenario['inputs'][:90]} (atmospheric context only; not a software diagram)"},
+                {"role": "section_02", "source_policy": "text_free_scene_illustration", "purpose": f"Text-free editorial scene showing human hands-on work and physical tools in context for: {scenario['process'][:90]} (physical work context; not software event routing or UI logic)"},
+                {"role": "section_03", "source_policy": "text_free_scene_illustration", "purpose": f"Text-free editorial scene showing human inspection, verification, or sign-off posture for: {scenario['outcome'][:90]} (human review role; not live alerts or system logs)"},
             ]
         )
         blueprint.setdefault("asset_and_evidence_plan", {

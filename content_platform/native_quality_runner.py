@@ -8,7 +8,7 @@ import argparse,fcntl,hashlib,json,os,re,sqlite3,subprocess,sys,time,uuid
 from pathlib import Path
 from .mandatory_quality_context import (canonical_sha,_pin,_object,_native_task_home,
     prepare_current_quality_context,build_current_expected_context,verify_native_quality_execution,_native_call,
-    QualityContextBlocked,CHANNELS,VISUAL_PARTS,ALIASES)
+    QualityContextBlocked,CHANNELS,VISUAL_PARTS,ALIASES,is_pixel_visual_pin)
 from .mandatory_release_gate import _scoped_store,_resolve_current_policy,mandatory_release_gate
 from .mandatory_final_quality_evidence import final_quality_context,validate_final_quality_evidence
 
@@ -485,7 +485,7 @@ def _parse_native_review_final(raw,attempt,channel,context,result_validator=None
 
 def review_prompt(material,channel):
     context=material['context'];names=context['required_checks'][channel]
-    images=[pin['path'] for part,pins in context['parts'].items() if part in VISUAL_PARTS for pin in pins]
+    images=[pin['path'] for part,pins in context['parts'].items() for pin in pins if is_pixel_visual_pin(part, pin)]
     audio=[pin['path']for part,pins in context['parts'].items()if part in {'narration','voice_segments','bgm','video'}for pin in pins]
     instruction=(
       '你是当前自媒体流程的独立质量审核者。本轮必须遵循下方真实规则、技能、平台/账号/形态和当前产物。'
@@ -590,7 +590,7 @@ def native_session_review(home,task_id,route,attempt,material,channel,timeout,*,
     cmd=['/srv/hermes-agent/.venv/bin/python','-I','-B','-c',code,str((home/'hermes-agent').resolve()),str(home),query['path'],route['model'],route['provider'],str(attempt/(channel+'.usage.json')),json.dumps(['vision','video'] if channel in {'auto','vlm'}else ['terminal','file','skills','vision','video'])]
     if typed_scope is not None:
         marker='import model_tools;'
-        code=code.replace(marker,'from content_platform.quality_review_submission import register_current_quality_submission;register_current_quality_submission(sys.argv[8],sys.argv[9]);'+marker,1)
+        code=code.replace(marker,'from content_platform.quality_review_submission import disable_oneshot_context_compression, register_current_quality_submission;disable_oneshot_context_compression();register_current_quality_submission(sys.argv[8],sys.argv[9]);'+marker,1)
         cmd[4]=code
         cmd.extend([typed_scope['path'],typed_scope['sha256']])
     env=dict(os.environ);env['HERMES_HOME']=str(home);env['HERMES_TASK_JOB_ID']=task_id;env['TERMINAL_CWD']=str(attempt)

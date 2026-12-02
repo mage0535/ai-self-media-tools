@@ -444,6 +444,32 @@ def _exec_wewrite(args, config):
         return {"ok": True, "note": "wewrite executed but response not JSON"}
 
 
+_ENGLISH_FALLBACK_LANES = {"twitter", "youtube", "tiktok"}
+
+
+def _select_platform_candidates(
+    ranked,
+    platform,
+    keywords,
+    *,
+    matcher,
+    lang_matcher,
+    fit_checker,
+    min_english_pool: int = 12,
+):
+    """Select topic candidates for a lane; prioritize English headlines for international lanes and
+    supplement with topic-fit real-world candidates when native English headlines are scarce (d123)."""
+    matching = [
+        candidate
+        for candidate in ranked
+        if matcher(candidate, keywords) and fit_checker(platform, candidate)
+    ]
+    en_first = [c for c in matching if lang_matcher(platform, c)]
+    if str(platform).casefold() in _ENGLISH_FALLBACK_LANES and len(en_first) < min_english_pool:
+        return en_first + [c for c in matching if not lang_matcher(platform, c)]
+    return en_first
+
+
 class _RoutedResult(dict):
     """Mark old-controller dispatch results without changing their JSON shape."""
 
@@ -993,22 +1019,23 @@ def execute(args):
             # small pre-filter pool can be filled by irrelevant high-score
             # headlines and hide valid lane-specific candidates.
             ranked = rank_trends(items, lane_profile, store.used_topics(lookback_days=7), max(200, len(items)), store.learned_ranking_context(args.profile))
-            candidates = [
-                candidate
-                for candidate in ranked
-                if candidate_matches_topic_keywords(candidate, keywords)
-                and candidate_matches_platform_language(platform, candidate)
-                and candidate_fits_lane(platform, candidate)
-            ]
+            candidates = _select_platform_candidates(
+                ranked,
+                platform,
+                keywords,
+                matcher=candidate_matches_topic_keywords,
+                lang_matcher=candidate_matches_platform_language,
+                fit_checker=candidate_fits_lane,
+            )
             return ai_topic_case_first(platform, prefer_platform_source_candidates(platform, candidates, report.get("sources", [])))
 
         def candidate_filter(platform, candidate, slot):
             keywords = topic_keywords_for_slot(platform, slot, profile)
-            return (
-                candidate_matches_topic_keywords(candidate, keywords)
-                and candidate_matches_platform_language(platform, candidate)
-                and candidate_fits_lane(platform, candidate)
-            )
+            if not (candidate_matches_topic_keywords(candidate, keywords) and candidate_fits_lane(platform, candidate)):
+                return False
+            if str(platform).casefold() in _ENGLISH_FALLBACK_LANES:
+                return True
+            return candidate_matches_platform_language(platform, candidate)
 
         from .creative_strategy import recent_combinations
         from .ops_run import _recent_records as _ops_recent_records

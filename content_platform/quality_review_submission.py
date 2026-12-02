@@ -430,9 +430,9 @@ def read_session_submission(messages, session, context, channel, scope_pin):
     if any(row.get('role') == 'tool' and row['id'] > result['id'] for row in messages):
         raise ValueError('typed_submission_not_last_tool_result')
     if channel == 'vlm':
-        from .mandatory_quality_context import VISUAL_PARTS, _pin
+        from .mandatory_quality_context import _pin, is_pixel_visual_pin
         required = {pin['path']: pin for part, pins in context['parts'].items()
-            if part in VISUAL_PARTS for pin in pins}
+            for pin in pins if is_pixel_visual_pin(part, pin)}
         for pin in required.values():_pin(pin,'typed_submission_current_visual')
         visual_observations=_last_current_visual_observations(messages,calls[:-1],query,required)
     for row in messages:
@@ -447,3 +447,28 @@ def read_session_submission(messages, session, context, channel, scope_pin):
     if channel=='vlm':observation['visual_observations']=visual_observations
     return {'review': arguments, 'raw_arguments': raw, 'receipt': received,
         'observation': observation, 'scope': scope, 'raw_receipt': result['content']}
+
+
+def disable_oneshot_context_compression() -> None:
+    """Disable Hermes auto-compression inside single-turn quality review oneshots (d123)."""
+    import agent.agent_init as agent_init
+
+    orig_build = getattr(agent_init, '_build_context_engine', None)
+    if orig_build is None or getattr(orig_build, '_quality_no_compress_wrapped', False):
+        return
+
+    @functools.wraps(orig_build)
+    def _wrapped(*args, **kwargs):
+        result = orig_build(*args, **kwargs)
+        target = args[0] if args else kwargs.get('agent')
+        if target is not None:
+            target.compression_enabled = False
+            target.codex_app_server_auto_compaction = False
+            target.codex_responses_native_compaction = False
+            cc = getattr(target, 'context_compressor', None)
+            if cc is not None and hasattr(cc, '_micro_compact_enabled'):
+                cc._micro_compact_enabled = False
+        return result
+
+    _wrapped._quality_no_compress_wrapped = True
+    agent_init._build_context_engine = _wrapped

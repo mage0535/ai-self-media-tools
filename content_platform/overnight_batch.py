@@ -259,11 +259,10 @@ def build_due_tasks(
         candidates = list(rank_for_platform(platform, items, raw) or [])
         if candidate_filter is not None:
             candidates = [candidate for candidate in candidates if candidate_filter(platform, candidate, raw)]
-        # d117: Broaden WeChat/Juejin/Zhihu topic sourcing by round-robin interleaving
-        # across distinct source families (Zhihu, Juejin, Bilibili, Douyin, GitHub, web)
-        # while honoring rank_for_platform's #1 candidate first so no single source
-        # monopolizes top slots or confines articles to GitHub/tech repos only.
-        if platform in {"wechat", "juejin", "zhihu"} and len(candidates) > 1:
+        # d117+d123: Broaden multi-source topic sourcing by round-robin interleaving
+        # across distinct source families while honoring rank_for_platform's #1 candidate first
+        # so SearXNG marketing summaries or GitHub repos don't crowd out real workflow cases.
+        if platform in {"wechat", "juejin", "zhihu", "xiaohongshu", "twitter", "youtube", "tiktok"} and len(candidates) > 1:
             from .trend_originality_strategy import interleave_diverse_sources
 
             candidates = interleave_diverse_sources(candidates)
@@ -273,7 +272,7 @@ def build_due_tasks(
                 researched = list(requery_for_platform(platform, items, raw, round_number) or [])
                 if candidate_filter is not None:
                     researched = [candidate for candidate in researched if candidate_filter(platform, candidate, raw)]
-                if platform in {"wechat", "juejin", "zhihu"} and len(researched) > 1:
+                if platform in {"wechat", "juejin", "zhihu", "xiaohongshu", "twitter", "youtube", "tiktok"} and len(researched) > 1:
                     from .trend_originality_strategy import interleave_diverse_sources
 
                     researched = interleave_diverse_sources(researched)

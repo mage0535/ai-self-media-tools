@@ -64,8 +64,8 @@ class MediaBridge:
     VIDEO_SCRIPT_MIN_CHARS_PER_SEGMENT = 8
     WIDE_COVER_PLATFORMS = {"wechat", "juejin", "zhihu"}
     _SECTION_FRAMING_GUIDES = (
-        "Visual composition for section 1 (establishing wide view): medium-wide eye-level environmental shot showing the full physical workspace, tools, and initial baseline materials described here.",
-        "Visual composition for section 2 (mechanism close-up): tight 45-degree or overhead close-up on hands, equipment, or tangible physical artifacts demonstrating the specific step/distinction described here — NOT a group of people gathered around a desk.",
+        "Visual composition for section 1 (establishing wide view): medium-wide eye-level environmental shot showing the full physical workspace, tools, and initial baseline materials described here. Keep camera bodies, brackets, and equipment angled away or softly out of focus so no tiny illegible markings, engraved stickers, or pseudo-characters appear. Keep binders, notebooks, and sheets plain blank matte paper with no faint handwriting, printed grid labels, or illegible lines.",
+        "Visual composition for section 2 (mechanism close-up): tight 45-degree or overhead close-up on hands, equipment, or tangible physical artifacts demonstrating the specific step/distinction described here — NOT a group of people gathered around a desk. Single continuous unsplit frame (no triptych, no multi-panel stack, no collage).",
         "Visual composition for section 3 (verification perspective): side-angle or over-the-shoulder shot of a single person inspecting, sorting, or comparing tangible physical items/checklists at a clean station — explicitly distinct camera distance, angle, and subject count from sections 1 and 2.",
         "Visual composition for section 4 (handoff checkpoint): three-quarter medium shot with clear foreground/background depth showing the physical handoff boundary.",
     )
@@ -1225,7 +1225,7 @@ class MediaBridge:
                     retry_kwargs = {"env": {**retry_kwargs["env"], "STOCK_EXCLUDE_URLS": _stock_exclude_value()}}
                 kept_bytes = output.read_bytes()
                 try:
-                    retry_result = provider.run(retry_prompt, output, extra_args, **retry_kwargs)
+                    retry_result = provider.run(retry_prompt, output, item_args, **retry_kwargs)
                 except Exception:
                     # MED49 (r117): a regeneration the provider's own check rejected (flat image, std 13.8 < 15) failed
                     # the whole job; it is a rejected retry, and the kept image is restored below.
@@ -1390,7 +1390,17 @@ class MediaBridge:
                 provider_result=cover.get('provider_result'), platform=platform)
         cover.update(path=result['path'], provider_result=result['provider_result'],
                      checksum=hashlib.sha256(Path(result['path']).read_bytes()).hexdigest())
-        return result['cover_design']
+        cover_design = dict(result['cover_design'] or {})
+        cover_design.update({
+            'layout_key': 'magazine_story',
+            'visual_hierarchy': (
+                'left_title_panel_next_to_single_editorial_photo'
+                if platform == 'wechat'
+                else 'top_title_band_over_single_editorial_photo'
+            ),
+            'rendered_layout_truth': 'deterministic_title_panel_plus_single_photo_no_split_panels_or_3step_cards',
+        })
+        return cover_design
 
     @staticmethod
     def _visual_signature(path):

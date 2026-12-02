@@ -1053,13 +1053,8 @@ class DraftGenerator:
         # 2026-08-17 新增：先清网页残留再 humanize，防止 JS/导航文本混入成稿
         body = strip_web_residue(body)
         body = strip_model_image_links(body)
-        # d111: Clean stray unmatched '**' delimiters per line so neither reference Markdown nor HTML leaks raw asterisks.
-        body = "\n".join(
-            re.sub(r"\*\*$", "", ln.rstrip()) if ln.count("**") % 2 == 1 else ln
-            for ln in body.splitlines()
-        )
         rewrite = naturalize_copy(body, context)
-        body = self._fit_article_length(rewrite["body"], context)
+        body = self._clean_unbalanced_bold_markers(self._fit_article_length(rewrite["body"], context))
         strategy = context["strategy"]
         short_platforms = {str(p).casefold() for p in (strategy.get("primary_platforms") or [])}
         if (
@@ -1206,11 +1201,47 @@ class DraftGenerator:
                     break
         return evidence[:8]
 
+    TITLED_SINGLE_PHOTO_PLATFORMS = {
+        "wechat", "weixin", "wechat_official", "juejin", "zhihu", "xiaohongshu", "rednote"
+    }
+
+    @staticmethod
+    def _clean_unbalanced_bold_markers(text: str) -> str:
+        """Strip unpaired '**' delimiters outside fenced code blocks while preserving bold pairs and code fences (d123)."""
+        lines: list[str] = []
+        in_fence = False
+        for ln in str(text or "").splitlines():
+            stripped = ln.lstrip()
+            if stripped.startswith("```"):
+                in_fence = not in_fence
+                lines.append(ln)
+                continue
+            if not in_fence and ln.count("**") % 2 == 1:
+                cleaned = re.sub(r"(?<=[。！？.!?,，、：:；;\s])\*\*(?=$|\s)", "", ln.rstrip(), count=1)
+                if cleaned.count("**") % 2 == 1:
+                    cleaned = re.sub(r"\*\*$", "", cleaned)
+                if cleaned.count("**") % 2 == 1:
+                    pos = cleaned.rfind("**")
+                    cleaned = cleaned[:pos] + cleaned[pos + 2 :]
+                lines.append(cleaned)
+            else:
+                lines.append(ln)
+        return "\n".join(lines)
+
     @staticmethod
     def _default_cover_design(topic, draft, brief, draft_meta):
         topic_text = str(topic or draft.get("title") or "content topic")
+        platforms = {
+            str(p).casefold()
+            for p in ((draft_meta.get("strategy") or {}).get("primary_platforms") or brief.get("platforms") or [])
+        }
+        if brief.get("platform"):
+            platforms.add(str(brief["platform"]).casefold())
         layouts = ["hero_conflict", "diagonal_split", "evidence_interface", "checklist_poster", "magazine_story", "result_reveal"]
-        layout = layouts[int(hashlib.sha256(topic_text.encode("utf-8")).hexdigest()[:8], 16) % len(layouts)]
+        if platforms & DraftGenerator.TITLED_SINGLE_PHOTO_PLATFORMS:
+            layout = "magazine_story"
+        else:
+            layout = layouts[int(hashlib.sha256(topic_text.encode("utf-8")).hexdigest()[:8], 16) % len(layouts)]
         blueprint = brief.get("content_blueprint") if isinstance(brief.get("content_blueprint"), dict) else {}
         roles = blueprint.get("mascot_roles") if isinstance(blueprint.get("mascot_roles"), dict) else {}
         focal = list(roles) if roles else [topic_text, "problem evidence", "actionable result"]
@@ -1396,7 +1427,9 @@ class DraftGenerator:
             if isinstance(brief.get("content_blueprint"), dict) else None
         ) or {}
         _planned_cover_style = str(_bp_cc.get("cover_style") or "").strip()
-        if _planned_cover_style:
+        if any(p in self.TITLED_SINGLE_PHOTO_PLATFORMS for p in platforms):
+            cover_layout = "magazine_story"
+        elif _planned_cover_style:
             cover_layout = _planned_cover_style
         else:
             cover_layout = cover_layouts[int(hashlib.sha256(topic_text.encode("utf-8")).hexdigest()[:8], 16) % len(cover_layouts)]

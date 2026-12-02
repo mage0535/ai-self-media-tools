@@ -518,7 +518,7 @@ def _codex_image(prompt, output, model='', size='1024x1024', quality='low', inpu
     if input_image:
         command += ['--input-image', str(input_image)]
     last_error = 'Codex image bridge returned no valid result'
-    for attempt in range(2):
+    for attempt in range(3):
         result = subprocess.run(command, capture_output=True, text=True, timeout=330)
         try:
             info = json.loads(result.stdout)
@@ -529,9 +529,17 @@ def _codex_image(prompt, output, model='', size='1024x1024', quality='low', inpu
         if info is None:
             last_error = 'Codex image bridge returned no valid result'
         else:
+            http_status = str(info.get('http_status') or '').strip()
+            detail = str(info.get('detail') or '').strip()
             last_error = 'Codex image bridge failed: ' + str(info.get('error_code'))
-        if attempt == 0:
-            time.sleep(3)
+            if http_status:
+                last_error += f' (HTTP {http_status})'
+            if detail:
+                last_error += f': {detail[:160]}'
+            if http_status in {'401', '403', '429'}:
+                break
+        if attempt < 2:
+            time.sleep(3 * (attempt + 1))
     raise ImageProviderError(last_error)
 
 

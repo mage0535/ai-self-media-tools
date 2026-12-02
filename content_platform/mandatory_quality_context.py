@@ -43,6 +43,16 @@ ROLES = {"video": "video", "cover": "covers", "image": "images", "inline_image":
     "wechat_format": "article_render", "markdown": "article_render",
     "render_manifest": "render_manifest", "article_artifact_manifest": "render_manifest"}
 VISUAL_PARTS = {"video", "covers", "images", "article_cards", "backgrounds", "article_render"}
+PIXEL_MEDIA_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".mp4", ".mov", ".webm", ".mkv"}
+
+
+def is_pixel_visual_pin(part: str, pin: dict) -> bool:
+    """Return True only when *part* and *pin* refer to an actual pixel image/video artifact (not HTML renders)."""
+    if part not in VISUAL_PARTS:
+        return False
+    if part != "article_render":
+        return True
+    return Path(str(pin.get("path") or "")).suffix.casefold() in PIXEL_MEDIA_SUFFIXES
 AUDIO_PARTS = {"video", "narration", "voice_segments", "bgm", "subtitles", "source_script"}
 NATIVE_TASK_ROOTS = tuple(Path(p) for p in ("/srv/hermes-worker", "/srv/hermes-worker-interactive",
     "/srv/hermes-worker-interactive-control", "/srv/hermes-worker-media"))
@@ -698,8 +708,9 @@ def _verify_native_session(native, session, context, subset, raw_pin, *, channel
                 if not isinstance(observations, list):
                     _fail("native_actual_media_observation_missing")
                 inputs = {p["path"]: p for pins in subset.values() for p in pins}
-                applicable = VISUAL_PARTS if channel == "vlm" or check_name == "silent_readability" else ({"narration", "voice_segments", "bgm", "video"} if check_name=="complete_playback" else {"narration", "voice_segments", "bgm"})
-                media_inputs = {p["path"]: p for part, pins in subset.items() if part in applicable for p in pins}
+                pixel_mode = channel == "vlm" or check_name == "silent_readability"
+                applicable = VISUAL_PARTS if pixel_mode else ({"narration", "voice_segments", "bgm", "video"} if check_name=="complete_playback" else {"narration", "voice_segments", "bgm"})
+                media_inputs = {p["path"]: p for part, pins in subset.items() if part in applicable for p in pins if not pixel_mode or is_pixel_visual_pin(part, p)}
                 observed = (_native_input_audio(db, sid, media_inputs)
                     if channel == "watch" and check_name != "silent_readability" else set())
                 for observation in observations:
@@ -726,7 +737,7 @@ def _verify_native_session(native, session, context, subset, raw_pin, *, channel
                         from .current_audio_review_runtime import verify_scoped_blind_audio
                         verify_scoped_blind_audio(tool_result,context,args,session['task_job_id'],session.get('submission_scope_ref'))
                     observed.add(source)
-                media = {p["path"] for part, pins in subset.items() if part in applicable for p in pins}
+                media = {p["path"] for part, pins in subset.items() if part in applicable for p in pins if not pixel_mode or is_pixel_visual_pin(part, p)}
                 if not media or not media <= observed:
                     _fail("native_current_media_parts_not_all_observed")
                 capabilities.add("vision" if channel == "vlm" or check_name == "silent_readability" else "audio")
