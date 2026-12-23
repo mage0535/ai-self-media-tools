@@ -1,10 +1,68 @@
 # AI Self-Media Tools
 
-[中文](README.md) | Current version: `1.0.0`
+[中文](README.md) | Current version: `2.0.0-studio`
 
-AI Self-Media Tools is a multi-platform content operations toolkit for self-media operators and AI agents. It connects account analytics, growth strategy, topic planning, article/video generation, asset licensing, quality gates, draft or handoff delivery, publishing checks, and performance review into an auditable workflow.
+AI Self-Media Tools is an **agent-neutral** multi-platform content operations toolkit (`Studio v2`). It provides a zero-cookie offline demo, a standalone **MCP Server (HTTP + Stdio proxy)** compatible with Hermes, OpenMausBot, Claude Desktop, and Cursor, read-only knowledge note ingestion, resilient public trend radar, **"1 Evidence Master Draft -> 4 Platform-Native Adaptations"**, enterprise PII redaction, GB 45438-2025 AI disclosure compliance, and strict draft-only / manual-handoff delivery.
 
-This public repository contains source code, rules, example configuration, and helper scripts only. It does not include the maintainer's cookies, browser state, API keys, proxy nodes, account data, generated works, screenshots, logs, or databases. Every operator must bind their own accounts and runtime data.
+This public repository contains source code, rules, example configuration, and helper scripts only. It does not include cookies, browser profiles, API keys, proxy nodes, account data, generated works, screenshots, logs, or databases.
+
+## What's New in Studio v2 (Recommended Entry Point)
+
+1. **Zero-Cookie 1-Minute Quickstart (`studio demo`)**: Generates a topic brief, Juejin/Zhihu/WeChat drafts (including pure inline-CSS HTML for WeChat draft box), `1080×1440` (3:4) Xiaohongshu carousel PNGs + 1-minute mobile copy-paste card, a 9:16 pet explainer video pack, and a 4-metric health digest completely offline.
+2. **One Master Draft -> Four Native Adaptations**:
+   - **Juejin**: architecture flow, configuration blocks, verifiable boundaries (draft-only).
+   - **Zhihu**: bottom-line-up-front conclusion, trade-off matrix table, scope limits (draft-only).
+   - **WeChat Official Account**: mobile-friendly storytelling + inline-styled rich HTML + optional anonymized **Enterprise Admin SOP / Prompt / Checklist** templates.
+   - **Xiaohongshu / RedNote (Hard-Locked `manual-handoff`)**: code-level policy guard (`PolicyViolationError` if automated publish is ever attempted); outputs 3:4 PNG cards and `发布粘贴卡.md` with 3 `<=20`-char titles, tags, and an explicit AI-disclosure reminder.
+3. **Executable Safety & Quality Gates (`content_platform/studio/gates.py`)**:
+   - `EnterprisePIIGate`: blocks or redacts phone numbers, IDs, emails, RFC1918/Tailscale IPs, secrets/tokens, internal paths, and custom host-local blocklist terms (`STUDIO_PII_BLOCKLIST_FILE`).
+   - `AntiSlopGate`: rejects hollow AI clichés and enforces concrete numbers, source links, or verifiable checks.
+   - `AIComplianceGate` (GB 45438-2025): appends platform-specific explicit disclosures and preserves implicit metadata (`-map_metadata 0` in FFmpeg, PNG `tEXt` chunks; rejects `-map_metadata -1`).
+   - `PetSafetyGate` + Virtual Pet IP Short-Video Pipeline: fixed virtual pet anchors + royalty-free stock / AI visual specs + `edge-tts` + OpenCV/PySceneDetect QC pre-screen + veterinary disclaimer enforcement.
+4. **Read-Only KMM Flywheel & 4-Metric Health Digest**: enforces source-level read-only guards (`assert_not_in_kmm_dir`) on personal notes, tracks SQLite FinOps/performance metrics, and summarizes 24h drafts, ready XHS packs, active blockers, and `<7d` cookie warnings.
+
+### Studio v2 Quickstart (Zero Cookies Required)
+
+```bash
+git clone https://github.com/mage0535/ai-self-media-tools.git
+cd ai-self-media-tools
+python -m pip install Pillow requests
+
+# 1. Run end-to-end offline demo
+python -m content_platform.cli studio demo --output ./studio_demo_out --no-video
+
+# 2. Run Studio v2 unit tests
+python -m unittest discover -s tests/studio -v
+
+# 3. Check & redact PII + AI compliance on any markdown draft
+python -m content_platform.cli studio check-gates --platform wechat --file draft.md --redact
+```
+
+### Standalone MCP Server & Stdio Proxy
+
+```bash
+export STUDIO_WORKSPACE=./my_studio_workspace
+export STUDIO_AUTH_TOKEN="replace-with-local-random-token"
+python -m content_platform.cli studio serve
+```
+
+Connect from Claude Desktop, Cursor, Hermes, or any MCP client (`studio_scan_topics`, `studio_generate_bundle`, `studio_push_draft`, `studio_check_gates`, `studio_health_digest`, `studio_record_metrics`, `studio_build_video_pack`):
+
+```json
+{
+  "mcpServers": {
+    "media-studio": {
+      "command": "python3",
+      "args": ["-u", "scripts/media_studio_mcp_proxy.py"],
+      "env": {
+        "STUDIO_SERVICE_URL": "http://127.0.0.1:18862",
+        "STUDIO_AUTH_TOKEN": "replace-with-local-random-token",
+        "NO_PROXY": "127.0.0.1,localhost,::1"
+      }
+    }
+  }
+}
+```
 
 ## What It Solves
 

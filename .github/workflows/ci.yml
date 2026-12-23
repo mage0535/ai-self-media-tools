@@ -1,0 +1,32 @@
+name: Studio v2 CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: studio-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  studio-unit-and-demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install Studio lightweight dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install Pillow>=10 requests>=2.31
+      - name: Run Studio v2 unit tests
+        run: python -m unittest discover -s tests/studio -v
+      - name: Run zero-cookie Studio demo smoke check
+        run: python -m content_platform.cli studio demo --output /tmp/ci-studio-demo --no-video

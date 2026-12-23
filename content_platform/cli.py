@@ -10,19 +10,24 @@ from .admin_server import make_admin_server
 from .fusion import fusion_pipeline, format_content, format_for_channel, fetch_trends, council_review
 from .intelligence import build_generation_context
 from .niche_analysis import analyze_niche
-from .metrics import render_metrics
 from .seo import search as _seo_search, analyze as _seo_analyze, geo_checklist
 from .same_lane_intelligence import build_same_lane_report, load_samples_file
 from .viral_breakdown import build_breakdown_report
 from .paths import project_home, trend_cache_dir
-from .pipeline import Pipeline
 from .project_audit import audit_project
 from .profiles import resolve_profile
 from .readiness import inspect_delivery_readiness
 from .skills_adapter import fetch_hot_data, generate_content, get_status as skills_status
 from .store import Store
-from .task_market import TaskMarketRunner
 from .trends import DirectTrendSource, TrendCollector, rank_trends
+try:
+    from .metrics import render_metrics
+    from .pipeline import Pipeline
+    from .task_market import TaskMarketRunner
+except ModuleNotFoundError:
+    render_metrics = None  # type: ignore[assignment]
+    Pipeline = None  # type: ignore[assignment]
+    TaskMarketRunner = None  # type: ignore[assignment]
 from .hot_work_intelligence import (
     collect_douyin_shipin,
     collect_logged_short_video_search,
@@ -390,6 +395,8 @@ def parser():
     breakdown.add_argument("--sample-file", required=True, help="JSON samples collected from native platform tools")
     breakdown.add_argument("--output", default="", help="Output JSON path")
     breakdown.add_argument("--ttl-days", type=int, default=7)
+    from .studio.cli import build_studio_parser
+    build_studio_parser(sub)
     return p
 
 
@@ -488,6 +495,18 @@ def execute(args):
         routed = route_parsed(args)
         if routed is not None:
             return _RoutedResult(routed)
+    if args.command == "studio":
+        from .studio.cli import dispatch_studio_cli
+        return dispatch_studio_cli(args)
+    if Pipeline is None:
+        from .pipeline import Pipeline as _Pipeline
+        globals()["Pipeline"] = _Pipeline
+    if render_metrics is None:
+        from .metrics import render_metrics as _render_metrics
+        globals()["render_metrics"] = _render_metrics
+    if TaskMarketRunner is None:
+        from .task_market import TaskMarketRunner as _TaskMarketRunner
+        globals()["TaskMarketRunner"] = _TaskMarketRunner
     store = Store(args.db)
     store.init()
     config = load_config(args.config, args.db)
@@ -1424,6 +1443,8 @@ def main(argv=None):
             # Pixel review reads its pinned route from the trusted task config this command runs with.
             os.environ.setdefault("CONTENT_PLATFORM_CONFIG", str(Path(args.config).resolve()))
         result = execute(args)
+        if isinstance(result, int):
+            return result
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 2 if isinstance(result, _RoutedResult) and result.get('ok') is False else 0
     except (ValueError, KeyError, PermissionError, RuntimeError, OSError, json.JSONDecodeError) as exc:

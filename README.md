@@ -1,10 +1,70 @@
 # AI Self-Media Tools
 
-[English](README.en.md) | 当前版本：`1.0.0`
+[English](README.en.md) | 当前版本：`2.0.0-studio`
 
-AI Self-Media Tools 是一个面向自媒体运营者和 AI Agent 的多平台内容运营工具箱。它把账号数据复盘、运营策略、选题、图文/视频生成、素材授权、质量门禁、草稿/交接/发布和发布后复盘串成一条可检查、可追踪、可复用的工作流。
+AI Self-Media Tools 是一个**中立于具体 Agent 底座**的多平台内容运营与自媒体工作坊工具箱（Studio v2）。它支持零 Cookie 离线体验、标准 **MCP（HTTP + Stdio 代理）** 接入（适配 Hermes / OpenMausBot / Claude Desktop / Cursor），并将只读知识库沉淀、公开趋势采集、**「1 篇证据母稿 -> 4 端原生重构」**、企业隐私脱敏门禁、GB 45438-2025 合规标注与草稿箱/手工包交付串联成完整闭环。
 
-这个仓库只包含公开源码、规则、示例配置和工具脚本，不包含作者个人 cookie、浏览器状态、API Key、代理节点、账号数据、作品、截图、日志或数据库。朋友通过 GitHub 使用时，需要绑定自己的账号和私有运行数据。
+这个仓库只包含公开源码、规则、示例配置和工具脚本，不包含作者个人 cookie、浏览器状态、API Key、代理节点、账号数据、作品、截图、日志或数据库。
+
+## Studio v2 新增亮点（推荐入口）
+
+1. **零 Cookie 一分钟运行体验（Mock Demo）**：一条命令离线产出选题简报、掘金/知乎/公众号（含内联 CSS 富文本 HTML）、小红书 `1080×1440` 3:4 卡片图与粘贴卡、以及萌宠科普短视频包与健康简报。
+2. **一源多端原生重构（1 Master -> 4 Native）**：
+   - **掘金**：工程架构图 + 关键配置与边界拆解，直达草稿箱（仅草稿，不自动公开发布）。
+   - **知乎**：结论前置 + 多方案对比表格 + 适用前提，支持草稿交付。
+   - **公众号**：面向管理者与行政办公人群，内置 `md2wechat` 风格纯内联样式 HTML 排版；涉及企业行政办公主题自动附带**脱敏 SOP + Prompt + Checklist 模板**。
+   - **小红书（严格仅手工包）**：代码级硬锁定 `manual-handoff`（尝试自动发布直接抛出 `PolicyViolationError`），渲染 `1080×1440` 卡片与 `发布粘贴卡.md`（含 3 个 20 字内标题、克制 Emoji 正文、`#标签` 与“AI 辅助创作”勾选提醒）。
+3. **四重安全与质量门禁（`content_platform/studio/gates.py`）**：
+   - **EnterprisePIIGate**：阻断或脱敏手机号、身份证、邮箱、内网/私网 IP、密钥/Token、内部路径及自定义黑名单（`STUDIO_PII_BLOCKLIST_FILE`）。
+   - **AntiSlopGate**：拦截“在当今数字化时代”等 AI 套话，校验具体数字、来源链接或可验证步骤。
+   - **AIComplianceGate（GB 45438-2025）**：自动注入平台适配显式声明，并强制 FFmpeg 使用 `-map_metadata 0` 与 PNG `tEXt` 块保留隐式元数据（禁止 `-map_metadata -1` 抹除）。
+   - **PetSafetyGate + 虚拟宠物 IP 短视频工坊**：无需真人出镜，基于固定虚拟宠物 IP 锚点 + 免费无版权/AI 素材 + 本地配音（`edge-tts`）+ OpenCV / PySceneDetect 前置质检，并强制检查有毒喂养禁忌与兽医免责声明。
+4. **只读 KMM 飞轮 & 本地四指标简报**：严格只读扫描个人 Obsidian 笔记（源码级写保护阻止写入 `kmm_notes_dir`），SQLite 台账追踪模型开销与发布后表现，并输出 4 项精简健康简报（草稿数、小红书手工包、阻塞项、`<7 天` Cookie 预警）。
+
+### Studio v2 快速上手（无需 Cookie 或 API Key）
+
+```bash
+git clone https://github.com/mage0535/ai-self-media-tools.git
+cd ai-self-media-tools
+python -m pip install Pillow requests
+
+# 1. 运行端到端离线 Demo（生成 4 端草稿、小红书 3:4 PNG 卡片、萌宠分镜包与运行简报）
+python -m content_platform.cli studio demo --output ./studio_demo_out --no-video
+
+# 2. 运行 Studio v2 单元测试（无需任何私有配置）
+python -m unittest discover -s tests/studio -v
+
+# 3. 检查任意文本的企业脱敏与 AI 合规门禁
+python -m content_platform.cli studio check-gates --platform wechat --file draft.md --redact
+```
+
+### MCP 服务与客户端接入
+
+启动本地鉴权 HTTP + `/mcp` 服务（或通过 `scripts/media_studio_mcp_proxy.py` 暴露为任意 MCP 客户端可用的 Stdio 工具）：
+
+```bash
+export STUDIO_WORKSPACE=./my_studio_workspace
+export STUDIO_AUTH_TOKEN="replace-with-local-random-token"
+python -m content_platform.cli studio serve
+```
+
+在 Claude Desktop / Cursor / Hermes / OpenMausBot 中通过 Stdio 代理接入（工具清单：`studio_scan_topics`、`studio_generate_bundle`、`studio_push_draft`、`studio_check_gates`、`studio_health_digest`、`studio_record_metrics`、`studio_build_video_pack`）：
+
+```json
+{
+  "mcpServers": {
+    "media-studio": {
+      "command": "python3",
+      "args": ["-u", "scripts/media_studio_mcp_proxy.py"],
+      "env": {
+        "STUDIO_SERVICE_URL": "http://127.0.0.1:18862",
+        "STUDIO_AUTH_TOKEN": "replace-with-local-random-token",
+        "NO_PROXY": "127.0.0.1,localhost,::1"
+      }
+    }
+  }
+}
+```
 
 ## 适合解决什么问题
 
