@@ -1,5 +1,16 @@
 # Continuous Development
 
+> **Studio v2 → v3.0.0 新版持续开发与架构交接文档已独立成卷（中英文双语）：**  
+> - 中文完整版：[CONTINUOUS_DEVELOPMENT_STUDIO.zh.md](CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)  
+> - English Complete Guide: [CONTINUOUS_DEVELOPMENT_STUDIO.en.md](CONTINUOUS_DEVELOPMENT_STUDIO.en.md)
+
+## 2026-12-22 to 2026-12-23: Studio v2.0 → v3.0.0 Decoupled Architecture & Refactor
+
+- Decoupled core self-media workflows into `content_platform/studio/` (`21` modules, `4,986` LOC; `5,330` LOC including `content_platform/video_qc_prescreen.py` and `scripts/media_studio_mcp_proxy.py`), shipping localhost HTTP/MCP service (`10` tools) + pure-stdlib `300s` Stdio proxy.
+- Consolidated shared security (`runtime.py`: SSRF checks, query-string redaction, workspace boundary guards, path locks, atomic writes) and pooled media worker (`media.py`: persistent single-thread Chromium `BrowserWorker`, font cache, 4-way concurrent `edge-tts` with non-blocking `asyncio.to_thread` probing).
+- Implemented DAG concurrency (`sources.py` 8-way radar + 10m TTL cache, `composer.py` parallel Stage-2 + Excalidraw rendering + Xiaohongshu Critique-Refine, `mcp_server.py`/`cli.py` parallel XHS/Garden/Podcast exports), single-pass FFmpeg (`video.py`) + single-pass OpenCV/RapidOCR QC (`video_qc_prescreen.py`), SQLite `UPSERT` metrics & read-only `STUDIO_COOKIE_STATUS_FILE` (`ledger.py`), and complete filename subset verification (`sync.py`).
+- Verified `25/25` unit tests passing, 100% Open Code Review delegation (`23/23` Python files), and end-to-end timed production benchmarks. Full bilingual details live in [CONTINUOUS_DEVELOPMENT_STUDIO.zh.md](CONTINUOUS_DEVELOPMENT_STUDIO.zh.md) and [CONTINUOUS_DEVELOPMENT_STUDIO.en.md](CONTINUOUS_DEVELOPMENT_STUDIO.en.md).
+
 ## 2026-10-19 to 2026-11-03: overnight automation repair (takeover)
 
 Goal set by the owner: grow the customer accounts' views, likes and interactions with a fully automated

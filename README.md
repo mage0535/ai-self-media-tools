@@ -1,6 +1,6 @@
 # AI Self-Media Tools
 
-[English](README.en.md) | 当前版本：`3.0.0-studio`
+[English](README.en.md) | 当前版本：`3.0.0-studio` | [连续开发与交接文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md) · [Continuous Dev (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md)
 
 AI Self-Media Tools 是一个**中立于具体 Agent 底座**的多平台内容运营与自媒体工作坊工具箱（Studio v3.0）。它支持零 Cookie 离线体验、标准 **MCP（HTTP + Stdio 代理，共 10 个工具）** 接入（适配 Hermes / OpenMausBot / Claude Desktop / Cursor），并将只读知识库沉淀、中文热榜与 GitHub Issues 痛点雷达、多模型 LLM（含 Critique-Refine 自审闭环与熔断器）、**Excalidraw 手绘风格架构图**、**「1 篇证据母稿 -> 4 端原生重构 + 个人数字花园 GEO + 双人音频播客」**、**单遍 FFmpeg 动态短视频 + 剪映原生草稿**以及真实草稿箱/手工包交付串联成完整闭环。
 
