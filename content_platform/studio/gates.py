@@ -65,9 +65,11 @@ _MIDWORD_TRUNC_RE = re.compile(r"(?:[A-Za-z0-9]{2,}…|\b(?:ESP3|ESPS)(?![0-9]))
 
 _EVIDENCE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"https?://"),
-    re.compile(r"```"),
-    re.compile(r"(?:\d+(?:\.\d+)?\s*(?:%|ms|s|秒|分钟|小时|GB|MB|元|KB|条|步|项|倍))"),
-    re.compile(r"(?:步骤|清单|检查项|SOP|Prompt|验证|实测|对比|边界|代价)"),
+    re.compile(r"```|`[A-Za-z0-9_.-]+"),
+    re.compile(r"(?:\d+(?:\.\d+)?\s*(?:%|ms|s|秒|分钟|小时|GB|MB|元|KB|条|步|项|倍|台|种))"),
+    re.compile(r"\|.+\|.+\|", re.MULTILINE),
+    re.compile(r"^\s*(?:1\.|1️⃣|-\s*\[\s*[x ]\s*\])", re.MULTILINE),
+    re.compile(r"(?:参考\s*[A-Za-z0-9_\u4e00-\u9fff.-]{2,20}\s*(?:官方文档|文档|源码|手册|规范)|来源说明：)"),
 )
 
 _PLATFORM_ABSOLUTE_RE = re.compile(

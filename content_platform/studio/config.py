@@ -1,4 +1,4 @@
-"""Configuration and hard safety boundaries for Studio v2."""
+"""Configuration and hard safety boundaries for Studio v3."""
 
 from __future__ import annotations
 
@@ -74,6 +74,7 @@ class StudioConfig:
     llm_base_url: str
     llm_api_key: str
     llm_model: str
+    cookie_status_file: Path | None = None
     llm_enabled: bool = True
     llm_fallbacks_json: str = ""
     dailyhot_base_url: str = ""
@@ -218,6 +219,7 @@ def load_studio_config(
         wechat_proxy=str(src.get("STUDIO_WECHAT_PROXY", "")).strip(),
         legacy_config_path=_opt_path(raw_legacy),
         cookie_health_cmd=str(src.get("STUDIO_COOKIE_HEALTH_CMD", "")).strip(),
+        cookie_status_file=_opt_path(str(src.get("STUDIO_COOKIE_STATUS_FILE", ""))),
         llm_base_url=str(src.get("STUDIO_LLM_BASE_URL", "")).strip().rstrip("/"),
         llm_api_key=str(src.get("STUDIO_LLM_API_KEY", "")).strip(),
         llm_model=str(src.get("STUDIO_LLM_MODEL", "")).strip(),

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Zero-dependency MCP stdio-to-HTTP proxy for ai-self-media-studio v2."""
+"""Zero-dependency MCP stdio-to-HTTP proxy for ai-self-media-studio v3."""
 
 from __future__ import annotations
 
@@ -26,9 +26,9 @@ def main() -> int:
     endpoint = f"{base_url}/mcp"
     bearer = _load_token()
     try:
-        timeout = float(os.environ.get("STUDIO_PROXY_TIMEOUT", "180") or "180")
+        timeout = float(os.environ.get("STUDIO_PROXY_TIMEOUT", "300") or "300")
     except ValueError:
-        timeout = 180.0
+        timeout = 300.0
     opener = build_opener(ProxyHandler({}))
     headers = {"Content-Type": "application/json", **({"Authorization": f"Bearer {bearer}"} if bearer else {})}
 

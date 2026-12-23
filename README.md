@@ -1,12 +1,17 @@
 # AI Self-Media Tools
 
-[English](README.en.md) | 当前版本：`2.3.1-studio`
+[English](README.en.md) | 当前版本：`3.0.0-studio`
 
-AI Self-Media Tools 是一个**中立于具体 Agent 底座**的多平台内容运营与自媒体工作坊工具箱（Studio v2.3）。它支持零 Cookie 离线体验、标准 **MCP（HTTP + Stdio 代理，共 10 个工具）** 接入（适配 Hermes / OpenMausBot / Claude Desktop / Cursor），并将只读知识库沉淀、中文热榜与 GitHub Issues 痛点雷达、多模型 LLM（含 Critique-Refine 自审闭环与熔断器）、**Excalidraw 手绘风格架构图**、**「1 篇证据母稿 -> 4 端原生重构 + 个人数字花园 GEO + 双人音频播客」**、**动态 Ken Burns 短视频 + 剪映原生草稿**以及真实草稿箱/手工包交付串联成完整闭环。
+AI Self-Media Tools 是一个**中立于具体 Agent 底座**的多平台内容运营与自媒体工作坊工具箱（Studio v3.0）。它支持零 Cookie 离线体验、标准 **MCP（HTTP + Stdio 代理，共 10 个工具）** 接入（适配 Hermes / OpenMausBot / Claude Desktop / Cursor），并将只读知识库沉淀、中文热榜与 GitHub Issues 痛点雷达、多模型 LLM（含 Critique-Refine 自审闭环与熔断器）、**Excalidraw 手绘风格架构图**、**「1 篇证据母稿 -> 4 端原生重构 + 个人数字花园 GEO + 双人音频播客」**、**单遍 FFmpeg 动态短视频 + 剪映原生草稿**以及真实草稿箱/手工包交付串联成完整闭环。
 
 这个仓库只包含公开源码、规则、示例配置和工具脚本，不包含作者个人 cookie、浏览器状态、API Key、代理节点、账号数据、作品、截图、日志或数据库。
 
-## Studio v2.3 新增亮点（推荐入口）
+## Studio v3.0 核心升级（推荐入口）
+
+1. **统一基础设施与高并发性能层（`runtime.py` + `media.py`）**：
+   - **单线程 Chromium 守护池**：通过独立 `BrowserWorker` 线程复用单一无头 Chromium（180s 空闲自动回收 + 错误重建），彻底消除高并发下的跨线程 Playwright 崩溃与冷启动开销，小红书多卡片与 Excalidraw 渲染批量完成。
+   - **并行流水线 & 单遍编码**：趋势抓取 8 路并发 + 10 分钟 TTL 缓存；`generate` Stage 2 与 Excalidraw 架构图、小红书/花园/播客并行输出；`edge-tts` 4 路并发合成；短视频采用单遍 `ffmpeg -filter_complex` 与单遍 OpenCV + RapidOCR 预检，消除多次编解码损耗。
+   - **SQLite WAL 持久连接与严格校验**：HTTP/Stdio 服务复用持久 SQLite 连接（`UPSERT` 幂等去重指标），`sync.py` 校验 `rclone lsjson` 完整文件名集合；统一工作区边界锁、SSRF 外网校验与路径锁原子写入（`atomic_write_*`），Cookie 健康检查收窄为只读文件解析。
 
 1. **零 Cookie 一分钟运行体验（Mock Demo）**：一条命令离线产出选题简报、掘金/知乎/公众号（含 `doocs/md` 风格 Alert 与 `<figure>` 内联富文本 HTML）、Excalidraw `diagram.svg/png`、小红书 4 套主题 `1080×1440` 多版式卡片、个人数字花园 `index.md`（Schema.org JSON-LD + `checklist_kit.md`）、双人音频播客以及含剪映 `draft_content.json` 的萌宠科普短视频包。
 2. **一源多端原生重构与真实草稿交付（1 Master -> 4 Native + Garden + Podcast）**：

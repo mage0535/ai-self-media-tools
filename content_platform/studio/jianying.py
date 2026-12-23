@@ -9,6 +9,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from .runtime import atomic_write_text
+
 _SRT_TS_RE = re.compile(r"(\d+):(\d+):(\d+),(\d+)\s*-->\s*(\d+):(\d+):(\d+),(\d+)")
 
 
@@ -20,15 +22,9 @@ def parse_srt_cues(srt_text: str) -> list[dict[str, Any]]:
     cues: list[dict[str, Any]] = []
     for block in re.split(r"\r?\n\r?\n", srt_text.strip()):
         lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
-        if len(lines) < 3:
-            continue
-        m = _SRT_TS_RE.search(lines[1])
-        if not m:
-            continue
-        start_us = _ts_to_us(*m.groups()[:4])
-        end_us = _ts_to_us(*m.groups()[4:])
-        text = " ".join(lines[2:])
-        cues.append({"start_us": start_us, "duration_us": max(200_000, end_us - start_us), "text": text})
+        if len(lines) >= 3 and (m := _SRT_TS_RE.search(lines[1])):
+            start_us, end_us = _ts_to_us(*m.groups()[:4]), _ts_to_us(*m.groups()[4:])
+            cues.append({"start_us": start_us, "duration_us": max(200_000, end_us - start_us), "text": " ".join(lines[2:])})
     return cues
 
 
@@ -48,8 +44,7 @@ def export_jianying_draft(
     assets_dir = root / "assets"
     assets_dir.mkdir(parents=True, exist_ok=True)
 
-    video_materials: list[dict[str, Any]] = []
-    video_segments: list[dict[str, Any]] = []
+    video_materials, video_segments = [], []
     cursor_us = 0
     for idx, (src_path, dur_s) in enumerate(zip(visual_paths, durations_s), 1):
         mat_id = uuid.uuid4().hex.upper()
@@ -59,107 +54,46 @@ def export_jianying_draft(
         dur_us = int(max(1.0, dur_s) * 1_000_000)
         is_video = copied.suffix.lower() in {".mp4", ".mov", ".webm", ".mkv"}
         video_materials.append(
-            {
-                "id": mat_id,
-                "type": "video" if is_video else "photo",
-                "path": f"./assets/{copied.name}",
-                "width": width,
-                "height": height,
-                "duration": dur_us,
-                "material_name": copied.name,
-            }
+            {"id": mat_id, "type": "video" if is_video else "photo", "path": f"./assets/{copied.name}", "width": width, "height": height, "duration": dur_us, "material_name": copied.name}
         )
         video_segments.append(
-            {
-                "id": uuid.uuid4().hex.upper(),
-                "material_id": mat_id,
-                "target_timerange": {"start": cursor_us, "duration": dur_us},
-                "source_timerange": {"start": 0, "duration": dur_us},
-                "clip": {"scale": {"x": 1.0, "y": 1.0}, "transform": {"x": 0.0, "y": 0.0}},
-                "volume": 0.0 if is_video else 1.0,
-            }
+            {"id": uuid.uuid4().hex.upper(), "material_id": mat_id, "target_timerange": {"start": cursor_us, "duration": dur_us}, "source_timerange": {"start": 0, "duration": dur_us}, "clip": {"scale": {"x": 1.0, "y": 1.0}, "transform": {"x": 0.0, "y": 0.0}}, "volume": 0.0 if is_video else 1.0}
         )
         cursor_us += dur_us
 
     total_us = max(1_000_000, cursor_us)
-    audio_materials: list[dict[str, Any]] = []
-    audio_segments: list[dict[str, Any]] = []
+    audio_materials, audio_segments = [], []
     if audio_path and audio_path.is_file():
         aud_copy = assets_dir / audio_path.name
         shutil.copy2(audio_path, aud_copy)
         aud_id = uuid.uuid4().hex.upper()
-        audio_materials.append(
-            {
-                "id": aud_id,
-                "type": "extract_music",
-                "path": f"./assets/{aud_copy.name}",
-                "duration": total_us,
-                "name": aud_copy.name,
-            }
-        )
-        audio_segments.append(
-            {
-                "id": uuid.uuid4().hex.upper(),
-                "material_id": aud_id,
-                "target_timerange": {"start": 0, "duration": total_us},
-                "source_timerange": {"start": 0, "duration": total_us},
-                "volume": 1.0,
-            }
-        )
+        audio_materials.append({"id": aud_id, "type": "extract_music", "path": f"./assets/{aud_copy.name}", "duration": total_us, "name": aud_copy.name})
+        audio_segments.append({"id": uuid.uuid4().hex.upper(), "material_id": aud_id, "target_timerange": {"start": 0, "duration": total_us}, "source_timerange": {"start": 0, "duration": total_us}, "volume": 1.0})
 
-    text_materials: list[dict[str, Any]] = []
-    text_segments: list[dict[str, Any]] = []
+    text_materials, text_segments = [], []
     for cue in parse_srt_cues(srt_text):
         txt_id = uuid.uuid4().hex.upper()
         text_materials.append(
-            {
-                "id": txt_id,
-                "type": "subtitle",
-                "content": json.dumps({"text": cue["text"], "styles": [{"fill": {"content": {"solid": {"color": [1.0, 1.0, 1.0]}}}}]}, ensure_ascii=False),
-                "font_size": 7.5,
-                "alignment": 1,
-            }
+            {"id": txt_id, "type": "subtitle", "content": json.dumps({"text": cue["text"], "styles": [{"fill": {"content": {"solid": {"color": [1.0, 1.0, 1.0]}}}}]}, ensure_ascii=False), "font_size": 7.5, "alignment": 1}
         )
         text_segments.append(
-            {
-                "id": uuid.uuid4().hex.upper(),
-                "material_id": txt_id,
-                "target_timerange": {"start": cue["start_us"], "duration": cue["duration_us"]},
-                "clip": {"transform": {"x": 0.0, "y": -0.68}, "scale": {"x": 1.0, "y": 1.0}},
-            }
+            {"id": uuid.uuid4().hex.upper(), "material_id": txt_id, "target_timerange": {"start": cue["start_us"], "duration": cue["duration_us"]}, "clip": {"transform": {"x": 0.0, "y": -0.68}, "scale": {"x": 1.0, "y": 1.0}}}
         )
 
     draft_id = str(uuid.uuid4()).upper()
     draft_content = {
-        "id": draft_id,
-        "name": draft_name,
-        "version": 360000,
-        "fps": 30,
-        "duration": total_us,
+        "id": draft_id, "name": draft_name, "version": 360000, "fps": 30, "duration": total_us,
         "canvas_config": {"width": width, "height": height, "ratio": "9:16"},
-        "materials": {
-            "videos": video_materials,
-            "audios": audio_materials,
-            "texts": text_materials,
-        },
+        "materials": {"videos": video_materials, "audios": audio_materials, "texts": text_materials},
         "tracks": [
             {"id": uuid.uuid4().hex.upper(), "type": "video", "segments": video_segments},
             {"id": uuid.uuid4().hex.upper(), "type": "audio", "segments": audio_segments},
             {"id": uuid.uuid4().hex.upper(), "type": "text", "segments": text_segments},
         ],
     }
-    draft_meta = {
-        "draft_id": draft_id,
-        "draft_name": draft_name,
-        "tm_duration": total_us,
-        "draft_fold_path": str(root),
-        "studio_standard": "GB-45438-2025",
-    }
-    content_path = root / "draft_content.json"
-    meta_path = root / "draft_meta_info.json"
-    content_path.write_text(json.dumps(draft_content, ensure_ascii=False, indent=2), encoding="utf-8")
-    meta_path.write_text(json.dumps(draft_meta, ensure_ascii=False, indent=2), encoding="utf-8")
-
+    draft_meta = {"draft_id": draft_id, "draft_name": draft_name, "tm_duration": total_us, "draft_fold_path": str(root), "studio_standard": "GB-45438-2025"}
+    content_path = atomic_write_text(root / "draft_content.json", json.dumps(draft_content, ensure_ascii=False, indent=2))
+    meta_path = atomic_write_text(root / "draft_meta_info.json", json.dumps(draft_meta, ensure_ascii=False, indent=2))
     return {
         "draft_dir": str(root),
         "draft_content_path": str(content_path),

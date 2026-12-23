@@ -1,4 +1,4 @@
-"""Agent-neutral Studio v2.3 orchestration layer for ai-self-media-tools."""
+"""Agent-neutral Studio v3.0 orchestration layer for ai-self-media-tools."""
 
 from .config import PolicyViolationError, StudioConfig, load_studio_config
 from .diagrams import render_excalidraw_diagram
@@ -17,7 +17,7 @@ from .ledger import StudioLedger, build_health_digest, sync_external_metrics
 from .llm import StudioLLMClient
 from .podcast import build_podcast_overview
 
-__version__ = "2.3.1"
+__version__ = "3.0.0"
 
 __all__ = [
     "AIComplianceGate",

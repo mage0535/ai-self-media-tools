@@ -1,15 +1,16 @@
-"""Unified CLI entrypoint for Studio v2 (`content-platform studio ...` or `python -m content_platform.studio.cli`)."""
+"""Unified CLI entrypoint for Studio v3.0 (`content-platform studio ...` or `python -m content_platform.studio.cli`)."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 from .composer import compose_master_and_adaptations
-from .config import StudioConfig, load_studio_config
+from .config import load_studio_config
 from .garden import export_garden_article
 from .gates import run_all_gates
 from .http_service import main as serve_http_main
@@ -25,7 +26,6 @@ def run_demo(output_dir: Path | str, *, render_video: bool = True) -> dict[str, 
     """Zero-cookie, zero-API-key end-to-end demo producing full 4-platform + XHS PNG + video QC bundle."""
     out = Path(output_dir).expanduser().resolve()
     sample_kmm = out / "_sample_readonly_kmm"
-    sample_kmm.mkdir(parents=True, exist_ok=True)
     sample_note = sample_kmm / "专业技术" / "MCP代理架构笔记" / "MCP代理架构笔记.md"
     sample_note.parent.mkdir(parents=True, exist_ok=True)
     if not sample_note.exists():
@@ -38,65 +38,50 @@ def run_demo(output_dir: Path | str, *, render_video: bool = True) -> dict[str, 
 
     ws = out / "workspace"
     cfg = load_studio_config(workspace_dir=ws, kmm_notes_dir=sample_kmm)
-    ledger = StudioLedger(cfg.db_path)
-
-    notes = scan_kmm_notes(cfg.kmm_notes_dir, limit=10)
-    trends = fetch_public_trends(sources=("offline",))
-    brief = generate_topic_brief(cfg, kmm_notes=notes, trends=trends["items"], pillar_focus="enterprise_admin_ai", top_n=3)
-
-    chosen = brief["candidates"][0]
-    bundle = compose_master_and_adaptations(
-        cfg,
-        topic=chosen["topic"],
-        pillar="enterprise_admin_ai",
-        summary=chosen["summary"],
-        evidence_urls=chosen["evidence_urls"],
-        kmm_note_ref=chosen["kmm_rel_path"],
-        include_admin_template=True,
-        use_llm=False,
-        ledger=ledger,
-    )
-
-    deliveries = {}
-    for plat in ("juejin", "zhihu", "wechat", "xiaohongshu"):
-        deliveries[plat] = push_platform_draft(plat, bundle, cfg, dry_run=True, sync_xhs=False, ledger=ledger)
-
-    video = build_video_pack(
-        cfg,
-        topic="猫咪不能碰的 3 种日常食物与观察红线",
-        pet_profile_id="tuanzi_orange_cat",
-        render_video=render_video,
-        use_edge_tts=False,
-        fetch_stock=False,
-        export_jianying=True,
-        run_qc=False,
-    )
-    garden = export_garden_article(cfg, bundle, include_english=True, sync_onedrive=False)
-    podcast = build_podcast_overview(cfg, bundle, use_edge_tts=False, use_llm=False)
-    health = build_health_digest(cfg, ledger=ledger, cookie_warnings_override=[])
-
-    return {
-        "ok": True,
-        "mode": "offline_mock_demo",
-        "workspace": str(ws),
-        "brief_path": brief["brief_path"],
-        "bundle_dir": bundle["bundle_dir"],
-        "diagram_svg": bundle.get("diagram_svg", ""),
-        "gate_passed": bundle["gate_passed"],
-        "gate_score": bundle["gate_score"],
-        "deliveries": deliveries,
-        "garden": garden,
-        "podcast": podcast,
-        "video": video,
-        "health_digest": health,
-    }
+    ledger = StudioLedger(cfg.db_path, persistent=True)
+    try:
+        notes = scan_kmm_notes(cfg.kmm_notes_dir, limit=10)
+        trends = fetch_public_trends(sources=("offline",))
+        brief = generate_topic_brief(cfg, kmm_notes=notes, trends=trends["items"], pillar_focus="enterprise_admin_ai", top_n=3)
+        chosen = brief["candidates"][0]
+        bundle = compose_master_and_adaptations(
+            cfg, topic=chosen["topic"], pillar="enterprise_admin_ai", summary=chosen["summary"],
+            evidence_urls=chosen["evidence_urls"], kmm_note_ref=chosen["kmm_rel_path"],
+            include_admin_template=True, use_llm=False, ledger=ledger,
+        )
+        deliveries = {plat: push_platform_draft(plat, bundle, cfg, dry_run=True, sync_xhs=False, ledger=ledger) for plat in ("juejin", "zhihu", "wechat", "xiaohongshu")}
+        video = build_video_pack(
+            cfg, topic="猫咪不能碰的 3 种日常食物与观察红线", pet_profile_id="tuanzi_orange_cat",
+            render_video=render_video, use_edge_tts=False, fetch_stock=False, export_jianying=True, run_qc=False,
+        )
+        garden = export_garden_article(cfg, bundle, include_english=True, sync_onedrive=False)
+        podcast = build_podcast_overview(cfg, bundle, use_edge_tts=False, use_llm=False)
+        health = build_health_digest(cfg, ledger=ledger, cookie_warnings_override=[])
+        return {
+            "ok": True,
+            "mode": "offline_mock_demo",
+            "workspace": str(ws),
+            "brief_path": brief["brief_path"],
+            "bundle_dir": bundle["bundle_dir"],
+            "diagram_svg": bundle.get("diagram_svg", ""),
+            "gate_passed": bundle["gate_passed"],
+            "gate_score": bundle["gate_score"],
+            "deliveries": deliveries,
+            "garden": garden,
+            "podcast": podcast,
+            "video": video,
+            "health_digest": health,
+        }
+    finally:
+        ledger.close()
 
 
 def build_studio_parser(subparsers: Any = None) -> argparse.ArgumentParser:
-    if subparsers is None:
-        parser = argparse.ArgumentParser(prog="content-platform studio", description="Studio v2 AI self-media workflow")
-    else:
-        parser = subparsers.add_parser("studio", help="Studio v2 decoupled workflow, MCP service, and visual packs")
+    parser = (
+        argparse.ArgumentParser(prog="content-platform studio", description="Studio v3 AI self-media workflow")
+        if subparsers is None
+        else subparsers.add_parser("studio", help="Studio v3 decoupled workflow, MCP service, and visual packs")
+    )
     parser.add_argument("--workspace", help="Override Studio workspace directory")
     parser.add_argument("--kmm-dir", help="Override read-only KMM study notes directory")
     sub = parser.add_subparsers(dest="studio_command", required=True)
@@ -170,68 +155,49 @@ def dispatch_studio_cli(args: argparse.Namespace) -> dict[str, Any] | int:
     cmd = getattr(args, "studio_command", "")
     if cmd == "serve":
         return serve_http_main()
-    if cmd == "mcp-stdio":
-        cfg = load_studio_config(workspace_dir=getattr(args, "workspace", None), kmm_notes_dir=getattr(args, "kmm_dir", None))
-        return run_stdio_server(cfg)
     if cmd == "demo":
         return run_demo(args.output, render_video=not args.no_video)
 
     cfg = load_studio_config(workspace_dir=getattr(args, "workspace", None), kmm_notes_dir=getattr(args, "kmm_dir", None))
+    if cmd == "mcp-stdio":
+        return run_stdio_server(cfg)
     if cmd == "scan":
-        store = StudioLedger(cfg.db_path)
         notes = scan_kmm_notes(cfg.kmm_notes_dir, limit=20, query=args.query)
         trends = fetch_public_trends(
             sources=("offline",) if args.offline else ("chinese_tech", "github_issues", "github", "hackernews"),
             rss_urls=tuple(args.rss or ()) or cfg.wechat_rss_urls,
             dailyhot_base_url=cfg.dailyhot_base_url,
         )
-        weights = store.compute_pillar_weights()
-        brief = generate_topic_brief(
-            cfg,
-            kmm_notes=notes,
-            trends=trends["items"],
-            pillar_focus=args.pillar,
-            pillar_weights=weights,
-            top_n=args.top_n,
-        )
+        weights = StudioLedger(cfg.db_path).compute_pillar_weights()
+        brief = generate_topic_brief(cfg, kmm_notes=notes, trends=trends["items"], pillar_focus=args.pillar, pillar_weights=weights, top_n=args.top_n)
         brief["trend_sources"] = trends["source_status"]
         brief["pillar_weights"] = weights
         return brief
     if cmd == "generate":
-        bundle = compose_master_and_adaptations(
-            cfg,
-            topic=args.topic,
-            pillar=args.pillar,
-            summary=args.summary,
-            evidence_urls=args.url,
-            kmm_note_ref=args.kmm_note_ref,
-            include_admin_template=(True if args.admin_template else None),
-            use_llm=args.use_llm,
-        )
-        bundle["xiaohongshu_delivery"] = push_platform_draft(
-            "xiaohongshu",
-            bundle,
-            cfg,
-            dry_run=bool(args.no_xhs_sync),
-            sync_xhs=not args.no_xhs_sync,
-            xhs_theme=args.xhs_theme,
-        )
-        if args.export_garden:
-            bundle["garden_export"] = export_garden_article(cfg, bundle)
-        if args.build_podcast:
-            bundle["podcast_overview"] = build_podcast_overview(cfg, bundle, use_edge_tts=True, use_llm=args.use_llm)
-        return bundle
+        ledger = StudioLedger(cfg.db_path, persistent=True)
+        try:
+            bundle = compose_master_and_adaptations(
+                cfg, topic=args.topic, pillar=args.pillar, summary=args.summary, evidence_urls=args.url,
+                kmm_note_ref=args.kmm_note_ref, include_admin_template=(True if args.admin_template else None),
+                use_llm=args.use_llm, ledger=ledger,
+            )
+            with ThreadPoolExecutor(max_workers=3) as ex:
+                f_xhs = ex.submit(push_platform_draft, "xiaohongshu", bundle, cfg, dry_run=bool(args.no_xhs_sync), sync_xhs=not args.no_xhs_sync, xhs_theme=args.xhs_theme, ledger=ledger)
+                f_gar = ex.submit(export_garden_article, cfg, bundle) if args.export_garden else None
+                f_pod = ex.submit(build_podcast_overview, cfg, bundle, use_edge_tts=True, use_llm=args.use_llm) if args.build_podcast else None
+                bundle["xiaohongshu_delivery"] = f_xhs.result()
+                if f_gar is not None:
+                    bundle["garden_export"] = f_gar.result()
+                if f_pod is not None:
+                    bundle["podcast_overview"] = f_pod.result()
+            return bundle
+        finally:
+            ledger.close()
     if cmd == "push-draft":
         return push_platform_draft(args.platform, args.bundle_dir, cfg, dry_run=args.dry_run, xhs_theme=args.xhs_theme)
     if cmd == "check-gates":
         text = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
-        return run_all_gates(
-            text,
-            platform=args.platform,
-            pillar=args.pillar,
-            blocklist_file=cfg.pii_blocklist_file,
-            auto_redact_pii=args.redact,
-        ).to_dict()
+        return run_all_gates(text, platform=args.platform, pillar=args.pillar, blocklist_file=cfg.pii_blocklist_file, auto_redact_pii=args.redact).to_dict()
     if cmd == "health":
         return build_health_digest(cfg)
     if cmd == "wechat-health":
@@ -239,16 +205,7 @@ def dispatch_studio_cli(args: argparse.Namespace) -> dict[str, Any] | int:
     if cmd == "sync-metrics":
         return sync_external_metrics(cfg)
     if cmd == "video-pack":
-        return build_video_pack(
-            cfg,
-            topic=args.topic,
-            pet_profile_id=args.pet_ip,
-            render_video=not args.no_render,
-            use_edge_tts=not args.no_tts,
-            fetch_stock=bool(args.fetch_stock),
-            export_jianying=not args.no_jianying,
-            run_qc=not args.no_qc,
-        )
+        return build_video_pack(cfg, topic=args.topic, pet_profile_id=args.pet_ip, render_video=not args.no_render, use_edge_tts=not args.no_tts, fetch_stock=bool(args.fetch_stock), export_jianying=not args.no_jianying, run_qc=not args.no_qc)
     if cmd == "podcast":
         return build_podcast_overview(cfg, args.bundle_dir, use_edge_tts=not args.no_tts, use_llm=(False if args.no_llm else None))
     if cmd == "garden":
@@ -257,9 +214,7 @@ def dispatch_studio_cli(args: argparse.Namespace) -> dict[str, Any] | int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = build_studio_parser()
-    args = parser.parse_args(argv)
-    res = dispatch_studio_cli(args)
+    res = dispatch_studio_cli(build_studio_parser().parse_args(argv))
     if isinstance(res, int):
         return res
     print(json.dumps(res, ensure_ascii=False, indent=2))

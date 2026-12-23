@@ -82,9 +82,13 @@ def sync_to_onedrive(
         entries = json.loads(verify.stdout or "[]")
     except ValueError:
         entries = []
+    expected = sorted(p.name for p in src.iterdir()) if src.is_dir() else [src.name]
+    verified = [str(item.get("Name") or "") for item in entries if isinstance(item, dict) and item.get("Name")]
+    missing = sorted(set(expected) - set(verified))
     return {
-        "synced": len(entries) > 0,
+        "synced": len(verified) > 0 and not missing,
         "remote_path": remote_dest,
-        "verified_files": [str(item.get("Name") or "") for item in entries if isinstance(item, dict)],
-        "verified_count": len(entries),
+        "verified_files": verified,
+        "verified_count": len(verified),
+        "missing_files": missing,
     }

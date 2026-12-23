@@ -1,12 +1,17 @@
 # AI Self-Media Tools
 
-[中文](README.md) | Current version: `2.3.1-studio`
+[中文](README.md) | Current version: `3.0.0-studio`
 
-AI Self-Media Tools is an **agent-neutral** multi-platform content operations toolkit (`Studio v2.3`). It provides a zero-cookie offline demo, a standalone **MCP Server (10 tools via HTTP + Stdio proxy)** compatible with Hermes, OpenMausBot, Claude Desktop, and Cursor, read-only knowledge note ingestion, Chinese/English pain-point trend radars, multi-model LLM composition with Critique-Refine self-checks, **Excalidraw-style technical diagrams**, **"1 Evidence Master Draft -> 4 Native Adaptations + GEO Digital Garden + Dual-Host Audio Overview"**, **Ken Burns short-video assembly + native JianYing multi-track drafts**, and strict draft-only / manual-handoff delivery.
+AI Self-Media Tools is an **agent-neutral** multi-platform content operations toolkit (`Studio v3.0`). It provides a zero-cookie offline demo, a standalone **MCP Server (10 tools via HTTP + Stdio proxy)** compatible with Hermes, OpenMausBot, Claude Desktop, and Cursor, read-only knowledge note ingestion, Chinese/English pain-point trend radars, multi-model LLM composition with Critique-Refine self-checks, **Excalidraw-style technical diagrams**, **"1 Evidence Master Draft -> 4 Native Adaptations + GEO Digital Garden + Dual-Host Audio Overview"**, **single-pass Ken Burns short-video assembly + native JianYing multi-track drafts**, and strict draft-only / manual-handoff delivery.
 
 This public repository contains source code, rules, example configuration, and helper scripts only. It does not include cookies, browser profiles, API keys, proxy nodes, account data, generated works, screenshots, logs, or databases.
 
-## What's New in Studio v2.3 (Recommended Entry Point)
+## What's New in Studio v3.0 (Recommended Entry Point)
+
+0. **Unified Runtime & High-Performance Media Layer (`runtime.py` + `media.py`)**:
+   - **Single-Thread Pooled Chromium Worker**: Reuses one headless Chromium daemon on a dedicated worker thread (`180s` idle auto-close + auto-recovery) for batch Xiaohongshu card & Excalidraw rendering—eliminating cross-thread Playwright hazards and repeated cold launches.
+   - **DAG Concurrency & Single-Pass Video Pipeline**: Concurrent trend fetching with 10-minute TTL cache; concurrent Stage-2 LLM + Excalidraw diagram rendering and parallel XHS/Garden/Podcast exports; 4-way concurrent `edge-tts` synthesis; single-pass `ffmpeg -filter_complex` + single-pass OpenCV/RapidOCR pre-screening.
+   - **Hardened State & Security**: Persistent WAL SQLite ledger with deduplicated `UPSERT` metrics, exact filename subset verification on `rclone lsjson`, workspace escape checks (`assert_in_workspace`), SSRF egress validation on external URLs, atomic temp-file writes, and zero-subprocess read-only cookie status checks.
 
 1. **Zero-Cookie 1-Minute Quickstart (`studio demo`)**: Generates a topic brief, Juejin/Zhihu/WeChat drafts (including GFM-alert inline-CSS HTML + `<figure>` embeds), Excalidraw `diagram.svg/png`, multi-theme `1080×1440` Xiaohongshu carousel PNGs, a GEO Digital Garden page (`index.md` + `TechArticle` JSON-LD + `checklist_kit.md`), a dual-host podcast audio overview, and a 9:16 video pack with native JianYing `draft_content.json` completely offline.
 2. **One Master Draft -> Four Native Adaptations + Owned GEO Assets**:
