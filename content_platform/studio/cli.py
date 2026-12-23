@@ -10,11 +10,13 @@ from typing import Any
 
 from .composer import compose_master_and_adaptations
 from .config import StudioConfig, load_studio_config
+from .garden import export_garden_article
 from .gates import run_all_gates
 from .http_service import main as serve_http_main
-from .ledger import StudioLedger, build_health_digest
+from .ledger import StudioLedger, build_health_digest, sync_external_metrics
 from .mcp_server import run_stdio_server
-from .publishers import push_platform_draft
+from .podcast import build_podcast_overview
+from .publishers import check_wechat_token_health, push_platform_draft
 from .sources import fetch_public_trends, generate_topic_brief, scan_kmm_notes
 from .video import build_video_pack
 
@@ -65,8 +67,12 @@ def run_demo(output_dir: Path | str, *, render_video: bool = True) -> dict[str, 
         pet_profile_id="tuanzi_orange_cat",
         render_video=render_video,
         use_edge_tts=False,
+        fetch_stock=False,
+        export_jianying=True,
         run_qc=False,
     )
+    garden = export_garden_article(cfg, bundle, include_english=True, sync_onedrive=False)
+    podcast = build_podcast_overview(cfg, bundle, use_edge_tts=False, use_llm=False)
     health = build_health_digest(cfg, ledger=ledger, cookie_warnings_override=[])
 
     return {
@@ -75,9 +81,12 @@ def run_demo(output_dir: Path | str, *, render_video: bool = True) -> dict[str, 
         "workspace": str(ws),
         "brief_path": brief["brief_path"],
         "bundle_dir": bundle["bundle_dir"],
+        "diagram_svg": bundle.get("diagram_svg", ""),
         "gate_passed": bundle["gate_passed"],
         "gate_score": bundle["gate_score"],
         "deliveries": deliveries,
+        "garden": garden,
+        "podcast": podcast,
         "video": video,
         "health_digest": health,
     }
@@ -101,20 +110,27 @@ def build_studio_parser(subparsers: Any = None) -> argparse.ArgumentParser:
     scan_p.add_argument("--pillar", default="")
     scan_p.add_argument("--top-n", type=int, default=4)
     scan_p.add_argument("--offline", action="store_true")
+    scan_p.add_argument("--rss", action="append", default=[])
 
     gen_p = sub.add_parser("generate", help="Generate 1 master draft + 4 platform adaptations + XHS PNG cards")
     gen_p.add_argument("--topic", required=True)
     gen_p.add_argument("--pillar", default="opensource_automation")
     gen_p.add_argument("--summary", default="")
+    gen_p.add_argument("--kmm-note-ref", default="")
     gen_p.add_argument("--url", action="append", default=[])
     gen_p.add_argument("--admin-template", action="store_true")
     gen_p.add_argument("--no-xhs-sync", action="store_true")
-    gen_p.add_argument("--use-llm", action="store_true")
+    gen_p.add_argument("--xhs-theme", default="")
+    gen_p.add_argument("--use-llm", dest="use_llm", action="store_true", default=None)
+    gen_p.add_argument("--no-llm", dest="use_llm", action="store_false")
+    gen_p.add_argument("--export-garden", action="store_true")
+    gen_p.add_argument("--build-podcast", action="store_true")
 
     push_p = sub.add_parser("push-draft", help="Push one bundle to Juejin/Zhihu/WeChat draft box or XHS manual pack")
     push_p.add_argument("--platform", required=True, choices=["juejin", "zhihu", "wechat", "xiaohongshu"])
     push_p.add_argument("--bundle-dir", required=True)
     push_p.add_argument("--dry-run", action="store_true")
+    push_p.add_argument("--xhs-theme", default="")
 
     gate_p = sub.add_parser("check-gates", help="Check text against PII, Anti-Slop, GB 45438-2025, and Pet Safety gates")
     gate_p.add_argument("--file", required=True)
@@ -123,12 +139,27 @@ def build_studio_parser(subparsers: Any = None) -> argparse.ArgumentParser:
     gate_p.add_argument("--redact", action="store_true")
 
     sub.add_parser("health", help="Print 4-metric Studio health digest")
+    sub.add_parser("wechat-health", help="Check WeChat Official Account token health via configured proxy")
+    sub.add_parser("sync-metrics", help="Import external metrics snapshot into local SQLite and compute pillar weights")
 
     vid_p = sub.add_parser("video-pack", help="Build 9:16 Pet Knowledge short-video pack")
     vid_p.add_argument("--topic", required=True)
     vid_p.add_argument("--pet-ip", default="tuanzi_orange_cat")
     vid_p.add_argument("--no-tts", action="store_true")
     vid_p.add_argument("--no-render", action="store_true")
+    vid_p.add_argument("--fetch-stock", action="store_true")
+    vid_p.add_argument("--no-jianying", action="store_true")
+    vid_p.add_argument("--no-qc", action="store_true")
+
+    pod_p = sub.add_parser("podcast", help="Build dual-host Chinese Audio Overview MP3 + script for a bundle")
+    pod_p.add_argument("--bundle-dir", required=True)
+    pod_p.add_argument("--no-tts", action="store_true")
+    pod_p.add_argument("--no-llm", action="store_true")
+
+    gar_p = sub.add_parser("garden", help="Export Quartz/Astro Digital Garden GEO page + kit for a bundle")
+    gar_p.add_argument("--bundle-dir", required=True)
+    gar_p.add_argument("--no-english", action="store_true")
+    gar_p.add_argument("--sync-onedrive", action="store_true")
 
     sub.add_parser("serve", help="Run authenticated localhost HTTP/MCP service")
     sub.add_parser("mcp-stdio", help="Run stdio JSON-RPC 2.0 MCP server")
@@ -147,10 +178,24 @@ def dispatch_studio_cli(args: argparse.Namespace) -> dict[str, Any] | int:
 
     cfg = load_studio_config(workspace_dir=getattr(args, "workspace", None), kmm_notes_dir=getattr(args, "kmm_dir", None))
     if cmd == "scan":
+        store = StudioLedger(cfg.db_path)
         notes = scan_kmm_notes(cfg.kmm_notes_dir, limit=20, query=args.query)
-        trends = fetch_public_trends(sources=("offline",) if args.offline else ("hackernews", "github"))
-        brief = generate_topic_brief(cfg, kmm_notes=notes, trends=trends["items"], pillar_focus=args.pillar, top_n=args.top_n)
+        trends = fetch_public_trends(
+            sources=("offline",) if args.offline else ("chinese_tech", "github_issues", "github", "hackernews"),
+            rss_urls=tuple(args.rss or ()) or cfg.wechat_rss_urls,
+            dailyhot_base_url=cfg.dailyhot_base_url,
+        )
+        weights = store.compute_pillar_weights()
+        brief = generate_topic_brief(
+            cfg,
+            kmm_notes=notes,
+            trends=trends["items"],
+            pillar_focus=args.pillar,
+            pillar_weights=weights,
+            top_n=args.top_n,
+        )
         brief["trend_sources"] = trends["source_status"]
+        brief["pillar_weights"] = weights
         return brief
     if cmd == "generate":
         bundle = compose_master_and_adaptations(
@@ -159,6 +204,7 @@ def dispatch_studio_cli(args: argparse.Namespace) -> dict[str, Any] | int:
             pillar=args.pillar,
             summary=args.summary,
             evidence_urls=args.url,
+            kmm_note_ref=args.kmm_note_ref,
             include_admin_template=(True if args.admin_template else None),
             use_llm=args.use_llm,
         )
@@ -168,10 +214,15 @@ def dispatch_studio_cli(args: argparse.Namespace) -> dict[str, Any] | int:
             cfg,
             dry_run=bool(args.no_xhs_sync),
             sync_xhs=not args.no_xhs_sync,
+            xhs_theme=args.xhs_theme,
         )
+        if args.export_garden:
+            bundle["garden_export"] = export_garden_article(cfg, bundle)
+        if args.build_podcast:
+            bundle["podcast_overview"] = build_podcast_overview(cfg, bundle, use_edge_tts=True, use_llm=args.use_llm)
         return bundle
     if cmd == "push-draft":
-        return push_platform_draft(args.platform, args.bundle_dir, cfg, dry_run=args.dry_run)
+        return push_platform_draft(args.platform, args.bundle_dir, cfg, dry_run=args.dry_run, xhs_theme=args.xhs_theme)
     if cmd == "check-gates":
         text = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
         return run_all_gates(
@@ -183,6 +234,10 @@ def dispatch_studio_cli(args: argparse.Namespace) -> dict[str, Any] | int:
         ).to_dict()
     if cmd == "health":
         return build_health_digest(cfg)
+    if cmd == "wechat-health":
+        return check_wechat_token_health(cfg)
+    if cmd == "sync-metrics":
+        return sync_external_metrics(cfg)
     if cmd == "video-pack":
         return build_video_pack(
             cfg,
@@ -190,7 +245,14 @@ def dispatch_studio_cli(args: argparse.Namespace) -> dict[str, Any] | int:
             pet_profile_id=args.pet_ip,
             render_video=not args.no_render,
             use_edge_tts=not args.no_tts,
+            fetch_stock=bool(args.fetch_stock),
+            export_jianying=not args.no_jianying,
+            run_qc=not args.no_qc,
         )
+    if cmd == "podcast":
+        return build_podcast_overview(cfg, args.bundle_dir, use_edge_tts=not args.no_tts, use_llm=(False if args.no_llm else None))
+    if cmd == "garden":
+        return export_garden_article(cfg, args.bundle_dir, include_english=not args.no_english, sync_onedrive=args.sync_onedrive)
     raise ValueError(f"unsupported studio command: {cmd}")
 
 

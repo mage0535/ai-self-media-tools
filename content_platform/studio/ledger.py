@@ -207,6 +207,71 @@ class StudioLedger:
                 ).fetchall()
         return [dict(r) for r in rows]
 
+    def compute_pillar_weights(self, *, days: int = 30) -> dict[str, float]:
+        """Compute data-driven topic scoring adjustments [-4.0, +6.0] per pillar from recent metrics."""
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=max(1, days))).isoformat(timespec="seconds")
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                """
+                SELECT m.platform, m.title, m.views, m.likes, m.saves, m.comments, m.shares, j.pillar AS job_pillar
+                FROM studio_metrics m
+                LEFT JOIN studio_jobs j ON m.job_id = j.id
+                WHERE m.recorded_at >= ?
+                """,
+                (cutoff,),
+            ).fetchall()
+        if not rows:
+            return {}
+
+        from .sources import _infer_pillar
+
+        scores_by_pillar: dict[str, list[float]] = {}
+        all_scores: list[float] = []
+        for r in rows:
+            eng = (
+                int(r["views"] or 0) * 0.02
+                + int(r["likes"] or 0) * 1.0
+                + int(r["saves"] or 0) * 2.5
+                + int(r["comments"] or 0) * 2.0
+                + int(r["shares"] or 0) * 3.0
+            )
+            pillar = str(r["job_pillar"] or "").strip() or _infer_pillar(str(r["title"] or ""))
+            scores_by_pillar.setdefault(pillar, []).append(eng)
+            all_scores.append(eng)
+
+        overall_avg = sum(all_scores) / max(len(all_scores), 1)
+        if overall_avg <= 0:
+            return {pillar: 0.0 for pillar in scores_by_pillar}
+
+        weights: dict[str, float] = {}
+        for pillar, vals in scores_by_pillar.items():
+            avg_p = sum(vals) / max(len(vals), 1)
+            raw_delta = ((avg_p - overall_avg) / overall_avg) * 5.0
+            weights[pillar] = round(max(-4.0, min(6.0, raw_delta)), 2)
+        return weights
+
+    def has_metric_snapshot(
+        self,
+        *,
+        platform: str,
+        title: str,
+        views: int,
+        likes: int,
+        saves: int,
+        comments: int,
+        shares: int,
+    ) -> bool:
+        with closing(self._connect()) as conn:
+            row = conn.execute(
+                """
+                SELECT 1 FROM studio_metrics
+                WHERE platform = ? AND title = ? AND views = ? AND likes = ? AND saves = ? AND comments = ? AND shares = ?
+                LIMIT 1
+                """,
+                (platform.casefold(), title, int(views), int(likes), int(saves), int(comments), int(shares)),
+            ).fetchone()
+        return row is not None
+
     def summary_counts(self, *, hours: int = 24) -> dict[str, Any]:
         cutoff = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(timespec="seconds")
         with closing(self._connect()) as conn:
@@ -404,4 +469,100 @@ def build_health_digest(
             "tokens_24h": counts["finops_tokens"],
         },
         "markdown": "\n".join(markdown_lines),
+    }
+
+
+def _extract_metric_records(payload: Any) -> list[dict[str, Any]]:
+    if isinstance(payload, list):
+        return [row for row in payload if isinstance(row, dict)]
+    if not isinstance(payload, dict):
+        return []
+    for key in ("records", "items", "articles", "metrics"):
+        val = payload.get(key)
+        if isinstance(val, list):
+            return [row for row in val if isinstance(row, dict)]
+    results = payload.get("results")
+    if isinstance(results, list):
+        return [row for row in results if isinstance(row, dict)]
+    if isinstance(results, dict):
+        flat: list[dict[str, Any]] = []
+        for plat, items in results.items():
+            if isinstance(items, list):
+                for item in items:
+                    if isinstance(item, dict):
+                        flat.append({"platform": plat, **item})
+            elif isinstance(items, dict) and any(k in items for k in ("views", "read_count", "likes", "digg_count")):
+                flat.append({"platform": plat, **items})
+        return flat
+    return []
+
+
+def sync_external_metrics(config: StudioConfig, ledger: StudioLedger | None = None) -> dict[str, Any]:
+    """Import performance snapshots (e.g., performance-cycle-result.json) into SQLite idempotently."""
+    store = ledger or StudioLedger(config.db_path)
+    snap_path = config.perf_snapshot_path
+    if snap_path is None or not snap_path.is_file():
+        return {
+            "ok": True,
+            "source_path": str(snap_path) if snap_path else "",
+            "inserted": 0,
+            "skipped": 0,
+            "note": "perf_snapshot_not_found",
+            "pillar_weights": store.compute_pillar_weights(),
+        }
+
+    try:
+        payload = json.loads(snap_path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError) as exc:
+        return {
+            "ok": False,
+            "source_path": str(snap_path),
+            "inserted": 0,
+            "skipped": 0,
+            "error": f"invalid_json:{type(exc).__name__}",
+            "pillar_weights": store.compute_pillar_weights(),
+        }
+
+    records = _extract_metric_records(payload)
+    inserted = 0
+    skipped = 0
+    for row in records:
+        platform = str(row.get("platform") or row.get("channel") or "unknown").strip().casefold()
+        title = str(row.get("title") or row.get("article_title") or "").strip()
+        views = int(row.get("views") or row.get("read_count") or row.get("view_count") or 0)
+        likes = int(row.get("likes") or row.get("like_count") or row.get("digg_count") or 0)
+        saves = int(row.get("saves") or row.get("collect_count") or row.get("favorite_count") or 0)
+        comments = int(row.get("comments") or row.get("comment_count") or 0)
+        shares = int(row.get("shares") or row.get("share_count") or 0)
+        job_id = str(row.get("job_id") or "").strip()
+        if store.has_metric_snapshot(
+            platform=platform,
+            title=title,
+            views=views,
+            likes=likes,
+            saves=saves,
+            comments=comments,
+            shares=shares,
+        ):
+            skipped += 1
+            continue
+        store.record_metrics(
+            platform=platform,
+            title=title,
+            job_id=job_id,
+            views=views,
+            likes=likes,
+            saves=saves,
+            comments=comments,
+            shares=shares,
+        )
+        inserted += 1
+
+    return {
+        "ok": True,
+        "source_path": str(snap_path),
+        "records_seen": len(records),
+        "inserted": inserted,
+        "skipped": skipped,
+        "pillar_weights": store.compute_pillar_weights(),
     }

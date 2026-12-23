@@ -1,8 +1,9 @@
-"""Quality, enterprise PII redaction, AI-slop, pet-safety, and GB 45438-2025 compliance gates."""
+"""Quality, enterprise PII redaction, AI-slop v2, platform survival, pet safety, and GB 45438-2025 gates."""
 
 from __future__ import annotations
 
 import json
+import math
 import re
 import shutil
 import struct
@@ -59,11 +60,21 @@ _AI_CLICHE_PATTERNS: tuple[str, ...] = (
     "颠覆性革命",
 )
 
+_FRONTMATTER_LEAK_RE = re.compile(r"\btitle:\s*\S+.*?\bcategory:\s*\S+", re.DOTALL)
+_MIDWORD_TRUNC_RE = re.compile(r"(?:[A-Za-z0-9]{2,}…|\b(?:ESP3|ESPS)(?![0-9]))")
+
 _EVIDENCE_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"https?://"),
     re.compile(r"```"),
-    re.compile(r"(?:\d+(?:\.\d+)?\s*(?:%|ms|s|秒|分钟|小时|GB|MB|条|步|项|倍))"),
+    re.compile(r"(?:\d+(?:\.\d+)?\s*(?:%|ms|s|秒|分钟|小时|GB|MB|元|KB|条|步|项|倍))"),
     re.compile(r"(?:步骤|清单|检查项|SOP|Prompt|验证|实测|对比|边界|代价)"),
+)
+
+_PLATFORM_ABSOLUTE_RE = re.compile(
+    r"(?:全网最[强好快低]|绝对有效|100%\s*(?:成功|有效|准确)|稳赚不赔|包治百病|史上第一)"
+)
+_HARD_FUNNEL_RE = re.compile(
+    r"(?:加\s?[Vv微]|威信|vx[:：\s]|微信[号：:]\s*[A-Za-z0-9_-]+|私聊免费领|扫(?:描)?下方二维码)"
 )
 
 _PET_UNSAFE_CLAIM_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -149,10 +160,21 @@ class EnterprisePIIGate:
         return updated
 
 
-class AntiSlopGate:
-    """Reject hollow AI clichés and enforce concrete, evidence-first Voice & Style principles."""
+def _sentence_length_std(text: str) -> tuple[int, float]:
+    prose = re.sub(r"```.*?```", "", text, flags=re.DOTALL)
+    sents = [s.strip() for s in re.split(r"[。！？!?;\n]+", prose) if len(s.strip()) >= 6]
+    if len(sents) < 6:
+        return len(sents), 99.0
+    lens = [len(s) for s in sents]
+    mean = sum(lens) / len(lens)
+    var = sum((x - mean) ** 2 for x in lens) / len(lens)
+    return len(sents), math.sqrt(var)
 
-    def audit(self, text: str, *, min_chars: int = 80) -> GateResult:
+
+class AntiSlopGate:
+    """Reject hollow AI clichés, leaked frontmatter, mid-word truncation, and robotic prose uniformity."""
+
+    def audit(self, text: str, *, min_chars: int = 80, titles: list[str] | tuple[str, ...] = ()) -> GateResult:
         findings: list[dict[str, Any]] = []
         hints: list[str] = []
         stripped = text.strip()
@@ -167,8 +189,17 @@ class AntiSlopGate:
                 findings.append({"kind": "ai_cliche", "phrase": phrase, "in_lead": in_lead})
                 hints.append(f"删除 AI 套话“{phrase}”，改用具体痛点、数据或故障现场开篇")
 
+        if _FRONTMATTER_LEAK_RE.search(stripped[:800]):
+            findings.append({"kind": "frontmatter_leak"})
+            hints.append("移除混入正文的 YAML frontmatter（title/category）原文")
+
+        for t in titles:
+            if _MIDWORD_TRUNC_RE.search(str(t)):
+                findings.append({"kind": "midword_title_truncation", "title": str(t)})
+                hints.append(f"标题“{t}”存在英文词截断或拼写损坏，改用词边界完整表述")
+
         bold_count = len(re.findall(r"\*\*[^*]{2,40}\*\*", stripped))
-        if len(stripped) > 200 and bold_count > max(12, len(stripped) // 100):
+        if len(stripped) > 200 and bold_count > max(14, len(stripped) // 90):
             findings.append({"kind": "excessive_bold", "count": bold_count})
             hints.append("减少机械加粗数量，仅保留真正关键的结论或指标")
 
@@ -177,12 +208,37 @@ class AntiSlopGate:
             findings.append({"kind": "missing_concrete_evidence"})
             hints.append("补充至少 1 处可核验事实（实测数据、代码块、来源链接或可执行检查步骤）")
 
+        sent_count, std_dev = _sentence_length_std(stripped)
+        if sent_count >= 10 and std_dev < 3.5:
+            findings.append({"kind": "low_burstiness", "std_dev": round(std_dev, 2)})
+            hints.append("长短句过于均质（易触 AIGC 韵律检测），混合短句结论与细节长句")
+
         penalty = 0
         for row in findings:
-            penalty += 30 if row["kind"] in {"ai_cliche", "missing_concrete_evidence"} else 20
+            penalty += 30 if row["kind"] in {"ai_cliche", "missing_concrete_evidence", "frontmatter_leak", "midword_title_truncation"} else 15
         score = max(0, 100 - penalty)
-        passed = score >= 70 and not any(r["kind"] in {"ai_cliche", "missing_concrete_evidence", "too_short"} for r in findings)
+        blocking = {"ai_cliche", "missing_concrete_evidence", "too_short", "frontmatter_leak", "midword_title_truncation"}
+        passed = score >= 70 and not any(r["kind"] in blocking for r in findings)
         return GateResult(name="anti_slop", passed=passed, score=score, findings=findings, hints=hints)
+
+
+class PlatformComplianceGate:
+    """Catch advertising-law absolutes and hard-funnel triggers that cause platform shadowbans."""
+
+    def audit(self, text: str) -> GateResult:
+        findings: list[dict[str, Any]] = []
+        hints: list[str] = []
+        for match in _PLATFORM_ABSOLUTE_RE.finditer(text):
+            findings.append({"kind": "absolute_claim", "term": match.group(0)})
+        for match in _HARD_FUNNEL_RE.finditer(text):
+            findings.append({"kind": "hard_funnel_trigger", "term": match.group(0)})
+        if any(f["kind"] == "absolute_claim" for f in findings):
+            hints.append("替换绝对化用语（最/第一/100%/包治），改为限定条件下的实测说明")
+        if any(f["kind"] == "hard_funnel_trigger" for f in findings):
+            hints.append("移除加V/威信/二维码等硬引流词，改为评论交流或公开仓库参考")
+        passed = len(findings) == 0
+        score = max(0, 100 - len(findings) * 35)
+        return GateResult(name="platform_compliance", passed=passed, score=score, findings=findings, hints=hints)
 
 
 class AIComplianceGate:
@@ -239,7 +295,7 @@ class AIComplianceGate:
         suffix = target.suffix.lower()
         if suffix == ".png":
             return _inspect_png_text_metadata(target)
-        if suffix in {".mp4", ".mov", ".mkv", ".webm"} and shutil.which("ffprobe"):
+        if suffix in {".mp4", ".mov", ".mkv", ".webm", ".mp3"} and shutil.which("ffprobe"):
             proc = subprocess.run(
                 ["ffprobe", "-v", "error", "-show_entries", "format_tags", "-of", "json", str(target)],
                 capture_output=True,
@@ -251,7 +307,7 @@ class AIComplianceGate:
                 tags = (json.loads(proc.stdout or "{}").get("format") or {}).get("tags") or {}
                 blob = json.dumps(tags, ensure_ascii=False)
                 has_ai = "GB 45438" in blob or "AI-Assisted" in blob or "ai_disclosure" in tags
-                return {"ok": has_ai, "format": "video", "tags": tags}
+                return {"ok": has_ai, "format": suffix.lstrip("."), "tags": tags}
         return {"ok": True, "format": suffix.lstrip("."), "note": "metadata_probe_not_required"}
 
 
@@ -298,7 +354,7 @@ class PetSafetyGate:
         if "执业兽医" not in text and "仅供参考" not in text:
             findings.append({"kind": "missing_vet_disclaimer"})
             hints.append("补充执业兽医非诊疗免责声明")
-        passed = not any(row["kind"] != "missing_vet_disclaimer" for row in findings) and len(findings) == 0
+        passed = len(findings) == 0
         score = max(0, 100 - len(findings) * 35)
         return GateResult(name="pet_safety", passed=passed, score=score, findings=findings, hints=hints)
 
@@ -313,10 +369,12 @@ def run_all_gates(
     auto_redact_pii: bool = False,
     auto_fix_disclosures: bool = True,
     min_chars: int = 80,
+    titles: list[str] | tuple[str, ...] = (),
 ) -> GateReport:
-    """Run PII, Anti-Slop, GB 45438-2025, and optional Pet Safety gates in one pass."""
+    """Run PII, Anti-Slop v2, Platform Compliance, GB 45438-2025, and optional Pet Safety gates."""
     pii_gate = EnterprisePIIGate(blocklist_file=blocklist_file, extra_terms=extra_blocklist)
     slop_gate = AntiSlopGate()
+    plat_gate = PlatformComplianceGate()
     compliance_gate = AIComplianceGate()
     pet_gate = PetSafetyGate()
 
@@ -330,7 +388,8 @@ def run_all_gates(
 
     results: dict[str, GateResult] = {
         "enterprise_pii": pii_gate.audit(working),
-        "anti_slop": slop_gate.audit(working, min_chars=min_chars),
+        "anti_slop": slop_gate.audit(working, min_chars=min_chars, titles=titles),
+        "platform_compliance": plat_gate.audit(working),
         "ai_compliance": compliance_gate.audit_text(working),
     }
     if pillar == "douyin_pet" or platform == "douyin_pet":

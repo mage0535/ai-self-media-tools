@@ -1,25 +1,23 @@
 # AI Self-Media Tools
 
-[中文](README.md) | Current version: `2.0.0-studio`
+[中文](README.md) | Current version: `2.3.0-studio`
 
-AI Self-Media Tools is an **agent-neutral** multi-platform content operations toolkit (`Studio v2`). It provides a zero-cookie offline demo, a standalone **MCP Server (HTTP + Stdio proxy)** compatible with Hermes, OpenMausBot, Claude Desktop, and Cursor, read-only knowledge note ingestion, resilient public trend radar, **"1 Evidence Master Draft -> 4 Platform-Native Adaptations"**, enterprise PII redaction, GB 45438-2025 AI disclosure compliance, and strict draft-only / manual-handoff delivery.
+AI Self-Media Tools is an **agent-neutral** multi-platform content operations toolkit (`Studio v2.3`). It provides a zero-cookie offline demo, a standalone **MCP Server (10 tools via HTTP + Stdio proxy)** compatible with Hermes, OpenMausBot, Claude Desktop, and Cursor, read-only knowledge note ingestion, Chinese/English pain-point trend radars, multi-model LLM composition with Critique-Refine self-checks, **Excalidraw-style technical diagrams**, **"1 Evidence Master Draft -> 4 Native Adaptations + GEO Digital Garden + Dual-Host Audio Overview"**, **Ken Burns short-video assembly + native JianYing multi-track drafts**, and strict draft-only / manual-handoff delivery.
 
 This public repository contains source code, rules, example configuration, and helper scripts only. It does not include cookies, browser profiles, API keys, proxy nodes, account data, generated works, screenshots, logs, or databases.
 
-## What's New in Studio v2 (Recommended Entry Point)
+## What's New in Studio v2.3 (Recommended Entry Point)
 
-1. **Zero-Cookie 1-Minute Quickstart (`studio demo`)**: Generates a topic brief, Juejin/Zhihu/WeChat drafts (including pure inline-CSS HTML for WeChat draft box), `1080×1440` (3:4) Xiaohongshu carousel PNGs + 1-minute mobile copy-paste card, a 9:16 pet explainer video pack, and a 4-metric health digest completely offline.
-2. **One Master Draft -> Four Native Adaptations**:
-   - **Juejin**: architecture flow, configuration blocks, verifiable boundaries (draft-only).
-   - **Zhihu**: bottom-line-up-front conclusion, trade-off matrix table, scope limits (draft-only).
-   - **WeChat Official Account**: mobile-friendly storytelling + inline-styled rich HTML + optional anonymized **Enterprise Admin SOP / Prompt / Checklist** templates.
-   - **Xiaohongshu / RedNote (Hard-Locked `manual-handoff`)**: code-level policy guard (`PolicyViolationError` if automated publish is ever attempted); outputs 3:4 PNG cards and `发布粘贴卡.md` with 3 `<=20`-char titles, tags, and an explicit AI-disclosure reminder.
-3. **Executable Safety & Quality Gates (`content_platform/studio/gates.py`)**:
-   - `EnterprisePIIGate`: blocks or redacts phone numbers, IDs, emails, RFC1918/Tailscale IPs, secrets/tokens, internal paths, and custom host-local blocklist terms (`STUDIO_PII_BLOCKLIST_FILE`).
-   - `AntiSlopGate`: rejects hollow AI clichés and enforces concrete numbers, source links, or verifiable checks.
-   - `AIComplianceGate` (GB 45438-2025): appends platform-specific explicit disclosures and preserves implicit metadata (`-map_metadata 0` in FFmpeg, PNG `tEXt` chunks; rejects `-map_metadata -1`).
-   - `PetSafetyGate` + Virtual Pet IP Short-Video Pipeline: fixed virtual pet anchors + royalty-free stock / AI visual specs + `edge-tts` + OpenCV/PySceneDetect QC pre-screen + veterinary disclaimer enforcement.
-4. **Read-Only KMM Flywheel & 4-Metric Health Digest**: enforces source-level read-only guards (`assert_not_in_kmm_dir`) on personal notes, tracks SQLite FinOps/performance metrics, and summarizes 24h drafts, ready XHS packs, active blockers, and `<7d` cookie warnings.
+1. **Zero-Cookie 1-Minute Quickstart (`studio demo`)**: Generates a topic brief, Juejin/Zhihu/WeChat drafts (including GFM-alert inline-CSS HTML + `<figure>` embeds), Excalidraw `diagram.svg/png`, multi-theme `1080×1440` Xiaohongshu carousel PNGs, a GEO Digital Garden page (`index.md` + `TechArticle` JSON-LD + `checklist_kit.md`), a dual-host podcast audio overview, and a 9:16 video pack with native JianYing `draft_content.json` completely offline.
+2. **One Master Draft -> Four Native Adaptations + Owned GEO Assets**:
+   - **Multi-Model LLM + Clean Full KMM Ingestion + Critique-Refine**: Strips YAML frontmatter safely before prompting; supports `/chat/completions` and `/v1/responses` SSE fallback chains with 60s circuit breakers and automatic Critique-Refine repair when gates fail.
+   - **Last-Mile Draft Box Delivery (Strict Draft-Only)**: Supports Juejin draft API + ImageX uploads, Zhihu Playwright drafts, and WeChat Official Account `draft/add` over configured proxy; Xiaohongshu remains hard-locked to `manual-handoff` (`PolicyViolationError` if auto-publish is attempted).
+   - **Word-Boundary Titles & Multi-Layout 3:4 Visual Cards (`cards.py` + `diagrams.py`)**: Uses token-aware `smart_xhs_title()` to avoid mid-word truncation across 4 themes and 5 card layouts (`cover`, `steps`, `diagram`, `comparison`, `checklist`).
+   - **Owned Digital Garden & Dual-Host Audio Overview (`garden.py` + `podcast.py`)**: Exports Quartz/Astro markdown with Schema.org `TechArticle` JSON-LD, downloadable checklist kits, optional bilingual summaries, and dual-voice Chinese podcast audio (`edge-tts` + FFmpeg `loudnorm`).
+   - **Dynamic Video & Native JianYing Export (`video.py` + `jianying.py`)**: Applies FFmpeg `zoompan` Ken Burns motion, optional Pexels/Pixabay royalty-free stock B-roll, word-synced subtitles, and multi-track `draft_content.json` export.
+3. **Executable Safety, Survival & Compliance Gates (`content_platform/studio/gates.py`)**:
+   - `EnterprisePIIGate`, `AntiSlopGate` v2 (frontmatter leak, mid-word truncation, clichés, burstiness), `PlatformComplianceGate` (ad-law absolutes & hard-funnel triggers), `AIComplianceGate` (GB 45438-2025 text & PNG/MP4/MP3 metadata preservation), and `PetSafetyGate`.
+4. **Data-Driven Flywheel & Chinese Pain-Point Radar**: Combines read-only KMM notes, Chinese tech/V2EX hot boards, GitHub Issues pain points, RSS feeds, and 30-day engagement weights (`studio_sync_metrics`).
 
 ### Studio v2 Quickstart (Zero Cookies Required)
 
@@ -46,7 +44,7 @@ export STUDIO_AUTH_TOKEN="replace-with-local-random-token"
 python -m content_platform.cli studio serve
 ```
 
-Connect from Claude Desktop, Cursor, Hermes, or any MCP client (`studio_scan_topics`, `studio_generate_bundle`, `studio_push_draft`, `studio_check_gates`, `studio_health_digest`, `studio_record_metrics`, `studio_build_video_pack`):
+Connect from Claude Desktop, Cursor, Hermes, or any MCP client (10 tools: `studio_scan_topics`, `studio_generate_bundle`, `studio_push_draft`, `studio_check_gates`, `studio_health_digest`, `studio_record_metrics`, `studio_sync_metrics`, `studio_build_video_pack`, `studio_build_podcast`, `studio_export_garden`):
 
 ```json
 {

@@ -1,4 +1,4 @@
-"""Read-only KMM Obsidian scanner, resilient public trend radar, and HITL topic brief builder."""
+"""Read-only KMM Obsidian scanner/reader, Chinese/English trend & pain-point radar, and HITL brief builder."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from .config import PILLAR_LABELS, StudioConfig, assert_not_in_kmm_dir
 
 _URL_RE = re.compile(r"https?://[^\s)>\]\"']+")
 _HEADING_RE = re.compile(r"^(#{1,3})\s+(.+?)\s*$", re.MULTILINE)
+_YAML_FRONTMATTER_RE = re.compile(r"\A\ufeff?\s*---\s*\r?\n.*?\r?\n---\s*(?:\r?\n|$)", re.DOTALL)
 
 _PILLAR_KEYWORDS: dict[str, tuple[str, ...]] = {
     "manufacturing_ai": (
@@ -27,15 +28,14 @@ _PILLAR_KEYWORDS: dict[str, tuple[str, ...]] = {
         "工业",
         "质检",
         "rag",
-        "agent",
-        "llm",
-        "企业",
-        "sop",
-        "知识库",
         "排产",
         "设备",
         "vision",
         "qc",
+        "plc",
+        "mes",
+        "erp",
+        "预测性维护",
     ),
     "enterprise_admin_ai": (
         "办公",
@@ -51,9 +51,9 @@ _PILLAR_KEYWORDS: dict[str, tuple[str, ...]] = {
         "文档",
         "飞书",
         "企微",
-        "workflow",
         "meeting",
         "office",
+        "sop",
     ),
     "opensource_automation": (
         "github",
@@ -68,10 +68,14 @@ _PILLAR_KEYWORDS: dict[str, tuple[str, ...]] = {
         "codex",
         "obsidian",
         "workflow",
-        "n8n",
+        "esp32",
+        "rk3576",
+        "agent",
+        "llm",
         "hermes",
         "ffmpeg",
         "ocr",
+        "机器人",
     ),
     "douyin_pet": ("猫", "狗", "宠物", "萌宠", "养猫", "养狗", "pet", "cat", "dog"),
 }
@@ -90,7 +94,7 @@ _DEFAULT_MOCK_TRENDS: list[dict[str, Any]] = [
         "url": "https://github.com/trending",
         "source": "offline:enterprise_admin",
         "score": 89,
-        "summary": "拆解如何用规则预分类 + LLM 结构化摘要 + 前置脱敏网关，把每天 45 分钟的收件箱和周报整理压缩到 8 分钟。",
+        "summary": "拆解如何用规则预分类 + LLM 结构化摘要 + 前置脱敏网关，稳定处理企业日常收件箱与周报整理流程。",
         "tags": ["企业办公", "SOP", "效率工具"],
     },
     {
@@ -98,10 +102,25 @@ _DEFAULT_MOCK_TRENDS: list[dict[str, Any]] = [
         "url": "https://github.com/Breakthrough/PySceneDetect",
         "source": "offline:industry_case",
         "score": 86,
-        "summary": "结合黑屏率、静帧率、OCR 文字检测等确定性前置过滤，减少 60%+ 无效多模态推理调用并提升召回稳定性。",
+        "summary": "结合黑屏率、静帧率、OCR 文字检测等确定性前置过滤，减少无效多模态推理调用并提升召回稳定性。",
         "tags": ["视觉质检", "工程实践", "降本增效"],
     },
 ]
+
+
+def strip_yaml_frontmatter(text: str) -> str:
+    """Remove leading YAML frontmatter cleanly without corrupting body headings or code blocks."""
+    cleaned = _YAML_FRONTMATTER_RE.sub("", text, count=1)
+    # Also strip bare leading key: value metadata block if written without dashes
+    lines = cleaned.splitlines()
+    if lines and re.match(r"^(?:title|topic|category|tags|date|source)\s*:", lines[0]):
+        idx = 0
+        while idx < min(8, len(lines)) and (
+            re.match(r"^[A-Za-z0-9_-]+\s*:", lines[idx]) or not lines[idx].strip()
+        ):
+            idx += 1
+        cleaned = "\n".join(lines[idx:])
+    return cleaned.strip()
 
 
 def scan_kmm_notes(
@@ -122,6 +141,8 @@ def scan_kmm_notes(
     for path in root.rglob("*.md"):
         if path.is_symlink() or any(part.startswith(".") for part in path.relative_to(root).parts):
             continue
+        if path.name.casefold() in {"source.md", "readme.md"}:
+            continue
         try:
             candidates.append((path.stat().st_mtime, path))
         except OSError:
@@ -131,16 +152,21 @@ def scan_kmm_notes(
     notes: list[dict[str, Any]] = []
     for mtime, path in candidates:
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
+            raw_text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
+        text = strip_yaml_frontmatter(raw_text)
         rel = path.relative_to(root)
         category = rel.parts[0] if len(rel.parts) > 1 else "未分类"
         headings = [m.group(2).strip() for m in _HEADING_RE.finditer(text)]
         title = headings[0] if headings else path.stem
-        urls = list(dict.fromkeys(_URL_RE.findall(text)))[:8]
-        lines = [ln.strip(" -*#>\t") for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
-        snippet = " ".join(lines[:4])[:220]
+        urls = list(dict.fromkeys(_URL_RE.findall(raw_text)))[:10]
+        body_lines = [
+            ln.strip(" -*#>\t")
+            for ln in text.splitlines()
+            if ln.strip() and not ln.strip().startswith("#") and not ln.strip().startswith("```")
+        ]
+        snippet = " ".join(body_lines[:5])[:260]
         if query_cf and query_cf not in (title + " " + category + " " + snippet).casefold():
             continue
         notes.append(
@@ -148,7 +174,7 @@ def scan_kmm_notes(
                 "title": title[:120],
                 "category": category,
                 "rel_path": rel.as_posix(),
-                "headings": headings[:6],
+                "headings": headings[:8],
                 "urls": urls,
                 "snippet": snippet,
                 "chars": len(text),
@@ -161,22 +187,50 @@ def scan_kmm_notes(
     return notes
 
 
-def _http_get(url: str, *, timeout: float = 10.0, max_bytes: int = 2 * 1024 * 1024) -> bytes:
+def read_kmm_note_full(
+    kmm_dir: Path | str | None,
+    rel_path: str,
+    *,
+    max_chars: int = 10000,
+) -> dict[str, Any]:
+    """Read full cleaned Markdown body of one KMM note safely (strictly read-only)."""
+    if not kmm_dir or not rel_path:
+        return {"ok": False, "content": "", "headings": [], "urls": []}
+    root = Path(kmm_dir).expanduser().resolve()
+    target = (root / rel_path).resolve()
+    if not target.is_relative_to(root) or not target.is_file() or target.is_symlink():
+        return {"ok": False, "content": "", "headings": [], "urls": []}
+    raw = target.read_text(encoding="utf-8", errors="replace")
+    cleaned = strip_yaml_frontmatter(raw)
+    headings = [m.group(2).strip() for m in _HEADING_RE.finditer(cleaned)]
+    urls = list(dict.fromkeys(_URL_RE.findall(raw)))[:12]
+    return {
+        "ok": True,
+        "rel_path": rel_path,
+        "headings": headings[:16],
+        "urls": urls,
+        "content": cleaned[:max_chars],
+        "chars": len(cleaned),
+    }
+
+
+def _http_get(url: str, *, timeout: float = 15.0, max_bytes: int = 2 * 1024 * 1024, bypass_proxy: bool = False) -> bytes:
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in {"http", "https"}:
         raise ValueError(f"unsupported URL scheme: {parsed.scheme}")
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": "ai-self-media-studio/2.0 (+https://github.com/mage0535/ai-self-media-tools)"},
+        headers={"User-Agent": "ai-self-media-studio/2.3 (+https://github.com/mage0535/ai-self-media-tools)"},
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({})) if bypass_proxy else urllib.request.build_opener()
+    with opener.open(req, timeout=timeout) as resp:
         return resp.read(max_bytes)
 
 
 def _fetch_hackernews(*, timeout: float, limit: int) -> list[dict[str, Any]]:
     ids = json.loads(_http_get("https://hacker-news.firebaseio.com/v0/topstories.json", timeout=timeout).decode("utf-8"))
     items: list[dict[str, Any]] = []
-    for story_id in (ids or [])[: max(1, min(limit * 2, 20))]:
+    for story_id in (ids or [])[: max(1, min(limit * 2, 16))]:
         raw = json.loads(
             _http_get(f"https://hacker-news.firebaseio.com/v0/item/{int(story_id)}.json", timeout=timeout).decode("utf-8")
         )
@@ -195,7 +249,7 @@ def _fetch_hackernews(*, timeout: float, limit: int) -> list[dict[str, Any]]:
         )
         if len(items) >= limit:
             break
-        time.sleep(random.uniform(0.02, 0.08))
+        time.sleep(random.uniform(0.01, 0.05))
     return items
 
 
@@ -220,6 +274,81 @@ def _fetch_github_ai(*, timeout: float, limit: int, query: str = "mcp+OR+ai-agen
     return items[:limit]
 
 
+def fetch_github_pain_points(
+    *,
+    timeout: float = 15.0,
+    limit: int = 5,
+    query: str = "is:issue is:open comments:>8 (mcp OR rag OR workflow OR obsidian)",
+) -> list[dict[str, Any]]:
+    """Mine active high-comment GitHub Issues for real-world developer & workflow pain points."""
+    encoded = urllib.parse.quote(query, safe=":><()")
+    url = f"https://api.github.com/search/issues?q={encoded}&sort=comments&order=desc&per_page={max(1, min(limit, 10))}"
+    payload = json.loads(_http_get(url, timeout=timeout).decode("utf-8"))
+    items: list[dict[str, Any]] = []
+    for issue in payload.get("items") or []:
+        if not isinstance(issue, dict) or not issue.get("title"):
+            continue
+        comments = int(issue.get("comments") or 0)
+        body = re.sub(r"\s+", " ", str(issue.get("body") or "")).strip()[:160]
+        items.append(
+            {
+                "title": f"痛点拆解｜{str(issue['title']).strip()[:75]}",
+                "url": str(issue.get("html_url") or ""),
+                "source": "pain_radar:github_issues",
+                "score": min(96, 65 + min(30, comments)),
+                "summary": f"GitHub Issue 热议（{comments} 条评论）：{body or '一线工程高频问题排查'}",
+                "tags": ["痛点挖掘", "GitHubIssues"],
+            }
+        )
+    return items[:limit]
+
+
+def fetch_dailyhot_chinese(*, timeout: float = 15.0, limit: int = 5, dailyhot_base_url: str = "") -> list[dict[str, Any]]:
+    """Fetch Chinese tech & industry hotspots from configurable DailyHotApi/TrendRadar or public V2EX JSON."""
+    items: list[dict[str, Any]] = []
+    if dailyhot_base_url:
+        for slug, label in (("zhihu", "知乎热榜"), ("juejin", "掘金热榜"), ("36kr", "36氪")):
+            try:
+                data = json.loads(_http_get(f"{dailyhot_base_url.rstrip('/')}/{slug}", timeout=timeout).decode("utf-8"))
+                for row in (data.get("data") or [])[:limit]:
+                    if isinstance(row, dict) and row.get("title"):
+                        items.append(
+                            {
+                                "title": str(row["title"]).strip()[:120],
+                                "url": str(row.get("url") or row.get("mobileUrl") or ""),
+                                "source": f"dailyhot:{slug}",
+                                "score": 82,
+                                "summary": f"{label} 实时热点：{str(row.get('desc') or row['title'])[:160]}",
+                                "tags": [label, "中文热点"],
+                            }
+                        )
+            except Exception:
+                continue
+        if items:
+            return items[:limit]
+
+    # Built-in zero-key public Chinese tech community JSON fallback (V2EX hot topics)
+    try:
+        rows = json.loads(_http_get("https://www.v2ex.com/api/topics/hot.json", timeout=timeout).decode("utf-8"))
+        for row in (rows if isinstance(rows, list) else [])[:limit]:
+            if not isinstance(row, dict) or not row.get("title"):
+                continue
+            replies = int(row.get("replies") or 0)
+            items.append(
+                {
+                    "title": str(row["title"]).strip()[:120],
+                    "url": str(row.get("url") or ""),
+                    "source": "public:v2ex_hot",
+                    "score": min(92, 68 + min(24, replies // 3)),
+                    "summary": re.sub(r"\s+", " ", str(row.get("content") or row["title"]))[:180],
+                    "tags": ["V2EX", "中文社区"],
+                }
+            )
+    except Exception:
+        pass
+    return items[:limit]
+
+
 def _fetch_rss_feed(feed_url: str, *, timeout: float, limit: int) -> list[dict[str, Any]]:
     raw = _http_get(feed_url, timeout=timeout)
     root = ET.fromstring(raw)
@@ -234,7 +363,7 @@ def _fetch_rss_feed(feed_url: str, *, timeout: float, limit: int) -> list[dict[s
                     "title": title[:140],
                     "url": link,
                     "source": f"rss:{urllib.parse.urlparse(feed_url).hostname or 'feed'}",
-                    "score": 72,
+                    "score": 78,
                     "summary": re.sub(r"\s+", " ", desc)[:200],
                     "tags": ["RSS"],
                 }
@@ -252,7 +381,7 @@ def _fetch_rss_feed(feed_url: str, *, timeout: float, limit: int) -> list[dict[s
                         "title": title[:140],
                         "url": link,
                         "source": f"rss:{urllib.parse.urlparse(feed_url).hostname or 'atom'}",
-                        "score": 72,
+                        "score": 78,
                         "summary": re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", summary))[:200],
                         "tags": ["Atom"],
                     }
@@ -262,13 +391,14 @@ def _fetch_rss_feed(feed_url: str, *, timeout: float, limit: int) -> list[dict[s
 
 def fetch_public_trends(
     *,
-    sources: list[str] | tuple[str, ...] = ("hackernews", "github"),
+    sources: list[str] | tuple[str, ...] = ("chinese_tech", "github_issues", "github", "hackernews"),
     rss_urls: list[str] | tuple[str, ...] = (),
+    dailyhot_base_url: str = "",
     timeout: float = 15.0,
     limit_per_source: int = 5,
     fixture_trends: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Collect public trend candidates resiliently, failing open per source."""
+    """Collect public English/Chinese trends and pain points resiliently, failing open per source."""
     if fixture_trends is not None:
         return {
             "items": list(fixture_trends),
@@ -303,9 +433,13 @@ def fetch_public_trends(
                 rows = _fetch_hackernews(timeout=timeout, limit=limit_per_source)
             elif name == "github":
                 rows = _fetch_github_ai(timeout=timeout, limit=limit_per_source)
+            elif name == "github_issues":
+                rows = fetch_github_pain_points(timeout=timeout, limit=limit_per_source)
+            elif name == "chinese_tech":
+                rows = fetch_dailyhot_chinese(timeout=timeout, limit=limit_per_source, dailyhot_base_url=dailyhot_base_url)
             else:
                 continue
-            statuses.append({"source": name, "status": "ok", "count": _add(rows)})
+            statuses.append({"source": name, "status": "ok" if rows else "empty", "count": _add(rows)})
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
             statuses.append({"source": name, "status": "degraded", "count": 0, "error": str(exc)[:180]})
 
@@ -333,18 +467,34 @@ def _infer_pillar(text: str, preferred_pillar: str = "") -> str:
     return best_pillar
 
 
+def suggest_search_queries(topic: str, pillar: str) -> list[str]:
+    """Derive 3 clean platform search queries for Xiaohongshu/Zhihu/WeChat SEO without broken words."""
+    tokens = re.findall(r"[A-Za-z0-9]+|[\u4e00-\u9fff]{2,8}", topic)
+    core = " ".join(tokens[:4]) if tokens else topic[:16]
+    suffix_map = {
+        "manufacturing_ai": ["产线落地避坑", "AI质检成本"],
+        "enterprise_admin_ai": ["企业办公AI模板", "周报纪要脱敏"],
+        "opensource_automation": ["开源工具实测", "配置避坑清单"],
+        "douyin_pet": ["科学养宠避坑", "猫狗日常护理"],
+    }
+    extras = suffix_map.get(pillar, ["实操复盘", "避坑清单"])
+    return [core[:24], f"{tokens[0]} {extras[0]}" if tokens else extras[0], f"{tokens[0]} {extras[1]}" if tokens else extras[1]]
+
+
 def generate_topic_brief(
     config: StudioConfig,
     *,
     kmm_notes: list[dict[str, Any]],
     trends: list[dict[str, Any]],
     pillar_focus: str = "",
-    top_n: int = 4,
+    pillar_weights: dict[str, float] | None = None,
+    top_n: int = 5,
     write_markdown: bool = True,
 ) -> dict[str, Any]:
-    """Combine KMM notes + public trends into 3-5 HITL curated candidates."""
+    """Combine KMM notes + public/pain-point trends + feedback weights into 3-5 HITL candidate pitches."""
     pool: list[dict[str, Any]] = []
     seen_titles: set[str] = set()
+    weights = pillar_weights or {}
 
     for note in kmm_notes:
         title = str(note.get("title") or "").strip()
@@ -353,17 +503,19 @@ def generate_topic_brief(
         seen_titles.add(title.casefold())
         pillar = _infer_pillar(f"{title} {note.get('category', '')} {note.get('snippet', '')}", pillar_focus)
         urls = note.get("urls") or []
+        base_score = 86 + (6 if urls else 0) + round(weights.get(pillar, 0.0))
         pool.append(
             {
                 "topic": title,
                 "pillar": pillar,
                 "pillar_label": PILLAR_LABELS.get(pillar, pillar),
                 "origin": f"KMM知识库（{note.get('category', '笔记')} · 只读引用）",
-                "evidence_urls": urls[:3],
+                "evidence_urls": urls[:5],
                 "kmm_rel_path": note.get("rel_path", ""),
                 "summary": note.get("snippet") or "源自已沉淀个人知识笔记，可结合一线实践改写。",
-                "score": 88 + (6 if urls else 0),
-                "target_platforms": ["juejin", "zhihu", "wechat", "xiaohongshu(手工包)"],
+                "search_queries": suggest_search_queries(title, pillar),
+                "score": base_score,
+                "target_platforms": ["juejin", "zhihu", "wechat", "xiaohongshu(手工包)", "garden(GEO)"],
             }
         )
 
@@ -374,6 +526,7 @@ def generate_topic_brief(
         seen_titles.add(title.casefold())
         pillar = _infer_pillar(f"{title} {item.get('summary', '')}", pillar_focus)
         url = str(item.get("url") or "").strip()
+        base_score = int(item.get("score") or 75) + round(weights.get(pillar, 0.0))
         pool.append(
             {
                 "topic": title,
@@ -383,8 +536,9 @@ def generate_topic_brief(
                 "evidence_urls": [url] if url else [],
                 "kmm_rel_path": "",
                 "summary": str(item.get("summary") or "")[:220],
-                "score": int(item.get("score") or 75),
-                "target_platforms": ["douyin_pet"] if pillar == "douyin_pet" else ["juejin", "zhihu", "wechat", "xiaohongshu(手工包)"],
+                "search_queries": suggest_search_queries(title, pillar),
+                "score": base_score,
+                "target_platforms": ["douyin_pet", "jianying"] if pillar == "douyin_pet" else ["juejin", "zhihu", "wechat", "xiaohongshu(手工包)", "garden(GEO)"],
             }
         )
 
@@ -400,8 +554,9 @@ def generate_topic_brief(
                     "evidence_urls": [mock["url"]],
                     "kmm_rel_path": "",
                     "summary": mock["summary"],
+                    "search_queries": suggest_search_queries(mock["title"], pillar),
                     "score": mock["score"],
-                    "target_platforms": ["juejin", "zhihu", "wechat", "xiaohongshu(手工包)"],
+                    "target_platforms": ["juejin", "zhihu", "wechat", "xiaohongshu(手工包)", "garden(GEO)"],
                 }
             )
 
@@ -412,7 +567,7 @@ def generate_topic_brief(
     lines = [
         f"# 候选选题简报｜{date_str}",
         "",
-        "> 人工拍板工作流（HITL）：以下候选均来自只读 KMM 知识库沉淀或公开一手来源，回复编号即可生成「1 篇母稿 + 4 端原生重构包」。",
+        "> 人工拍板工作流（HITL）：候选融合只读 KMM 知识库、中文热榜、GitHub Issues 痛点挖掘与历史数据权重；回复编号即可生成「1 篇母稿 + 4 端原生重构 + 个人数字花园 + 可选音频播客」。",
         "",
     ]
     for idx, cand in enumerate(selected, 1):
@@ -422,7 +577,8 @@ def generate_topic_brief(
         if cand["kmm_rel_path"]:
             lines.append(f"- **KMM 笔记（只读）：** `{cand['kmm_rel_path']}`")
         if cand["evidence_urls"]:
-            lines.append("- **可核验出处：** " + " | ".join(cand["evidence_urls"]))
+            lines.append("- **可核验出处：** " + " | ".join(cand["evidence_urls"][:3]))
+        lines.append(f"- **搜索长尾词建议：** `{'` · `'.join(cand['search_queries'])}`")
         lines.append(f"- **切入角度：** {cand['summary']}")
         lines.append(f"- **分发目标：** {', '.join(cand['target_platforms'])}")
         lines.append("")

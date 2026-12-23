@@ -34,6 +34,26 @@ def _env_bool(env: Mapping[str, str], key: str, default: bool) -> bool:
     return raw not in {"0", "false", "no", "off"}
 
 
+def load_env_key_values(path: Path | str | None) -> dict[str, str]:
+    """Read KEY=VALUE secrets file strictly into an in-memory dict (never logs or exports to Git)."""
+    if not path:
+        return {}
+    p = Path(path).expanduser()
+    if not p.is_file():
+        return {}
+    out: dict[str, str] = {}
+    for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        k, v = stripped.split("=", 1)
+        key = k.strip().removeprefix("export ").strip()
+        val = v.strip().strip("'\"")
+        if key:
+            out[key] = val
+    return out
+
+
 @dataclass(frozen=True)
 class StudioConfig:
     """Portable configuration for Studio v2 CLI, HTTP service, and MCP tools."""
@@ -47,11 +67,22 @@ class StudioConfig:
     rclone_remote: str
     rclone_config: Path | None
     wechat_relay_url: str
+    wechat_env_file: Path | None
+    wechat_proxy: str
     legacy_config_path: Path | None
     cookie_health_cmd: str
     llm_base_url: str
     llm_api_key: str
     llm_model: str
+    llm_enabled: bool = True
+    llm_fallbacks_json: str = ""
+    dailyhot_base_url: str = ""
+    wechat_rss_urls: tuple[str, ...] = ()
+    pexels_env_file: Path | None = None
+    pixabay_env_file: Path | None = None
+    dashscope_env_file: Path | None = None
+    perf_snapshot_path: Path | None = None
+    tts_engine: str = "auto"
     http_host: str = "127.0.0.1"
     http_port: int = 18862
     auth_token_file: Path | None = None
@@ -77,18 +108,33 @@ class StudioConfig:
         return self.workspace_dir / "04-视频工坊"
 
     @property
+    def garden_dir(self) -> Path:
+        return self.workspace_dir / "05-数字花园与模板库"
+
+    @property
     def style_dir(self) -> Path:
         return self.workspace_dir / "00-人设与风格"
+
+    @property
+    def voice_samples_dir(self) -> Path:
+        return self.style_dir / "范文库"
+
+    @property
+    def pet_sheets_dir(self) -> Path:
+        return self.style_dir / "宠物IP设定"
 
     def ensure_workspace(self) -> None:
         """Create local Studio workspace directories without ever touching KMM notes."""
         for directory in (
             self.workspace_dir,
             self.style_dir,
+            self.voice_samples_dir,
+            self.pet_sheets_dir,
             self.topics_dir,
             self.drafts_dir,
             self.xhs_handoff_dir,
             self.video_dir,
+            self.garden_dir,
             self.db_path.parent,
         ):
             assert_not_in_kmm_dir(directory, self)
@@ -117,6 +163,11 @@ def assert_safe_rclone_subpath(subpath: str) -> str:
     return cleaned
 
 
+def _opt_path(raw: str) -> Path | None:
+    cleaned = raw.strip()
+    return Path(cleaned).expanduser() if cleaned else None
+
+
 def load_studio_config(
     *,
     workspace_dir: str | Path | None = None,
@@ -138,20 +189,10 @@ def load_studio_config(
     raw_db = str(db_path if db_path is not None else src.get("STUDIO_DB_PATH", "")).strip()
     resolved_db = Path(raw_db).expanduser() if raw_db else (ws / "studio_ledger.db")
 
-    raw_blocklist = str(src.get("STUDIO_PII_BLOCKLIST_FILE", "")).strip()
-    blocklist_path = Path(raw_blocklist).expanduser() if raw_blocklist else None
-
-    raw_pet = str(src.get("STUDIO_PET_PROFILES_FILE", "")).strip()
-    pet_path = Path(raw_pet).expanduser() if raw_pet else None
-
-    raw_rclone_cfg = str(src.get("STUDIO_RCLONE_CONFIG", "") or src.get("RCLONE_CONFIG", "")).strip()
-    rclone_cfg = Path(raw_rclone_cfg).expanduser() if raw_rclone_cfg else None
-
     raw_legacy = str(src.get("STUDIO_LEGACY_CONFIG", "") or src.get("CONTENT_PLATFORM_CONFIG", "")).strip()
-    legacy_cfg = Path(raw_legacy).expanduser() if raw_legacy else None
-
-    raw_token_file = str(src.get("STUDIO_AUTH_TOKEN_FILE", "")).strip()
-    token_file = Path(raw_token_file).expanduser() if raw_token_file else None
+    raw_rclone_cfg = str(src.get("STUDIO_RCLONE_CONFIG", "") or src.get("RCLONE_CONFIG", "")).strip()
+    raw_rss = str(src.get("STUDIO_WECHAT_RSS_URLS", "")).strip()
+    rss_urls = tuple(u.strip() for u in raw_rss.split(",") if u.strip())
 
     try:
         port = int(str(src.get("STUDIO_HTTP_PORT", "18862") or "18862"))
@@ -168,19 +209,30 @@ def load_studio_config(
         kmm_notes_dir=kmm,
         voice_guide_path=voice_path,
         db_path=resolved_db,
-        pii_blocklist_file=blocklist_path,
-        pet_profiles_file=pet_path,
+        pii_blocklist_file=_opt_path(str(src.get("STUDIO_PII_BLOCKLIST_FILE", ""))),
+        pet_profiles_file=_opt_path(str(src.get("STUDIO_PET_PROFILES_FILE", ""))),
         rclone_remote=str(src.get("STUDIO_RCLONE_REMOTE", "")).strip().rstrip("/"),
-        rclone_config=rclone_cfg,
+        rclone_config=_opt_path(raw_rclone_cfg),
         wechat_relay_url=str(src.get("STUDIO_WECHAT_RELAY_URL", "")).strip().rstrip("/"),
-        legacy_config_path=legacy_cfg,
+        wechat_env_file=_opt_path(str(src.get("STUDIO_WECHAT_ENV_FILE", ""))),
+        wechat_proxy=str(src.get("STUDIO_WECHAT_PROXY", "")).strip(),
+        legacy_config_path=_opt_path(raw_legacy),
         cookie_health_cmd=str(src.get("STUDIO_COOKIE_HEALTH_CMD", "")).strip(),
         llm_base_url=str(src.get("STUDIO_LLM_BASE_URL", "")).strip().rstrip("/"),
         llm_api_key=str(src.get("STUDIO_LLM_API_KEY", "")).strip(),
         llm_model=str(src.get("STUDIO_LLM_MODEL", "")).strip(),
+        llm_enabled=_env_bool(src, "STUDIO_LLM_ENABLED", True),
+        llm_fallbacks_json=str(src.get("STUDIO_LLM_FALLBACKS", "")).strip(),
+        dailyhot_base_url=str(src.get("STUDIO_DAILYHOT_BASE_URL", "")).strip().rstrip("/"),
+        wechat_rss_urls=rss_urls,
+        pexels_env_file=_opt_path(str(src.get("STUDIO_PEXELS_ENV_FILE", ""))),
+        pixabay_env_file=_opt_path(str(src.get("STUDIO_PIXABAY_ENV_FILE", ""))),
+        dashscope_env_file=_opt_path(str(src.get("STUDIO_DASHSCOPE_ENV_FILE", ""))),
+        perf_snapshot_path=_opt_path(str(src.get("STUDIO_PERF_SNAPSHOT_PATH", ""))),
+        tts_engine=str(src.get("STUDIO_TTS_ENGINE", "auto")).strip().casefold() or "auto",
         http_host=str(src.get("STUDIO_HTTP_HOST", "127.0.0.1")).strip() or "127.0.0.1",
         http_port=port,
-        auth_token_file=token_file,
+        auth_token_file=_opt_path(str(src.get("STUDIO_AUTH_TOKEN_FILE", ""))),
         max_concurrent=max_conc,
         draft_only=_env_bool(src, "STUDIO_DRAFT_ONLY", True),
         xiaohongshu_publish_mode=XIAOHONGSHU_PUBLISH_MODE,

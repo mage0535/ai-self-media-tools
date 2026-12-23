@@ -1,7 +1,8 @@
-"""Zero-cost programmatic visual renderer for 3:4 Xiaohongshu mobile handoff cards and SVG diagrams."""
+"""Editorial multi-layout Playwright/Pillow/stdlib renderer for 3:4 Xiaohongshu mobile handoff cards."""
 
 from __future__ import annotations
 
+import base64
 import html
 import json
 import struct
@@ -23,6 +24,57 @@ _CJK_FONT_CANDIDATES = (
 
 _CARD_WIDTH = 1080
 _CARD_HEIGHT = 1440
+
+CARD_THEMES: dict[str, dict[str, str]] = {
+    "editorial_warm": {
+        "cover_bg": "#1B2430",
+        "cover_fg": "#F8FAFC",
+        "cover_card": "#263344",
+        "body_bg": "#FAF7F2",
+        "body_fg": "#1E293B",
+        "body_card": "#FFFFFF",
+        "accent": "#D95D39",
+        "secondary": "#0F766E",
+        "muted": "#64748B",
+        "border": "rgba(148,163,184,0.28)",
+    },
+    "tech_blueprint": {
+        "cover_bg": "#0F172A",
+        "cover_fg": "#F1F5F9",
+        "cover_card": "#1E293B",
+        "body_bg": "#F8FAFC",
+        "body_fg": "#0F172A",
+        "body_card": "#FFFFFF",
+        "accent": "#2563EB",
+        "secondary": "#0284C7",
+        "muted": "#475569",
+        "border": "rgba(37,99,235,0.20)",
+    },
+    "morandi_sage": {
+        "cover_bg": "#1F332D",
+        "cover_fg": "#F5F7F4",
+        "cover_card": "#2C473F",
+        "body_bg": "#F5F7F4",
+        "body_fg": "#1E2B26",
+        "body_card": "#FFFFFF",
+        "accent": "#0F766E",
+        "secondary": "#B45309",
+        "muted": "#52635D",
+        "border": "rgba(15,118,110,0.22)",
+    },
+    "minimal_ink": {
+        "cover_bg": "#18181B",
+        "cover_fg": "#FAFAFA",
+        "cover_card": "#27272A",
+        "body_bg": "#FFFFFF",
+        "body_fg": "#18181B",
+        "body_card": "#F4F4F5",
+        "accent": "#EA580C",
+        "secondary": "#3F3F46",
+        "muted": "#71717A",
+        "border": "rgba(24,24,27,0.14)",
+    },
+}
 
 
 def _png_chunk(ctype: bytes, data: bytes) -> bytes:
@@ -59,11 +111,10 @@ def inject_png_text_metadata(png_bytes: bytes, metadata: dict[str, str]) -> byte
 
 
 def _encode_solid_png(width: int, height: int, rgb: tuple[int, int, int], metadata: dict[str, str]) -> bytes:
-    """Pure-stdlib valid PNG fallback encoder (used only if Playwright and Pillow are both unavailable)."""
+    """Pure-stdlib valid PNG fallback encoder."""
     r, g, b = rgb
     row = b"\x00" + bytes((r, g, b)) * width
-    raw_scanlines = row * height
-    compressed = zlib.compress(raw_scanlines, level=6)
+    compressed = zlib.compress(row * height, level=6)
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
     png_raw = (
         b"\x89PNG\r\n\x1a\n"
@@ -74,63 +125,189 @@ def _encode_solid_png(width: int, height: int, rgb: tuple[int, int, int], metada
     return inject_png_text_metadata(png_raw, metadata)
 
 
-def _card_html(card: dict[str, Any], total_cards: int) -> str:
-    idx = int(card.get("index") or 1)
-    kind = str(card.get("kind") or "content")
-    kicker = html.escape(str(card.get("kicker") or f"Card {idx}"))
-    headline = html.escape(str(card.get("headline") or ""))
-    footer = html.escape(str(card.get("footer") or "AI 辅助排版制图 · 人工核验"))
+def _render_card_body_html(card: dict[str, Any], palette: dict[str, str], diagram_data_uri: str = "") -> str:
+    kind = str(card.get("kind") or "content").casefold()
     bullets = [str(b) for b in (card.get("bullets") or []) if str(b).strip()]
+    subtitle = str(card.get("subtitle") or "").strip()
 
-    is_cover = kind == "cover"
-    accent = "#D95D39" if is_cover else ("#0F766E" if kind == "checklist" else "#B45309")
-    bg = "#FBF8F3" if not is_cover else "#1E242B"
-    fg = "#1E242B" if not is_cover else "#F8FAFC"
-    card_bg = "#FFFFFF" if not is_cover else "#27303A"
-    bullet_fg = "#334155" if not is_cover else "#E2E8F0"
+    if kind == "cover":
+        highlights = list(card.get("highlights") or bullets[:3] or ["真实证据整理", "多端适配模板", "可执行检查清单"])
+        chips = [str(c) for c in (card.get("chips") or []) if str(c).strip()][:4]
+        chips_html = "".join(
+            f'<span style="background:rgba(255,255,255,0.10);border:1px solid rgba(255,255,255,0.22);'
+            f'padding:10px 22px;border-radius:12px;font-size:26px;color:{palette["cover_fg"]};">{html.escape(ch)}</span>'
+            for ch in chips
+        )
+        items_html = "".join(
+            f"""
+            <div style="background:{palette['cover_card']};border-left:10px solid {palette['accent']};
+                        border-radius:20px;padding:30px 34px;margin-bottom:24px;
+                        box-shadow:0 12px 28px rgba(0,0,0,0.22);">
+              <div style="font-size:22px;font-weight:700;color:{palette['accent']};margin-bottom:8px;letter-spacing:1px;">
+                核心看点 0{idx}
+              </div>
+              <div style="font-size:36px;line-height:1.45;color:{palette['cover_fg']};font-weight:600;">
+                {html.escape(item)}
+              </div>
+            </div>
+            """
+            for idx, item in enumerate(highlights[:3], 1)
+        )
+        sub_block = (
+            f'<div style="font-size:34px;line-height:1.5;color:rgba(248,250,252,0.85);margin:0 0 34px 0;">{html.escape(subtitle)}</div>'
+            if subtitle
+            else ""
+        )
+        return (
+            sub_block
+            + f'<div style="margin-top:8px;">{items_html}</div>'
+            + (f'<div style="display:flex;flex-wrap:wrap;gap:14px;margin-top:20px;">{chips_html}</div>' if chips_html else "")
+        )
 
-    bullets_html = "".join(
+    if kind == "comparison" and len(bullets) >= 2:
+        left_title = html.escape(str(card.get("left_title") or "常见踩坑做法"))
+        right_title = html.escape(str(card.get("right_title") or "实测优化方案"))
+        mid = (len(bullets) + 1) // 2
+        left_rows = "".join(
+            f'<li style="margin:14px 0;font-size:31px;line-height:1.5;color:#7F1D1D;">• {html.escape(x)}</li>'
+            for x in bullets[:mid]
+        )
+        right_rows = "".join(
+            f'<li style="margin:14px 0;font-size:31px;line-height:1.5;color:#064E3B;">✓ {html.escape(x)}</li>'
+            for x in bullets[mid:]
+        )
+        return f"""
+        <div style="display:flex;flex-direction:column;gap:28px;margin-top:12px;">
+          <div style="background:#FEF2F2;border:2px solid #FECACA;border-radius:22px;padding:34px 36px;">
+            <div style="font-size:30px;font-weight:800;color:#DC2626;margin-bottom:16px;">✗ {left_title}</div>
+            <ul style="list-style:none;padding:0;margin:0;">{left_rows}</ul>
+          </div>
+          <div style="background:#ECFDF5;border:2px solid #A7F3D0;border-radius:22px;padding:34px 36px;">
+            <div style="font-size:30px;font-weight:800;color:#059669;margin-bottom:16px;">✓ {right_title}</div>
+            <ul style="list-style:none;padding:0;margin:0;">{right_rows}</ul>
+          </div>
+        </div>
+        """
+
+    if kind == "diagram" and diagram_data_uri:
+        notes_html = "".join(
+            f'<div style="background:{palette["body_card"]};border-left:8px solid {palette["secondary"]};'
+            f'border-radius:14px;padding:22px 28px;font-size:30px;line-height:1.45;color:{palette["body_fg"]};">{html.escape(b)}</div>'
+            for b in bullets[:2]
+        )
+        return f"""
+        <div style="display:flex;flex-direction:column;gap:24px;">
+          <div style="background:#FFFFFF;border:2px solid {palette['border']};border-radius:22px;padding:22px;
+                      box-shadow:0 10px 28px rgba(15,23,42,0.07);text-align:center;">
+            <img src="{diagram_data_uri}" style="width:100%;max-height:560px;object-fit:contain;border-radius:12px;"/>
+          </div>
+          {notes_html}
+        </div>
+        """
+
+    if kind == "steps":
+        step_cards = "".join(
+            f"""
+            <div style="display:flex;gap:24px;align-items:flex-start;background:{palette['body_card']};
+                        border-radius:20px;padding:28px 32px;margin-bottom:22px;
+                        border:1px solid {palette['border']};box-shadow:0 8px 22px rgba(15,23,42,0.05);">
+              <div style="min-width:68px;height:68px;border-radius:18px;background:{palette['accent']};color:#fff;
+                          display:flex;align-items:center;justify-content:center;font-size:32px;font-weight:800;">
+                0{idx}
+              </div>
+              <div style="font-size:34px;line-height:1.5;color:{palette['body_fg']};font-weight:600;">
+                {html.escape(item)}
+              </div>
+            </div>
+            """
+            for idx, item in enumerate(bullets[:4], 1)
+        )
+        return f'<div style="margin-top:8px;">{step_cards}</div>'
+
+    accent = palette["secondary"] if kind == "checklist" else palette["accent"]
+    count = max(1, len(bullets))
+    font_px = "37px" if count <= 3 else ("33px" if count == 4 else "29px")
+    pad_px = "32px 34px" if count <= 3 else "24px 30px"
+    blocks = "".join(
         f"""
-        <div style="background:{card_bg};border-left:8px solid {accent};border-radius:16px;
-                    padding:28px 32px;margin-bottom:24px;box-shadow:0 8px 24px rgba(15,23,42,0.06);">
-          <div style="font-size:36px;line-height:1.52;color:{bullet_fg};font-weight:500;">{html.escape(item)}</div>
+        <div style="background:{palette['body_card']};border-left:9px solid {accent};border-radius:18px;
+                    padding:{pad_px};margin-bottom:22px;border:1px solid {palette['border']};
+                    box-shadow:0 8px 24px rgba(15,23,42,0.05);">
+          <div style="font-size:{font_px};line-height:1.52;color:{palette['body_fg']};font-weight:500;">{html.escape(item)}</div>
         </div>
         """
         for item in bullets
     )
-    grid_overlay = (
-        "background-image:linear-gradient(rgba(148,163,184,0.12) 1px,transparent 1px),"
-        "linear-gradient(90deg,rgba(148,163,184,0.12) 1px,transparent 1px);background-size:48px 48px;"
+    takeaway = (
+        f'<div style="background:#FFF7ED;border:2px dashed {palette["accent"]};border-radius:16px;padding:24px 30px;'
+        f'margin-top:12px;font-size:30px;color:#9A3412;font-weight:600;">💬 {html.escape(subtitle)}</div>'
+        if subtitle
+        else ""
     )
+    return blocks + takeaway
+
+
+def _card_html(
+    card: dict[str, Any],
+    total_cards: int,
+    *,
+    theme_name: str = "editorial_warm",
+    diagram_data_uri: str = "",
+) -> str:
+    palette = CARD_THEMES.get(theme_name, CARD_THEMES["editorial_warm"])
+    idx = int(card.get("index") or 1)
+    kind = str(card.get("kind") or "content").casefold()
+    is_cover = kind == "cover"
+    kicker = html.escape(str(card.get("kicker") or f"Card {idx}"))
+    headline = html.escape(str(card.get("headline") or ""))
+    footer = html.escape(str(card.get("footer") or "AI 辅助排版制图 · 人工核验"))
+
+    bg = palette["cover_bg"] if is_cover else palette["body_bg"]
+    fg = palette["cover_fg"] if is_cover else palette["body_fg"]
+    accent = palette["accent"] if is_cover else (palette["secondary"] if kind == "checklist" else palette["accent"])
+    grid_overlay = (
+        "background-image:linear-gradient(rgba(148,163,184,0.11) 1px,transparent 1px),"
+        "linear-gradient(90deg,rgba(148,163,184,0.11) 1px,transparent 1px);background-size:48px 48px;"
+    )
+    headline_size = "70px" if (is_cover and len(headline) <= 14) else ("60px" if is_cover else "52px")
+    body_html = _render_card_body_html(card, palette, diagram_data_uri=diagram_data_uri)
+
     return f"""<!doctype html>
 <html lang="zh-CN">
 <head><meta charset="utf-8"/></head>
 <body style="margin:0;padding:0;width:1080px;height:1440px;background:{bg};{grid_overlay}
              font-family:'Noto Sans CJK SC','WenQuanYi Zen Hei','PingFang SC','Microsoft YaHei',sans-serif;
-             color:{fg};box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;padding:72px;">
-  <div>
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:44px;">
-      <span style="background:{accent};color:#fff;padding:12px 26px;border-radius:999px;font-size:28px;font-weight:700;letter-spacing:1px;">
+             color:{fg};box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;padding:68px;">
+  <div style="flex:1;display:flex;flex-direction:column;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:36px;">
+      <span style="background:{accent};color:#fff;padding:12px 28px;border-radius:999px;font-size:28px;font-weight:700;letter-spacing:1px;">
         {kicker}
       </span>
-      <span style="font-size:28px;color:{accent};font-weight:700;">{idx:02d} / {total_cards:02d}</span>
+      <span style="font-size:28px;color:{accent};font-weight:800;">{idx:02d} / {total_cards:02d}</span>
     </div>
-    <h1 style="font-size:{'66px' if is_cover else '54px'};line-height:1.32;margin:0 0 48px 0;font-weight:800;">
+    <h1 style="font-size:{headline_size};line-height:1.28;margin:0 0 34px 0;font-weight:800;">
       {headline}
     </h1>
-    <div style="margin-top:16px;">
-      {bullets_html}
+    <div style="flex:1;display:flex;flex-direction:column;justify-content:space-evenly;">
+      {body_html}
     </div>
   </div>
-  <div style="display:flex;justify-content:space-between;align-items:center;border-top:2px solid rgba(148,163,184,0.3);padding-top:28px;">
-    <span style="font-size:26px;opacity:0.82;">{footer}</span>
-    <span style="font-size:24px;opacity:0.72;">GB 45438-2025 · AI 辅助排版</span>
+  <div style="display:flex;justify-content:space-between;align-items:center;border-top:2px solid {palette['border']};padding-top:26px;margin-top:24px;">
+    <span style="font-size:26px;opacity:0.86;">{footer}</span>
+    <span style="font-size:24px;opacity:0.74;">GB 45438-2025 · AI 辅助排版</span>
   </div>
 </body>
 </html>"""
 
 
-def _render_cards_playwright(cards: list[dict[str, Any]], out_paths: list[Path], metadata: dict[str, str]) -> bool:
+def _render_cards_playwright(
+    cards: list[dict[str, Any]],
+    out_paths: list[Path],
+    metadata: dict[str, str],
+    *,
+    theme_name: str = "editorial_warm",
+    diagram_data_uri: str = "",
+) -> bool:
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
@@ -142,7 +319,10 @@ def _render_cards_playwright(cards: list[dict[str, Any]], out_paths: list[Path],
             try:
                 page = browser.new_page(viewport={"width": _CARD_WIDTH, "height": _CARD_HEIGHT}, device_scale_factor=1)
                 for card, out_path in zip(cards, out_paths):
-                    page.set_content(_card_html(card, total), wait_until="load")
+                    page.set_content(
+                        _card_html(card, total, theme_name=theme_name, diagram_data_uri=diagram_data_uri),
+                        wait_until="load",
+                    )
                     raw = page.screenshot(type="png")
                     out_path.write_bytes(inject_png_text_metadata(raw, metadata))
             finally:
@@ -170,36 +350,37 @@ def _render_cards_pillow(cards: list[dict[str, Any]], out_paths: list[Path], met
     total = len(cards)
     for card, out_path in zip(cards, out_paths):
         is_cover = card.get("kind") == "cover"
-        bg = (30, 36, 43) if is_cover else (251, 248, 243)
-        fg = (248, 250, 252) if is_cover else (30, 36, 43)
-        accent = (217, 93, 57) if is_cover else (180, 83, 9)
+        bg = (27, 36, 48) if is_cover else (250, 247, 242)
+        fg = (248, 250, 252) if is_cover else (30, 41, 59)
+        accent = (217, 93, 57) if is_cover else (15, 118, 110)
         img = Image.new("RGB", (_CARD_WIDTH, _CARD_HEIGHT), color=bg)
         draw = ImageDraw.Draw(img)
 
         idx = int(card.get("index") or 1)
-        draw.rectangle([72, 72, 420, 132], fill=accent)
-        draw.text((92, 86), str(card.get("kicker") or f"Card {idx}"), fill=(255, 255, 255), font=font_kicker)
-        draw.text((900, 86), f"{idx:02d}/{total:02d}", fill=accent, font=font_kicker)
+        draw.rectangle([68, 68, 430, 128], fill=accent)
+        draw.text((88, 82), str(card.get("kicker") or f"Card {idx}"), fill=(255, 255, 255), font=font_kicker)
+        draw.text((900, 82), f"{idx:02d}/{total:02d}", fill=accent, font=font_kicker)
 
-        y = 190
+        y = 184
         for line in textwrap.wrap(str(card.get("headline") or ""), width=16):
-            draw.text((72, y), line, fill=fg, font=font_title)
-            y += 72
-        y += 36
-        for bullet in card.get("bullets") or []:
-            wrapped = textwrap.wrap(str(bullet), width=24)
-            box_h = max(92, len(wrapped) * 48 + 36)
-            box_bg = (39, 48, 58) if is_cover else (255, 255, 255)
-            draw.rectangle([72, y, 1008, y + box_h], fill=box_bg)
-            draw.rectangle([72, y, 82, y + box_h], fill=accent)
-            ty = y + 18
+            draw.text((68, y), line, fill=fg, font=font_title)
+            y += 70
+        y += 32
+        items = list(card.get("highlights") or card.get("bullets") or [])
+        for bullet in items[:4]:
+            wrapped = textwrap.wrap(str(bullet), width=23)
+            box_h = max(108, len(wrapped) * 48 + 40)
+            box_bg = (38, 51, 68) if is_cover else (255, 255, 255)
+            draw.rectangle([68, y, 1012, y + box_h], fill=box_bg)
+            draw.rectangle([68, y, 80, y + box_h], fill=accent)
+            ty = y + 20
             for wline in wrapped:
                 draw.text((104, ty), wline, fill=fg, font=font_body)
                 ty += 48
-            y += box_h + 24
+            y += box_h + 26
 
-        draw.line([(72, 1330), (1008, 1330)], fill=(148, 163, 184), width=2)
-        draw.text((72, 1354), f"{card.get('footer') or ''} | GB 45438-2025", fill=fg, font=font_footer)
+        draw.line([(68, 1330), (1012, 1330)], fill=(148, 163, 184), width=2)
+        draw.text((68, 1356), f"{card.get('footer') or ''} | GB 45438-2025", fill=fg, font=font_footer)
 
         from io import BytesIO
 
@@ -214,8 +395,9 @@ def render_xhs_carousel(
     bundle: dict[str, Any],
     *,
     prefer_playwright: bool = True,
+    theme_name: str = "editorial_warm",
 ) -> dict[str, Any]:
-    """Render 1080x1440 Xiaohongshu PNG cards and 1-minute mobile copy-paste guide."""
+    """Render multi-layout 1080x1440 Xiaohongshu PNG cards and 1-minute mobile copy-paste guide."""
     config.ensure_workspace()
     bundle_dir = Path(str(bundle.get("bundle_dir") or ""))
     xhs_spec = bundle.get("xiaohongshu")
@@ -229,6 +411,11 @@ def render_xhs_carousel(
     pack_dir = assert_not_in_kmm_dir(config.xhs_handoff_dir / f"{date_str}-{slug}", config)
     pack_dir.mkdir(parents=True, exist_ok=True)
 
+    diagram_data_uri = ""
+    diag_png = Path(str(bundle.get("diagram_png") or (bundle_dir / "diagram.png")))
+    if diag_png.is_file():
+        diagram_data_uri = "data:image/png;base64," + base64.b64encode(diag_png.read_bytes()).decode("ascii")
+
     cards = list(xhs_spec.get("cards") or [])
     out_paths = [
         pack_dir / ("01_封面.png" if idx == 1 else f"{idx:02d}_内容卡.png")
@@ -238,19 +425,25 @@ def render_xhs_carousel(
     metadata = {
         "AI-Assisted": "true",
         "Standard": "GB-45438-2025",
-        "Generator": "ai-self-media-studio-v2",
+        "Generator": "ai-self-media-studio-v2.3",
         "Platform": "xiaohongshu-manual-handoff",
     }
 
     backend = "playwright"
-    rendered = prefer_playwright and _render_cards_playwright(cards, out_paths, metadata)
+    rendered = prefer_playwright and _render_cards_playwright(
+        cards,
+        out_paths,
+        metadata,
+        theme_name=theme_name,
+        diagram_data_uri=diagram_data_uri,
+    )
     if not rendered:
         backend = "pillow"
         rendered = _render_cards_pillow(cards, out_paths, metadata)
     if not rendered:
         backend = "stdlib_png_fallback"
-        for idx, (card, out_path) in enumerate(zip(cards, out_paths)):
-            rgb = (30, 36, 43) if idx == 0 else (251, 248, 243)
+        for idx, (_card, out_path) in enumerate(zip(cards, out_paths)):
+            rgb = (27, 36, 48) if idx == 0 else (250, 247, 242)
             out_path.write_bytes(_encode_solid_png(_CARD_WIDTH, _CARD_HEIGHT, rgb, metadata))
 
     titles = list(xhs_spec.get("titles") or [])
@@ -264,7 +457,7 @@ def render_xhs_carousel(
             "",
             "> **发布红线：** 小红书严禁自动发布！请打开手机小红书 App 依次选图、粘贴标题正文并手动勾选 **「AI 辅助创作」** 声明后发布。",
             "",
-            "## 一、备选标题（均严格 <= 20 字，任选一条直接粘贴）",
+            "## 一、备选标题（词边界完整，严格 <= 20 字）",
             *[f"{i}. `{t}` （{len(t)} 字）" for i, t in enumerate(titles[:3], 1)],
             "",
             "## 二、可直接复制的正文",
@@ -278,8 +471,8 @@ def render_xhs_carousel(
             "## 四、图片上传顺序（3:4 竖版 `1080x1440`）",
             card_list_md,
             "",
-            f"- 渲染引擎：`{backend}`",
-            "- 隐私说明：本包已通过企业脱敏与 GB 45438-2025 合规检查。",
+            f"- 视觉主题：`{theme_name}` · 渲染引擎：`{backend}`",
+            "- 合规说明：本包已通过企业脱敏、平台防限流及 GB 45438-2025 合规门禁。",
         ]
     ).rstrip() + "\n"
 
@@ -293,35 +486,14 @@ def render_xhs_carousel(
         "card_count": len(out_paths),
         "dimensions": f"{_CARD_WIDTH}x{_CARD_HEIGHT}",
         "renderer": backend,
+        "theme": theme_name,
         "titles": titles[:3],
     }
 
 
 def render_diagram_svg(title: str, steps: list[str], output_path: Path | str) -> str:
-    """Render a crisp zero-cost SVG workflow diagram for technical articles."""
-    target = Path(output_path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    clean_steps = [str(s).strip() for s in steps if str(s).strip()][:6] or ["Input", "Process", "Output"]
-    width = max(720, 180 * len(clean_steps) + 80)
-    height = 240
-    parts = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
-        '<rect width="100%" height="100%" rx="16" fill="#FBF8F3"/>',
-        f'<text x="36" y="48" font-size="22" font-weight="700" fill="#1E242B" font-family="sans-serif">{html.escape(title)}</text>',
-    ]
-    x = 36
-    box_w = 148
-    gap = 32
-    for idx, step in enumerate(clean_steps):
-        parts.append(f'<rect x="{x}" y="86" width="{box_w}" height="96" rx="12" fill="#FFFFFF" stroke="#D95D39" stroke-width="2.5"/>')
-        parts.append(f'<text x="{x + 14}" y="118" font-size="13" font-weight="700" fill="#D95D39" font-family="sans-serif">STEP {idx + 1}</text>')
-        parts.append(f'<text x="{x + 14}" y="148" font-size="15" font-weight="600" fill="#1E242B" font-family="sans-serif">{html.escape(step[:14])}</text>')
-        if idx < len(clean_steps) - 1:
-            ax1 = x + box_w + 4
-            ax2 = x + box_w + gap - 4
-            parts.append(f'<line x1="{ax1}" y1="134" x2="{ax2}" y2="134" stroke="#64748B" stroke-width="2.5"/>')
-        x += box_w + gap
-    parts.append("</svg>")
-    svg = "\n".join(parts)
-    target.write_text(svg, encoding="utf-8")
-    return str(target)
+    """Backward-compatible wrapper delegating to the Excalidraw-inspired diagram engine."""
+    from .diagrams import render_excalidraw_diagram
+
+    res = render_excalidraw_diagram(steps, title, output_path, prefer_playwright=False)
+    return str(res["svg_path"])

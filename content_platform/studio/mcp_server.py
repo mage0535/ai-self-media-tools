@@ -4,18 +4,21 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from .composer import compose_master_and_adaptations
 from .config import PolicyViolationError, StudioConfig, load_studio_config
+from .garden import export_garden_article
 from .gates import run_all_gates
-from .ledger import StudioLedger, build_health_digest
-from .publishers import push_platform_draft
+from .ledger import StudioLedger, build_health_digest, sync_external_metrics
+from .podcast import build_podcast_overview
+from .publishers import check_wechat_token_health, push_platform_draft
 from .sources import fetch_public_trends, generate_topic_brief, scan_kmm_notes
 from .video import build_video_pack
 
-SERVER_INFO = {"name": "ai-self-media-studio", "version": "2.0.0"}
+SERVER_INFO = {"name": "ai-self-media-studio", "version": "2.3.0"}
 PROTOCOL_VERSION = "2024-11-05"
 
 
@@ -49,7 +52,10 @@ def _tool_definitions() -> list[dict[str, Any]]:
                     "include_admin_template": {"type": "boolean"},
                     "render_xhs_pack": {"type": "boolean", "default": True},
                     "sync_xhs": {"type": "boolean", "default": True},
-                    "use_llm": {"type": "boolean", "default": False},
+                    "xhs_theme": {"type": "string", "default": ""},
+                    "use_llm": {"type": "boolean"},
+                    "export_garden": {"type": "boolean", "default": False},
+                    "build_podcast": {"type": "boolean", "default": False},
                 },
                 "required": ["topic"],
             },
@@ -64,6 +70,7 @@ def _tool_definitions() -> list[dict[str, Any]]:
                     "bundle_dir": {"type": "string"},
                     "dry_run": {"type": "boolean", "default": False},
                     "sync_xhs": {"type": "boolean", "default": True},
+                    "xhs_theme": {"type": "string", "default": ""},
                 },
                 "required": ["platform", "bundle_dir"],
             },
@@ -85,7 +92,12 @@ def _tool_definitions() -> list[dict[str, Any]]:
         {
             "name": "studio_health_digest",
             "description": "Return the 4-metric Studio health digest: 24h drafts created, Xiaohongshu manual packs ready, active blockers, and <7d cookie warnings.",
-            "inputSchema": {"type": "object", "properties": {}},
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "check_wechat_token": {"type": "boolean", "default": False},
+                },
+            },
         },
         {
             "name": "studio_record_metrics",
@@ -108,7 +120,7 @@ def _tool_definitions() -> list[dict[str, Any]]:
         },
         {
             "name": "studio_build_video_pack",
-            "description": "Build a 9:16 Pet Knowledge / Explainer short-video pack with fixed virtual IP anchor, local TTS, FFmpeg metadata preservation, Pet Safety gate, and CV QC.",
+            "description": "Build a 9:16 Pet Knowledge / Explainer short-video pack with fixed virtual IP anchor, Ken Burns motion, optional stock B-roll, JianYing draft export, local TTS, FFmpeg metadata preservation, Pet Safety gate, and CV QC.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -116,9 +128,43 @@ def _tool_definitions() -> list[dict[str, Any]]:
                     "pet_profile_id": {"type": "string", "default": "tuanzi_orange_cat"},
                     "render_video": {"type": "boolean", "default": True},
                     "use_edge_tts": {"type": "boolean", "default": True},
+                    "fetch_stock": {"type": "boolean", "default": False},
+                    "export_jianying": {"type": "boolean", "default": True},
+                    "run_qc": {"type": "boolean", "default": True},
                 },
                 "required": ["topic"],
             },
+        },
+        {
+            "name": "studio_build_podcast",
+            "description": "Generate a dual-host Chinese Audio Overview / mini-podcast MP3 and dialogue script from a bundle directory.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "bundle_dir": {"type": "string"},
+                    "use_edge_tts": {"type": "boolean", "default": True},
+                    "use_llm": {"type": "boolean"},
+                },
+                "required": ["bundle_dir"],
+            },
+        },
+        {
+            "name": "studio_export_garden",
+            "description": "Export a Quartz/Astro Digital Garden article with Schema.org TechArticle JSON-LD, Excalidraw diagram, downloadable checklist kit, and optional English summary.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "bundle_dir": {"type": "string"},
+                    "include_english": {"type": "boolean", "default": True},
+                    "sync_onedrive": {"type": "boolean", "default": False},
+                },
+                "required": ["bundle_dir"],
+            },
+        },
+        {
+            "name": "studio_sync_metrics",
+            "description": "Idempotently sync performance snapshots into the local SQLite ledger and compute pillar weights.",
+            "inputSchema": {"type": "object", "properties": {}},
         },
     ]
 
@@ -132,26 +178,33 @@ def call_tool(name: str, arguments: dict[str, Any], *, config: StudioConfig | No
     args = arguments if isinstance(arguments, dict) else {}
 
     if name == "studio_scan_topics":
+        store = StudioLedger(cfg.db_path)
         notes = scan_kmm_notes(cfg.kmm_notes_dir, limit=20, query=str(args.get("query") or ""))
-        sources = ("offline",) if args.get("offline_only") else ("hackernews", "github")
+        sources = ("offline",) if args.get("offline_only") else ("chinese_tech", "github_issues", "github", "hackernews")
+        rss_urls = tuple(args.get("rss_urls") or ()) or cfg.wechat_rss_urls
         trend_res = fetch_public_trends(
             sources=sources,
-            rss_urls=tuple(args.get("rss_urls") or ()),
+            rss_urls=rss_urls,
+            dailyhot_base_url=cfg.dailyhot_base_url,
         )
+        weights = store.compute_pillar_weights()
         brief = generate_topic_brief(
             cfg,
             kmm_notes=notes,
             trends=trend_res["items"],
             pillar_focus=str(args.get("pillar") or ""),
+            pillar_weights=weights,
             top_n=int(args.get("top_n") or 4),
         )
         brief["trend_sources"] = trend_res["source_status"]
+        brief["pillar_weights"] = weights
         return brief
 
     if name == "studio_generate_bundle":
         topic = str(args.get("topic") or "").strip()
         if not topic:
             raise ValueError("topic is required")
+        raw_use_llm = args.get("use_llm")
         bundle = compose_master_and_adaptations(
             cfg,
             topic=topic,
@@ -160,7 +213,7 @@ def call_tool(name: str, arguments: dict[str, Any], *, config: StudioConfig | No
             evidence_urls=list(args.get("evidence_urls") or ()),
             kmm_note_ref=str(args.get("kmm_note_ref") or ""),
             include_admin_template=args.get("include_admin_template"),
-            use_llm=bool(args.get("use_llm", False)),
+            use_llm=None if raw_use_llm is None else bool(raw_use_llm),
         )
         if args.get("render_xhs_pack", True):
             bundle["xiaohongshu_delivery"] = push_platform_draft(
@@ -169,7 +222,12 @@ def call_tool(name: str, arguments: dict[str, Any], *, config: StudioConfig | No
                 cfg,
                 dry_run=not bool(args.get("sync_xhs", True)),
                 sync_xhs=bool(args.get("sync_xhs", True)),
+                xhs_theme=str(args.get("xhs_theme") or ""),
             )
+        if args.get("export_garden"):
+            bundle["garden_export"] = export_garden_article(cfg, bundle)
+        if args.get("build_podcast"):
+            bundle["podcast_overview"] = build_podcast_overview(cfg, bundle, use_edge_tts=True, use_llm=None if raw_use_llm is None else bool(raw_use_llm))
         return bundle
 
     if name == "studio_push_draft":
@@ -182,6 +240,7 @@ def call_tool(name: str, arguments: dict[str, Any], *, config: StudioConfig | No
             dry_run=bool(args.get("dry_run", False)),
             auto_publish=False,
             sync_xhs=bool(args.get("sync_xhs", True)),
+            xhs_theme=str(args.get("xhs_theme") or ""),
         )
 
     if name == "studio_check_gates":
@@ -196,7 +255,10 @@ def call_tool(name: str, arguments: dict[str, Any], *, config: StudioConfig | No
         return report.to_dict()
 
     if name == "studio_health_digest":
-        return build_health_digest(cfg)
+        digest = build_health_digest(cfg)
+        if args.get("check_wechat_token"):
+            digest["wechat_token"] = check_wechat_token_health(cfg)
+        return digest
 
     if name == "studio_record_metrics":
         ledger = StudioLedger(cfg.db_path)
@@ -230,7 +292,36 @@ def call_tool(name: str, arguments: dict[str, Any], *, config: StudioConfig | No
             pet_profile_id=str(args.get("pet_profile_id") or "tuanzi_orange_cat"),
             render_video=bool(args.get("render_video", True)),
             use_edge_tts=bool(args.get("use_edge_tts", True)),
+            fetch_stock=bool(args.get("fetch_stock", False)),
+            export_jianying=bool(args.get("export_jianying", True)),
+            run_qc=bool(args.get("run_qc", True)),
         )
+
+    if name == "studio_build_podcast":
+        bundle_dir = str(args.get("bundle_dir") or "").strip()
+        if not bundle_dir:
+            raise ValueError("bundle_dir is required")
+        raw_use_llm = args.get("use_llm")
+        return build_podcast_overview(
+            cfg,
+            Path(bundle_dir),
+            use_edge_tts=bool(args.get("use_edge_tts", True)),
+            use_llm=None if raw_use_llm is None else bool(raw_use_llm),
+        )
+
+    if name == "studio_export_garden":
+        bundle_dir = str(args.get("bundle_dir") or "").strip()
+        if not bundle_dir:
+            raise ValueError("bundle_dir is required")
+        return export_garden_article(
+            cfg,
+            Path(bundle_dir),
+            include_english=bool(args.get("include_english", True)),
+            sync_onedrive=bool(args.get("sync_onedrive", False)),
+        )
+
+    if name == "studio_sync_metrics":
+        return sync_external_metrics(cfg)
 
     raise KeyError(f"unknown tool: {name}")
 

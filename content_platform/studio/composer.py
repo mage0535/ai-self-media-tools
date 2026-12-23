@@ -1,102 +1,67 @@
-"""One-evidence-master-draft -> four platform-native adaptations + gates composer."""
+"""Evidence-anchored, multi-perspective composer with Critique-Refine loop and Excalidraw diagrams."""
 
 from __future__ import annotations
 
 import json
 import re
-import time
-import urllib.error
-import urllib.request
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
 from .config import PILLAR_LABELS, StudioConfig, assert_not_in_kmm_dir
+from .diagrams import render_excalidraw_diagram
 from .gates import run_all_gates
 from .ledger import StudioLedger
-from .templates import generate_admin_sop_template, load_voice_profile, render_wechat_html
+from .llm import StudioLLMClient
+from .sources import read_kmm_note_full, strip_yaml_frontmatter, suggest_search_queries
+from .templates import generate_admin_sop_template, load_voice_profile, render_wechat_html, smart_xhs_title
 
 
 def _slugify(text: str) -> str:
     cleaned = re.sub(r"[^\w\u4e00-\u9fff-]+", "-", text.strip()).strip("-")
-    return cleaned[:40] or "topic"
+    return cleaned[:42] or "topic"
 
 
-def _clamp_xhs_title(title: str, max_len: int = 20) -> str:
-    t = re.sub(r"\s+", " ", title).strip()
-    if len(t) <= max_len:
-        return t
-    return t[: max_len - 1].rstrip() + "…"
-
-
-def _default_llm_call(config: StudioConfig, prompt: str) -> tuple[str, dict[str, Any]] | None:
-    """Optional OpenAI-compatible enrichment call; returns None when not configured or unreachable."""
-    if not (config.llm_base_url and config.llm_api_key and config.llm_model):
-        return None
-    endpoint = f"{config.llm_base_url}/chat/completions"
-    payload = {
-        "model": config.llm_model,
-        "messages": [
-            {
-                "role": "system",
-                "content": (
-                    "你是一线工程与企业 AI 落地作者。严格遵守：只引用给定证据、不用AI套话、不泄露任何企业私密信息、"
-                    "给出具体步骤/取舍/可复核清单。"
-                ),
-            },
-            {"role": "user", "content": prompt},
-        ],
-        "temperature": 0.4,
-    }
-    req = urllib.request.Request(
-        endpoint,
-        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {config.llm_api_key}",
-        },
-        method="POST",
-    )
-    started = time.perf_counter()
+def _extract_json_block(raw: str) -> dict[str, Any] | None:
+    text = raw.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text)
+        text = re.sub(r"\s*```\s*$", "", text)
     try:
-        with urllib.request.urlopen(req, timeout=45) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
-        content = str((((body.get("choices") or [{}])[0]).get("message") or {}).get("content") or "").strip()
-        usage = body.get("usage") or {}
-        if not content:
+        parsed = json.loads(text)
+        return parsed if isinstance(parsed, dict) else None
+    except ValueError:
+        m = re.search(r"\{.*\}", text, re.DOTALL)
+        if not m:
             return None
-        return content, {
-            "provider": "openai_compatible",
-            "model": config.llm_model,
-            "input_tokens": int(usage.get("prompt_tokens") or 0),
-            "output_tokens": int(usage.get("completion_tokens") or 0),
-            "latency_ms": int((time.perf_counter() - started) * 1000),
-        }
-    except (urllib.error.URLError, TimeoutError, ValueError, KeyError, OSError):
-        return None
+        try:
+            parsed = json.loads(m.group(0))
+            return parsed if isinstance(parsed, dict) else None
+        except ValueError:
+            return None
 
 
 def _build_title_variants(topic: str, pillar: str) -> list[str]:
-    short = topic.split("：")[0].strip()[:24]
+    short = smart_xhs_title(topic, max_len=24)
     if pillar == "enterprise_admin_ai":
         return [
-            f"{short}：我用这套脱敏 SOP 把每天 45 分钟压到 8 分钟",
-            f"企业行政别硬啃手工台账了：{short} 的 4 步可抄作业流程",
-            f"踩坑复盘｜{short} 上线前最容易忽视的 3 条防泄密边界",
-            f"零新增预算跑通 {short}：附脱敏 Prompt 与检查清单",
+            f"{short}：可落地的企业脱敏 SOP 与检查清单",
+            f"企业行政效率实操｜{short} 的 4 步自动化分工与避坑",
+            f"踩坑复盘：{short} 上线前必须先堵住的 3 条泄密边界",
+            f"{short} 实战拆解：如何把人工重复工时压进结构化流程",
         ]
     if pillar == "manufacturing_ai":
         return [
-            f"{short} 落地真相：为什么先做确定性预筛反而更稳更省",
+            f"{short} 落地真相：先上确定性预筛为何比硬怼大模型更稳",
             f"产线与企业场景实测｜{short} 的工程取舍与防翻车清单",
             f"别急着上全自动：我在 {short} 踩过的 3 个工程坑",
             f"{short}：从故障复盘到稳定运行的 4 项硬指标",
         ]
     return [
-        f"实测 {short}：把旧架构拆小之后，故障率直接归零了",
-        f"{short} 避坑指南：少改底层硬锁，用独立服务解耦才是正解",
-        f"复盘｜为什么我放弃大而全改造，改用 {short} 模块化方案",
-        f"{short} 实战：1 套可运行配置与上线核验清单",
+        f"实测拆解 {short}：架构边界、真实痛点与可复现清单",
+        f"{short} 避坑指南：少改耦合底座，用独立模块逐步替换",
+        f"复盘｜{short} 的方案对比与一线运维取舍",
+        f"{short} 实战记录：附步骤清单与前置门禁检查命令",
     ]
 
 
@@ -104,71 +69,99 @@ def _build_cover_concepts(topic: str, pillar: str) -> list[dict[str, str]]:
     return [
         {
             "id": "cover_editorial",
-            "title": "极简编辑室工程卡片风（推荐用于掘金/知乎首图）",
+            "title": "极简工程手绘卡片风（推荐用于掘金/知乎首图）",
             "image_priority_route": "cloudflare -> openai-codex",
-            "prompt": f"Clean editorial technical cover illustration on warm cream grid background representing '{topic}', minimal terracotta orange accent diagram lines, zero text in image, 3:2 landscape.",
+            "prompt": f"Clean hand-drawn editorial technical cover on warm cream grid representing '{topic[:40]}', terracotta accent schematic boxes, zero overlay text, 3:2 landscape.",
         },
         {
             "id": "cover_real_scene",
             "title": "真实办公/工位场景纪实风（推荐用于公众号封面）",
             "image_priority_route": "stock -> cloudflare -> openai-codex",
-            "prompt": f"Authentic workplace desk / manufacturing workstation photo showing structured checklists and workflow monitor, natural daylight, zero logos or private data, 16:9 landscape.",
+            "prompt": f"Authentic workplace desk or hardware workbench representing '{topic[:40]}', natural daylight, crisp checklist layout, zero logos or private data, 16:9 landscape.",
         },
     ]
 
 
-def _compose_structured_texts(
+def _extract_key_points(note_text: str, summary: str) -> tuple[list[str], str]:
+    clean = strip_yaml_frontmatter(note_text)
+    headings = [m.group(1).strip() for m in re.finditer(r"^#{1,3}\s+(.+?)\s*$", clean, re.MULTILINE)]
+    bullets = [
+        ln.strip(" -*>\t")
+        for ln in clean.splitlines()
+        if ln.strip().startswith(("-", "*", "1.", "2.", "3.")) and "http" not in ln and len(ln.strip()) > 8
+    ]
+    points = [p[:90] for p in (bullets[:4] or headings[1:5])]
+    lead = summary.strip() or (" ".join(bullets[:2])[:220] if bullets else "基于已核验一手笔记与实操边界整理。")
+    return points, lead
+
+
+def _compose_offline_fallback(
     *,
     topic: str,
     pillar: str,
     summary: str,
+    note_text: str,
+    note_headings: list[str],
     evidence_urls: list[str],
     kmm_note_ref: str,
     titles: list[str],
     cover_concepts: list[dict[str, str]],
     include_admin_template: bool,
-    llm_enrichment: str = "",
 ) -> dict[str, Any]:
-    sources_md = "\n".join(f"- 公开核验来源：{url}" for url in evidence_urls) if evidence_urls else "- 来源说明：基于工作流实测记录（未引用未经核验外部指标）"
+    points, lead = _extract_key_points(note_text, summary)
+    sources_md = (
+        "\n".join(f"- 公开核验来源：{url}" for url in evidence_urls)
+        if evidence_urls
+        else "- 来源说明：基于工作流实测记录（未引用未经核验外部指标）"
+    )
     if kmm_note_ref:
         sources_md += f"\n- 关联知识库沉淀（只读引用）：`{kmm_note_ref}`"
 
     admin_block = generate_admin_sop_template(topic) if include_admin_template else ""
-    extra_note = f"\n\n### 模型辅助补充视角\n\n{llm_enrichment.strip()}" if llm_enrichment else ""
+    flow_nodes = note_headings[1:5] if len(note_headings) >= 3 else [
+        "只读知识/一手资料",
+        "多视角事实核验",
+        "门禁脱敏与去套话",
+        "分端草稿箱交付",
+    ]
+    mermaid_code = "\n".join(
+        [
+            "flowchart LR",
+            f"    A[{flow_nodes[0][:14]}] --> B[{flow_nodes[1][:14] if len(flow_nodes) > 1 else '结构拆解'}]",
+            f"    B --> C[{flow_nodes[2][:14] if len(flow_nodes) > 2 else '合规门禁'}]",
+            f"    C --> D[{flow_nodes[3][:14] if len(flow_nodes) > 3 else '多端草稿交付'}]",
+        ]
+    )
+    bullet_section = "\n".join(f"- {pt}" for pt in (points or ["保留可核验出处并明确工程取舍边界", "先验证关键路径再扩大自动化范围"]))
+    search_kws = suggest_search_queries(topic, pillar)
 
     master_md = "\n".join(
         [
             f"# {titles[0]}",
             "",
-            f"> 主轴：{PILLAR_LABELS.get(pillar, pillar)}｜定位：一线实操与边界拆解",
+            f"> 主轴：{PILLAR_LABELS.get(pillar, pillar)}｜定位：一线实操与边界拆解｜长尾搜索词：`{'` / `'.join(search_kws)}`",
             "",
-            "## 1. 先说结论与实测背景",
-            f"很多团队推进「{topic}」时卡住，往往不是模型能力不够，而是把高风险全自动耦合、缺少前置确定性检查与隐私脱敏网关放在同一条链路里。",
-            summary or "本次采用“核心网关解耦 + 确定性预检 + 人工保留最终发布权”的三段式改造，把排障耗时显著压缩。",
+            "## 1. 先说结论与核心依据",
+            f"围绕「{topic}」，真正决定工程和内容落地质量的，不是堆叠概念，而是先把事实边界、取舍代价与验证步骤摆上桌面。",
+            lead,
             "",
-            "## 2. 事实依据与参考出处",
+            "## 2. 一手要点拆解（来自沉淀笔记与公开核验）",
+            bullet_section,
+            "",
+            "![核心架构与流程示意图](./diagram.png)",
+            "",
+            "## 3. 架构流程图",
+            "```mermaid",
+            mermaid_code,
+            "```",
+            "",
+            "## 4. 事实依据与参考出处",
             sources_md,
             "",
-            "## 3. 架构取舍与核心步骤（可复现）",
-            "```text",
-            "[只读知识库 + 公开热榜] -> [3-5个选题简报] -> [人工拍板]",
-            "        |",
-            "        v",
-            "[1篇证据母稿] -> [企业脱敏 + 去AI味 + GB45438合规门禁]",
-            "        |",
-            "        +--> 掘金草稿 / 知乎草稿 / 公众号草稿箱 / 小红书3:4手工包",
-            "```",
-            "1. **独立进程服务化：** 用独立本地服务与标准接口承担新能力，不直接改动原有核心稳定性文件。",
-            "2. **门禁前置校验：** 在草稿投递前统一执行敏感词脱敏、AI 套话拦截以及元数据保留检查。",
-            "3. **人机协同底线：** 长文直达各平台草稿箱等待人工最后微调；小红书严格仅产出手机端 1 分钟粘贴包，绝不冒进自动发布。",
-            "",
-            "## 4. 备选标题矩阵（4选1）",
+            "## 5. 备选标题与封面方案",
             *[f"{i}. {t}" for i, t in enumerate(titles, 1)],
-            "",
-            "## 5. 封面视觉方案（遵循 `stock -> cloudflare -> openai-codex`）",
-            *[f"- **{c['title']}**（路由：`{c['image_priority_route']}`）\n  - Prompt: `{c['prompt']}`" for c in cover_concepts],
+            *[f"- **{c['title']}**（`{c['image_priority_route']}`）：`{c['prompt']}`" for c in cover_concepts],
             *(["", admin_block] if admin_block else []),
-            *(["", extra_note.strip()] if extra_note else []),
         ]
     ).strip()
 
@@ -176,32 +169,26 @@ def _compose_structured_texts(
         [
             f"# {titles[0]}",
             "",
-            f"在实践「{topic}」的过程中，最容易拖垮日常运行效率的，往往不是主算法，而是紧耦合脚本里的配置漂移、无幂等重试与缺少确定性前置校验。",
+            f"在落地「{topic}」的过程中，最容易耗费排查时间的地方，往往藏在环境依赖、数据边界与静默降级策略里。{lead}",
             "",
-            "## 问题拆解：为什么要把 Studio 层与旧脚本解耦",
-            f"- 现象：{summary or '多端分发、热榜抓取与视觉质检挤在同套历史逻辑里，牵一发动全身。'}",
-            "- 方案：新增独立 `studio` 模块与轻量 HTTP/MCP 守护进程，原有任务哈希校验保持 `0` 漂移。",
+            "## 核心原理与拆解要点",
+            bullet_section,
             "",
-            "## 最小可运行架构图",
+            "![工程流程手绘图](./diagram.png)",
+            "",
+            "## 架构链路",
             "```mermaid",
-            "flowchart LR",
-            "    A[只读笔记 / 公开趋势] --> B[选题简报 HITL]",
-            "    B --> C[证据母稿生成]",
-            "    C --> D{三道门禁: 脱敏 / 去AI味 / GB45438}",
-            "    D -->|通过| E[4端原生格式 + 小红书3:4卡片包]",
+            mermaid_code,
             "```",
             "",
-            "## 关键核验点与工程代价",
-            "1. **确定性优先：** 内容入草稿箱前跑本地正则脱敏与 `Anti-Slop` 评分（阈值 `>=70`），拦截不依赖额外昂贵接口。",
-            "2. **跨进程隔离：** 通过本地只读端口 + Bearer 令牌 + 无代理直连配置，使助手网关稳定调用本地能力。",
-            "3. **真实来源约束：**",
-            sources_md,
-            "",
-            "## 上线检查命令示例",
+            "## 上线验证命令与门禁检查",
             "```bash",
-            "content-platform studio check-gates --platform juejin --file draft.md",
+            "content-platform studio check-gates --platform juejin --file juejin.md",
             "content-platform studio health",
             "```",
+            "",
+            "## 参考来源",
+            sources_md,
             *(["", admin_block] if include_admin_template else []),
         ]
     ).strip()
@@ -210,21 +197,23 @@ def _compose_structured_texts(
         [
             f"# {titles[1] if len(titles) > 1 else titles[0]}",
             "",
-            f"**先给结论：** 围绕「{topic}」，最划算的做法不是一次性购买重型商业套件，而是先搭好「只读知识源 + 证据母稿 + 安全脱敏门禁 + 草稿箱人工终审」的最小闭环。",
+            f"**先给结论：** 推进「{topic}」时，建议优先基于一手实测资料搭出最小验证闭环，再决定是否投入复杂自动化，避免无证据放大维护成本。",
             "",
-            "## 一、为什么多数自媒体/办公自动化跑不长？",
-            f"{summary or '常见误区在于一上来追求全平台无人值守自动发布，结果一旦触发格式差异或敏感表述，维护成本反而高于手写。'}",
+            "## 一、关键事实与拆解要点",
+            lead,
             "",
-            "## 二、三种推进路线对比（实操取舍）",
-            "| 对比维度 | 手工零散复制 | 纯黑盒全自动发布 | 本次方案：1 母稿 + 门禁 + 草稿箱 HITL |",
+            bullet_section,
+            "",
+            "![架构对比手绘图](./diagram.png)",
+            "",
+            "## 二、三种推进策略对比",
+            "| 对比维度 | 手工零散整理 | 盲目全自动生成 | 证据驱动 + 门禁 + 草稿箱闭环 |",
             "| --- | --- | --- | --- |",
-            "| 数据与隐私风险 | 中（靠人眼检查） | 高（误发难撤回） | 低（前置自动脱敏扫描 + 不直接公开发布） |",
-            "| 多端适配度 | 差（排版易错乱） | 一般（模板味重） | 高（掘金/知乎/公众号/小红书分别原生重构） |",
-            "| 维护成本 | 低但耗时 | 极高（易被风控/改版打断） | 可控（模块化与零成本渲染兜底） |",
+            "| 隐私与合规风险 | 依赖人工自查 | 极高（易带出敏感信息或触风控） | 低（前置正则/词表脱敏 + 违禁词阻断） |",
+            "| 内容真实密度 | 稳定但耗时 | 空话多、同质化严重 | 基于原文与实测步骤重构，保留出处 |",
+            "| 持续维护成本 | 低 | 易受平台规则与接口变动打断 | 模块化解耦，失败降级可控 |",
             "",
-            "## 三、适用边界与事实来源",
-            "- **适用：** 工程实践复盘、企业行政流程沉淀、开源工具测评，以及需严格保护企业隐私的个人品牌团队。",
-            "- **不适用：** 试图绕过平台规则进行纯搬运洗稿或虚假营销的场景。",
+            "## 三、适用边界与出处",
             sources_md,
             *(["", admin_block] if include_admin_template else []),
         ]
@@ -232,15 +221,15 @@ def _compose_structured_texts(
 
     wechat_md = "\n".join(
         [
-            f"> 这篇不讲空泛概念，只拆一个问题：围绕「{topic}」，怎样在不增加隐私风险的前提下，把经验沉淀变成每天都能稳稳产出的标准化动作。",
+            f"> [!TIP] 导读：这篇围绕「{topic}」，不谈虚概念，只讲实操拆解、踩坑边界与可复用的执行步骤。",
             "",
-            "## 一、先看一个真实的工作痛点",
-            summary or "很多做技术、运营或企业行政的同事都有同感：日常踩了不少坑，也存了不少笔记，可真到要对外输出一篇靠谱文章时，光是整理出处、调整排版、排查公司敏感信息就耗掉大半个晚上。",
+            "## 一、先把背景和核心问题对齐",
+            lead,
             "",
-            "## 二、把复杂流程砍成“三道关 + 草稿箱收口”",
-            "1. **第一关：安全脱敏红线。** 自动排查客户名、手机号、内网路径与报价数字，宁可保守替换，也不把风险带出公司边界。",
-            "2. **第二关：去 AI 套话。** 强制用真实问题、对比数据和检查步骤开篇，把空话全部删掉。",
-            "3. **第三关：平台原生排版与合规标记。** 公众号走手机端易读的短段落与重点提示框，同时按 GB 45438-2025 保留合规声明。",
+            "## 二、核心要点一览",
+            bullet_section,
+            "",
+            "![一图看懂执行链路](./diagram.png)",
             "",
             "## 三、本次参考来源（可核验）",
             sources_md,
@@ -248,95 +237,89 @@ def _compose_structured_texts(
         ]
     ).strip()
 
-    wechat_title = titles[2] if len(titles) > 2 else titles[0]
-    wechat_html = render_wechat_html(wechat_md, title=wechat_title)
-
     xhs_titles = [
-        _clamp_xhs_title(f"{topic[:11]}防翻车指南💡"),
-        _clamp_xhs_title(f"亲测省时80%｜{topic[:10]}SOP"),
-        _clamp_xhs_title(f"别再踩坑了！{topic[:11]}"),
+        smart_xhs_title(topic, suffix="｜避坑指南💡", max_len=20),
+        smart_xhs_title(topic, prefix="实战复盘：", max_len=20),
+        smart_xhs_title(topic, suffix=" 核心要点梳理", max_len=20),
     ]
+    core_b = points or [lead[:60], "明确适用前提与边界代价", "保留完整参考出处便于复核"]
     xhs_cards = [
         {
             "index": 1,
             "kind": "cover",
             "kicker": "一线实操笔记 · 2026",
             "headline": xhs_titles[0],
-            "bullets": [f"主轴：{PILLAR_LABELS.get(pillar, pillar)}", "1 篇母稿拆出 4 端原生内容 · 含检查清单"],
-            "footer": "AI 辅助排版制图 · 人工核验发布",
+            "subtitle": f"主轴：{PILLAR_LABELS.get(pillar, pillar)}",
+            "highlights": core_b[:3],
+            "chips": search_kws[:3],
+            "footer": "1 篇母稿重构 · 含结构图与自查清单",
         },
         {
             "index": 2,
-            "kind": "content",
-            "kicker": "01 / 为什么总翻车",
-            "headline": "问题不在模型，而在缺了前置门禁",
-            "bullets": [
-                "痛点 1：直接套大模型模板，满篇套话读者 3 秒划走",
-                "痛点 2：把真实文档/内部地址带进草稿，风险极高",
-                "痛点 3：盲目全自动发文，格式乱且容易触红线",
-            ],
-            "footer": "先立规矩，再谈提效",
+            "kind": "steps",
+            "kicker": "01 / 核心要点拆解",
+            "headline": f"{smart_xhs_title(topic, max_len=14)} 重点梳理",
+            "bullets": core_b[:4],
+            "footer": "先立规矩，再做效率提升",
         },
         {
             "index": 3,
-            "kind": "content",
-            "kicker": "02 / 拆解 4 步闭环",
-            "headline": "只读沉淀 + 门禁 + 分端草稿箱",
-            "bullets": [
-                "第 1 步：只读扫描个人笔记与公开热榜，人工拍板选题",
-                "第 2 步：写 1 篇带出处母稿，拒绝无依据数字",
-                "第 3 步：过脱敏、去 AI 味、GB 45438 三道门禁",
-                "第 4 步：长文进草稿箱，小红书只出手机粘贴包",
-            ],
-            "footer": "核心笔记库保持严格只读",
+            "kind": "diagram",
+            "kicker": "02 / 架构一目了然",
+            "headline": "关键链路手绘流程图",
+            "bullets": [f"搜索关键词：{', '.join(search_kws)}", "全链路经脱敏与平台规则前置核验"],
+            "footer": "手绘结构图同步适用于公众号与知乎",
         },
         {
             "index": 4,
-            "kind": "content",
-            "kicker": "03 / 脱敏与办公模板",
-            "headline": "企业场景先做占位符替换再摘要",
+            "kind": "comparison",
+            "kicker": "03 / 常见踩坑对比",
+            "headline": "为什么直接套模板总是翻车",
+            "left_title": "直接套通用模型",
+            "right_title": "证据驱动工作流",
             "bullets": [
-                "客户名 -> 客户A / 负责人 -> 角色甲",
-                "合同金额 / 内网 IP / 密钥规则前置阻断",
-                "输出固定 5 列：事项 / 责任 / 节点 / 风险 / 缺口",
+                "缺一手上下文，段落全是空洞套话",
+                "忽略字词边界，标题被截断影响点击",
+                "先读完整笔记并标注真实出处链路",
+                "经脱敏与去套话门禁后再进草稿箱",
             ],
-            "footer": "可直接在工作流复用",
+            "footer": "实测踩坑经验对照",
         },
         {
             "index": 5,
             "kind": "checklist",
-            "kicker": "04 / 上线前自查清单",
-            "headline": "发布前 1 分钟确认这 3 件事",
+            "kicker": "04 / 上线前 1 分钟清单",
+            "headline": "发布前只核对这 3 件事",
             "bullets": [
-                "✅ 正文含真实出处链接或可复核验证步骤",
-                "✅ 已检查无公司全称、个人电话与私密路径",
+                "✅ 正文含真实出处、实测前提或可验证步骤",
+                "✅ 已自动排查绝对化禁用词与私密字段",
                 "✅ 小红书发布页已勾选「AI 辅助创作」标识",
             ],
+            "subtitle": f"欢迎在评论区聊聊你在「{smart_xhs_title(topic, max_len=12)}」遇到的具体卡点",
             "footer": "收藏备用 · 欢迎留言交流",
         },
     ]
     xhs_body = "\n".join(
         [
-            f"整理完这轮「{topic[:18]}」实战，最大感受是：工具提效的前提，是先把隐私和质量红线守住 👇",
+            f"整理完这轮「{smart_xhs_title(topic, max_len=18)}」的笔记和实测边界 👇",
             "",
-            "1️⃣ 先查出处：每条方法只保留跑通的或带公开来源的内容",
-            "2️⃣ 再过脱敏：手机号、邮箱、内部路径和报价全部自动拦在草稿前",
-            "3️⃣ 最后重构：技术号讲架构、公众号重场景、小红书拆成 5 张速读卡",
+            *[f"{i}️⃣ {pt}" for i, pt in enumerate(core_b[:3], 1)],
             "",
-            "💬 需要文中提到的脱敏检查表，可以在评论区打个招呼交流～",
+            f"💬 完整结构图和检查清单已同步整理，欢迎在评论区交流你在实际场景里的取舍。",
             "",
-            "#AI效率工具 #企业AI落地 #职场SOP #知识管理 #自媒体工作流 #防踩坑",
+            "#" + " #".join(tok.replace(" ", "") for tok in search_kws[:3]) + " #AI工程实践 #知识管理 #效率工具 #防踩坑",
         ]
     )
-    xhs_tags = ["#AI效率工具", "#企业AI落地", "#职场SOP", "#知识管理", "#自媒体工作流", "#防踩坑"]
+    xhs_tags = [f"#{tok.replace(' ', '')}" for tok in search_kws[:3]] + ["#AI工程实践", "#知识管理", "#效率工具"]
 
     return {
+        "titles": titles,
+        "mermaid_diagram": mermaid_code,
         "master_draft": master_md,
         "juejin": juejin_md,
         "zhihu": zhihu_md,
         "wechat_md": wechat_md,
-        "wechat_html": wechat_html,
-        "wechat_title": wechat_title,
+        "wechat_title": titles[2] if len(titles) > 2 else titles[0],
         "juejin_title": titles[0],
         "zhihu_title": titles[1] if len(titles) > 1 else titles[0],
         "xiaohongshu": {
@@ -345,6 +328,162 @@ def _compose_structured_texts(
             "tags": xhs_tags,
             "cards": xhs_cards,
         },
+    }
+
+
+def _compose_via_llm(
+    llm: StudioLLMClient,
+    *,
+    topic: str,
+    pillar: str,
+    note_text: str,
+    summary: str,
+    evidence_urls: list[str],
+    kmm_note_ref: str,
+    voice_guide: str,
+    samples_excerpt: str,
+    include_admin_template: bool,
+    config: StudioConfig,
+    critique_hints: list[str] | None = None,
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """Generate real multi-perspective evidence-grounded bundle via LLM + record FinOps calls."""
+    system_prompt = (
+        "你是一位一线制造/企业AI落地工程师与高效能创作者。严格遵守以下硬红线：\n"
+        "1) 忠实于提供的原始笔记与公开证据链接，严禁编造未经证实的百分比、耗时、客户案例或绝对化用语（禁用最/第一/100%/稳赚）；\n"
+        "2) 严禁使用 AI 套话（禁用在当今数字化时代、赋能抓手、总而言之、底层逻辑闭环、一键躺赢），开篇前3句直接切入痛点或具体细节；\n"
+        "3) 严禁在正文/卡片放加V、威信、私聊领、二维码等硬引流；\n"
+        "4) 所有标题禁止在英文/数字词中间截断，小红书标题必须严格<=20字且信息完整；\n"
+        "5) 必须只输出合法 JSON 对象，不含多余解释。"
+    )
+    if voice_guide:
+        system_prompt += f"\n作者风格约束参考：\n{voice_guide[:1200]}"
+    if samples_excerpt:
+        system_prompt += f"\n个人历史范文语感参考：\n{samples_excerpt[:1000]}"
+
+    critique_block = (
+        "\n【上一轮质检失败，必须重点修正以下问题】:\n" + "\n".join(f"- {h}" for h in critique_hints)
+        if critique_hints
+        else ""
+    )
+
+    schema_prompt = f"""
+请从「一线工程师」「业务决策/管理者」「反例踩坑审视者」三个视角深度消化下面原始资料，生成 1 篇证据母稿与 4 端原生改编内容。
+主题：{topic}
+所属赛道：{PILLAR_LABELS.get(pillar, pillar)}（{pillar}）
+附加企业行政脱敏SOP模板：{"是" if include_admin_template else "否（无关赛道禁止硬套行政SOP）"}
+摘要背景：{summary or "无"}
+引用链接：{json.dumps(evidence_urls, ensure_ascii=False)}
+笔记路径（只读参考）：{kmm_note_ref or "无"}
+
+【原始资料全文节选】：
+{note_text[:7500] or summary or topic}
+{critique_block}
+
+请严格按以下 JSON 结构返回：
+{{
+  "titles": ["标题1(适合掘金)", "标题2(适合知乎)", "标题3(适合公众号)", "标题4(备选)"],
+  "mermaid_diagram": "flowchart LR\\n  A[...] --> B[...]\\n  B --> C[...]\\n  C --> D[...]",
+  "master_draft": "完整Markdown母稿（含来源链接、对比或参数细节、适用边界；含![核心架构图](./diagram.png)占位图）",
+  "juejin": "掘金技术向Markdown（突出架构、代码/配置、边界、验证步骤、出处；不含AI套话）",
+  "zhihu": "知乎深度向Markdown（首段直接给结论、含至少1个Markdown对比表格、适用与不适用边界、出处）",
+  "wechat_md": "公众号面向管理者与职场人的可读长文Markdown（手机端短段落、含> [!TIP]要点框、具体场景与出处）",
+  "xiaohongshu": {{
+    "titles": ["<=20字无截断标题1", "<=20字标题2", "<=20字标题3"],
+    "body": "带克制Emoji的小红书口语化总结正文+话题标签（无绝对化用语无硬引流）",
+    "tags": ["#标签1", "#标签2", "#标签3", "#标签4", "#标签5"],
+    "cards": [
+      {{"index": 1, "kind": "cover", "kicker": "一线实操笔记", "headline": "简洁有力主标题", "subtitle": "一句点明核心价值", "highlights": ["真实要点1", "真实要点2", "真实要点3"], "chips": ["关键词1", "关键词2"], "footer": "核心结构拆解"}},
+      {{"index": 2, "kind": "steps", "kicker": "01 / 关键步骤与选型", "headline": "第2张卡片标题", "bullets": ["具体细节1", "具体细节2", "具体细节3"], "footer": "紧扣原资料"}},
+      {{"index": 3, "kind": "diagram", "kicker": "02 / 架构流程一目了然", "headline": "核心链路示意图", "bullets": ["流程说明1", "关键取舍2"], "footer": "结构化拆解"}},
+      {{"index": 4, "kind": "comparison", "kicker": "03 / 方案与避坑对比", "headline": "两种做法的真实差异", "left_title": "常见误区", "right_title": "推荐做法", "bullets": ["误区1", "误区2", "推荐1", "推荐2"], "footer": "实操对比"}},
+      {{"index": 5, "kind": "checklist", "kicker": "04 / 上线自查清单", "headline": "动手前确认这 3 点", "bullets": ["✅ 检查项1", "✅ 检查项2", "✅ 发布页勾选AI辅助创作"], "subtitle": "一句自然互动提问", "footer": "收藏备用"}}
+    ]
+  }}
+}}
+"""
+    calls: list[dict[str, Any]] = []
+    resp = llm.complete(system_prompt=system_prompt, user_prompt=schema_prompt, expect_json=True, temperature=0.35)
+    if resp is None:
+        return None, calls
+    calls.append(
+        {
+            "provider": resp.provider,
+            "model": resp.model,
+            "input_tokens": resp.input_tokens,
+            "output_tokens": resp.output_tokens,
+            "latency_ms": resp.latency_ms,
+        }
+    )
+    parsed = _extract_json_block(resp.text)
+    return parsed, calls
+
+
+def _sanitize_xhs_spec(raw_xhs: Any, topic: str, pillar: str) -> dict[str, Any]:
+    data = raw_xhs if isinstance(raw_xhs, dict) else {}
+    raw_titles = [str(t).strip() for t in (data.get("titles") or []) if str(t).strip()]
+    titles = [smart_xhs_title(t, max_len=20) for t in raw_titles[:3]]
+    while len(titles) < 3:
+        titles.append(smart_xhs_title(topic, prefix=f"笔记{len(titles) + 1}：", max_len=20))
+    tags = [str(t).strip() for t in (data.get("tags") or []) if str(t).strip()]
+    if not tags:
+        tags = [f"#{kw.replace(' ', '')}" for kw in suggest_search_queries(topic, pillar)] + ["#AI效率工具"]
+    cards = [c for c in (data.get("cards") or []) if isinstance(c, dict)]
+    if len(cards) < 3:
+        kws = suggest_search_queries(topic, pillar)
+        clean_title = smart_xhs_title(topic, max_len=16)
+        cards = [
+            {
+                "index": 1,
+                "kind": "cover",
+                "kicker": "一线实操笔记",
+                "headline": titles[0],
+                "subtitle": f"主轴：{PILLAR_LABELS.get(pillar, pillar)}",
+                "highlights": [f"{clean_title} 一手实测边界", "多端差异化结构与真实出处", "附架构示意图与检查清单"],
+                "chips": kws[:3],
+                "footer": "1 篇母稿重构 · 多图速览",
+            },
+            {
+                "index": 2,
+                "kind": "steps",
+                "kicker": "01 / 关键步骤与取舍",
+                "headline": f"{clean_title} 核心要点",
+                "bullets": [c.get("headline") or str(c) for c in cards[:3]] or ["先明确适用边界再选方案", "保留可验证命令行与出处链接", "避免机械模板化套话"],
+                "footer": "紧扣原资料与实操现场",
+            },
+            {
+                "index": 3,
+                "kind": "diagram",
+                "kicker": "02 / 架构流程一目了然",
+                "headline": "关键链路手绘流程图",
+                "bullets": [f"搜索长尾词：{', '.join(kws)}", "经脱敏与平台规则前置校验"],
+                "footer": "结构图同步适用长文平台",
+            },
+            {
+                "index": 4,
+                "kind": "comparison",
+                "kicker": "03 / 常见踩坑对比",
+                "headline": "直接套模板 vs 证据工作流",
+                "left_title": "直接套模板",
+                "right_title": "证据工作流",
+                "bullets": ["缺上下文易写虚", "忽略字词边界断行", "核对一手笔记出处", "门禁拦截后再进草稿"],
+                "footer": "一线踩坑对照",
+            },
+            {
+                "index": 5,
+                "kind": "checklist",
+                "kicker": "04 / 上线自查清单",
+                "headline": "发布前核对这 3 件事",
+                "bullets": ["✅ 正文含真实出处与前提条件", "✅ 已排查禁用极限词与私密字段", "✅ 发布页勾选「AI 辅助创作」"],
+                "footer": "收藏备用 · 欢迎留言交流",
+            },
+        ]
+    for idx, c in enumerate(cards, 1):
+        c["index"] = idx
+    return {
+        "titles": titles[:3],
+        "body": str(data.get("body") or f"围绕「{topic}」整理的一手实操与避坑梳理。"),
+        "tags": tags[:8],
+        "cards": cards,
     }
 
 
@@ -357,72 +496,157 @@ def compose_master_and_adaptations(
     evidence_urls: list[str] | tuple[str, ...] = (),
     kmm_note_ref: str = "",
     include_admin_template: bool | None = None,
-    use_llm: bool = False,
+    use_llm: bool | None = None,
     llm_callable: Callable[[StudioConfig, str], tuple[str, dict[str, Any]] | None] | None = None,
     ledger: StudioLedger | None = None,
 ) -> dict[str, Any]:
-    """Generate 1 evidence master draft + 4 platform adaptations + gate reports + persisted bundle."""
+    """Generate 1 evidence master draft + 4 platform adaptations + Excalidraw diagram + Critique-Refine."""
+    if not str(topic).strip():
+        raise ValueError("topic is required")
     config.ensure_workspace()
     store = ledger or StudioLedger(config.db_path)
-    load_voice_profile(config)
+    voice = load_voice_profile(config)
 
     if include_admin_template is None:
-        include_admin_template = pillar in {"enterprise_admin_ai", "manufacturing_ai"}
+        include_admin_template = pillar == "enterprise_admin_ai"
+
+    note_data = read_kmm_note_full(config.kmm_notes_dir, kmm_note_ref) if kmm_note_ref else {"ok": False, "content": "", "headings": [], "urls": []}
+    note_text = str(note_data.get("content") or "")
+    note_headings = list(note_data.get("headings") or [])
+    merged_urls = list(dict.fromkeys([*(evidence_urls or ()), *(note_data.get("urls") or [])]))[:8]
 
     titles = _build_title_variants(topic, pillar)
     cover_concepts = _build_cover_concepts(topic, pillar)
 
-    llm_enrichment = ""
-    finops_meta: dict[str, Any] | None = None
-    if use_llm:
-        caller = llm_callable or _default_llm_call
-        prompt = (
-            f"请围绕主题「{topic}」（赛道：{PILLAR_LABELS.get(pillar, pillar)}）补充 3 条实操边界与常见踩坑建议，"
-            f"参考摘要：{summary or '无'}。不得包含虚构数字或 AI 套话。"
-        )
-        res = caller(config, prompt)
-        if res is not None:
-            llm_enrichment, finops_meta = res
+    llm_client = StudioLLMClient(config)
+    should_use_llm = (llm_client.available or llm_callable is not None) if use_llm is None else bool(use_llm)
+    finops_calls: list[dict[str, Any]] = []
+    bundle_data: dict[str, Any] | None = None
+    generation_mode = "offline_structured"
 
-    raw_bundle = _compose_structured_texts(
-        topic=topic,
-        pillar=pillar,
-        summary=summary,
-        evidence_urls=list(evidence_urls),
-        kmm_note_ref=kmm_note_ref,
-        titles=titles,
-        cover_concepts=cover_concepts,
-        include_admin_template=include_admin_template,
-        llm_enrichment=llm_enrichment,
-    )
+    if should_use_llm and llm_callable is not None:
+        prompt = f"围绕「{topic}」补充实操边界：{summary or note_text[:500]}"
+        res = llm_callable(config, prompt)
+        if res is not None:
+            enrichment, meta = res
+            finops_calls.append({"provider": meta.get("provider", "custom"), "model": meta.get("model", "custom"), **meta})
+            bundle_data = _compose_offline_fallback(
+                topic=topic,
+                pillar=pillar,
+                summary=f"{summary}\n{enrichment}".strip(),
+                note_text=note_text,
+                note_headings=note_headings,
+                evidence_urls=merged_urls,
+                kmm_note_ref=kmm_note_ref,
+                titles=titles,
+                cover_concepts=cover_concepts,
+                include_admin_template=include_admin_template,
+            )
+            generation_mode = "custom_llm_enriched"
+    elif should_use_llm and llm_client.available:
+        critique_hints: list[str] | None = None
+        for attempt in range(2):
+            candidate, calls = _compose_via_llm(
+                llm_client,
+                topic=topic,
+                pillar=pillar,
+                note_text=note_text,
+                summary=summary,
+                evidence_urls=merged_urls,
+                kmm_note_ref=kmm_note_ref,
+                voice_guide=voice.raw_guide,
+                samples_excerpt=voice.samples_excerpt,
+                include_admin_template=include_admin_template,
+                config=config,
+                critique_hints=critique_hints,
+            )
+            finops_calls.extend(calls)
+            if not candidate or not candidate.get("master_draft") or not candidate.get("juejin"):
+                continue
+            cand_titles = [str(t) for t in (candidate.get("titles") or titles) if str(t).strip()] or titles
+            xhs_sanitized = _sanitize_xhs_spec(candidate.get("xiaohongshu"), topic, pillar)
+            # Pre-check gates before accepting LLM output; run critique-refine on attempt 0 if any gate fails.
+            hints_acc: list[str] = []
+            for key, plat in (("master_draft", "wechat"), ("juejin", "juejin"), ("zhihu", "zhihu"), ("wechat_md", "wechat")):
+                r = run_all_gates(
+                    str(candidate.get(key) or ""),
+                    platform=plat,
+                    pillar=pillar,
+                    blocklist_file=config.pii_blocklist_file,
+                    auto_redact_pii=True,
+                    auto_fix_disclosures=True,
+                    titles=xhs_sanitized["titles"] if key == "master_draft" else (),
+                )
+                if not r.passed:
+                    for g in r.gates.values():
+                        hints_acc.extend(g.get("hints") or [])
+            bundle_data = {
+                "titles": cand_titles,
+                "mermaid_diagram": str(candidate.get("mermaid_diagram") or ""),
+                "master_draft": str(candidate.get("master_draft")),
+                "juejin": str(candidate.get("juejin")),
+                "zhihu": str(candidate.get("zhihu") or candidate.get("master_draft")),
+                "wechat_md": str(candidate.get("wechat_md") or candidate.get("master_draft")),
+                "wechat_title": cand_titles[2] if len(cand_titles) > 2 else cand_titles[0],
+                "juejin_title": cand_titles[0],
+                "zhihu_title": cand_titles[1] if len(cand_titles) > 1 else cand_titles[0],
+                "xiaohongshu": xhs_sanitized,
+            }
+            generation_mode = f"llm_critique_pass_{attempt + 1}"
+            if not hints_acc or attempt == 1:
+                break
+            critique_hints = list(dict.fromkeys(hints_acc))[:8]
+
+    if bundle_data is None:
+        bundle_data = _compose_offline_fallback(
+            topic=topic,
+            pillar=pillar,
+            summary=summary,
+            note_text=note_text,
+            note_headings=note_headings,
+            evidence_urls=merged_urls,
+            kmm_note_ref=kmm_note_ref,
+            titles=titles,
+            cover_concepts=cover_concepts,
+            include_admin_template=include_admin_template,
+        )
+
+    admin_block = generate_admin_sop_template(topic) if include_admin_template else ""
+    if include_admin_template and "Prompt 模板" not in bundle_data["wechat_md"]:
+        bundle_data["master_draft"] = bundle_data["master_draft"].rstrip() + "\n\n" + admin_block
+        bundle_data["wechat_md"] = bundle_data["wechat_md"].rstrip() + "\n\n" + admin_block
 
     gate_reports: dict[str, dict[str, Any]] = {}
     gated_texts: dict[str, str] = {}
+    xhs_spec = _sanitize_xhs_spec(bundle_data.get("xiaohongshu"), topic, pillar)
+
     for key, plat in (("master_draft", "wechat"), ("juejin", "juejin"), ("zhihu", "zhihu"), ("wechat_md", "wechat")):
         report = run_all_gates(
-            raw_bundle[key],
+            str(bundle_data[key]),
             platform=plat,
             pillar=pillar,
             blocklist_file=config.pii_blocklist_file,
             auto_redact_pii=True,
             auto_fix_disclosures=True,
+            titles=xhs_spec["titles"],
         )
         gate_reports[key] = report.to_dict()
         gated_texts[key] = report.redacted_text
 
     xhs_report = run_all_gates(
-        raw_bundle["xiaohongshu"]["body"],
+        xhs_spec["body"],
         platform="xiaohongshu",
         pillar=pillar,
         blocklist_file=config.pii_blocklist_file,
         auto_redact_pii=True,
         auto_fix_disclosures=True,
-        min_chars=40,
+        min_chars=30,
+        titles=xhs_spec["titles"],
     )
     gate_reports["xiaohongshu"] = xhs_report.to_dict()
-    xhs_spec = dict(raw_bundle["xiaohongshu"], body=xhs_report.redacted_text)
+    xhs_spec["body"] = xhs_report.redacted_text
 
-    wechat_html = render_wechat_html(gated_texts["wechat_md"], title=raw_bundle["wechat_title"])
+    wechat_html = render_wechat_html(gated_texts["wechat_md"], title=bundle_data["wechat_title"])
     all_passed = all(r["passed"] for r in gate_reports.values())
     avg_score = round(sum(r["overall_score"] for r in gate_reports.values()) / len(gate_reports))
 
@@ -431,6 +655,14 @@ def compose_master_and_adaptations(
     bundle_dir = assert_not_in_kmm_dir(config.drafts_dir / f"{date_str}-{slug}", config)
     bundle_dir.mkdir(parents=True, exist_ok=True)
 
+    diag_res = render_excalidraw_diagram(
+        bundle_data.get("mermaid_diagram") or ["资料收集", "多视角分析", "合规门禁", "分端发布"],
+        smart_xhs_title(topic, max_len=24),
+        bundle_dir / "diagram.svg",
+        png_path=bundle_dir / "diagram.png",
+        prefer_playwright=True,
+    )
+
     (bundle_dir / "master_draft.md").write_text(gated_texts["master_draft"], encoding="utf-8")
     (bundle_dir / "juejin.md").write_text(gated_texts["juejin"], encoding="utf-8")
     (bundle_dir / "zhihu.md").write_text(gated_texts["zhihu"], encoding="utf-8")
@@ -438,17 +670,21 @@ def compose_master_and_adaptations(
     (bundle_dir / "wechat.html").write_text(wechat_html, encoding="utf-8")
     (bundle_dir / "xiaohongshu_spec.json").write_text(json.dumps(xhs_spec, ensure_ascii=False, indent=2), encoding="utf-8")
 
+    final_titles = list(bundle_data.get("titles") or titles)
     manifest = {
         "topic": topic,
         "pillar": pillar,
         "slug": slug,
         "date": date_str,
-        "titles": titles,
-        "juejin_title": raw_bundle["juejin_title"],
-        "zhihu_title": raw_bundle["zhihu_title"],
-        "wechat_title": raw_bundle["wechat_title"],
+        "generation_mode": generation_mode,
+        "titles": final_titles,
+        "juejin_title": bundle_data["juejin_title"],
+        "zhihu_title": bundle_data["zhihu_title"],
+        "wechat_title": bundle_data["wechat_title"],
         "cover_concepts": cover_concepts,
-        "evidence_urls": list(evidence_urls),
+        "diagram_svg": diag_res["svg_path"],
+        "diagram_png": diag_res["png_path"],
+        "evidence_urls": merged_urls,
         "kmm_note_ref": kmm_note_ref,
         "gate_passed": all_passed,
         "gate_score": avg_score,
@@ -466,16 +702,16 @@ def compose_master_and_adaptations(
         gate_score=avg_score,
         blocker="" if all_passed else "content_gate_failed",
     )
-    if finops_meta:
+    for fc in finops_calls:
         store.record_finops(
             job_id=job_id,
             stage="compose",
-            provider=finops_meta["provider"],
-            model=finops_meta["model"],
-            input_tokens=finops_meta["input_tokens"],
-            output_tokens=finops_meta["output_tokens"],
+            provider=str(fc.get("provider") or "llm"),
+            model=str(fc.get("model") or "unknown"),
+            input_tokens=int(fc.get("input_tokens") or 0),
+            output_tokens=int(fc.get("output_tokens") or 0),
             cost_usd=0.0,
-            latency_ms=finops_meta["latency_ms"],
+            latency_ms=int(fc.get("latency_ms") or 0),
         )
     manifest["job_id"] = job_id
     return manifest
