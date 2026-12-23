@@ -1,6 +1,6 @@
 # AI Self-Media Tools
 
-[中文](README.md) | Current version: `2.3.0-studio`
+[中文](README.md) | Current version: `2.3.1-studio`
 
 AI Self-Media Tools is an **agent-neutral** multi-platform content operations toolkit (`Studio v2.3`). It provides a zero-cookie offline demo, a standalone **MCP Server (10 tools via HTTP + Stdio proxy)** compatible with Hermes, OpenMausBot, Claude Desktop, and Cursor, read-only knowledge note ingestion, Chinese/English pain-point trend radars, multi-model LLM composition with Critique-Refine self-checks, **Excalidraw-style technical diagrams**, **"1 Evidence Master Draft -> 4 Native Adaptations + GEO Digital Garden + Dual-Host Audio Overview"**, **Ken Burns short-video assembly + native JianYing multi-track drafts**, and strict draft-only / manual-handoff delivery.
 

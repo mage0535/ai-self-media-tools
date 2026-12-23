@@ -125,43 +125,54 @@ def _encode_solid_png(width: int, height: int, rgb: tuple[int, int, int], metada
     return inject_png_text_metadata(png_raw, metadata)
 
 
+def _format_card_inline(text: str) -> str:
+    escaped = html.escape(str(text or "").strip())
+    escaped = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", escaped)
+    escaped = re.sub(
+        r"`([^`]+?)`",
+        r'<code style="background:rgba(148,163,184,0.22);padding:2px 8px;border-radius:6px;font-family:monospace;">\1</code>',
+        escaped,
+    )
+    return escaped
+
+
 def _render_card_body_html(card: dict[str, Any], palette: dict[str, str], diagram_data_uri: str = "") -> str:
     kind = str(card.get("kind") or "content").casefold()
-    bullets = [str(b) for b in (card.get("bullets") or []) if str(b).strip()]
+    bullets = [str(b)[:68] for b in (card.get("bullets") or []) if str(b).strip()]
     subtitle = str(card.get("subtitle") or "").strip()
 
     if kind == "cover":
-        highlights = list(card.get("highlights") or bullets[:3] or ["真实证据整理", "多端适配模板", "可执行检查清单"])
+        highlights = [str(x)[:64] for x in (card.get("highlights") or bullets[:3] or ["真实证据整理", "多端适配模板", "可执行检查清单"])]
         chips = [str(c) for c in (card.get("chips") or []) if str(c).strip()][:4]
         chips_html = "".join(
             f'<span style="background:rgba(255,255,255,0.10);border:1px solid rgba(255,255,255,0.22);'
-            f'padding:10px 22px;border-radius:12px;font-size:26px;color:{palette["cover_fg"]};">{html.escape(ch)}</span>'
+            f'padding:9px 20px;border-radius:12px;font-size:25px;color:{palette["cover_fg"]};">{html.escape(ch)}</span>'
             for ch in chips
         )
         items_html = "".join(
             f"""
             <div style="background:{palette['cover_card']};border-left:10px solid {palette['accent']};
-                        border-radius:20px;padding:30px 34px;margin-bottom:24px;
+                        border-radius:20px;padding:24px 30px;margin-bottom:20px;
                         box-shadow:0 12px 28px rgba(0,0,0,0.22);">
-              <div style="font-size:22px;font-weight:700;color:{palette['accent']};margin-bottom:8px;letter-spacing:1px;">
+              <div style="font-size:21px;font-weight:700;color:{palette['accent']};margin-bottom:6px;letter-spacing:1px;">
                 核心看点 0{idx}
               </div>
-              <div style="font-size:36px;line-height:1.45;color:{palette['cover_fg']};font-weight:600;">
-                {html.escape(item)}
+              <div style="font-size:33px;line-height:1.42;color:{palette['cover_fg']};font-weight:600;">
+                {_format_card_inline(item)}
               </div>
             </div>
             """
             for idx, item in enumerate(highlights[:3], 1)
         )
         sub_block = (
-            f'<div style="font-size:34px;line-height:1.5;color:rgba(248,250,252,0.85);margin:0 0 34px 0;">{html.escape(subtitle)}</div>'
+            f'<div style="font-size:32px;line-height:1.48;color:rgba(248,250,252,0.85);margin:0 0 26px 0;">{_format_card_inline(subtitle)}</div>'
             if subtitle
             else ""
         )
         return (
             sub_block
-            + f'<div style="margin-top:8px;">{items_html}</div>'
-            + (f'<div style="display:flex;flex-wrap:wrap;gap:14px;margin-top:20px;">{chips_html}</div>' if chips_html else "")
+            + f'<div style="margin-top:6px;">{items_html}</div>'
+            + (f'<div style="display:flex;flex-wrap:wrap;gap:12px;margin-top:16px;">{chips_html}</div>' if chips_html else "")
         )
 
     if kind == "comparison" and len(bullets) >= 2:
@@ -169,11 +180,11 @@ def _render_card_body_html(card: dict[str, Any], palette: dict[str, str], diagra
         right_title = html.escape(str(card.get("right_title") or "实测优化方案"))
         mid = (len(bullets) + 1) // 2
         left_rows = "".join(
-            f'<li style="margin:14px 0;font-size:31px;line-height:1.5;color:#7F1D1D;">• {html.escape(x)}</li>'
+            f'<li style="margin:14px 0;font-size:30px;line-height:1.5;color:#7F1D1D;">• {_format_card_inline(x)}</li>'
             for x in bullets[:mid]
         )
         right_rows = "".join(
-            f'<li style="margin:14px 0;font-size:31px;line-height:1.5;color:#064E3B;">✓ {html.escape(x)}</li>'
+            f'<li style="margin:14px 0;font-size:30px;line-height:1.5;color:#064E3B;">✓ {_format_card_inline(x)}</li>'
             for x in bullets[mid:]
         )
         return f"""
@@ -192,7 +203,7 @@ def _render_card_body_html(card: dict[str, Any], palette: dict[str, str], diagra
     if kind == "diagram" and diagram_data_uri:
         notes_html = "".join(
             f'<div style="background:{palette["body_card"]};border-left:8px solid {palette["secondary"]};'
-            f'border-radius:14px;padding:22px 28px;font-size:30px;line-height:1.45;color:{palette["body_fg"]};">{html.escape(b)}</div>'
+            f'border-radius:14px;padding:22px 28px;font-size:30px;line-height:1.45;color:{palette["body_fg"]};">{_format_card_inline(b)}</div>'
             for b in bullets[:2]
         )
         return f"""
@@ -206,41 +217,46 @@ def _render_card_body_html(card: dict[str, Any], palette: dict[str, str], diagra
         """
 
     if kind == "steps":
+        step_items = bullets[:4]
+        is_dense = len(step_items) >= 4
+        s_pad = "20px 26px" if is_dense else "28px 32px"
+        s_gap = "16px" if is_dense else "22px"
+        s_font = "29px" if is_dense else "34px"
         step_cards = "".join(
             f"""
-            <div style="display:flex;gap:24px;align-items:flex-start;background:{palette['body_card']};
-                        border-radius:20px;padding:28px 32px;margin-bottom:22px;
+            <div style="display:flex;gap:22px;align-items:flex-start;background:{palette['body_card']};
+                        border-radius:20px;padding:{s_pad};margin-bottom:{s_gap};
                         border:1px solid {palette['border']};box-shadow:0 8px 22px rgba(15,23,42,0.05);">
-              <div style="min-width:68px;height:68px;border-radius:18px;background:{palette['accent']};color:#fff;
-                          display:flex;align-items:center;justify-content:center;font-size:32px;font-weight:800;">
+              <div style="min-width:64px;height:64px;border-radius:16px;background:{palette['accent']};color:#fff;
+                          display:flex;align-items:center;justify-content:center;font-size:30px;font-weight:800;">
                 0{idx}
               </div>
-              <div style="font-size:34px;line-height:1.5;color:{palette['body_fg']};font-weight:600;">
-                {html.escape(item)}
+              <div style="font-size:{s_font};line-height:1.46;color:{palette['body_fg']};font-weight:600;">
+                {_format_card_inline(item)}
               </div>
             </div>
             """
-            for idx, item in enumerate(bullets[:4], 1)
+            for idx, item in enumerate(step_items, 1)
         )
-        return f'<div style="margin-top:8px;">{step_cards}</div>'
+        return f'<div style="margin-top:6px;">{step_cards}</div>'
 
     accent = palette["secondary"] if kind == "checklist" else palette["accent"]
     count = max(1, len(bullets))
-    font_px = "37px" if count <= 3 else ("33px" if count == 4 else "29px")
-    pad_px = "32px 34px" if count <= 3 else "24px 30px"
+    font_px = "36px" if count <= 3 else ("31px" if count == 4 else "28px")
+    pad_px = "30px 32px" if count <= 3 else "22px 28px"
     blocks = "".join(
         f"""
         <div style="background:{palette['body_card']};border-left:9px solid {accent};border-radius:18px;
-                    padding:{pad_px};margin-bottom:22px;border:1px solid {palette['border']};
+                    padding:{pad_px};margin-bottom:20px;border:1px solid {palette['border']};
                     box-shadow:0 8px 24px rgba(15,23,42,0.05);">
-          <div style="font-size:{font_px};line-height:1.52;color:{palette['body_fg']};font-weight:500;">{html.escape(item)}</div>
+          <div style="font-size:{font_px};line-height:1.5;color:{palette['body_fg']};font-weight:500;">{_format_card_inline(item)}</div>
         </div>
         """
         for item in bullets
     )
     takeaway = (
-        f'<div style="background:#FFF7ED;border:2px dashed {palette["accent"]};border-radius:16px;padding:24px 30px;'
-        f'margin-top:12px;font-size:30px;color:#9A3412;font-weight:600;">💬 {html.escape(subtitle)}</div>'
+        f'<div style="background:#FFF7ED;border:2px dashed {palette["accent"]};border-radius:16px;padding:22px 28px;'
+        f'margin-top:10px;font-size:29px;color:#9A3412;font-weight:600;">💬 {_format_card_inline(subtitle)}</div>'
         if subtitle
         else ""
     )
@@ -275,9 +291,9 @@ def _card_html(
     return f"""<!doctype html>
 <html lang="zh-CN">
 <head><meta charset="utf-8"/></head>
-<body style="margin:0;padding:0;width:1080px;height:1440px;background:{bg};{grid_overlay}
+<body style="margin:0;padding:0;width:1080px;height:1440px;overflow:hidden;background:{bg};{grid_overlay}
              font-family:'Noto Sans CJK SC','WenQuanYi Zen Hei','PingFang SC','Microsoft YaHei',sans-serif;
-             color:{fg};box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;padding:68px;">
+             color:{fg};box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;padding:56px 64px;">
   <div style="flex:1;display:flex;flex-direction:column;">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:36px;">
       <span style="background:{accent};color:#fff;padding:12px 28px;border-radius:999px;font-size:28px;font-weight:700;letter-spacing:1px;">

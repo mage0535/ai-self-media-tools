@@ -18,7 +18,7 @@ from .publishers import check_wechat_token_health, push_platform_draft
 from .sources import fetch_public_trends, generate_topic_brief, scan_kmm_notes
 from .video import build_video_pack
 
-SERVER_INFO = {"name": "ai-self-media-studio", "version": "2.3.0"}
+SERVER_INFO = {"name": "ai-self-media-studio", "version": "2.3.1"}
 PROTOCOL_VERSION = "2024-11-05"
 
 

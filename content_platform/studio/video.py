@@ -303,14 +303,22 @@ def _assemble_dynamic_video_ffmpeg(
             n_frames = max(24, int(round(dur_val * fps)))
             is_video = vis.suffix.lower() in {".mp4", ".mov", ".webm", ".mkv"}
             if is_video:
-                vf = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,format=yuv420p"
+                vf = (
+                    f"scale=1188:2112:force_original_aspect_ratio=increase,"
+                    f"crop=1080:1920:'(iw-1080)*min(t/{dur_val:.2f},1)':'(ih-1920)/2',format=yuv420p"
+                )
                 cmd = [ffmpeg, "-y", "-stream_loop", "-1", "-i", str(vis), "-t", f"{dur_val:.2f}", "-r", str(fps), "-vf", vf, "-an", "-c:v", "libx264", "-preset", "veryfast", str(clip_out)]
             else:
-                # Alternating Ken Burns zoom-in / zoom-out eliminates frozen_ratio warnings cleanly
-                zoom_expr = "min(zoom+0.0025,1.22)" if idx % 2 == 1 else "max(1.22-on*0.0022,1.0)"
+                # Continuous linear zoom + horizontal pan across 100% of frames keeps frozen_ratio minimal
+                if idx % 2 == 1:
+                    zoom_expr = f"1.0+0.20*on/{n_frames}"
+                    x_expr = f"iw/2-(iw/zoom/2)+28*on/{n_frames}"
+                else:
+                    zoom_expr = f"1.20-0.20*on/{n_frames}"
+                    x_expr = f"iw/2-(iw/zoom/2)-28*on/{n_frames}"
                 vf = (
                     f"scale=1280:2276,"
-                    f"zoompan=z='{zoom_expr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={n_frames}:s=1080x1920:fps={fps},"
+                    f"zoompan=z='{zoom_expr}':x='{x_expr}':y='ih/2-(ih/zoom/2)':d={n_frames}:s=1080x1920:fps={fps},"
                     "format=yuv420p"
                 )
                 cmd = [ffmpeg, "-y", "-i", str(vis), "-vf", vf, "-t", f"{dur_val:.2f}", "-c:v", "libx264", "-preset", "veryfast", str(clip_out)]

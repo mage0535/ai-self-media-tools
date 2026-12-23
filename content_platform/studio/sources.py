@@ -469,7 +469,7 @@ def _infer_pillar(text: str, preferred_pillar: str = "") -> str:
 
 def suggest_search_queries(topic: str, pillar: str) -> list[str]:
     """Derive 3 clean platform search queries for Xiaohongshu/Zhihu/WeChat SEO without broken words."""
-    tokens = re.findall(r"[A-Za-z0-9]+|[\u4e00-\u9fff]{2,8}", topic)
+    tokens = re.findall(r"[A-Za-z][A-Za-z0-9._+-]{1,}|[\u4e00-\u9fff]{2,8}", topic)
     core = " ".join(tokens[:4]) if tokens else topic[:16]
     suffix_map = {
         "manufacturing_ai": ["产线落地避坑", "AI质检成本"],

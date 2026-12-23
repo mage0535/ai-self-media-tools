@@ -82,15 +82,28 @@ def _build_cover_concepts(topic: str, pillar: str) -> list[dict[str, str]]:
     ]
 
 
+def _trim_card_sentence(text: str, limit: int = 66) -> str:
+    clean = re.sub(r"[*_`#]", "", str(text or "")).strip()
+    clean = re.sub(r"^\d+\.\s*", "", clean).strip()
+    if len(clean) <= limit:
+        return clean
+    window = clean[:limit]
+    for sep in ("。", "；", "，", " "):
+        pos = window.rfind(sep)
+        if pos >= max(16, limit // 2):
+            return window[:pos].rstrip(" ，；。")
+    return window.rstrip(" ，；。")
+
+
 def _extract_key_points(note_text: str, summary: str) -> tuple[list[str], str]:
     clean = strip_yaml_frontmatter(note_text)
     headings = [m.group(1).strip() for m in re.finditer(r"^#{1,3}\s+(.+?)\s*$", clean, re.MULTILINE)]
     bullets = [
-        ln.strip(" -*>\t")
+        _trim_card_sentence(ln.strip(" -*>\t"), limit=66)
         for ln in clean.splitlines()
         if ln.strip().startswith(("-", "*", "1.", "2.", "3.")) and "http" not in ln and len(ln.strip()) > 8
     ]
-    points = [p[:90] for p in (bullets[:4] or headings[1:5])]
+    points = [p for p in (bullets[:4] or headings[1:5]) if p]
     lead = summary.strip() or (" ".join(bullets[:2])[:220] if bullets else "基于已核验一手笔记与实操边界整理。")
     return points, lead
 
@@ -366,56 +379,93 @@ def _compose_via_llm(
         else ""
     )
 
-    schema_prompt = f"""
-请从「一线工程师」「业务决策/管理者」「反例踩坑审视者」三个视角深度消化下面原始资料，生成 1 篇证据母稿与 4 端原生改编内容。
+    schema_stage1 = f"""
+第 1 步（母稿 + 架构图 + 小红书手绘卡片 json）：请从「一线工程师」「管理者」「踩坑复盘者」三个视角深度提炼下面原始资料。
 主题：{topic}
 所属赛道：{PILLAR_LABELS.get(pillar, pillar)}（{pillar}）
-附加企业行政脱敏SOP模板：{"是" if include_admin_template else "否（无关赛道禁止硬套行政SOP）"}
 摘要背景：{summary or "无"}
 引用链接：{json.dumps(evidence_urls, ensure_ascii=False)}
 笔记路径（只读参考）：{kmm_note_ref or "无"}
 
 【原始资料全文节选】：
-{note_text[:7500] or summary or topic}
+{note_text[:6500] or summary or topic}
 {critique_block}
 
-请严格按以下 JSON 结构返回：
+请只返回合法 json 对象（总篇幅紧凑凝练，卡片条目勿使用 `**` 加粗符号，每条不超过 42 字）：
 {{
-  "titles": ["标题1(适合掘金)", "标题2(适合知乎)", "标题3(适合公众号)", "标题4(备选)"],
-  "mermaid_diagram": "flowchart LR\\n  A[...] --> B[...]\\n  B --> C[...]\\n  C --> D[...]",
-  "master_draft": "完整Markdown母稿（含来源链接、对比或参数细节、适用边界；含![核心架构图](./diagram.png)占位图）",
-  "juejin": "掘金技术向Markdown（突出架构、代码/配置、边界、验证步骤、出处；不含AI套话）",
-  "zhihu": "知乎深度向Markdown（首段直接给结论、含至少1个Markdown对比表格、适用与不适用边界、出处）",
-  "wechat_md": "公众号面向管理者与职场人的可读长文Markdown（手机端短段落、含> [!TIP]要点框、具体场景与出处）",
+  "titles": ["标题1(掘金技术向)", "标题2(知乎对比向)", "标题3(公众号场景向)", "标题4(备选)"],
+  "mermaid_diagram": "flowchart LR\\n  A[具体节点1] --> B[具体节点2]\\n  B --> C[具体节点3]\\n  C --> D[具体节点4]",
+  "master_draft": "900-1300字完整Markdown母稿（前3句直击痛点/选型结论，含具体参数或代码细节、引用链接、适用与不适用边界，及占位图![核心架构图](./diagram.png)）",
   "xiaohongshu": {{
-    "titles": ["<=20字无截断标题1", "<=20字标题2", "<=20字标题3"],
-    "body": "带克制Emoji的小红书口语化总结正文+话题标签（无绝对化用语无硬引流）",
+    "titles": ["<=20字无截断标题1", "<=20字无截断标题2", "<=20字无截断标题3"],
+    "body": "220字以内带克制Emoji的小红书口语化总结正文+话题标签（无绝对化用语无硬引流）",
     "tags": ["#标签1", "#标签2", "#标签3", "#标签4", "#标签5"],
     "cards": [
-      {{"index": 1, "kind": "cover", "kicker": "一线实操笔记", "headline": "简洁有力主标题", "subtitle": "一句点明核心价值", "highlights": ["真实要点1", "真实要点2", "真实要点3"], "chips": ["关键词1", "关键词2"], "footer": "核心结构拆解"}},
-      {{"index": 2, "kind": "steps", "kicker": "01 / 关键步骤与选型", "headline": "第2张卡片标题", "bullets": ["具体细节1", "具体细节2", "具体细节3"], "footer": "紧扣原资料"}},
-      {{"index": 3, "kind": "diagram", "kicker": "02 / 架构流程一目了然", "headline": "核心链路示意图", "bullets": ["流程说明1", "关键取舍2"], "footer": "结构化拆解"}},
-      {{"index": 4, "kind": "comparison", "kicker": "03 / 方案与避坑对比", "headline": "两种做法的真实差异", "left_title": "常见误区", "right_title": "推荐做法", "bullets": ["误区1", "误区2", "推荐1", "推荐2"], "footer": "实操对比"}},
-      {{"index": 5, "kind": "checklist", "kicker": "04 / 上线自查清单", "headline": "动手前确认这 3 点", "bullets": ["✅ 检查项1", "✅ 检查项2", "✅ 发布页勾选AI辅助创作"], "subtitle": "一句自然互动提问", "footer": "收藏备用"}}
+      {{"index": 1, "kind": "cover", "kicker": "一线实操笔记", "headline": "<=16字封面大标题", "subtitle": "一句点明核心收益", "highlights": ["<=32字看点1", "<=32字看点2", "<=32字看点3"], "chips": ["关键词1", "关键词2", "关键词3"], "footer": "一手实操拆解"}},
+      {{"index": 2, "kind": "steps", "kicker": "01 / 核心步骤", "headline": "关键操作与选型拆解", "bullets": ["<=38字步骤1", "<=38字步骤2", "<=38字步骤3"], "footer": "紧扣原资料实测"}},
+      {{"index": 3, "kind": "diagram", "kicker": "02 / 架构图解", "headline": "核心链路示意图", "bullets": ["<=38字流程说明1", "<=38字取舍边界2"], "footer": "结构图同步适用长文"}},
+      {{"index": 4, "kind": "comparison", "kicker": "03 / 方案对比", "headline": "常见误区 vs 推荐方案", "left_title": "常见误区", "right_title": "推荐做法", "bullets": ["误区1", "误区2", "推荐1", "推荐2"], "footer": "真实选型对照"}},
+      {{"index": 5, "kind": "checklist", "kicker": "04 / 自查清单", "headline": "动手前确认这 3 件事", "bullets": ["✅ 检查项1", "✅ 检查项2", "✅ 发布页勾选AI辅助创作"], "subtitle": "一句自然互动提问", "footer": "收藏备用"}}
     ]
   }}
 }}
 """
     calls: list[dict[str, Any]] = []
-    resp = llm.complete(system_prompt=system_prompt, user_prompt=schema_prompt, expect_json=True, temperature=0.35)
-    if resp is None:
+    resp1 = llm.complete(system_prompt=system_prompt, user_prompt=schema_stage1, expect_json=True, temperature=0.35)
+    if resp1 is None:
         return None, calls
     calls.append(
         {
-            "provider": resp.provider,
-            "model": resp.model,
-            "input_tokens": resp.input_tokens,
-            "output_tokens": resp.output_tokens,
-            "latency_ms": resp.latency_ms,
+            "provider": resp1.provider,
+            "model": resp1.model,
+            "input_tokens": resp1.input_tokens,
+            "output_tokens": resp1.output_tokens,
+            "latency_ms": resp1.latency_ms,
         }
     )
-    parsed = _extract_json_block(resp.text)
-    return parsed, calls
+    parsed1 = _extract_json_block(resp1.text)
+    if not parsed1 or not parsed1.get("master_draft"):
+        return None, calls
+
+    # Fast-path when caller/mock already supplied all three platform drafts in stage 1
+    if parsed1.get("juejin") and parsed1.get("zhihu") and parsed1.get("wechat_md"):
+        return parsed1, calls
+
+    stage2_prompt = f"""
+第 2 步（基于下方已生成母稿做 3 端差异化原生改编，输出紧凑 json）：
+主题：{topic}
+备选标题：{json.dumps(parsed1.get("titles") or [], ensure_ascii=False)}
+引用链接：{json.dumps(evidence_urls, ensure_ascii=False)}
+附加企业行政脱敏SOP：{"是" if include_admin_template else "否（严禁硬加行政SOP）"}
+{critique_block}
+
+【母稿正文】：
+{str(parsed1.get("master_draft"))[:4200]}
+
+请仅返回合法 json 对象（每端 650-1050 字，信息密度高、禁止空洞套话、每端含出处链接与 ![架构图](./diagram.png)）：
+{{
+  "juejin": "掘金技术向Markdown（突出架构职责、关键配置或验证命令、常见故障排查、出处链接）",
+  "zhihu": "知乎深度向Markdown（首段直接给结论、至少1个Markdown对比表格、明确适用与不适用前提、出处）",
+  "wechat_md": "公众号面向管理者与职场人的可读长文Markdown（手机端短段落、含> [!TIP]要点框、具体场景与出处）"
+}}
+"""
+    resp2 = llm.complete(system_prompt=system_prompt, user_prompt=stage2_prompt, expect_json=True, temperature=0.35)
+    if resp2 is not None:
+        calls.append(
+            {
+                "provider": resp2.provider,
+                "model": resp2.model,
+                "input_tokens": resp2.input_tokens,
+                "output_tokens": resp2.output_tokens,
+                "latency_ms": resp2.latency_ms,
+            }
+        )
+        parsed2 = _extract_json_block(resp2.text)
+        if parsed2:
+            for k in ("juejin", "zhihu", "wechat_md"):
+                if parsed2.get(k):
+                    parsed1[k] = parsed2[k]
+    return parsed1, calls
 
 
 def _sanitize_xhs_spec(raw_xhs: Any, topic: str, pillar: str) -> dict[str, Any]:

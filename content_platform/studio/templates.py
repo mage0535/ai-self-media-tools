@@ -54,8 +54,11 @@ def load_voice_profile(config: StudioConfig) -> VoiceProfile:
 
 def smart_xhs_title(text: str, *, prefix: str = "", suffix: str = "", max_len: int = 20) -> str:
     """Truncate Chinese/ASCII title cleanly at word boundaries without splitting ASCII/numeric tokens."""
-    core = re.sub(r"\s+", " ", text.split("：")[0].split(":")[0]).strip(" ，。！？!?,.-")
-    # Tokenize into whole ASCII alphanumeric tokens, CJK characters, or punctuation
+    raw = re.sub(r"\s+", " ", str(text or "")).strip(" ，。！？!?,.-")
+    if not prefix and not suffix and len(raw) <= max_len:
+        return raw or "实操笔记"
+    left_part = raw.split("：")[0].split(":")[0].strip(" ，。！？!?,.-")
+    core = left_part if len(left_part) >= 6 else raw
     tokens = re.findall(r"[A-Za-z0-9._+-]+|[\u4e00-\u9fff]|[^\sA-Za-z0-9\u4e00-\u9fff]", core)
     budget = max(6, max_len - len(prefix) - len(suffix))
     built: list[str] = []

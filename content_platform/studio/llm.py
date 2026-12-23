@@ -57,8 +57,16 @@ def _parse_responses_body(raw_text: str) -> tuple[str, int, int]:
             if not isinstance(evt, dict):
                 continue
             etype = str(evt.get("type") or "")
+            if etype == "error":
+                err = evt.get("error") if isinstance(evt.get("error"), dict) else evt
+                raise ValueError(f"responses_api_error: {err.get('message', err)}")
+            if etype == "response.failed":
+                err = (evt.get("response") or {}).get("error") or {}
+                raise ValueError(f"responses_failed: {err.get('message', err)}")
             if etype == "response.output_text.delta":
                 deltas.append(str(evt.get("delta") or ""))
+            elif etype == "response.output_text.done" and not deltas:
+                completed_text += str(evt.get("text") or "")
             elif etype in {"response.completed", "response.done"}:
                 resp = evt.get("response") or {}
                 usage = resp.get("usage") or {}
@@ -169,10 +177,13 @@ class StudioLLMClient:
         }
 
         if prov == "openai-responses" or url.rstrip("/").endswith("/responses"):
+            input_prompt = user_prompt
+            if expect_json and "json" not in input_prompt:
+                input_prompt = f"{user_prompt.rstrip()}\n\nReturn a valid json object."
             payload: dict[str, Any] = {
                 "model": route["model"],
                 "instructions": system_prompt,
-                "input": [{"role": "user", "content": user_prompt}],
+                "input": [{"role": "user", "content": input_prompt}],
                 "stream": True,
             }
             if expect_json:

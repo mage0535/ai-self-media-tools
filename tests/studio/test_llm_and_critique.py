@@ -12,7 +12,7 @@ from pathlib import Path
 from content_platform.studio.composer import compose_master_and_adaptations
 from content_platform.studio.config import load_studio_config
 from content_platform.studio.llm import StudioLLMClient, clear_llm_circuit_breakers
-from content_platform.studio.sources import read_kmm_note_full, strip_yaml_frontmatter
+from content_platform.studio.sources import read_kmm_note_full, strip_yaml_frontmatter, suggest_search_queries
 from content_platform.studio.templates import smart_xhs_title
 
 
@@ -26,8 +26,11 @@ class LLMAndCritiqueTests(unittest.TestCase):
     def test_frontmatter_stripping_full_note_and_smart_xhs_title(self) -> None:
         self.assertEqual(smart_xhs_title("从29元ESP32到进阶RK3576：桌面AI机器人选型与避坑", max_len=20), "从29元ESP32到进阶RK3576")
         self.assertEqual(smart_xhs_title("从29元ESP32到进阶RK3576：桌面AI机器人选型与避坑", max_len=14), "从29元ESP32到进阶")
+        self.assertEqual(smart_xhs_title("实战复盘：从29元ESP32到进阶", max_len=20), "实战复盘：从29元ESP32到进阶")
         self.assertEqual(smart_xhs_title("ESP32与MCP网关实战", max_len=20), "ESP32与MCP网关实战")
         self.assertNotIn("ESP3", smart_xhs_title("从29元ESP32到RK3576", max_len=10).replace("ESP32", ""))
+        q_list = suggest_search_queries("从 29 元 ESP32 到进阶 RK3576", "opensource_automation")
+        self.assertTrue(q_list[0].startswith("ESP32"), q_list)
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -187,6 +190,122 @@ class LLMAndCritiqueTests(unittest.TestCase):
                 self.assertEqual(call_counts["chat_fail"], 1)
                 self.assertEqual(call_counts["responses_ok"], 2)
                 self.assertTrue(Path(bundle["diagram_svg"]).is_file())
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_two_stage_llm_split_and_responses_lowercase_json_injection(self) -> None:
+        observed_calls: list[dict[str, object]] = []
+
+        stage1_json = {
+            "titles": ["ESP32与RK3576架构拆分实测", "端侧硬件如何分层选型", "别把重推理全塞MCU", "硬件原型排查清单"],
+            "mermaid_diagram": "flowchart LR\n  A[ESP32拾音] --> B[网关鉴权] --> C[RK3576推理]",
+            "master_draft": (
+                "# ESP32 与 RK3576 的两阶段架构拆分\n\n"
+                "先看实测边界：用轻量 MCU 专注音频采样与串口重连，把多模态识别与长上下文调度留给网关或 RK3576 NPU。\n\n"
+                "参考依据：https://github.com/espressif/esp-idf ，验证命令 `idf.py monitor` 可直接定位供电跌落与断连重拨。\n\n"
+                "![核心架构图](./diagram.png)\n"
+            ),
+            "xiaohongshu": {
+                "titles": ["ESP32与RK3576分阶", "实战复盘：ESP32选型", "端侧AI硬件避坑清单"],
+                "body": "实测笔记整理自 https://github.com/espressif/esp-idf 调研，先立职责边界再采购开发板。",
+                "tags": ["#ESP32", "#RK3576", "#嵌入式AI"],
+                "cards": [
+                    {"index": 1, "kind": "cover", "kicker": "实操笔记", "headline": "端侧硬件分阶选型", "subtitle": "轻重算力分层拆解", "highlights": ["拾音和网关解耦", "断网先保基本可用", "按实际负载升NPU"], "chips": ["ESP32", "RK3576"], "footer": "一手实操"},
+                    {"index": 2, "kind": "steps", "kicker": "01 / 拆分步骤", "headline": "先跑通这3步", "bullets": ["MCU采集帧", "网关转发鉴权", "RK3576跑NPU"], "footer": "紧扣实测"},
+                    {"index": 3, "kind": "diagram", "kicker": "02 / 架构图", "headline": "链路分工图", "bullets": ["信号与算力分轨"], "footer": "手绘示意"},
+                ],
+            },
+        }
+        stage2_json = {
+            "juejin": "# ESP32与RK3576两阶段解耦\n\n参考 https://github.com/espressif/esp-idf ，执行 `idf.py size-components` 核对内存。\n\n![架构图](./diagram.png)\n",
+            "zhihu": "# 什么时候用ESP32，什么时候上RK3576？\n\n| 场景 | 选型 | 前提 |\n|---|---|---|\n| 语音唤醒 | ESP32-S3 | 有网关 |\n\n来源：https://github.com/espressif/esp-idf\n",
+            "wechat_md": "# 硬件原型先别买贵板子\n\n> [!TIP] 先验证音频链路再加 NPU。\n\n来源：https://github.com/espressif/esp-idf\n",
+        }
+
+        class _TwoStageHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length", "0") or 0)
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                observed_calls.append({"path": self.path, "body": body})
+                if self.path.endswith("/responses"):
+                    user_txt = body["input"][0]["content"]
+                    if "json" not in user_txt:
+                        self.send_response(400)
+                        self.end_headers()
+                        self.wfile.write(b'event: error\ndata: {"type":"error","error":{"message":"missing json word"}}\n\n')
+                        return
+                    sse = (
+                        f"event: response.output_text.delta\ndata: {json.dumps({'type': 'response.output_text.delta', 'delta': json.dumps({'ok': True})})}\n\n"
+                        f"event: response.completed\ndata: {json.dumps({'type': 'response.completed', 'response': {'usage': {'input_tokens': 10, 'output_tokens': 5}}})}\n\n"
+                    ).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                    self.send_header("Content-Length", str(len(sse)))
+                    self.end_headers()
+                    self.wfile.write(sse)
+                    return
+
+                chat_calls = [c for c in observed_calls if c["path"].endswith("/chat/completions")]
+                out = stage1_json if len(chat_calls) == 1 else stage2_json
+                resp_bytes = json.dumps(
+                    {
+                        "choices": [{"message": {"content": json.dumps(out, ensure_ascii=False)}}],
+                        "usage": {"prompt_tokens": 200, "completion_tokens": 300},
+                    },
+                    ensure_ascii=False,
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(resp_bytes)))
+                self.end_headers()
+                self.wfile.write(resp_bytes)
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), _TwoStageHandler)
+        port = srv.server_address[1]
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                cfg = load_studio_config(
+                    workspace_dir=Path(tmp) / "ws",
+                    env={
+                        "STUDIO_WORKSPACE": str(Path(tmp) / "ws"),
+                        "STUDIO_LLM_ENABLED": "1",
+                        "STUDIO_LLM_BASE_URL": f"http://127.0.0.1:{port}/v1",
+                        "STUDIO_LLM_API_KEY": "mock-chat-tok",
+                        "STUDIO_LLM_MODEL": "mock-chat",
+                    },
+                )
+                bundle = compose_master_and_adaptations(
+                    cfg,
+                    topic="ESP32与RK3576分层架构",
+                    pillar="opensource_automation",
+                    evidence_urls=["https://github.com/espressif/esp-idf"],
+                    use_llm=True,
+                )
+                self.assertTrue(bundle["gate_passed"], msg=json.dumps(bundle["gates"], ensure_ascii=False))
+                self.assertEqual(bundle["generation_mode"], "llm_critique_pass_1")
+                chat_cnt = sum(1 for c in observed_calls if c["path"].endswith("/chat/completions"))
+                self.assertEqual(chat_cnt, 2)
+
+                # Also verify /v1/responses injects lowercase 'json' cleanly even without 'json' in caller text
+                resp_cfg = load_studio_config(
+                    workspace_dir=Path(tmp) / "ws2",
+                    env={
+                        "STUDIO_WORKSPACE": str(Path(tmp) / "ws2"),
+                        "STUDIO_LLM_ENABLED": "1",
+                        "STUDIO_LLM_FALLBACKS": json.dumps(
+                            [{"provider": "openai-responses", "base_url": f"http://127.0.0.1:{port}/v1/responses", "api_key": "tok", "model": "gpt-mock"}]
+                        ),
+                    },
+                )
+                r = StudioLLMClient(resp_cfg).complete(system_prompt="Be concise", user_prompt="Reply with status", expect_json=True)
+                self.assertIsNotNone(r)
+                self.assertEqual(json.loads(r.text), {"ok": True})
         finally:
             srv.shutdown()
             srv.server_close()

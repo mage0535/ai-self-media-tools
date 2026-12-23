@@ -17,7 +17,7 @@ from .ledger import StudioLedger, build_health_digest, sync_external_metrics
 from .llm import StudioLLMClient
 from .podcast import build_podcast_overview
 
-__version__ = "2.3.0"
+__version__ = "2.3.1"
 
 __all__ = [
     "AIComplianceGate",
