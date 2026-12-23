@@ -42,8 +42,22 @@ def sync_to_onedrive(
             "remote_path": remote_dest,
         }
 
-    copy_cmd = [*base_cmd, "copy", str(src), remote_dest, "--create-empty-src-dirs"]
-    proc = subprocess.run(copy_cmd, capture_output=True, text=True, timeout=90, check=False)
+    copy_cmd = [
+        *base_cmd,
+        "copy",
+        str(src),
+        remote_dest,
+        "--update",
+        "--transfers",
+        "6",
+        "--checkers",
+        "8",
+        "--create-empty-src-dirs",
+    ]
+    try:
+        proc = subprocess.run(copy_cmd, capture_output=True, text=True, timeout=120, check=False)
+    except subprocess.TimeoutExpired:
+        return {"synced": False, "reason": "rclone_copy_timeout", "remote_path": remote_dest}
     if proc.returncode != 0:
         return {
             "synced": False,
@@ -53,7 +67,10 @@ def sync_to_onedrive(
         }
 
     ls_cmd = [*base_cmd, "lsjson", remote_dest]
-    verify = subprocess.run(ls_cmd, capture_output=True, text=True, timeout=45, check=False)
+    try:
+        verify = subprocess.run(ls_cmd, capture_output=True, text=True, timeout=60, check=False)
+    except subprocess.TimeoutExpired:
+        return {"synced": False, "reason": "rclone_readback_timeout", "remote_path": remote_dest}
     if verify.returncode != 0:
         return {
             "synced": False,

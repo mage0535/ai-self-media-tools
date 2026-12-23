@@ -264,8 +264,8 @@ def fetch_public_trends(
     *,
     sources: list[str] | tuple[str, ...] = ("hackernews", "github"),
     rss_urls: list[str] | tuple[str, ...] = (),
-    timeout: float = 10.0,
-    limit_per_source: int = 6,
+    timeout: float = 15.0,
+    limit_per_source: int = 5,
     fixture_trends: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Collect public trend candidates resiliently, failing open per source."""
