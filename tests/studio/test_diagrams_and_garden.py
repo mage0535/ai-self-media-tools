@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from content_platform.studio.cards import render_xhs_carousel
+from content_platform.studio.cards import _card_html, render_xhs_carousel
 from content_platform.studio.composer import compose_master_and_adaptations
 from content_platform.studio.config import load_studio_config
 from content_platform.studio.diagrams import render_excalidraw_diagram
@@ -62,6 +62,21 @@ class DiagramsAndGardenTests(unittest.TestCase):
                 self.assertGreaterEqual(pack["card_count"], 5)
                 for c in pack["cards"]:
                     self.assertEqual(_png_size(Path(c)), (1080, 1440))
+
+            # Verify Playwright HTML card template formats inline **bold** and `code` cleanly
+            sample_card_html = _card_html(
+                {
+                    "index": 1,
+                    "kind": "cover",
+                    "kicker": "测试",
+                    "headline": "标题",
+                    "highlights": ["核心 **加粗** 与 `ESP32` 要点"],
+                },
+                5,
+                theme_name="tech_blueprint",
+            )
+            self.assertIn("<strong>加粗</strong>", sample_card_html)
+            self.assertIn("<code", sample_card_html)
 
     def test_garden_geo_export_metrics_weights_and_mcp_10_tools(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
