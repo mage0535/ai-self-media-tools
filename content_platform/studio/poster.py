@@ -257,6 +257,15 @@ def _html(platform, bg, headline, deck, attempt, label_override=""):
 
 
 def _compose(platform, art, headline, deck, output, attempt):
+    quality = _layout(platform, art, headline, deck, output, attempt)
+    if platform not in ENGLISH and any("ocr" in f or "unreadable" in f for f in quality["failures"]):
+        # Reuse the same photo and words. Recheck the actual replacement pixels
+        # at native resolution, delivery size and thumbnail size before review.
+        quality = _layout(platform, art, headline, deck, output, attempt, spaced=True)
+    return quality
+
+
+def _layout(platform, art, headline, deck, output, attempt, *, spaced=False):
     spec = get_playbook(platform)
     w, h = spec["width"], spec["height"]
     scale = math.ceil(1000 / min(w, h))
@@ -266,6 +275,13 @@ def _compose(platform, art, headline, deck, output, attempt):
         try:
             page.set_content(_html(platform, bg, headline, deck, attempt, art.get("label","")), wait_until="load")
             page.evaluate("document.fonts.ready")
+            if spaced:
+                page.locator("h1").evaluate("""el => {
+                    const size = parseFloat(getComputedStyle(el).fontSize)
+                    el.style.fontSize = Math.floor(size * .96) + 'px'
+                    el.style.letterSpacing = '.04em'
+                    el.style.fontWeight = '600'
+                }""")
             if platform in ENGLISH:
                 # Measure the actual font instead of splitting an English phrase across lines.
                 page.evaluate("""() => {

@@ -51,6 +51,18 @@ class AccountTemplates(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "poster_copy_too_long"):
                 poster._brief(config, "wechat", "集合", "几点见", "检查安排")
 
+    def test_cjk_retypeset_replaces_all_quality_results(self):
+        initial = {"passed": False, "failures": ["thumbnail_title_unreadable"]}
+        retry = {"passed": False, "failures": ["competing_focal_points"]}
+        args = ({}, "核对时间", "找最后一句确认", self.root / "cover.png", 1)
+        with patch.object(poster, "_layout", side_effect=[initial, retry]) as layout:
+            self.assertIs(poster._compose("shipinhao", *args), retry)
+            self.assertEqual(layout.call_count, 2)
+            self.assertTrue(layout.call_args.kwargs["spaced"])
+        with patch.object(poster, "_layout", return_value=initial) as layout:
+            self.assertIs(poster._compose("tiktok", *args), initial)
+            layout.assert_called_once()
+
     def test_distinct_short_covers_omit_redundant_labels(self):
         bg = self.root / "background.png"
         Image.new("RGB", (1080, 1920), "navy").save(bg)
