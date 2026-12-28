@@ -75,6 +75,21 @@ def _pick_images(bundle_dir: Path, config: StudioConfig, bundle: dict[str, Any])
     return cov, (diag if diag.is_file() else cov)
 
 
+def _juejin_media_ref(url: str) -> str:
+    """Expiring CDN signatures and shard numbers can change on every read."""
+    parsed = urllib.parse.urlsplit(url)
+    host = parsed.hostname or ""
+    if (parsed.scheme == "https" and host.endswith((".juejin.cn", ".byteimg.com"))
+            and parsed.path not in ("", "/") and not parsed.username):
+        return host.split(".", 1)[-1] + parsed.path
+    return url
+
+
+def _juejin_markdown(text: str) -> str:
+    return re.sub(r"(!\[[^\]]*\]\()(https://[^)]+)\)",
+                  lambda m: m[1] + _juejin_media_ref(m[2]) + ")", text.strip())
+
+
 def _push_juejin_live_draft(title: str, markdown: str, cookie_str: str, storage: dict[str, Any], cover_img: Path | None, inline_img: Path | None) -> dict[str, Any]:
     def _api(ep: str, body: dict[str, Any]) -> dict[str, Any]:
         raw = http_fetch(
@@ -138,7 +153,7 @@ def _push_juejin_live_draft(title: str, markdown: str, cookie_str: str, storage:
                     links = re.findall(r"!\[[^\]]*\]\((https?://[^)]+)\)", body)
                     other = re.sub(r"!\[[^\]]*\]\(https?://[^)]+\)", "", body).strip()
                     if (str(data.get("id")) == stray_id and not data.get("title") and not other
-                            and links and set(links) <= set(cdn_urls)):
+                            and links and {_juejin_media_ref(link) for link in links} <= {_juejin_media_ref(link) for link in cdn_urls}):
                         _api("/content_api/v1/article_draft/delete", {"draft_id": stray_id})
                 except Exception as exc:
                     _LOG.debug("cleanup stray juejin draft ignored: %s", type(exc).__name__)
@@ -160,7 +175,7 @@ def _push_juejin_live_draft(title: str, markdown: str, cookie_str: str, storage:
         detail = _api("/content_api/v1/article_draft/detail", {"draft_id": did})
         saved = (detail.get("data") or {}).get("article_draft") or {}
         if (detail.get("err_no") != 0 or str(saved.get("id")) != did or saved.get("title") != payload["title"]
-                or str(saved.get("mark_content") or "").strip() != md_out.strip()):
+                or _juejin_markdown(str(saved.get("mark_content") or "")) != _juejin_markdown(md_out)):
             return {"ok": False, "status": "failed", "external_id": f"juejin:{did}", "error": "juejin draft detail postcheck failed"}
         return {"ok": True, "status": "draft_saved", "external_id": f"juejin:{did}", "cover_uploaded": bool(cov_url), "inline_uploaded": bool(inl_url)}
     except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:

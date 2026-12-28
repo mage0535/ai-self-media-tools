@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import shutil
@@ -183,15 +184,71 @@ class ManualVideoTests(unittest.TestCase):
                 self.assertEqual(sound.getnframes(), round(pack["video"]["duration_s"] * 48000))
                 self.assertFalse(any(sound.readframes(48000)))
 
+    def test_retry_only_partial_or_empty_audio(self):
+        calls = []
+        options = []
+
+        class Intermittent:
+            def __init__(self, text, voice, *, max_retries, connect_timeout, receive_timeout):
+                calls.append(text)
+                options.append((max_retries, connect_timeout, receive_timeout))
+                self.text = text
+
+            async def stream(self):
+                if self.text == "two" and calls.count("two") == 1:
+                    yield {"type": "audio", "data": b"partial"}
+                    await asyncio.sleep(3)
+                elif self.text == "two" and calls.count("two") == 2:
+                    yield {"type": "audio", "data": b""}
+                else:
+                    yield {"type": "audio", "data": self.text.encode()}
+
+        path = self.config.video_dir / "speech.mp3"
+        with mock.patch.dict(sys.modules, {"edge_tts": SimpleNamespace(Communicate=Intermittent)}), \
+                mock.patch.object(media, "_TTS_ATTEMPT_SECONDS", 0.12), \
+                mock.patch.object(media, "_TTS_RETRY_DELAY", 0), \
+                mock.patch.object(media, "probe_duration", return_value=1.2):
+            parts = [(text, "voice", 1) for text in ("one", "two", "three")]
+            result, cues = media.synthesize_tts_segments(parts, path, keep_segments=True)
+        self.assertCountEqual(calls, ["one", "two", "two", "two", "three"])
+        self.assertEqual(set(options), {(1, 8, 12)})
+        self.assertEqual([Path(p).read_bytes() for p in result["segments"]], [b"one", b"two", b"three"])
+        self.assertEqual([c["start"] for c in cues], [0, 1.2, 2.4])
+
+    def test_batch_timeout_cancels_inflight_stream(self):
+        stopped = []
+
+        class Slow:
+            def __init__(self, text, voice):
+                pass
+
+            async def stream(self):
+                try:
+                    yield {"type": "audio", "data": b"partial"}
+                    await asyncio.sleep(3)
+                finally:
+                    stopped.append(True)
+
+        path = self.config.video_dir / "slow.mp3"
+        with mock.patch.dict(sys.modules, {"edge_tts": SimpleNamespace(Communicate=Slow)}), \
+                mock.patch.object(media, "_TTS_BATCH_SECONDS", 0.05):
+            result, _ = media.synthesize_tts_segments([("x", "voice", 1)], path, keep_segments=True)
+        self.assertEqual(stopped, [True])
+        self.assertEqual(result["engine"], "silent_wav_fallback")
+        self.assertEqual(list(path.parent.glob("*.mp3")), [])
+
     def test_voice_legacy_and_empty_stream(self):
+        attempts = []
         class OldSpeech:
             def __init__(self, text, voice):
+                attempts.append(text)
                 self.text = text
 
             async def stream(self):
                 yield {"type": "audio", "data": self.text.encode()}
 
         with mock.patch.dict(sys.modules, {"edge_tts": SimpleNamespace(Communicate=OldSpeech)}), \
+                mock.patch.object(media, "_TTS_RETRY_DELAY", 0), \
                 mock.patch.object(media, "probe_duration", return_value=2.5):
             path = self.config.video_dir / "test.mp3"
             result, cues = media.synthesize_tts_segments([("一", "a", 1)], path, keep_segments=True)
@@ -200,6 +257,7 @@ class ManualVideoTests(unittest.TestCase):
             result, cues = media.synthesize_tts_segments([("", "a", 1)], path, keep_segments=True)
             self.assertEqual(result["engine"], "silent_wav_fallback")
             self.assertNotIn("segments", result)
+            self.assertEqual(attempts, ["一", "", "", ""])
 
 
 class OcrAdapterTests(unittest.TestCase):

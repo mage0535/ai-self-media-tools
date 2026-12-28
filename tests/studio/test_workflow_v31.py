@@ -25,6 +25,16 @@ class Workflows(unittest.TestCase):
     def call(self, name, **params):
         return call_tool(name, params, config=self.cfg, ledger=self.store)
 
+    def test_draft_comparison_ignores_only_cdn_authorization(self):
+        from content_platform.studio.publishers import _juejin_markdown
+
+        left = "甲 ![图](https://a.juejin.cn/image-a?rev=1)"
+        right = "甲 ![图](https://b.juejin.cn/image-a?rev=2)"
+        self.assertEqual(_juejin_markdown(left), _juejin_markdown(right))
+        for changed in (right.replace("甲", "乙"), right.replace("image-a", "image-b"),
+                        right.replace("juejin.cn", "example.org")):
+            self.assertNotEqual(_juejin_markdown(left), _juejin_markdown(changed))
+
     def test_legacy_tools_and_phrases(self):
         original = {"scan_topics", "generate_bundle", "push_draft", "check_gates", "health_digest",
                     "record_metrics", "build_video_pack", "build_podcast", "export_garden", "sync_metrics"}

@@ -20,6 +20,11 @@ from .gates import AIComplianceGate
 from .runtime import get_logger
 
 _LOG = get_logger("studio.media")
+_TTS_ATTEMPT_SECONDS = 18
+# Leave room for a cancelled to_thread(ffprobe) call to finish its 10 s subprocess timeout.
+_TTS_BATCH_SECONDS = 64
+_TTS_RETRY_DELAY = 0.4
+
 
 _CJK_FONT_CANDIDATES = (
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
@@ -256,31 +261,47 @@ def synthesize_tts_segments(
             async def _gen_all() -> list[float]:
                 sem = asyncio.Semaphore(4)
 
+                # The SDK can recover a dropped stream once, within the same hard attempt deadline.
+                supported = inspect.signature(edge_tts.Communicate).parameters
+                options = {k: v for k, v in {"max_retries": 1, "connect_timeout": 8, "receive_timeout": 12}.items()
+                           if k in supported}
+
+                async def _attempt(idx: int, txt: str, voice: str, default_dur: float) -> float:
+                    seg_mp3 = seg_files[idx]
+                    comm = edge_tts.Communicate(txt, voice=voice, **options)
+                    est_dur = default_dur
+                    with seg_mp3.open("wb") as fh:
+                        async for chunk in comm.stream():
+                            if chunk["type"] == "audio":
+                                fh.write(chunk["data"])
+                            elif chunk["type"] == "WordBoundary":
+                                off = float(chunk.get("offset") or 0) / 10_000_000.0
+                                dur = float(chunk.get("duration") or 0) / 10_000_000.0
+                                est_dur = max(est_dur, off + dur + 0.18)
+                    if not seg_mp3.stat().st_size:
+                        raise ValueError("empty speech segment")
+                    probed = await asyncio.to_thread(probe_duration, seg_mp3)
+                    if keep_segments and probed <= 0:
+                        raise ValueError("empty or unreadable speech segment")
+                    return (probed or est_dur) if keep_segments else round(max(2.2, probed or est_dur), 2)
+
                 async def _one(idx: int, txt: str, voice: str, default_dur: float) -> float:
-                    async with sem:
-                        seg_mp3 = seg_files[idx]
-                        kwargs: dict[str, Any] = {"voice": voice}
-                        # edge-tts 7.4 retries interrupted streams. Older releases lack this parameter.
-                        if "max_retries" in inspect.signature(edge_tts.Communicate).parameters:
-                            kwargs["max_retries"] = 2
-                        comm = edge_tts.Communicate(txt, **kwargs)
-                        est_dur = default_dur
-                        with seg_mp3.open("wb") as fh:
-                            async for chunk in comm.stream():
-                                if chunk["type"] == "audio":
-                                    fh.write(chunk["data"])
-                                elif chunk["type"] == "WordBoundary":
-                                    off = float(chunk.get("offset") or 0) / 10_000_000.0
-                                    dur = float(chunk.get("duration") or 0) / 10_000_000.0
-                                    est_dur = max(est_dur, off + dur + 0.18)
-                        probed = await asyncio.to_thread(probe_duration, seg_mp3)
-                        if not seg_mp3.stat().st_size or (keep_segments and probed <= 0):
-                            raise ValueError("empty or unreadable speech segment")
-                        return (probed or est_dur) if keep_segments else round(max(2.2, probed or est_dur), 2)
+                    for attempt in range(1, 4):
+                        try:
+                            async with sem:
+                                return await asyncio.wait_for(
+                                    _attempt(idx, txt, voice, default_dur), timeout=_TTS_ATTEMPT_SECONDS,
+                                )
+                        except Exception as exc:
+                            seg_files[idx].unlink(missing_ok=True)
+                            _LOG.warning("Speech segment %d attempt %d/3 failed (%s)", idx + 1, attempt, type(exc).__name__)
+                            if attempt == 3:
+                                raise
+                            await asyncio.sleep(_TTS_RETRY_DELAY * attempt)
 
                 return await asyncio.wait_for(
                     asyncio.gather(*(_one(i, t, v, d) for i, (t, v, d) in enumerate(segments))),
-                    timeout=75,
+                    timeout=_TTS_BATCH_SECONDS,
                 )
 
             durations = asyncio.run(_gen_all())
