@@ -139,7 +139,7 @@ def _juejin_uploads(browser: Any, storage: dict, paths: list[Path]) -> list[str]
         for path in paths:
             with page.expect_file_chooser(timeout=6000) as ch:
                 button.click()
-            ch.value.set_files(str(path))
+            ch.value.set_files({"name": path.name, "mimeType": "image/png", "buffer": path.read_bytes()})
             for _ in range(25):
                 page.wait_for_timeout(1000)
                 text = editor.evaluate("e => e.CodeMirror && e.CodeMirror.getValue()") or ""

@@ -172,3 +172,15 @@ class ArticleMediaTests(unittest.TestCase):
         page.locator.return_value.fill.assert_not_called()
         upload.assert_not_called()
         browser.new_context.return_value.close.assert_called_once()
+
+    def test_wechat_rewritten_paths_require_matching_downloads_in_order(self):
+        base = "https://mmbiz.qpic.cn/"
+        urls = [base + p.name for p in self.images]
+        rewritten = [base + "new/" + p.name for p in self.images]
+        options = dict(visible=self.body, expected=urls, images=self.images, cover=self.cover,
+                       cover_url=base + self.cover.name)
+        proof = draft_media.verify_remote("wechat", actual=rewritten, **options)
+        self.assertTrue(proof["verified"])
+        self.assertEqual(self.fetch.call_count, 7)
+        with self.assertRaises(ValueError):
+            draft_media.verify_remote("wechat", actual=rewritten[::-1], **options)

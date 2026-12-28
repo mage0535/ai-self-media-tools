@@ -142,9 +142,18 @@ def verify_remote(platform: str, *, visible: str, actual: list[str], expected: l
     if len(images) < 3 or len(actual) != len(images) or len(expected) != len(images) or chars < 1800:
         raise ValueError("incomplete draft readback")
     refs = [cdn_key(platform, u) for u in actual]
-    if len(set(refs)) != len(images) or refs != [cdn_key(platform, u) for u in expected]:
+    uploaded = [cdn_key(platform, u) for u in expected]
+    if len(set(refs)) != len(images) or len(set(uploaded)) != len(images):
+        raise ValueError("duplicate image references")
+    if refs != uploaded and platform != "wechat":
         raise ValueError("invalid image references in saved draft")
     hashes = [_verify_image(platform, u, p) for u, p in zip([cover_url, *actual], [cover, *images], strict=True)]
+    # WeChat may rewrite all permanent paths on draft/add. Verify both sets
+    # in order against the approved pixels and compare the decoded results.
+    if refs != uploaded:
+        originals = [_verify_image(platform, u, p) for u, p in zip(expected, images, strict=True)]
+        if hashes[1:] != originals:
+            raise ValueError("rewritten image pixels differ")
     if len(set(hashes)) != len(hashes):
         raise ValueError("duplicate remote draft media")
     return {"verified": True, "body_chars": chars, "remote_images": len(actual), "cover_verified": True}
