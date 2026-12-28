@@ -31,11 +31,13 @@ class Studio42Tests(unittest.TestCase):
 
     def test_specific_recipes_do_not_fall_back_to_dark_account_music(self):
         dark = dict(category="tech_pulse", mood_tags=["dark_electronic"], avoid_topics=[], energy="medium")
-        for sample in ("十分钟做番茄炒蛋", "煮面条", "在家煎牛排", "AI picks a pasta sauce"):
+        for sample in ("十分钟做番茄炒蛋", "煮面条", "在家煎牛排", "AI picks a pasta sauce",
+                       "用手机拍照辨别水果", "AI 帮你挑西瓜", "用 AI 选餐厅"):
             context = music._context("tech_pulse", sample, "")
             self.assertEqual(context[0], "food")
             self.assertIsNone(music._rank(dark, context))
-        self.assertIsNone(music._rank(dark, music._context("tech_pulse", "随手演示", "")))
+        for topic in ("随手演示", "AI 帮我挑一挑"):
+            self.assertIsNone(music._rank(dark, music._context("tech_pulse", topic, "")))
 
     def test_private_inputs_optional_and_delivery_only_exposes_public_metadata(self):
         with tempfile.TemporaryDirectory() as tmp:
