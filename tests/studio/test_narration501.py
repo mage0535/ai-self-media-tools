@@ -106,8 +106,10 @@ class NarrationTests(TestCase):
     def test_failed_retake_blocks_before_gpu_and_reports_measured_audio_only(self):
         with closing(StudioLedger(self.cfg.db_path)) as ledger, patch.object(operations, "current_strategy") as strategy, \
                 patch.object(operations, "_preflight", return_value=""), \
+                patch.object(cinema_script, "StudioLLMClient") as model, \
                 patch.object(video, "synthesize_tts_segments", side_effect=[speech(14), speech(16)]) as synth, \
                 patch.object(production, "batch_session") as wake:
+            model.return_value.complete.return_value = response(example("kuaishou"))
             slot = dict(platform="kuaishou", topic=ACCOUNT_SEEDS["kuaishou"][0], time="",
                         pillar="fixture", content_style="test", title_pattern="test")
             strategy.return_value = dict(calendar={day: [slot] for day in operations.DAYS}, version=1)
@@ -116,4 +118,5 @@ class NarrationTests(TestCase):
             self.assertEqual(item["error"], "narration:speech_duration_out_of_range")
             self.assertEqual((item["narration_seconds"], item["narration_rate"]), (16, "-12%"))
             self.assertEqual(synth.call_count, 2)
+            model.return_value.complete.assert_called_once()
             wake.assert_not_called()

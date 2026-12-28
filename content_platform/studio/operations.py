@@ -303,6 +303,44 @@ def _preflight(config, platforms, *, zhihu_topic=None, evidence_urls=(), topic_v
     return ""
 
 
+def _prepare_account(config, ledger, slot, strategy, *, deferred, use_llm, external=False,
+                     topic="", sources=(), topic_version=""):
+    """Shared preparation boundary. Deferred callers own and must close the returned stages."""
+    platform = slot["platform"]
+    override = external and platform != "douyin_pet"
+    subject = (topic if override else slot["topic"]).strip()
+    prompt = "" if override else " ".join([slot.get("hook", ""), *slot.get("keywords", []),
+                                            *slot.get("tags", []), slot.get("cta", "")])
+    item = {"platform": platform, "time": slot["time"], "ok": False}
+    if override:
+        item["topic_version"] = topic_version
+    progress.emit("prepare", state="started", platform=platform)
+    try:
+        if platform in VIDEO_PLATFORMS:
+            if override:
+                prompt = "Approved references, do not invent claims or display URLs: " + " ".join(sources)
+            kwargs = dict(platform=platform, topic=subject, use_llm=use_llm,
+                          guidance=prompt, _strategy_snapshot=strategy)
+            work = (build_video_pack(config, **kwargs, _defer=True) if deferred
+                    else video_delivery(config, ledger, **kwargs))
+        else:
+            guidance = "。".join(("" if override else slot["angle"], slot["content_style"],
+                                 slot["title_pattern"], prompt))
+            guidance += ("。用可复现的编号步骤和脱敏的模拟例子演示，明确示例与事实。"
+                         "交代具体输入、核对方法和例外，禁止编造实测结果。")
+            work = compose_master_and_adaptations(config, topic=subject, pillar=slot["pillar"],
+                                                  summary=guidance, use_llm=use_llm, ledger=ledger,
+                                                  platforms=(platform,), evidence_urls=sources if override else (),
+                                                  topic_version=topic_version if override else "",
+                                                  _calendar=not override, _defer=deferred)
+        accepted = work.ready if deferred else bool(work.get("gate_passed") or work.get("ok"))
+        progress.emit("prepare", state="ready" if accepted else "blocked", platform=platform)
+        return item, slot, subject, work
+    except Exception as exc:
+        item.update(status="failed", error=type(exc).__name__)
+        progress.emit("prepare", state="failed", platform=platform, error=item["error"])
+        return item, slot, subject, None
+
 def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evidence_urls=(), topic_version="",
                  mode=None, resume_from=None, accounts=None) -> dict:
     if scope not in ("today", "all"):
@@ -381,48 +419,16 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
     for slot in slots:
         control.account(slot["platform"], ok=False)
 
+    def _prepare_slot(slot):
+        return _prepare_account(config, ledger, slot, strategy, deferred=deferred, use_llm=use_llm,
+                                external=external, topic=topic, sources=sources, topic_version=topic_version)
+
     def prepare_slot(slot):
         control.check()
         if scope == "all" and deferred:
             with checkpoints.bind(slot["platform"], cached):
                 return _prepare_slot(slot)
         return _prepare_slot(slot)
-
-    def _prepare_slot(slot):
-        platform = slot["platform"]
-        override = external and platform != "douyin_pet"
-        subject = (topic if override else slot["topic"]).strip()
-        prompt = "" if override else " ".join([slot.get("hook", ""), *slot.get("keywords", []),
-                                                *slot.get("tags", []), slot.get("cta", "")])
-        item = {"platform": platform, "time": slot["time"], "ok": False}
-        if override:
-            item["topic_version"] = topic_version
-        progress.emit("prepare", state="started", platform=platform)
-        try:
-            if platform in VIDEO_PLATFORMS:
-                if override:
-                    prompt = "Approved references, do not invent claims or display URLs: " + " ".join(sources)
-                kwargs = dict(platform=platform, topic=subject, use_llm=use_llm,
-                              guidance=prompt, _strategy_snapshot=strategy)
-                work = (build_video_pack(config, **kwargs, _defer=True) if deferred
-                        else video_delivery(config, ledger, **kwargs))
-            else:
-                guidance = "。".join(("" if override else slot["angle"], slot["content_style"],
-                                     slot["title_pattern"], prompt))
-                guidance += ("。用可复现的编号步骤和脱敏的模拟例子演示，明确示例与事实。"
-                             "交代具体输入、核对方法和例外，禁止编造实测结果。")
-                work = compose_master_and_adaptations(config, topic=subject, pillar=slot["pillar"],
-                                                      summary=guidance, use_llm=use_llm, ledger=ledger,
-                                                      platforms=(platform,), evidence_urls=sources if override else (),
-                                                      topic_version=topic_version if override else "",
-                                                      _calendar=not override, _defer=deferred)
-            accepted = work.ready if deferred else bool(work.get("gate_passed") or work.get("ok"))
-            progress.emit("prepare", state="ready" if accepted else "blocked", platform=platform)
-            return item, slot, subject, work
-        except Exception as exc:
-            item.update(status="failed", error=type(exc).__name__)
-            progress.emit("prepare", state="failed", platform=platform, error=item["error"])
-            return item, slot, subject, None
 
     if deferred and scope == "all":
         # scope=all selects exactly one slot per account. Only text and voice

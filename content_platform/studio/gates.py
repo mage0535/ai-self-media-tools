@@ -478,6 +478,25 @@ class PlainLanguageGate:
         return GateResult("plain_language", not findings, 0 if findings else 100, findings, hints)
 
 
+def article_opening_issue(text: str) -> str:
+    """Diagnose a single visible lead without quoting the draft in diagnostics."""
+    lead = opening_text(text)
+    count = body_chars(lead)
+    limits = f"实际计数{count}字（要求4–28字），清洗后{len(lead)}字符（上限30）"
+    issues = []
+    if unsupported_testimony(text):
+        issues.append("触发真实性检查，去掉无凭据的亲身经历、亲测或耗时")
+    if re.search(r"[{}｛｝]|```|~~~", text):
+        issues.append("开场句不得包含大括号或代码围栏")
+    if not 4 <= count <= 28 or len(lead) > 30:
+        issues.append("长度不合格")
+    if re.search(r"[\r\n#]|https?://|!\[", text.strip()) or re.search(r"[。？！?!；;].", lead):
+        issues.append("只写一句，不带标题、链接或换行")
+    if not PlainLanguageGate.has_hook(lead):
+        issues.append("问题过于空泛" if lead.endswith(("?", "？")) else "缺少句末问号或明确痛点、收益")
+    return limits + "，" + "，".join(issues) if issues else ""
+
+
 def run_all_gates(
     text: str,
     *,
@@ -552,6 +571,61 @@ def body_chars(text: str) -> int:
     return len(re.findall(r"[\u3400-\u9fff]|[A-Za-z0-9]+", text))
 
 
+def _table_ranges(rows):
+    """Recognise the same comparison rows for evidence and for downstream typesetting."""
+    fence = ""
+    parsed = []
+    for row in rows:
+        line = row.strip()
+        marker = re.match(r"`{3,}|~{3,}", line)
+        if fence:
+            if line.startswith(fence) and not line.strip(fence[0]):
+                fence = ""
+        elif marker:
+            fence = marker[0]
+        elif "|" in line and not row.startswith(("    ", "\t")):
+            line = line.removeprefix("|").removesuffix("|")
+            parsed.append([part.strip() for part in re.split(r"(?<!\\)\|", line)])
+            continue
+        parsed.append([])
+
+    for i in range(1, len(rows) - 2):
+        columns = parsed[i]
+        if len(columns) < 2 or not all(re.fullmatch(r":?-{3,}:?", value) for value in columns):
+            continue
+
+        def complete(row):
+            return len(row) == len(columns) and all(re.search(r"[^\s:：—–….-]", cell) for cell in row)
+
+        if not complete(parsed[i - 1]):
+            continue
+        end = i + 1
+        while end < len(rows) and complete(parsed[end]):
+            end += 1
+        if end >= i + 3:
+            yield range(i - 1, end)
+
+
+def _comparison_tables(prose):
+    rows = prose.splitlines()
+    for block in _table_ranges(rows):
+        yield "\n".join(rows[i] for i in block)
+
+
+def normalize_comparison_tables(text):
+    rows = text.split("\n")
+    for block in _table_ranges(rows):
+        for i in block:
+            line = rows[i].strip()
+            if not line.startswith("|"):
+                line = "| " + line
+            if not line.endswith("|"):
+                line += " |"
+            if line != rows[i].strip():
+                rows[i] = line
+    return "\n".join(rows)
+
+
 def check_depth(text: str, platform: str) -> dict:
     from ..content_depth import build_content_depth_plan, validate_content_depth_plan
     from .playbooks import get_playbook
@@ -562,7 +636,7 @@ def check_depth(text: str, platform: str) -> dict:
     sections = re.findall(r"^##[ \t]+(\S.*)", prose, re.M)
     code = re.findall(r"^```[^\n]*\n([\s\S]+?)^```", text, re.M)
     examples = [x for x in code if re.search(r"\b(?:SELECT|WITH|CREATE|INSERT|EXPLAIN|curl|git|python3?|print|import|def|function|const|docker|npm|pip|echo|cd|go|cargo|systemctl)\b|\w+\s*\(", x, re.I)]
-    table = re.findall(r"^\s*\|?[^|\n]+\|[^\n]+\n[ |:-]*---[ |:-]*\n(?:[^\n]*\|[^\n]+(?:\n|$)){2,}", prose, re.M)
+    table = list(_comparison_tables(text))
     checks = re.findall(r"^[ \t]*(?:[-*] +\[.\]|\d+[.、)]|[-*])\s*(.{6,})$", prose, re.M)
     evidence = examples + table + (checks if len(checks) >= 3 else [])
     plan = build_content_depth_plan(sections[0] if sections else "", text, evidence=evidence, platform=platform)

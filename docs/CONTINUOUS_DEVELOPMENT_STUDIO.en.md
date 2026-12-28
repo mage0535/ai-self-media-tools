@@ -1,6 +1,26 @@
-# AI Self-Media Tools · Studio v2 → v5.0.5 Continuous Development & Handover Guide (English)
+# AI Self-Media Tools · Studio v2 → v5.0.6 Continuous Development & Handover Guide (English)
 
 [中文版本](CONTINUOUS_DEVELOPMENT_STUDIO.zh.md) · [Documentation Index](index.md) · [Legacy Dev Log (v1.x)](CONTINUOUS_DEVELOPMENT.md) · [Main README](../README.en.md)
+
+## Real preparation checks for 5.0.6
+
+Release requires **11/11 accounts in each of two consecutive runs** on the same candidate and weekly plan. Use a fresh workspace and ledger for each run. Invoke the production preparation function `_prepare_account` with `deferred=True` and `use_llm=True`. Require fresh responses. Do not combine successes from separate runs, replay checkpoints or substitute offline fixtures. Stop on any failure. After a fix, start again with run one.
+
+| Scope | Evidence required per run |
+| --- | --- |
+| Juejin, Zhihu, WeChat and Xiaohongshu | Real model responses for each master and platform adaptation. Check article or carousel copy, executable examples for Juejin, and credible sources and a comparison table for Zhihu. |
+| Seven video accounts | Generated storyboards, two planned motion shots per account, measured speech durations, a valid timeline and a matching music category. Rendering remains pending. |
+| Eleven preparation checkpoints | Verify each payload, its context digest, asset locations and file digests. Record the strategy version, candidate identifier, per-account call counts, corrections and verdicts. |
+| Operating boundary | Close all preparation objects. Verify zero GPU leases or starts and no new outbound intents, drafts, cloud files or delivery receipts. |
+
+Record the two runs separately. Neither counts as `single_11` or `resumed_11`. Images, motion shots, three-frame review, final codes, draft readback and cloud verification require a separately authorized production run.
+
+### Editorial and storyboard checks
+
+- Open with one concrete question, problem or benefit. Count 4–28 units, one per Chinese character or contiguous alphanumeric group. The normalized sentence may contain up to 30 characters including spaces and punctuation. Accept Chinese commas, list separators and colons. Give the writer measured lengths and specific repair reasons. Preserve approved copy and recheck the whole draft. Only the exact old lead instruction is eligible for 5.0.5 source digest compatibility. Repeat all source and quality checks.
+- Normalize heading indentation and full-width spaces outside code blocks. Require an executable example for Juejin. Check Zhihu tables for headers, column separators and at least two data rows. Outer pipes are optional. Privacy, authenticity, sources and AI disclosure remain independent gates.
+- Count joined narration only. When the total is outside its limits, reopen the outlying scenes and recheck the full script after correction. Scene three must name AI in the spoken line for non-pet accounts. Keep the pet channel separate with its safety guidance.
+- Describe what the frame should show. Normalize camera notation, curly quotes and full-width punctuation. Use the same structured prop, action and positions in the first frame and motion brief. Keep blocking contradictory positions, extra actions, visible text, watermarks, identity changes, control characters and links. Model settings, the 8.5 minimum for each three-frame review criterion, code checks and pixel checks stay unchanged.
 
 ## Production control and recovery
 
@@ -10,7 +30,7 @@
 - A new request needs a new originating message ID. Authorized preparation recovery uses `resume_from` with the `scope=all`, the same mode and sources. Daily recovery also requires an explicit list of affected `accounts`. Revalidate the strategy, approvals, asset digests and gates. Recreate temporary narration without restoring in-flight inference.
 - Distinguish lease release from shutdown, shared reuse and unconfirmed cleanup. Attribute shared usage only to the observed lease interval. Correct only failed script fields and recheck the complete script. Unsupported first-person experiences remain blocked.
 
-## Studio 5.0.5 production entry and receipts
+## Studio 5.0.6 production entry and receipts
 
 1. Route an authorized direct request to one `studio_run_workflow` call with `scope=all` for all eleven accounts or `scope=today` for the Beijing daily schedule and `use_llm=true`. Omit topic overrides. Research and internal previews do not authorize production. Limit delivery to three draft inboxes with readback and eight manual packages. Never auto-publish.
 2. Persist the original `client_request_id` and use the returned 32-character `workflow_id` for `studio_job_status`. Recover a lost receipt by request ID. Use `active=true` or `recent=true` for read-only discovery. Never guess the newest job or resubmit on timeout. Stable IDs survive the ten-minute equivalence window. A 12-character `content_id` identifies a work, and `external_id` identifies a platform draft. Legacy `job_id` depends on context. Check `ok` and `error` for business errors such as `code=-32004`.

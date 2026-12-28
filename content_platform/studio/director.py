@@ -38,7 +38,9 @@ _FORBIDDEN = re.compile(
     r"\b(?:text|letters?|captions?|logos?|subtitles?|signage|watermarks?|titles?|labels?|words?|"
     r"typography|inscriptions?|written|slogans?|spells?|narration|ignore|billboards?|"
     r"dialogue|lettering|watermarked|banners?|fonts?|quotes?|showing a message|(?:cartoon|speech) bubble|"
-    r"readable|legible|printed|numbers?|digits?|symbols?|subtitling|"
+    r"readable|legible|printed|numbers?|digits?|symbols?|subtitling|signboards?|water[- ]marks?|"
+    r"deepfakes?|face[- ]?transplants?|changing identity|replac(?:e|es|ing) (?:the )?identity|"
+    r"placards?|(?:an?|the|street|store|road|shop|neon) (?:[a-z-]+ ){0,2}signs?|"
     r"(?:signs?|screen|poster|paper|board|page|display|card|note|shirt) +(?:reads?|reading|says?|saying)|"
     r"writ(?:es?|ing) (?!with\b|on\b|in\b|using\b|by hand\b|"
     r"(?:(?:an?|the) )?(?:note|check|list|message|reminder)\b)[a-z']+|"
@@ -91,13 +93,14 @@ def instructions(platform: str, *, embedded_anchor: bool = False) -> str:
     solution = ("a safe, repeatable pet care demonstration without mentioning AI"
                 if platform == "douyin_pet" else "an AI demonstration with AI named in the third narration")
     if embedded_anchor:
-        anchor += ("Give each scene a motion object with prop_id (one concrete English noun or snake_case "
-                   "noun phrase, no numbers), action (one of " + ", ".join(_VERBS) + "), start_state and end_state "
-                   "(different short place or pose phrases, no verbs, no leading from/to). "
-                   "Use the same prop noun (underscores become spaces) and literal start_state in prompt. "
-                   "For example, a suitcase on the floor has prop_id suitcase, action lift, "
-                   "start_state the floor, end_state shoulder height. "
-                   "Use a single actor, the same adult presenter throughout. ")
+        anchor += ("Give each scene a motion object with prop_id (one concrete lowercase English noun or "
+                   "snake_case noun phrase with alphabetic segments), action (one of " + ", ".join(_VERBS) + "), start_state and end_state "
+                   "(two distinct stationary locations, each a short English noun phrase, such as "
+                   "the left edge of the desk, shoulder height, the far shelf or the center of the table). "
+                   "Of the visual fields, only motion.action contains a movement verb. The director adds "
+                   "the prop and initial position to the still, then connects the locations with from and to. ")
+        anchor += ("Use the same responsible adult owner and animal throughout, with the owner handling the prop. "
+                   if platform == "douyin_pet" else "Use the same adult presenter throughout. ")
     return (
         "Use five acts in order. Show a visible conflict within three seconds. "
         f"Begin narration with a direct question of at most {limit} ending in a question mark. "
@@ -107,11 +110,14 @@ def instructions(platform: str, *, embedded_anchor: bool = False) -> str:
         "from the initial pose to a specific, stable target. Show a distinct halfway state, no extra gestures, "
         "blinking or camera moves. "
         "The first and penultimate scenes each need at least four seconds of narration for a full movement. "
-        "In prompt describe the initial still pose and its concrete prop in English. "
-        + ("" if embedded_anchor else "Repeat the prop noun verbatim in one English action sentence with a visible verb. ")
-        + "Use the provided cast and location without restating appearance. Describe visuals only. "
-        "Never request readable writing, labels, captions, symbols, displays with text or dialogue. "
-        "Use English letters, spaces, commas, apostrophes, hyphens and periods only for prompt and action."
+        + ("" if embedded_anchor else "In prompt describe the initial still pose and concrete prop in English. "
+           "Repeat that prop in one English action sentence with a visible verb. ")
+        + "Use the provided cast and location without restating appearance. "
+        "In each prompt give only the visible still composition in English: viewpoint, pose and light. "
+        "Vary the angle by scene. Example: Overhead close-up, relaxed fingertips in soft daylight. "
+        "Use blank surfaces, plain unmarked objects, device backs facing the camera. "
+        "Use positive descriptions only. Omit every exclusion or negative instruction, even during repairs. "
+        "The renderer supplies its own exclusions. A negated forbidden term still fails validation."
     )
 
 
@@ -131,16 +137,34 @@ _VERBS = {v: v + "s" for v in (
     "guide", "roll", "drag", "turn", "raise", "shift", "sweep", "spin", "unfold",
 )}
 _VERBS.update(push="pushes", carry="carries")
-_VISUAL = str.maketrans({"’": "'", "‘": "'", "–": "-", "‑": "-"})
+_VISUAL = str.maketrans({
+    **{chr(i): chr(i - 0xfee0) for i in range(0xff01, 0xff5f)},
+    **dict.fromkeys("‐‑‒–—―−", "-"),
+    "’": "'", "‘": "'", "“": '"', "”": '"', "。": ".", "、": ",", "…": "...",
+    "\u00a0": " ", "\u2009": " ", "\u202f": " ", "\u3000": " ",
+})
+_UNSAFE = re.compile(
+    r"[\x00-\x1f\x7f-\x9f\x60]|//|\\|[<>={}@$#%&|^~]|\.\./|"
+    r"\b(?:https?|ftps?|file|data|javascript|vbscript|mailto|tel|ssh)\s*:|"
+    r"\b[a-z0-9-]+\.[a-z]{2,}\b|\bwww\.|"
+    r"\b(?:eval|alert|exec|print|require|import|function|system|fetch|prompt)\s*\(|\bopen\(|"
+    r"\b(?:import\s+\w+|from\s+\w+\s+import|select\b.+\bfrom|(?:rm|sh|bash|curl|wget)\s+-|"
+    r"(?:python|javascript|html|script|code|powershell|sudo|cmd)\b)", re.I,
+)
 
 
 def clean_visual(value):
     if not isinstance(value, str):
         return value
-    value = value.strip()
-    if value.startswith("“") and value.endswith("”"):
-        value = value[1:-1].strip()
-    return re.sub(r" +", " ", value.translate(_VISUAL))
+    value = value.translate(_VISUAL)
+    # Never strip a control character or turn a link into innocent punctuation.
+    if _UNSAFE.search(value):
+        return value
+    value = value.strip(" ")
+    if value.startswith('"') and value.endswith('"'):
+        value = value[1:-1].strip(" ")
+    value = re.sub(r"\b3 */ *4(?= (?:view|angle|profile)\b)", "three-quarter", value, flags=re.I)
+    return re.sub(" +", " ", re.sub(r" */ *", ", ", value))
 
 
 def _heads(pose):
@@ -152,6 +176,63 @@ def _heads(pose):
         r"rests|upright|is|sits|stands|lays|beneath|against|zipper|close|facing|across|positioned|"
         r"placed|balanced|held|flat|set|lies|onto|above|visible|ready|just|directly|still|poised|nearby)\b)",
         pose.lower())}
+
+
+def _position(text):
+    # A change of article or material is not a visible displacement.
+    text = re.sub(r"\bclose to\b", "near", text.lower())
+    return tuple(word for word in re.findall("[a-z]+", text)
+                 if word not in {"a", "an", "the", "at", "on", "of", "open", "wooden", "wood", "metal", "plastic",
+                                 "large", "small", "plain", "surface"})
+
+
+def _initial_pose(pose, motion):
+    """Use exactly the same frame zero for still generation, pose review and animation."""
+    if not motion:
+        return pose
+    prop = motion["prop_id"].replace("_", " ")
+    start = motion["start_state"]
+    # Preserve already grounded briefs byte-for-byte for checkpoint verification.
+    if all(re.search(r"\b" + re.escape(term) + r"\b", pose, re.I) for term in (prop, start)):
+        return pose
+    anchored = re.match(r"(?:above|at|below|beside|by|in|inside|near|on|over|under|against|between|"
+                        r"behind|outside|next to)\b", start, re.I)
+    place = start if anchored else "at " + start
+    return f"{pose.rstrip('.')}. Initial placement, the {prop} {place}"
+
+
+def _placed_subject(pose):
+    """Recognize positive evidence of conflict, never require a textual match."""
+    placed = re.fullmatch(r"(?:a|an|the) (?:[a-z]+'s )?([a-z-]+(?: [a-z-]+){0,3}) on "
+                          r"(?:(?:a|an|the) )?([a-z -]+)\.?", pose)
+    if not placed or " and " in placed[1]:
+        return None
+    subject = re.sub(r" (?:lying|resting|sitting|standing|placed|balanced|sits|rests|lies|is)$", "", placed[1])
+    head = subject.split()[-1]
+    if head.endswith("ing") or head in {"presenter", "woman", "man", "owner", "cat", "dog", "person", "hands",
+                                       "hand", "view", "focus", "up", "shot", "close-up", "light", "shadow"}:
+        return None
+    return head.removesuffix("s")
+
+
+def _conflicting_placement(pose, noun, start, end):
+    # Attach the location to this prop, never to an unrelated light, camera
+    # or actor. Omission is fine. An explicit end pose is not a start frame.
+    placed = (r"\b" + re.escape(noun.split()[-1]) +
+              r"(?: (?:is|are|already|held|placed|sitting|lying|resting|positioned|rests|sits|lies)){0,3}"
+              r" ((?:at|on|in|above|below|under|over|by|beside|near|inside|outside|behind|against) [a-z' -]+)")
+    source, target = _position(start), _position(end)
+    surfaces = {"floor", "desk", "shelf", "chair", "table"}
+    for location in re.findall(placed, pose):
+        stated = _position(re.split(r" (?:with|and|as|while|lit|underneath) ", location, maxsplit=1)[0])
+        if not stated or stated == source:
+            continue
+        if stated == target or (stated[-1] != source[-1] and {stated[-1], source[-1]} <= surfaces):
+            return True
+        for first, other in (("left", "right"), ("above", "below"), ("inside", "outside")):
+            if (first in source and other in stated) or (other in source and first in stated):
+                return True
+    return False
 
 
 def compile_motion(raw, pose, platform, index):
@@ -170,13 +251,18 @@ def compile_motion(raw, pose, platform, index):
         forms = {present: base for base, present in _VERBS.items()}
         verb = motion["action"] = forms.get(verb.lower(), verb.lower())
     pose = pose.casefold() if isinstance(pose, str) else ""
+    subject = _placed_subject(pose)
     if not isinstance(prop, str) or len(prop) > 48 or not re.fullmatch(r"[a-z]+(?:_[a-z]+){0,3}", prop):
         error("prop_id", "concrete_english_noun_required")
     else:
         noun = prop.replace("_", " ")
-        if (_FORBIDDEN.search(noun) or not re.search(r"\b" + re.escape(noun) + r"\b", pose)
-                or noun.split()[-1].removesuffix("s") not in _heads(pose)):
-            error("prop_id", "use_exact_prop_in_initial_pose")
+        if (_FORBIDDEN.search(noun) or _UNSAFE.search(noun)
+                or re.search(r"\b(?:and|then|while|before|after|blinks?|winks?)\b", noun)
+                or any(_ACTION.fullmatch(word) and word.endswith("s") for word in noun.split())
+                or (noun.endswith("ing") and _has_motion(noun.split()[-1]))):
+            error("prop_id", "concrete_english_noun_required")
+        elif subject and subject != noun.split()[-1].removesuffix("s"):
+            error("prop_id", "prop_conflicts_with_pose")
     if not isinstance(verb, str) or verb not in _VERBS:
         error("action", "choose_single_supported_action")
     for key in ("start_state", "end_state"):
@@ -184,20 +270,37 @@ def compile_motion(raw, pose, platform, index):
         if isinstance(state, str):
             state = motion[key] = clean_visual(state.replace("_", " "))
         if (not isinstance(state, str) or not re.fullmatch(r"[A-Za-z][A-Za-z '-]{1,59}", state)
-                or _FORBIDDEN.search(state) or _has_motion(state)
+                or _FORBIDDEN.search(state) or _UNSAFE.search(state) or not _position(state)
+                or _moving_state(state)
                 or re.search(r"^(?:from|to)\b|\b(?:while|then|after|before|and|blinks?|winks?)\b", state, re.I)):
             error(key, "use_short_stationary_position")
-        elif key == "start_state" and not re.search(r"\b" + re.escape(state.casefold()) + r"\b", pose):
-            error(key, "repeat_start_position_in_prompt")
     start, end = motion["start_state"], motion["end_state"]
-    if isinstance(start, str) and isinstance(end, str):
-        positions = {re.sub(r"^(the|an?) ", "", x.lower()).replace("-", " ") for x in (start, end)}
-        if len(positions) == 1:
-            error("end_state", "position_must_change")
+    if isinstance(start, str) and isinstance(end, str) and _position(start) == _position(end):
+        error("end_state", "position_must_change")
+    if not errors and _conflicting_placement(pose, noun, start, end):
+        errors.append(StoryboardError("invalid_motion", f"scenes[{index}].prompt", "position_conflicts_with_pose"))
     if errors:
         return None, None, errors
     actor = "The owner" if platform == "douyin_pet" else "The presenter"
     return motion, f"{actor} {_VERBS[verb]} the {noun} from {start} to {end}", []
+
+
+_STATIONARY = re.compile(
+    r"\blower (?=(?:shelf|side|corner|edge|left|right|half)\b)|"
+    r"\bopen (?=(?:palm|hand)\b)|"
+    r"\b(?:the|an|beside|inside|near|on|in) open (?=(?:book|notebook|planner|folder|box|drawer|bag|case|floor|space|area|doorway|window|shelf)\b)|"
+    r"\b(?:the|a|paper|card|of) stack(?=$| of\b)|"
+    r"\b(?:bag|pouch|pocket|box|door|window|zipper|case|bottle|drawer|backpack) opening(?=$| (?:of|in|on|near|beside)\b)|"
+    r"\bclose to\b"
+)
+
+
+def _moving_state(state):
+    # Exempt only unambiguous noun or preposition contexts for this scan.
+    # Keep the original location for rendering and check the rest for gestures.
+    state = _STATIONARY.sub(" ", state.lower()).strip()
+    return _has_motion(state) or any(_has_motion(word) for word in re.findall(
+        r"\b[a-z]+ing\b(?=$| (?:the|a|an|to|toward|away|up|down|left|right|[a-z]+ly)\b)", state))
 
 
 def _has_motion(clause: str) -> bool:
@@ -214,30 +317,53 @@ def _has_motion(clause: str) -> bool:
 
 
 def check_visual(field, part, prefix):
+    part = clean_visual(part)
     if not isinstance(part, str):
         reason = "expected_string"
     elif not 10 <= len(part) <= 360:
         reason = f"length_{len(part)}_outside_10_to_360"
-    elif not re.match("[a-zA-Z]", part):
-        reason = "expected_initial_english_letter"
-    elif not re.fullmatch(r"[a-zA-Z ',.-]+", part):
+    elif _UNSAFE.search(part):
+        reason = "remove_code_or_url"
+    elif not re.search("[a-zA-Z]", part):
+        reason = "expected_english_description"
+    elif not re.fullmatch(r"[a-zA-Z0-9 ',.():;-]+", part):
         reason = "unsupported_visual_character"
     else:
         reason = ""
     if reason:
         raise StoryboardError("unsafe_visual_direction", prefix + "." + field, reason)
-    if _FORBIDDEN.search(part):
+    if _FORBIDDEN.search(part) or _FORBIDDEN.search(re.sub(r"[.,;:() -]+", " ", part)):
         raise StoryboardError("unsafe_visual_direction", prefix + "." + field, "remove_text_dialogue_or_identity_change")
 
 
+_SECOND_ACTION = re.compile(
+    r"\b(?:then|afterwards|blinks?|winks?|while (?:turning|lifting)|"
+    r"(?:she|he|presenter|owner|woman|man|cat|dog|and) (?:"
+    + "|".join(_VERBS.values()) + r"|waves|nods|jumps))\b", re.I,
+)
+
+
+def _active_pose(pose):
+    if _SECOND_ACTION.search(pose):
+        return True
+    # Limit participles to actual predicates. A rolling pin or a cutting
+    # board is a prop, and a hand holding it can be stationary.
+    scan = re.sub(r"\band (?:rolling pins?|cutting boards?|packing cubes?)\b", " ", pose.lower())
+    gestures = re.findall(r"\b(?:she|he|presenter|owner|woman|man|cat|dog|hands?|person|is|are|while|and)"
+                          r" (?:[a-z]+ly )?([a-z]+ing)\b", scan)
+    return any(word not in {"holding", "wearing", "looking", "leaning", "kneeling", "smiling", "gripping"}
+               and _has_motion(word) for word in gestures)
+
+
 def _direction(scene: dict, act: str, bible: dict, index: int) -> dict:
-    pose, action, anchor = scene.get("prompt"), scene["action"], scene.get("anchor")
+    pose, action, anchor = clean_visual(scene.get("prompt")), clean_visual(scene["action"]), scene.get("anchor")
+    scene = dict(scene, prompt=pose, action=action)
     prefix = f"scenes[{index}]"
     if not isinstance(anchor, str) or not 2 <= len(anchor.strip()) <= 56 or anchor not in scene["narration"]:
         raise StoryboardError("missing_narration_anchor", prefix + ".anchor", "use_exact_spoken_phrase_length_2_to_56")
     for field, part in (("prompt", pose), ("action", action)):
         check_visual(field, part, prefix)
-    clauses = re.split(r",|\b(?:and|while|before|after)\b", action, flags=re.I)
+    clauses = re.split(r"[,;:()]|\b(?:and|while|before|after)\b", action, flags=re.I)
     if (re.search(r"\.\s*[a-z]|\b(?:then|afterwards|blinks?|winks?|twitch\w*|perks? up|ear flick\w*)\b", action, re.I)
             or sum(_has_motion(clause) for clause in clauses) > 1):
         raise StoryboardError("single_motion_required", prefix + ".action", "one_sustained_action_one_sentence")
@@ -246,11 +372,22 @@ def _direction(scene: dict, act: str, bible: dict, index: int) -> dict:
     def nouns(text):
         return {w.removesuffix("s") for w in re.findall("[a-z]{3,}", text.lower())}
 
-    shared = _heads(pose) & nouns(action)
-    shared -= nouns("the and with from into she him his her their that this over next then near under "
-                    "adult woman man person host cook owner shopper traveler presenter worker cat dog")
-    if not _ACTION.search(action) or not shared:
-        raise StoryboardError("motion_not_grounded", prefix + ".action", "repeat_prop_and_use_visible_verb")
+    if "motion" in scene:
+        if _active_pose(pose):
+            raise StoryboardError("single_motion_required", prefix + ".prompt", "use_still_initial_pose")
+        platform = "douyin_pet" if "species" in bible["character"] else ""
+        spec, compiled, issues = compile_motion(scene["motion"], pose, platform, index)
+        if issues:
+            raise issues[0]
+        if spec != scene["motion"] or action != compiled:
+            raise StoryboardError("invalid_motion", prefix + ".motion", "compiled_action_mismatch")
+        pose = _initial_pose(pose, spec)
+    else:
+        shared = _heads(pose) & nouns(action)
+        shared -= nouns("the and with from into she him his her their that this over next then near under "
+                        "adult woman man person host cook owner shopper traveler presenter worker cat dog")
+        if not _ACTION.search(action) or not shared:
+            raise StoryboardError("motion_not_grounded", prefix + ".action", "repeat_prop_and_use_visible_verb")
     scale = _CAMERA[act]
     actor = ", ".join(f"{v} years old" if k == "age" else v for k, v in bible["character"].items())
     keyframe = (
@@ -285,7 +422,8 @@ def check_start_pose(config, scene: dict, path: Path) -> bool:
         "prop_matches (correct object in its starting position), room_to_move (sufficient unobstructed "
         "space in frame), target_pending (the requested movement has not already finished). "
         "Reject unclear or contradictory evidence. Judge only the start, not whether motion is already visible."
-    ), json.dumps({"frame_0": scene["prompt"], "action": scene["action"]}, ensure_ascii=False))
+    ), json.dumps({"frame_0": _initial_pose(scene["prompt"], scene.get("motion")),
+                   "action": scene["action"]}, ensure_ascii=False))
     fields = ("pose_matches", "prop_matches", "room_to_move", "target_pending")
     if (not isinstance(reply, dict) or reply.get("image_observed") is not True
             or any(type(reply.get(k)) is not bool for k in fields) or poster._sha(path) != original):
@@ -370,20 +508,13 @@ def direct(story: dict, platform: str) -> dict:
         raise speech[0]
     if not all(isinstance(s.get("action"), str) for s in scenes):
         raise ValueError("missing_action")
-    if len({s["action"].casefold() for s in scenes}) != len(scenes):
-        raise ValueError("repeated_motion")
-    for i, scene in enumerate(scenes):
-        if "motion" in scene:
-            motion, action, issues = compile_motion(scene["motion"], scene["prompt"], platform, i)
-            if issues:
-                raise issues[0]
-            if action != scene["action"] or motion != scene["motion"]:
-                raise StoryboardError("invalid_motion", f"scenes[{i}].motion", "compiled_action_mismatch")
     bible = bible_for(platform, story.get("topic", story["title"]))
     acts = ["hook", "pain"] + ["solution"] * (len(scenes)-4) + ["payoff", "cta"]
     directed = [_direction(scene, act, bible, i)
                 for i, (scene, act) in enumerate(zip(scenes, acts, strict=True))]
-    visuals = "\n".join(s[k] for s in scenes for k in ("prompt", "action"))
+    if len({s["action"].casefold() for s in directed}) != len(directed):
+        raise ValueError("repeated_motion")
+    visuals = "\n".join(s[k] for s in directed for k in ("prompt", "action"))
     if not PlatformComplianceGate().audit(visuals, platform=platform).passed:
         raise ValueError("unsafe_visual_direction")
     output = dict(story, scenes=directed, bible=bible)

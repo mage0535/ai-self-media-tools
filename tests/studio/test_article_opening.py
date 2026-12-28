@@ -18,7 +18,7 @@ class ArticleOpeningTests(unittest.TestCase):
         _, body, report = articles._rewrite(request, self.cfg, platform, "enterprise_admin_ai",
                                            "怎么找重复订单", "对照两张小票", [], evidence_urls=[_SQLITE_SOURCE])
         prompts = [call.args[0] for call in request.call_args_list]
-        self.assertTrue(all("15字以内" in p and "问号" in p for p in prompts))
+        self.assertTrue(all("4–28字" in p and "问号" in p for p in prompts))
         return prompts, body, report
 
     def parts(self, name):
@@ -44,7 +44,7 @@ class ArticleOpeningTests(unittest.TestCase):
     def test_section_only_reply_triggers_question_only_repair(self):
         initial, sections = self.parts("母稿")
         prompts, body, report = self.draft("master", initial, sections, self.question)
-        self.assertIn("只输出这一句问题", prompts[-1])
+        self.assertIn("只输出这一句开场", prompts[-1])
         self.assertTrue(report["passed"])
         self.assertEqual(body.count(self.question), 1)
         self.assertIn("## 对照第4组输出", body)
@@ -59,12 +59,12 @@ class ArticleOpeningTests(unittest.TestCase):
 
     def test_bad_hooks_or_jargon_never_qualify(self):
         initial, sections = self.parts("母稿")
-        for answer in ("你知道吗？", "这是一句陈述。", "开会以后大家都没有及时写下各自需要做的事该怎么办？"):
+        for answer in ("你知道吗？", "这是一句陈述。", "每次开会以后大家都没有及时写下各自需要做的事和具体负责人该怎么办？"):
             with self.subTest(answer=answer):
                 _, body, report = self.draft("master", initial, answer + "\n\n" + sections, answer)
                 self.assertFalse(body)
                 self.assertFalse(report["passed"])
-                self.assertFalse(report["gates"]["plain_language"]["passed"])
+                self.assertFalse(report["gates"]["opening_hook"]["passed"])
         opaque = initial + "\n覆盖索引、慢查询、执行计划。"
         prompts, body, report = self.draft("master", opaque, opaque, opaque)
         self.assertIn("请重写不合格稿件", prompts[1])
@@ -102,4 +102,4 @@ class ArticleOpeningTests(unittest.TestCase):
         self.assertTrue(report["passed"])
         self.assertTrue(data["body"].startswith("三步就能查到订单。"))
         self.assertEqual(request.call_count, 2)
-        self.assertTrue(all("15字以内" in c.args[0] for c in request.call_args_list))
+        self.assertTrue(all("4–28字" in c.args[0] for c in request.call_args_list))
