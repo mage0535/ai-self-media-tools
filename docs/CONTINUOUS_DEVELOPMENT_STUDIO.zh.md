@@ -49,7 +49,7 @@
 | `STUDIO_SHIPINHAO_QR_FILE=<CHANNELS_IMAGE>` | 视频号官方码 | 公众号文章末尾 |
 | `STUDIO_WECHAT_MP_QR_FILE=<OFFICIAL_ACCOUNT_IMAGE>` | 公众号官方方码 | 视频号独立尾帧 |
 
-1. **公众号草稿**。检查 `wechat.html` 中的 `<!-- studio:wechat-ecosystem-cta -->`。正式写草稿时，用 `cgi-bin/media/uploadimg` 单独上传视频号原图，将微信 CDN 图片放在文末。通过 `cgi-bin/draft/get` 独立取回正文，检查唯一引导语、末图位置、远端图像细节及原图一致性。平台可能移除注释或改写图片地址。卡片文字和图片不计入正文字数和三幅正文图。核对归档 `receipt.json` 的 `cross_promo_qr_embedded=true` 及 `qc.readback` 中的 `verified`、`cross_promo_qr_at_end` 和 `cross_promo_qr_pixels_sha256`。写入后回读失败时先核对原草稿，禁止盲重推。
+1. **公众号草稿**。检查 `wechat.html` 中的 `<!-- studio:wechat-ecosystem-cta -->`。正式写草稿时，用 `cgi-bin/media/uploadimg` 单独上传视频号官方码。微信会缩窄超过 1080 像素的宽图。此时先生成等比例、宽 1080 像素的临时 PNG，上传后自动删除，私有原图保持不变。仍需逐项核验原图、上传图和草稿图，将微信 CDN 图片放在文末。通过 `cgi-bin/draft/get` 独立取回正文，检查唯一引导语、末图位置、远端图像细节及原图一致性。平台可能移除注释或改写图片地址。卡片文字和图片不计入正文字数和三幅正文图。核对归档 `receipt.json` 的 `cross_promo_qr_embedded=true` 及 `qc.readback` 中的 `verified`、`cross_promo_qr_at_end` 和 `cross_promo_qr_pixels_sha256`。写入后回读失败时先核对原草稿，禁止盲重推。
 2. **视频号手工包**。公众号原图须为 320–4096 像素的清晰方图。正文、配音与字幕结束后保留 2.75 秒独立尾帧，居中显示 640 × 640 像素的二维码，配乐淡出。核对 `outro_qr_embedded=true`、`outro_qr_size`、`outro_duration_s` 与 `outro_evidence`。从编码后的成片尾段开头、中间和末尾取帧，比对 `evidence/shot_outro.png` 和原图。微信扫码落地需单独核验，画面相似度只验证图像。
 3. **缺图与合规**。未配置或文件缺失时，使用固定文字引导，对应嵌入标志为 `false`。禁止造码或把文字降级记为二维码验收成功。只允许对应平台的结构化自有互导区块使用规定文案。正文内加微信、外部账号和跨平台引流仍应拦截，上传、回读或终审失败不得跳过校验。
 

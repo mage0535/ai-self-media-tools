@@ -128,6 +128,39 @@ class WechatFollowTests(unittest.TestCase):
         self.assertEqual(draft_media.wechat_qr_tail(independent["content"]), self.base + "rewritten/" + self.card.name)
         self.assertEqual(self.calls[-2:], ["token", "draft/get"])
 
+    def test_wide_card_upload_uses_a_private_display_copy_and_preserves_exact_comparison(self):
+        fixture = Image.new("RGB", (1088, 1694), "white")
+        ImageDraw.Draw(fixture).ellipse((160, 220, 980, 1400), fill="navy")
+        fixture.save(self.card)
+        original = self.card.read_bytes()
+        copies = []
+
+        def upload(url, path, proxy):
+            if path in [self.cover, *self.images]:
+                return self.upload(url, path, proxy)
+            with Image.open(path) as image:
+                self.assertEqual((image.format, image.size), ("PNG", (1080, 1682)))
+            self.assertEqual(path.stat().st_mode & 0o077, 0)
+            copies.append((path, path.read_bytes()))
+            return {"url": self.base + "card.png"}
+
+        def download(url, **kwargs):
+            if url.endswith("/card.png"):
+                return copies[-1][1]
+            return self.download(url, **kwargs)
+
+        self.edit = lambda s: s.replace(self.base + "card.png", self.base + "new/card.png")
+        with patch.object(publishers, "_wechat_upload", side_effect=upload), patch.object(
+                draft_media, "http_fetch", side_effect=download):
+            self.assertTrue(self.send()["readback"]["cross_promo_qr_embedded"])
+            self.assertEqual(self.card.read_bytes(), original)
+            self.assertFalse(copies[0][0].exists())
+            with patch.object(draft_media, "http_fetch", side_effect=lambda u, **kw:
+                              original if "/new/" in u else download(u, **kw)):
+                failed = self.send()
+                self.assertEqual(failed["status"], "unconfirmed")
+                self.assertIn("follow_card", failed["error"])
+
     def test_missing_file_gets_text_without_scan_claim_or_extra_image(self):
         self.cfg = replace(self.cfg, shipinhao_qr_file=self.ws / "missing.jpg")
         proof = self.send()["readback"]

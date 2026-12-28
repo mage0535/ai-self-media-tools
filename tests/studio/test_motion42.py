@@ -1,12 +1,14 @@
 """Studio v4.2 template isolation, official cross-promotion timing and encoded layer boundaries."""
+import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from PIL import Image
 
-from content_platform.studio import cinema_render as render, cinema_script, video
+from content_platform.studio import cinema_render as render, cinema_script, poster, video
 from content_platform.studio.gates import WECHAT_ECOSYSTEM_CTA, WECHAT_ECOSYSTEM_TEXT
 from content_platform.studio.playbooks import ACCOUNT_SEEDS, get_playbook
 from content_platform.studio.recipes import TEMPLATES, resolve_recipe
@@ -17,6 +19,33 @@ class AccountTemplates(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+
+    def test_short_cover_copy_is_rewritten_not_truncated(self):
+        config = SimpleNamespace(pii_blocklist_file=None)
+        def reply(headline, deck):
+            return SimpleNamespace(text=json.dumps(dict(scene="single backpack", headline=headline, deck=deck)))
+        with patch.object(poster, "StudioLLMClient") as client:
+            complete = client.return_value.complete
+            complete.side_effect = [reply("Desk to List", "From a photo"),
+                                    reply("Packing List", "Start with a photo")]
+            obj = poster._brief(config, "youtube_shorts", "Packing", *ACCOUNT_SEEDS["youtube_shorts"])
+            self.assertEqual((obj["headline"], obj["deck"]), ("Packing List", "Start with a photo"))
+            self.assertIn("at most 2 words", complete.call_args.kwargs["system_prompt"])
+            complete.side_effect = [reply("Aisle List", "Sort groceries by aisle with AI")] * 2
+            with self.assertRaisesRegex(ValueError, "poster_copy_too_long"):
+                poster._brief(config, "tiktok", "Groceries", *ACCOUNT_SEEDS["tiktok"])
+
+    def test_distinct_short_covers_omit_redundant_labels(self):
+        bg = self.root / "background.png"
+        Image.new("RGB", (1080, 1920), "navy").save(bg)
+        for platform, alignment in (("tiktok", "left"), ("youtube_shorts", "center")):
+            rendered = poster._html(platform, bg, "Packing List", "Start with a photo", 0, "LABEL")
+            self.assertNotIn("<header>", rendered)
+            self.assertNotIn("LABEL", rendered)
+            self.assertIn("text-align:" + alignment, rendered)
+            self.assertIn("white-space:nowrap", rendered)
+            self.assertIn("<h1>Packing List</h1><p>Start with a photo</p>", rendered)
+        self.assertIn("<header>", poster._html("douyin_ai", bg, "清单", "照片", 0))
 
     def test_distinct_account_routes_and_no_cross_platform_swap(self):
         self.assertEqual(TEMPLATES, {

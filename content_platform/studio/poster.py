@@ -21,7 +21,7 @@ from .. import asset_semantic_review, cover_quality, image_provider
 from .gates import AIComplianceGate, EnterprisePIIGate, PlatformComplianceGate
 from .llm import StudioLLMClient, _parse_responses_body
 from .media import inject_png_text_metadata, run_in_browser
-from .playbooks import CJK, get_playbook
+from .playbooks import CJK, ENGLISH, get_playbook
 from .runtime import (assert_in_workspace, atomic_write_bytes, atomic_write_text, extract_json_object,
                       get_logger, http_fetch, is_loopback_host)
 
@@ -145,16 +145,39 @@ def background(config, platform, topic, prompt, output: Path, *, skip_stock=Fals
 
 def _brief(config, platform, topic, title, subtitle):
     book = get_playbook(platform)
-    result = StudioLLMClient(config).complete(
-        system_prompt="Art-direct one premium editorial photograph. Return JSON with scene (English, concrete "
-        "subject first, vibrant midtones, bright directional light, no inscriptions, 40 words, one dominant physical subject filling the frame, no collages or competing props, no text), headline and deck. "
-        "Give beginners one concrete problem or benefit in familiar words. Keep the headline precise. No hype, quotes or invented claims. "
-        "Use 4 to 6 common Chinese characters without mixed scripts or at most 3 idiomatic English words for headline, 16 characters or 6 words for deck. "
-        "Use the supplied language. No terminal punctuation.",
-        user_prompt=json.dumps([book["language"], platform, topic, title, subtitle], ensure_ascii=False), expect_json=True)
-    obj = extract_json_object(result.text) if result else None
-    if not obj or not all(isinstance(obj.get(k), str) and obj[k].strip() for k in ("scene", "headline", "deck")):
-        raise ValueError("missing_poster_brief")
+    direction = ("Art-direct one premium editorial photograph. Return JSON with scene (English, concrete "
+                 "subject first, vibrant midtones, bright directional light, no inscriptions, 40 words, one "
+                 "dominant physical subject filling the frame, no collages or competing props, no text), "
+                 "headline and deck. Give beginners one concrete problem or benefit in familiar words. "
+                 "Keep the headline precise. No hype, quotes or invented claims. Use the supplied language. "
+                 "No terminal punctuation. ")
+    if platform in ENGLISH:
+        direction += ("Write a natural English headline of at most 2 words (14 characters including spaces) "
+                      "and a complementary deck of at most 4 words (26 characters). Name the concrete task "
+                      "and how to do it. Avoid slogans and repetition. Show a single iconic object that "
+                      "represents this task, isolated against a seamless backdrop. No devices, interfaces, "
+                      "checklists, loose accessories, hands or room details. Leave the upper third empty.")
+    else:
+        direction += ("Use 4 to 6 common Chinese characters without mixed scripts or at most 3 idiomatic "
+                      "English words for headline, 16 characters or 6 words for deck.")
+    for _ in range(2):
+        result = StudioLLMClient(config).complete(
+            system_prompt=direction,
+            user_prompt=json.dumps([book["language"], platform, topic, title, subtitle], ensure_ascii=False),
+            expect_json=True)
+        obj = extract_json_object(result.text) if result else None
+        if not obj or not all(isinstance(obj.get(k), str) and obj[k].strip() for k in ("scene", "headline", "deck")):
+            raise ValueError("missing_poster_brief")
+        if platform not in ENGLISH:
+            break
+        for field in ("headline", "deck"):
+            obj[field] = " ".join(obj[field].split())
+        if (len(obj["headline"].split()) <= 2 and len(obj["headline"]) <= 14
+                and len(obj["deck"].split()) <= 4 and len(obj["deck"]) <= 26):
+            break
+        direction += " Rewrite both lines more briefly to meet every word and character limit."
+    else:
+        raise ValueError("poster_copy_too_long")
     visible = obj["headline"] + " " + obj["deck"]
     if (not PlatformComplianceGate().audit(visible).passed
             or not EnterprisePIIGate(config.pii_blocklist_file).audit(visible).passed
@@ -163,11 +186,31 @@ def _brief(config, platform, topic, title, subtitle):
     return obj
 
 
+def _short_cover(platform, bg, headline, deck, w, h):
+    pop = platform == "tiktok"
+    shade = "42,12,31" if pop else "7,27,47"
+    accent = "#e1ff64" if pop else "#9eeaff"
+    encoded = base64.b64encode(bg.read_bytes()).decode()
+    return f"""<!doctype html><meta charset="utf-8"><style>
+    *{{box-sizing:border-box;margin:0}}body{{width:{w}px;height:{h}px;overflow:hidden;
+    font-family:Arial,'Liberation Sans',sans-serif;color:white;
+    background:linear-gradient(rgba({shade},.94),rgba({shade},.82) 21%,transparent 44%),
+    url(data:image/png;base64,{encoded}) center/cover}}
+    main{{position:absolute;top:10%;left:7%;width:86%;white-space:nowrap;
+    text-align:{'left' if pop else 'center'};line-height:1.12}}
+    h1{{font-size:{.155*w if pop else .14*w}px;letter-spacing:-.035em;
+    font-weight:800;color:{accent if pop else 'white'}}}
+    p{{margin-top:.28em;font-size:{.063*w}px;font-weight:600;color:{'white' if pop else accent}}}
+    </style><main><h1>{html.escape(headline)}</h1><p>{html.escape(deck)}</p></main>"""
+
+
 def _html(platform, bg, headline, deck, attempt, label_override=""):
     spec = get_playbook(platform)
     w, h = spec["width"], spec["height"]
+    if platform in ENGLISH:
+        return _short_cover(platform, bg, headline, deck, w, h)
     portrait = h > w
-    warm = platform in ("douyin_pet", "xiaohongshu", "wechat", "tiktok", "kuaishou")
+    warm = platform in ("douyin_pet", "xiaohongshu", "wechat", "kuaishou")
     color = "#ffcf75" if warm else "#80e5ff"
     left = 16 if platform == "wechat" else 7
     max_width = w * (.78 if portrait else .59 if platform == "wechat" else .56)
@@ -181,8 +224,8 @@ def _html(platform, bg, headline, deck, attempt, label_override=""):
     gradient = (f"180deg,rgba(23,46,65,.94),rgba(23,49,64,{shade}) 29%,transparent 58%" if portrait else
                 f"90deg,rgba(23,42,68,.93),rgba(28,51,68,{shade}) 34%,transparent 80%")
     encoded = base64.b64encode(bg.read_bytes()).decode()
-    label = {"douyin_pet": "PAW NOTES", "tiktok": "FOCUS", "kuaishou": "FIELD NOTES",
-             "youtube_shorts": "FIELD NOTES", "xiaohongshu": "FIELD NOTES"}.get(platform, "STUDIO LAB")
+    label = {"douyin_pet": "PAW NOTES", "kuaishou": "FIELD NOTES",
+             "xiaohongshu": "FIELD NOTES"}.get(platform, "STUDIO LAB")
     if label_override:
         label = html.escape(label_override)
     return f"""<!doctype html><meta charset="utf-8"><style>
@@ -208,6 +251,15 @@ def _compose(platform, art, headline, deck, output, attempt):
         try:
             page.set_content(_html(platform, bg, headline, deck, attempt, art.get("label","")), wait_until="load")
             page.evaluate("document.fonts.ready")
+            if platform in ENGLISH:
+                # Measure the actual font instead of splitting an English phrase across lines.
+                page.evaluate("""() => {
+                    for (const el of document.querySelectorAll('main > *')) {
+                        const size = parseFloat(getComputedStyle(el).fontSize)
+                        if (el.scrollWidth > el.clientWidth)
+                            el.style.fontSize = Math.floor(size * el.clientWidth / el.scrollWidth) + 'px'
+                    }
+                }""")
             rect = page.locator("h1").evaluate("""el => {
                 const range = document.createRange()
                 range.selectNodeContents(el)
@@ -275,8 +327,14 @@ def create_poster(config, platform, title, subtitle, topic, output: Path, *, pre
     for attempt in range(len(attempts), 3):
         subject = obj["scene"] + (", tight hero subject in the lower middle, top third open and calm" if book["height"] > book["width"]
                                   else ", tight hero subject far right, generous negative space left, detailed midtones")
+        if platform in ENGLISH:
+            light = ("warm coral studio sweep, punchy diagonal angle, crisp directional shadow"
+                     if platform == "tiktok" else "cool blue studio sweep, centered front view, soft rim light")
+            subject += (", " + light + ". Isolate exactly one unbranded object occupying 70 percent of "
+                        "the width, centered at 62 percent height. Seamless backdrop, empty floor and "
+                        "upper third, no screens, no patterns, no secondary objects.")
         art = background(config, platform, topic, subject + ". " + advice + " Never print words, signs or lettering.", output.with_suffix(f".art{attempt}.png"),
-                         skip_stock=bool(attempt))
+                         skip_stock=bool(attempt) or platform in ENGLISH)
         headline, deck = obj["headline"], obj["deck"]
         quality = _compose(platform, art, headline, deck, output, attempt)
         digest = _sha(output)

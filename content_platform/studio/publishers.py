@@ -314,11 +314,27 @@ def _wechat_qr_hash(config: StudioConfig) -> str:
     return digest(path.read_bytes())
 
 
+def _upload_follow_card(url: str, source: Path, proxy: str) -> dict[str, Any]:
+    # The article editor resizes wide inline images after upload. Send a lossless
+    # display copy so the upload and draft can still be compared pixel for pixel.
+    with Image.open(source, formats=("JPEG", "PNG")) as image:
+        if image.width <= 1080:
+            return _wechat_upload(url, source, proxy)
+        size = (1080, round(image.height * 1080 / image.width))
+        if size[1] < 128:
+            raise ValueError("invalid follow card display geometry")
+        with tempfile.NamedTemporaryFile(suffix=".png") as display:
+            image.convert("RGB").resize(size, Image.Resampling.LANCZOS).save(display, format="PNG")
+            display.flush()
+            return _wechat_upload(url, Path(display.name), proxy)
+
+
 def _push_wechat_live_draft(config: StudioConfig, title: str, html_content: str, summary_text: str,
                             cover_img: Path, images: list[Path], *, expected_qr_hash: str | None = None) -> dict:
     from .templates import wechat_article_only, wechat_follow_card
 
     proxy = config.wechat_proxy
+    stage = "upload"
     sent, external_id = False, ""
     try:
         rich = wechat_article_only(html_content)
@@ -337,7 +353,7 @@ def _push_wechat_live_draft(config: StudioConfig, title: str, html_content: str,
         body = replace_images("wechat", rich, images, urls)
         qr_url = ""
         if qr_hash:
-            qr_result = _wechat_upload(upload, config.shipinhao_qr_file, proxy)
+            qr_result = _upload_follow_card(upload, config.shipinhao_qr_file, proxy)
             qr_url = qr_result.get("url", "")
             if (qr_result.get("errcode") or not qr_url
                     or cdn_key("wechat", qr_url) in {cdn_key("wechat", url) for url in urls}
@@ -347,11 +363,13 @@ def _push_wechat_live_draft(config: StudioConfig, title: str, html_content: str,
         article = {"title": title[:64], "author": "工程实测笔记", "thumb_media_id": tid, "content": body,
                    "digest": re.sub(r"\s+", " ", MARKDOWN_IMAGE.sub("", summary_text)).strip()[:54],
                    "need_open_comment": 1, "only_fans_can_comment": 0}
+        stage = "save"
         sent = True
         mid = _wechat_post(config, query, "draft/add", {"articles": [article]}).get("media_id")
         if not isinstance(mid, str) or not re.fullmatch(r"[\w-]+", mid):
             return _failure("wechat draft/add unconfirmed", sent=True)
         external_id = f"wechat:{mid}"
+        stage = "readback"
         news = _wechat_post(config, query, "draft/get", {"media_id": mid}).get("news_item", [])
         if len(news) != 1 or news[0].get("title") != article["title"] or news[0].get("thumb_media_id") != tid:
             return _failure("wechat draft readback mismatch", sent=True, external_id=external_id)
@@ -362,16 +380,18 @@ def _push_wechat_live_draft(config: StudioConfig, title: str, html_content: str,
         # The footer cannot count towards the article's minimum text or three illustrations.
         card = {"cross_promo_qr_embedded": False}
         if qr_hash:
+            stage = "follow_card"
             card = verify_wechat_qr(content, qr_url, config.shipinhao_qr_file)
             if _wechat_qr_hash(config) != qr_hash:
                 return _failure("follow card changed", sent=True, external_id=external_id)
             actual = actual[:-1]
+        stage = "article_media"
         cover_url = news[0].get("thumb_url") or material.get("url", "")
         proof = verify_remote("wechat", visible=html_parts(rich)[0], actual=actual, expected=urls, images=images,
                               cover=cover_img, cover_url=cover_url)
         return _saved(external_id, {**proof, **card})
     except (OSError, TypeError, ValueError, KeyError, AttributeError, Image.DecompressionBombError) as exc:
-        return _failure(f"wechat draft: {type(exc).__name__}", sent=sent, external_id=external_id)
+        return _failure(f"wechat draft {stage}: {type(exc).__name__}", sent=sent, external_id=external_id)
 
 
 _ZH_TITLE = 'textarea[placeholder*="标题"]'
