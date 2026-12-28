@@ -35,6 +35,22 @@ class AccountTemplates(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "poster_copy_too_long"):
                 poster._brief(config, "tiktok", "Groceries", *ACCOUNT_SEEDS["tiktok"])
 
+    def test_readable_chinese_cover_rewrites_mixed_headlines_before_render(self):
+        config = SimpleNamespace(pii_blocklist_file=None)
+
+        def reply(headline, deck):
+            return SimpleNamespace(text=json.dumps(dict(scene="single clock", headline=headline, deck=deck)))
+
+        with patch.object(poster, "StudioLLMClient") as client:
+            complete = client.return_value.complete
+            complete.side_effect = [reply("AI改时间", "找到最后的决定"), reply("核对时间", "找最后一句确认")]
+            result = poster._brief(config, "shipinhao", "群聊变更", "几点见", "核对群消息")
+            self.assertEqual(result["headline"], "核对时间")
+            self.assertEqual(complete.call_count, 2)
+            complete.side_effect = [reply("明天几点集合呢", "找最后一句确认")] * 2
+            with self.assertRaisesRegex(ValueError, "poster_copy_too_long"):
+                poster._brief(config, "wechat", "集合", "几点见", "检查安排")
+
     def test_distinct_short_covers_omit_redundant_labels(self):
         bg = self.root / "background.png"
         Image.new("RGB", (1080, 1920), "navy").save(bg)

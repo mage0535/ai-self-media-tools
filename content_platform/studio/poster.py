@@ -167,8 +167,10 @@ def _brief(config, platform, topic, title, subtitle):
                       "represents this task, isolated against a seamless backdrop. No devices, interfaces, "
                       "checklists, loose accessories, hands or room details. Leave the upper third empty.")
     else:
-        direction += ("Use 4 to 6 common Chinese characters without mixed scripts or at most 3 idiomatic "
-                      "English words for headline, 16 characters or 6 words for deck.")
+        direction += ("Write a specific headline of 4 or 5 simple Chinese characters only, using a visible "
+                      "noun and action. No Latin letters, digits, punctuation or spaces in the headline. "
+                      "Write a complementary deck of 5 to 12 characters. For wide covers keep the left "
+                      "60 percent in soft dark defocus. Show one physical object, never unrelated portraits.")
     for _ in range(2):
         result = StudioLLMClient(config).complete(
             system_prompt=direction,
@@ -178,7 +180,11 @@ def _brief(config, platform, topic, title, subtitle):
         if not obj or not all(isinstance(obj.get(k), str) and obj[k].strip() for k in ("scene", "headline", "deck")):
             raise ValueError("missing_poster_brief")
         if platform not in ENGLISH:
-            break
+            obj["headline"], obj["deck"] = obj["headline"].strip(), obj["deck"].strip()
+            if re.fullmatch(r"[一-鿿]{4,5}", obj["headline"]) and 5 <= len(obj["deck"]) <= 12:
+                break
+            direction += " Rewrite with exactly four Chinese characters for the headline and eight for the deck."
+            continue
         for field in ("headline", "deck"):
             obj[field] = " ".join(obj[field].split())
         if (len(obj["headline"].split()) <= 2 and len(obj["headline"]) <= 14
@@ -222,16 +228,16 @@ def _html(platform, bg, headline, deck, attempt, label_override=""):
     warm = platform in ("douyin_pet", "xiaohongshu", "wechat", "kuaishou")
     color = "#ffcf75" if warm else "#80e5ff"
     left = 16 if platform == "wechat" else 7
-    max_width = w * (.78 if portrait else .59 if platform == "wechat" else .56)
+    max_width = w * (.78 if portrait else .52 if platform == "wechat" else .54)
     def font(s, maximum, lines=1):
         units = sum(1 if ord(c) > 255 else .69 for c in s)
         return int(min(maximum, max_width * lines / max(units, 1)))
     split = portrait and len(headline) >= 9
-    title_size = font(headline, w * (.148 if portrait else .095), 1.8 if split else 1)
+    title_size = font(headline, w * (.152 if portrait else .103), 1.8 if split else 1)
     deck_size = font(deck, w * (.052 if portrait else .039))
     shade = .83 if attempt == 1 else .72
-    gradient = (f"180deg,rgba(23,46,65,.94),rgba(23,49,64,{shade}) 29%,transparent 58%" if portrait else
-                f"90deg,rgba(23,42,68,.93),rgba(28,51,68,{shade}) 34%,transparent 80%")
+    gradient = (f"180deg,rgba(23,46,65,.94),rgba(23,49,64,{shade}) 33%,transparent 57%" if portrait else
+                f"90deg,rgba(23,42,68,.93),rgba(22,43,63,{shade}) {61 if platform == 'wechat' else 54}%,transparent 85%")
     encoded = base64.b64encode(bg.read_bytes()).decode()
     label = {"douyin_pet": "PAW NOTES", "kuaishou": "FIELD NOTES",
              "xiaohongshu": "FIELD NOTES"}.get(platform, "STUDIO LAB")
@@ -335,7 +341,7 @@ def create_poster(config, platform, title, subtitle, topic, output: Path, *, pre
     obj = _brief(config, platform, topic, title, subtitle)
     for attempt in range(len(attempts), 3):
         subject = obj["scene"] + (", tight hero subject in the lower middle, top third open and calm" if book["height"] > book["width"]
-                                  else ", tight hero subject far right, generous negative space left, detailed midtones")
+                                  else ", tight hero subject in the far right third, shadow on the left two thirds, detailed midtones")
         if platform in ENGLISH:
             light = ("warm coral studio sweep, punchy diagonal angle, crisp directional shadow"
                      if platform == "tiktok" else "cool blue studio sweep, centered front view, soft rim light")
