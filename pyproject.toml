@@ -11,6 +11,7 @@ requires-python = ">=3.11"
 dependencies = ["Pillow>=10", "requests>=2.31"]
 
 [project.optional-dependencies]
+studio-media = ["edge-tts>=7.4.3,<7.5", "rapidocr==3.10.1", "onnxruntime", "opencv-python"]
 test = ["pytest>=9,<10", "openai>=1,<3"]
 
 [project.scripts]

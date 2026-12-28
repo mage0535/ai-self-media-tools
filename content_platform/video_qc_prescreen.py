@@ -8,6 +8,8 @@ fail open when optional computer-vision dependencies are not installed.
 from __future__ import annotations
 
 import logging
+import math
+import os
 import re
 import threading
 import time
@@ -32,14 +34,53 @@ def _get_ocr_engine() -> tuple[Any, str | None]:
         if _OCR_ENGINE is not None:
             return _OCR_ENGINE, None
         try:
-            from rapidocr_onnxruntime import RapidOCR  # type: ignore[import-not-found]
+            try:
+                from rapidocr import RapidOCR  # type: ignore[import-not-found]
+                modern = True
+            except ImportError:
+                from rapidocr_onnxruntime import RapidOCR  # type: ignore[import-not-found]
+                modern = False
         except Exception as exc:
             return None, f"rapidocr_unavailable:{type(exc).__name__}"
         try:
-            _OCR_ENGINE = RapidOCR()
+            if modern and os.environ.get("STUDIO_OCR_MODEL", "").lower() == "mobile":
+                from rapidocr import ModelType, OCRVersion
+                params = {
+                    f"{stage}.{name}": value
+                    for stage in ("Det", "Rec")
+                    for name, value in (("model_type", ModelType.MOBILE), ("ocr_version", OCRVersion.PPOCRV5))
+                }
+                _OCR_ENGINE = RapidOCR(params=params)
+            else:
+                _OCR_ENGINE = RapidOCR()
             return _OCR_ENGINE, None
         except Exception as exc:  # pragma: no cover - defensive runtime fallback
             return None, f"rapidocr_init_failed:{type(exc).__name__}"
+
+
+def _read_ocr(ocr: Any, image: Any, min_conf: float) -> tuple[str, list[tuple[str, float]]]:
+    """Normalize the v3 object and legacy (rows, timing) without truth-testing numpy arrays."""
+    with _OCR_LOCK:
+        output = ocr(image)
+        if hasattr(output, "txts"):
+            engine = "rapidocr"
+            boxes, texts, scores = output.boxes, output.txts, output.scores
+            rows = [] if boxes is None or texts is None or scores is None else zip(boxes, texts, scores)
+        else:
+            engine = "rapidocr_onnxruntime"
+            rows, _ = output
+        accepted = []
+        for row in rows if rows is not None else ():
+            if not isinstance(row, (tuple, list)) or len(row) < 3:
+                continue
+            text = str(row[1] or "").strip()
+            try:
+                conf = float(row[2])
+            except (TypeError, ValueError):
+                continue
+            if text and math.isfinite(conf) and min_conf <= conf <= 1:
+                accepted.append((text, conf))
+    return engine, accepted
 
 
 def detect_image_text_signal(image_path: Path | str, *, min_conf: float = 0.5) -> dict[str, Any]:
@@ -56,8 +97,7 @@ def detect_image_text_signal(image_path: Path | str, *, min_conf: float = 0.5) -
 
     started = time.perf_counter()
     try:
-        with _OCR_LOCK:
-            rows, _ = ocr(str(path))
+        engine, rows = _read_ocr(ocr, str(path), min_conf)
     except Exception as exc:
         return {"available": False, "reason": f"ocr_failed:{type(exc).__name__}"}
 
@@ -66,16 +106,7 @@ def detect_image_text_signal(image_path: Path | str, *, min_conf: float = 0.5) -
     latin_tokens: list[str] = []
     confs: list[float] = []
     samples: list[str] = []
-    for item in rows or []:
-        if not isinstance(item, (list, tuple)) or len(item) < 3:
-            continue
-        text = str(item[1] or "").strip()
-        try:
-            conf = float(item[2])
-        except (TypeError, ValueError):
-            conf = 0.0
-        if not text or conf < min_conf:
-            continue
+    for text, conf in rows:
         boxes += 1
         confs.append(conf)
         cjk_chars += sum(1 for ch in text if _is_cjk(ch))
@@ -87,7 +118,7 @@ def detect_image_text_signal(image_path: Path | str, *, min_conf: float = 0.5) -
     has_text_signal = cjk_chars >= 2 or len(latin_tokens) >= 2
     return {
         "available": True,
-        "engine": "rapidocr_onnxruntime",
+        "engine": engine,
         "boxes": boxes,
         "cjk_chars": cjk_chars,
         "latin_tokens": len(latin_tokens),
@@ -172,6 +203,8 @@ def _sample_video_metrics(
 
     if max_ocr_frames <= 0 or not ocr_pool:
         selected_ocr = []
+    elif max_ocr_frames == 1:
+        selected_ocr = [ocr_pool[len(ocr_pool) // 2]]
     elif len(ocr_pool) <= max_ocr_frames:
         selected_ocr = ocr_pool
     else:
@@ -218,7 +251,8 @@ def prescreen_video(
     if frozen_ratio >= 0.45:
         warnings.append(f"high_frozen_ratio:{frozen_ratio}")
 
-    ocr, ocr_err = _get_ocr_engine()
+    ocr, ocr_err = _get_ocr_engine() if ocr_frames_raw else (None, None)
+    ocr_engine, completed = "", 0
     ocr_boxes = 0
     ocr_cjk_chars = 0
     ocr_confs: list[float] = []
@@ -229,21 +263,12 @@ def prescreen_video(
     else:
         for frame in ocr_frames_raw:
             try:
-                with _OCR_LOCK:
-                    rows, _ = ocr(frame)
+                ocr_engine, rows = _read_ocr(ocr, frame, min_ocr_conf)
+                completed += 1
             except Exception as exc:
-                _LOG.debug("RapidOCR frame error on %s: %s", path.name, exc)
+                warnings.append(f"ocr_frame_failed:{type(exc).__name__}")
                 continue
-            for item in rows or []:
-                if not isinstance(item, (list, tuple)) or len(item) < 3:
-                    continue
-                text = str(item[1] or "").strip()
-                try:
-                    conf = float(item[2])
-                except (TypeError, ValueError):
-                    conf = 0.0
-                if not text or conf < min_ocr_conf:
-                    continue
+            for text, conf in rows:
                 ocr_boxes += 1
                 ocr_confs.append(conf)
                 ocr_cjk_chars += sum(1 for ch in text if _is_cjk(ch))
@@ -259,7 +284,8 @@ def prescreen_video(
         "max_hold_s": max_hold_s,
         "black_ratio": black_ratio,
         "frozen_ratio": frozen_ratio,
-        "ocr_frames": len(ocr_frames_raw) if ocr is not None else 0,
+        "ocr_frames": completed,
+        "ocr_engine": ocr_engine,
         "ocr_boxes": ocr_boxes,
         "ocr_cjk_chars": ocr_cjk_chars,
         "ocr_avg_conf": round(sum(ocr_confs) / len(ocr_confs), 4) if ocr_confs else 0.0,

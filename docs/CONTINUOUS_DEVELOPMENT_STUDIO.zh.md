@@ -1,8 +1,84 @@
-# AI Self-Media Tools · Studio v2 → v3.0.0 连续开发与架构交接文档（中文版）
+# AI Self-Media Tools · Studio v2 → v3.1.0 连续开发与架构交接文档（中文版）
 
 [English Version](CONTINUOUS_DEVELOPMENT_STUDIO.en.md) · [返回文档索引](index.md) · [历史开发记录（v1.x）](CONTINUOUS_DEVELOPMENT.md) · [项目主说明（中文）](../README.md)
 
-> **当前公开主干版本：** `3.0.0-studio`（Git 提交 `8be7dfd` · 分支 `main`）  
+## Studio v3.1.0 交接
+
+运行时版本以 `content_platform.studio.__version__` 和 MCP `initialize` 返回的 `serverInfo.version` 为准。发布包版本独立管理。当前 Studio 接口保留旧版 10 个工具，新增 6 个。操作入口见 [Studio 技能](../skills/studio-ops/SKILL.md)。
+
+### 从本地测试到共享工作区
+
+1. 使用 Python 3.11 或更高版本。图文核心使用 Pillow 和 requests。视频环境另装 `.[studio-media]`、FFmpeg、ffprobe 和可用的中文字体。渲染流程需要相应的浏览器依赖，云端归档需要配置 rclone。离线单测不能代替平台授权验收。
+2. 配置独立的 `STUDIO_WORKSPACE`，将只读知识库指定为 `STUDIO_KMM_NOTES_DIR`。默认数据库是工作区内的 `studio_ledger.db`，可用 `STUDIO_DB_PATH` 覆盖。数据库、工作区、云盘交付根与知识库必须分离。公开仓库不保存运行数据、内部地址、账号会话或私有配置。
+3. 升级前停止新写入，等待在途任务结束，用 SQLite 备份接口保存一致快照，另存工作区制品与策略历史。不要只复制正在写入的主数据库文件。首次打开会补齐指标列、每日观测和策略版本表。旧库中同一作品的冲突记录另存于 `studio_metric_legacy_duplicates`。回退之前先保全新增数据并核对远端草稿，禁止盲目重放。
+4. 单个 HTTP 服务持有一个长连接 WAL 账本。浏览器与 MCP 代理均走回环端口 `18862`，远程经 SSH 本地转发。通过受限权限的 `STUDIO_AUTH_TOKEN_FILE` 提供鉴权，`STUDIO_AUTH_TOKEN` 环境变量优先。私有配置更新后重启相应进程。代理和客户端建议统一 300 秒，请勿在命令、日志或仓库中留下鉴权值。
+
+```bash
+python -m unittest discover -s tests/studio -v
+python -m content_platform.studio.cli strategy
+python -m content_platform.studio.cli strategy --history
+python -m content_platform.studio.cli serve
+```
+
+### 编排入口与任务回执
+
+| 入口 | 作用 |
+| --- | --- |
+| `studio_run_workflow` | “开始今日自媒体”传 `scope=today`，执行北京时间当日全部排期。时间是运营建议，触发后立即运行。“开始全平台自媒体”传 `scope=all`，为遗漏账号补选题，覆盖 11 个账号。两种模式均会尝试真实草稿或归档。 |
+| `studio_job_status` | 按返回的 `job_id` 轮询终态，逐项检查交付、门禁和归档。 |
+| `studio_strategy` | `current` 读生效方案，`history` 返回最近 52 个版本，`save` 携带原版本号提交五要素编辑。 |
+| `studio_review_week` | 使用账本现有数据异步复盘。需要最新数据时先执行 `studio_sync_metrics`。 |
+| `studio_import_metrics` | `records` 接收累计观测数组，逐行校验，拒绝行仅返回从零开始的索引。 |
+| `studio_deliveries` | `list` 查队列。`mark_published` 仅在人工确认后记录本地状态，可附指标，不会调用发布接口。 |
+
+保留的工具为 `studio_scan_topics`、`studio_generate_bundle`、`studio_push_draft`、`studio_check_gates`、`studio_health_digest`、`studio_record_metrics`、`studio_sync_metrics`、`studio_build_video_pack`、`studio_build_podcast`、`studio_export_garden`。`tools/list` 应返回 16 项。
+
+`jobs.py` 在 `studio_workflow_jobs` 持久化任务状态。同动作且参数一致的排队中或运行中任务共用编号。终态有 `succeeded`、`failed`、`interrupted`。中断后先核对已有交付，系统不会主动重放。`delivery.py` 按平台、标题和正文登记草稿写入意图。远端可能已写入却缺少本地回执时，先用平台后台或只读接口核对。
+
+### 交付与质量边界
+
+`operations.py` 读取当前策略，`publishers.py` 与视频流程执行原有 `EnterprisePIIGate`、`AntiSlopGate`、`PlatformComplianceGate`、`AIComplianceGate` 和 `PetSafetyGate`。小红书必须在渲染或同步前通过门禁。失败先修正内容，禁止调低门槛或绕开门禁。知识库和 Obsidian 树只读。
+
+| 平台 | 成功交付的内容 |
+| --- | --- |
+| `wechat`、`zhihu`、`juejin` | 仅存草稿，归档成稿、适用的 HTML 和配图、`receipt.json`。掘金和知乎可打开编辑链接。公众号后台需按草稿标识核查，后台入口不是文章链接。 |
+| `xiaohongshu` | 仅人工交付，五张 1080 × 1440 PNG、`发布粘贴卡.md` 和回执。 |
+| `douyin_ai`、`douyin_pet`、`shipinhao`、`kuaishou`、`bilibili`、`youtube_shorts`、`tiktok` | 仅人工交付，1080 × 1920 MP4、封面、SRT、粘贴卡、`jianying_draft/` 和回执。海外账号提供英文或双语文案。 |
+
+`STUDIO_RCLONE_REMOTE` 为空时不上传。仅填远端名和冒号会选用 `OneDrive/自媒体工坊/<platform>/<YYYY-MM-DD-主题>/`，也可指定独立根目录。`STUDIO_RCLONE_CONFIG` 指向私有配置。同日同名的不同任务追加短编号。`sync.py` 使用 `rclone copy --immutable`，随后以 `lsjson` 递归比对每个预期文件的路径和字节数。`verified` 需要非空清单、`missing_files=[]`、`size_mismatch=[]`。该校验不等同于文件内容哈希或平台草稿回读。`pending`、`local` 和旧回执的 `unverified` 都不能当作已验证。
+
+`video.py` 在单次 FFmpeg 合成中加入各 1.5 秒的账号品牌片头与片尾，语音、烧录字幕和 SRT 共用偏移后的时间轴。`jianying.py` 自建视频、音频、字幕三轨与素材目录。结构检查覆盖引用和时间范围，剪映专业版 10.8 桌面打开与渲染仍需在目标客户端验收。媒体依赖使用 edge-tts 7.4 系列和 RapidOCR 3.10.1。`video_qc_prescreen.py` 优先读取新版结果对象，兼容旧版元组。在同一 PNG 与 MP4 帧上比较预热后的 `elapsed_s` 和 `avg_conf`，CPU 过慢时可测 `STUDIO_OCR_MODEL=mobile`，并复核漏检率。
+
+### 周策略与数据口径
+
+- 通过系统定时器每周一 06:10（Asia/Shanghai）执行 `python -m content_platform.studio.cli review-week --automatic`。与服务共享环境和工作区。每周先刷新指标，再生成当周版本并立即生效。同周已有正式版本或人工覆盖时重复执行不会重写。手动 `review-week` 可重新生成，`--no-llm` 强制使用本地规则。
+- 首次读取用本地规则建初版。`strategy.py` 只向模型发送聚合信息和公开选题种子。缺模型、超时或结构不合规时使用可解释规则。四项支柱起始占比为企业行政办公 30%、科技与开源实战 30%、制造业 25%、萌宠 15%。排期会保留专属账号，有限的槽位可能与目标百分比有取整偏差。
+- 五项可编辑字段是 `calendar`、`pillar_mix`、`topic_pool`、`styles`、`experiments`。比重合计须为 100，日内时段与账号不重复。`strategy --save <file>` 提交带版本号的 JSON，版本冲突须重新读取再合并。生效记录写入 `studio_strategies`，同时落盘 `weekly_strategy.json` 和 `weekly_strategy_history/<周一日期>-v<版本>.json`。不要直接编辑生成文件。
+- `metrics.py` 并行读取 `STUDIO_PERF_SNAPSHOT_PATH` 和三个统计源。掘金、知乎复用 `STUDIO_LEGACY_CONFIG` 指定的有效会话，或指定公开身份 `STUDIO_JUEJIN_USER_ID`、`STUDIO_ZHIHU_USER_ID`。每次分别取最多 30、20 篇近期作品。公众号使用 `STUDIO_WECHAT_ENV_FILE` 与可选 `STUDIO_WECHAT_PROXY`，读取前七个完整北京时间日发表的文章，取最近累计明细。`40164` 表示需要复核出口白名单。采集缺失或超时不阻断主流程，逐项查看 `collectors`，不得把草稿回执算成阅读量。
+- `import-metrics <file>` 接收 JSON 数组。每项至少含 `platform`、作品识别字段和一个真实计数。优先使用 `external_id`，其次 `job_id`，无编号时用标题。以平台与任务编号或唯一精确标题回填交付维度。可提供 `recorded_at`（ISO 日期或时间）、`pillar`、`content_style`、`title_pattern`。累计计数支持 `views`、`likes`、`saves`、`comments`、`shares`，`completion_rate` 使用 0 到 100 的百分数。缺失值留空。单次 CLI/MCP 至多 5000 行，管理台至多 500 行。
+- 近 30 天按平台、支柱、风格和标题模式分组，同作品每天只保留最新累计值，跨日不重复相加。评分为 `0.02 × views + likes + 2.5 × saves + 2 × comments + 3 × shares + 0.05 × completion_rate`。支柱调整值为 `5 × (支柱平均分 / 全体平均分 − 1)`，限制在 −4 到 6 之间，全体平均分为零时不调整。基础配比乘以 `1 + 调整值 / 10` 后归一化。不同平台曝光、阅读人数、播放量口径有差异，权重用于试验排期，不能解释为因果效果。
+
+### 管理台验证
+
+`/dashboard` 和 `/api/dashboard/*` 未授权时应返回 401。登录页用鉴权头换取最长八小时的 HttpOnly、SameSite=Strict 会话。登出立即失效。会话写入要求同源和 `X-Studio-Request` 请求头。MCP 仍需单独的 Bearer 鉴权。
+
+| 面板 | `/api/dashboard/` 下的接口与核对点 |
+| --- | --- |
+| 总览 | `overview` 记录三个客户端最后一次成功调用、会话剩余天数、公众号健康、七日任务与 30 天用量。少于七天预警。缺少费率时成本未知，最后调用时间不能证明实时在线。 |
+| 交付 | `deliveries`、`thumbnail/<job_id>/<platform>`，通过 `published` 记录人工确认。 |
+| 指标 | `metrics` 读取四维趋势、权重、前五与后五，也接收批量观测。 |
+| 策略 | `strategy` 提供当前方案、历史和版本校验保存。 |
+| 操作与审计 | `jobs` 提交 `today`、`all`、`review` 或 `sync_metrics`，`jobs/<job_id>` 轮询，`audit` 查看门禁结果。 |
+
+发布前执行完整测试及秘密扫描。另行核对平台草稿回读、云端清单、媒体字幕时间轴、数据库恢复与知识库前后清单。生产地址、账号回执和基准数据只进入私有运维记录。
+
+---
+
+## 历史记录 · Studio v2 至 v3.0.0
+
+> 以下为旧版架构、里程碑、环境示例与当时实测，保留作开发背景。工具数量、配置、部署说明和路线图可能已过时。新安装与验收请以上方 v3.1 为准。
+
+> **历史主干版本：** `3.0.0-studio`（Git 提交 `8be7dfd` · 分支 `main`）
 > **核心包位置：** 仓库内 `content_platform/studio/`（`21` 个模块，`4,986` 行 Python）、`content_platform/video_qc_prescreen.py`（`269` 行）、`scripts/media_studio_mcp_proxy.py`（`75` 行），含 `tests/studio/` 下 `10` 个测试文件（`25` 项单元测试）。  
 > **安全红线（SEC1）：** 本公开文档与仓库源码严禁写入任何内网路径、服务器主机别名、私有或公网 IP、Cookie、API Key 或真实客户隐私信息；所有配置示例均使用占位符。
 
@@ -77,7 +153,7 @@ flowchart LR
 | **Studio v2.0.0** | `2ab076b` → `8df5115` | 新建 `content_platform/studio/` 12 模块与 `video_qc_prescreen.py`，落地 MCP 7 工具、`studio demo`、Playwright 小红书卡片、`rclone` 单向隔离、12 项单测与 CI | 已完成并上线 |
 | **Studio v2.3.0** | `4f7530d` | 新增 `llm.py`（`/chat/completions` + `/v1/responses` SSE + 60s 熔断）、`diagrams.py`（Excalidraw）、`garden.py`、`podcast.py`、`jianying.py`；MCP 扩展至 10 工具；掘金/知乎/公众号真实草稿箱接口与 4×5 卡片体系 | 已完成并上线 |
 | **Studio v2.3.1** | `fbc041f` → `134521f` | Stage 1/2 大模型拆包避免 8192 token 截断；全时段线性 `zoompan` 将 `frozen_ratio` 从 `0.875` 降至 `0.0`；修复卡片内联排版 `re` 缺失 | 已完成并上线 |
-| **Studio v3.0.0** | **`8be7dfd`** | **全栈性能、代码精简与安全重构**：抽取 `runtime.py` & `media.py`、Chromium 单线程守护池、多处并发 DAG、单遍 FFmpeg + 单遍 QC、安全边界与 WAL 持久连接加固、25/25 单测、OCR 100% 审查及实盘压测 | **当前主干 · 已部署验证** |
+| **Studio v3.0.0** | **`8be7dfd`** | **全栈性能、代码精简与安全重构**：抽取 `runtime.py` & `media.py`、Chromium 单线程守护池、多处并发 DAG、单遍 FFmpeg + 单遍 QC、安全边界与 WAL 持久连接加固、25/25 单测、OCR 100% 审查及实盘压测 | **当时已部署验证** |
 
 ---
 
@@ -174,7 +250,7 @@ flowchart LR
 | `STUDIO_AUTH_TOKEN_FILE` | `/path/to/token` | HTTP `/mcp` Bearer 鉴权令牌文件（优先于 `STUDIO_AUTH_TOKEN`） |
 | `STUDIO_LLM_ENABLED` | `1` / `true` | 是否启用大模型两阶段改写与 Critique-Refine |
 | `STUDIO_LLM_BASE_URL` / `STUDIO_LLM_API_KEY` / `STUDIO_LLM_MODEL` | `https://api.example.com/v1` / 占位 Key | 主力大模型配置；可选 `STUDIO_LLM_FALLBACKS` JSON 链 |
-| `STUDIO_RCLONE_REMOTE` | `onedrive:Obsidian/自媒体工坊` | `sync.py` 单向同步远端根目录（受子路径安全白名单限制） |
+| `STUDIO_RCLONE_REMOTE` | `onedrive:自媒体工坊` | `sync.py` 单向同步远端根目录（受子路径安全白名单限制） |
 | `STUDIO_PROXY_TIMEOUT` | `300` | `scripts/media_studio_mcp_proxy.py` 请求超时时间（秒） |
 
 ### 6.3 新同事 1 分钟上手命令
@@ -184,7 +260,7 @@ flowchart LR
 python3 -m unittest discover -s tests/studio -v
 
 # 2. 离线跑通完整流水线示例
-python3 -m content_platform.cli studio demo --output /tmp/studio-demo --no-video
+python3 -m content_platform.cli studio demo --output ./studio-demo --no-video
 
 # 3. 启动本地 MCP HTTP 服务并配合 Stdio 代理调试
 python3 -m content_platform.cli studio serve

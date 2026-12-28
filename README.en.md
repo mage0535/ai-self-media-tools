@@ -1,12 +1,27 @@
 # AI Self-Media Tools
 
-[中文](README.md) | Current version: `3.0.0-studio` | [Continuous Dev Guide (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) · [连续开发文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)
+[中文](README.md) | Current version: `3.1.0` | [Continuous Dev Guide (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) · [连续开发文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)
 
-AI Self-Media Tools is an **agent-neutral** multi-platform content operations toolkit (`Studio v3.0`). It provides a zero-cookie offline demo, a standalone **MCP Server (10 tools via HTTP + Stdio proxy)** compatible with Hermes, OpenMausBot, Claude Desktop, and Cursor, read-only knowledge note ingestion, Chinese/English pain-point trend radars, multi-model LLM composition with Critique-Refine self-checks, **Excalidraw-style technical diagrams**, **"1 Evidence Master Draft -> 4 Native Adaptations + GEO Digital Garden + Dual-Host Audio Overview"**, **single-pass Ken Burns short-video assembly + native JianYing multi-track drafts**, and strict draft-only / manual-handoff delivery.
+Studio v3.1.0 brings editorial planning, review, draft delivery and performance analysis into one workspace. Hermes, OpenMausBot and other MCP clients share a SQLite ledger and 16 tools for schedules, jobs and receipts. An offline demo is available without platform accounts.
+
+## Start with Studio v3.1
+
+- **Try the offline demo** below, then read the [Studio operations guide](skills/studio-ops/SKILL.md). Older skills and overnight examples are historical references.
+- **Inspect the plan** with `python -m content_platform.studio.cli strategy`. The first local read creates a baseline without a model call. Each plan includes a staggered calendar, pillar mix, topics and angles, style and title patterns, and A/B experiments.
+- **开始今日自媒体** runs today’s slots immediately. **开始全平台自媒体** covers all 11 accounts. Both attempt real draft or cloud delivery. Configure the relevant accounts privately first and poll the returned job ID with `studio_job_status`.
+- **Check the results** at the loopback-only `/dashboard`. Sign in to inspect health, deliveries, trends, strategy and job audits. Marking a work as published only records a human confirmation.
+
+| Delivery mode | Accounts | Evidence |
+| --- | --- | --- |
+| Draft only | `wechat`, `zhihu`, `juejin` | Draft identifier or editor link, article and archive receipt |
+| Manual handoff | `xiaohongshu` | Five 1080 × 1440 PNG cards, paste-ready copy and receipt |
+| Manual handoff | `douyin_ai`, `douyin_pet`, `shipinhao`, `kuaishou`, `bilibili`, `youtube_shorts`, `tiktok` | Vertical video with branded intro, outro and burned-in captions, cover, SRT, copy, three-track JianYing draft and receipt |
+
+Studio never publishes publicly. A failed gate blocks delivery. One-way copies go to `OneDrive/自媒体工坊/<platform>/<YYYY-MM-DD-topic>/` by default, with remote path and byte-size checks for every file. Knowledge notes remain read-only. Read the [v3.1 handover](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) for configuration, metric definitions, failure handling and the weekly schedule.
 
 This public repository contains source code, rules, example configuration, and helper scripts only. It does not include cookies, browser profiles, API keys, proxy nodes, account data, generated works, screenshots, logs, or databases.
 
-## What's New in Studio v3.0 (Recommended Entry Point)
+## Features retained from Studio v3.0
 
 0. **Unified Runtime & High-Performance Media Layer (`runtime.py` + `media.py`)**:
    - **Single-Thread Pooled Chromium Worker**: Reuses one headless Chromium daemon on a dedicated worker thread (`180s` idle auto-close + auto-recovery) for batch Xiaohongshu card & Excalidraw rendering—eliminating cross-thread Playwright hazards and repeated cold launches.
@@ -24,7 +39,7 @@ This public repository contains source code, rules, example configuration, and h
    - `EnterprisePIIGate`, `AntiSlopGate` v2 (frontmatter leak, mid-word truncation, clichés, burstiness), `PlatformComplianceGate` (ad-law absolutes & hard-funnel triggers), `AIComplianceGate` (GB 45438-2025 text & PNG/MP4/MP3 metadata preservation), and `PetSafetyGate`.
 4. **Data-Driven Flywheel & Chinese Pain-Point Radar**: Combines read-only KMM notes, Chinese tech/V2EX hot boards, GitHub Issues pain points, RSS feeds, and 30-day engagement weights (`studio_sync_metrics`).
 
-### Studio v2 Quickstart (Zero Cookies Required)
+### Studio offline quickstart (Zero Cookies Required)
 
 ```bash
 git clone https://github.com/mage0535/ai-self-media-tools.git
@@ -32,24 +47,22 @@ cd ai-self-media-tools
 python -m pip install Pillow requests
 
 # 1. Run end-to-end offline demo
-python -m content_platform.cli studio demo --output ./studio_demo_out --no-video
+python -m content_platform.studio.cli demo --output ./studio_demo_out --no-video
 
-# 2. Run Studio v2 unit tests
+# 2. Run Studio unit tests
 python -m unittest discover -s tests/studio -v
 
 # 3. Check & redact PII + AI compliance on any markdown draft
-python -m content_platform.cli studio check-gates --platform wechat --file draft.md --redact
+python -m content_platform.studio.cli check-gates --platform wechat --file draft.md --redact
 ```
 
-### Standalone MCP Server & Stdio Proxy
+### MCP server and clients
+
+Set `STUDIO_AUTH_TOKEN_FILE` privately for both the service and proxy. Restrict the file to the service account, configure a separate `STUDIO_WORKSPACE` and run from the repository root. For remote access, establish an SSH local forward first. The proxy defaults to local port `18862`. Set the client timeout to 300 seconds too. Keep credentials out of commands, client examples and source control.
 
 ```bash
-export STUDIO_WORKSPACE=./my_studio_workspace
-export STUDIO_AUTH_TOKEN="replace-with-local-random-token"
-python -m content_platform.cli studio serve
+python -m content_platform.studio.cli serve
 ```
-
-Connect from Claude Desktop, Cursor, Hermes, or any MCP client (10 tools: `studio_scan_topics`, `studio_generate_bundle`, `studio_push_draft`, `studio_check_gates`, `studio_health_digest`, `studio_record_metrics`, `studio_sync_metrics`, `studio_build_video_pack`, `studio_build_podcast`, `studio_export_garden`):
 
 ```json
 {
@@ -57,15 +70,15 @@ Connect from Claude Desktop, Cursor, Hermes, or any MCP client (10 tools: `studi
     "media-studio": {
       "command": "python3",
       "args": ["-u", "scripts/media_studio_mcp_proxy.py"],
-      "env": {
-        "STUDIO_SERVICE_URL": "http://127.0.0.1:18862",
-        "STUDIO_AUTH_TOKEN": "replace-with-local-random-token",
-        "NO_PROXY": "127.0.0.1,localhost,::1"
-      }
+      "env": {"STUDIO_PROXY_TIMEOUT": "300"}
     }
   }
 }
 ```
+
+## Legacy toolkit reference
+
+The following general utilities, channel tables, onboarding and overnight examples provide historical context. Some publishing modes are obsolete. Use the 11-account table and operations guide above for Studio v3.1. Never invoke legacy publishing or upload scripts from Studio.
 
 ## What It Solves
 
@@ -85,7 +98,7 @@ The goal is not "one-click spam". The goal is operations-first content productio
 4. Content generation: articles, notes, knowledge cards, scripts, titles, captions, tags, SEO, and GEO.
 5. Media production: real or compliant generated assets, knowledge cards, voice-over, subtitles, BGM, covers, and final video files.
 6. Quality gates: preflight, recipes, tool invocation evidence, licenses, BGM fingerprint, subtitles, duplication, and platform format.
-7. Draft or handoff: platform draft, scheduled post, postcheck, or manual publishing package.
+7. Draft or handoff: Studio supports platform drafts and manual handoff packages only.
 8. Performance review: views, reads, likes, comments, saves, shares, follows, completion rate, 3-second rate, and average watch time.
 
 ## Enforced Contract Layer
@@ -106,7 +119,7 @@ Domestic platforms:
 | Platform | Default mode | Content types |
 | --- | --- | --- |
 | WeChat Official Account | Draft/API/Hermes adapter | Long articles, GitHub picks, trend articles, knowledge cards |
-| Kuaishou | Automated upload + postcheck | Knowledge-card videos, real-material shorts, microcases |
+| Kuaishou | Studio manual handoff only | Knowledge-card videos, real-material shorts, microcases |
 | Bilibili | Manual handoff | 16:9 tutorials, knowledge videos, case videos |
 | Zhihu | Draft/article package | Deep answers, opinion analysis, experience reviews |
 | Juejin | Draft/article package | Technical articles, open-source project reviews, engineering notes |
@@ -220,7 +233,7 @@ Do not commit or share:
 
 When sharing with friends, share the GitHub repository or a clean public release bundle only. See [docs/PUBLIC_DISTRIBUTION.md](docs/PUBLIC_DISTRIBUTION.md).
 
-## Hermes / Agent Usage
+## Legacy Hermes / agent workflow (historical)
 
 Before an automated run, Hermes or another agent should:
 

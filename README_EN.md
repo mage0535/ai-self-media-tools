@@ -1,7 +1,5 @@
 # AI Self-Media Tools
 
-This file is kept for compatibility with older links.
+Studio `3.1.0` provides 16 MCP tools, a private dashboard, weekly editorial plans and draft-only or manual delivery for 11 accounts. Older examples are archived.
 
-Please read the maintained English documentation here: [README.en.md](README.en.md).
-
-Current public version: `1.0.0`
+This compatibility page links to the [maintained English README](README.en.md), [v3.1 handover](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) and [Studio operations guide](skills/studio-ops/SKILL.md).

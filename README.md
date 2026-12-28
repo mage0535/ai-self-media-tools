@@ -1,12 +1,27 @@
 # AI Self-Media Tools
 
-[English](README.en.md) | 当前版本：`3.0.0-studio` | [连续开发与交接文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md) · [Continuous Dev (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md)
+[English](README.en.md) | 当前版本：`3.1.0` | [连续开发与交接文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md) · [Continuous Dev (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md)
 
-AI Self-Media Tools 是一个**中立于具体 Agent 底座**的多平台内容运营与自媒体工作坊工具箱（Studio v3.0）。它支持零 Cookie 离线体验、标准 **MCP（HTTP + Stdio 代理，共 10 个工具）** 接入（适配 Hermes / OpenMausBot / Claude Desktop / Cursor），并将只读知识库沉淀、中文热榜与 GitHub Issues 痛点雷达、多模型 LLM（含 Critique-Refine 自审闭环与熔断器）、**Excalidraw 手绘风格架构图**、**「1 篇证据母稿 -> 4 端原生重构 + 个人数字花园 GEO + 双人音频播客」**、**单遍 FFmpeg 动态短视频 + 剪映原生草稿**以及真实草稿箱/手工包交付串联成完整闭环。
+Studio v3.1.0 将选题、内容审核、草稿交付和数据复盘串进同一个工作区。Hermes、OpenMausBot 和其他 MCP 客户端可共享一本 SQLite 账本，通过 16 个工具查看同一份排期、任务和回执。工具箱也支持在没有账号的环境里试跑。
+
+## Studio v3.1 快速入口
+
+- **第一次使用**可先运行下方离线示例，再阅读 [Studio 操作指南](skills/studio-ops/SKILL.md)。旧版技能和夜间任务示例仅供查阅。
+- **查看排期**可运行 `python -m content_platform.studio.cli strategy`。本地首次读取会建立基础方案，不调用模型。周策略包含错峰日历、支柱配比、选题与角度、风格与标题模式、A/B 实验。
+- **开始今日自媒体**会立即执行当天排期。**开始全平台自媒体**会覆盖全部 11 个账号。两者都会尝试真实草稿或云端交付，请先在私有环境配置相应权限。通过 `studio_job_status` 查询返回的任务编号。
+- **查看结果**可通过回环地址的 `/dashboard` 打开管理台，核对健康、交付、四维趋势、策略与任务审计。登录后才能查看数据。“已发布”只记录人工确认。
+
+| 交付方式 | 账号 | 验收依据 |
+| --- | --- | --- |
+| 仅存草稿 | `wechat`、`zhihu`、`juejin` | 草稿标识或编辑链接、成稿与归档回执 |
+| 人工交付 | `xiaohongshu` | 五张 1080 × 1440 PNG、发布粘贴卡和回执 |
+| 人工交付 | `douyin_ai`、`douyin_pet`、`shipinhao`、`kuaishou`、`bilibili`、`youtube_shorts`、`tiktok` | 带品牌片头片尾与烧录字幕的竖屏视频、封面、SRT、粘贴卡、剪映三轨草稿和回执 |
+
+Studio 不直接公开发布。五项门禁拦截的作品不能交付。归档默认位于 `OneDrive/自媒体工坊/<platform>/<YYYY-MM-DD-主题>/`，通过单向复制和远端逐文件路径、大小核对确认。知识库保持只读。详细接入、指标口径、失败处理和周任务见 [v3.1 交接文档](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)。
 
 这个仓库只包含公开源码、规则、示例配置和工具脚本，不包含作者个人 cookie、浏览器状态、API Key、代理节点、账号数据、作品、截图、日志或数据库。
 
-## Studio v3.0 核心升级（推荐入口）
+## Studio 沿用的 v3.0 能力
 
 1. **统一基础设施与高并发性能层（`runtime.py` + `media.py`）**：
    - **单线程 Chromium 守护池**：通过独立 `BrowserWorker` 线程复用单一无头 Chromium（180s 空闲自动回收 + 错误重建），彻底消除高并发下的跨线程 Playwright 崩溃与冷启动开销，小红书多卡片与 Excalidraw 渲染批量完成。
@@ -27,7 +42,7 @@ AI Self-Media Tools 是一个**中立于具体 Agent 底座**的多平台内容�
    - **PetSafetyGate**：无需真人出镜，固定虚拟宠物 IP 形象表 + 无版权/AI 素材 + OpenCV / PySceneDetect 静帧检测，强制检查有毒喂养禁忌与兽医免责声明。
 4. **只读 KMM 飞轮、中文痛点雷达 & 数据加权**：`scan` 融合 KMM 只读笔记、V2EX/DailyHot 中文热榜、GitHub Issues 痛点挖掘与近期播放/收藏权重反馈，并输出 4 项精简健康简报。
 
-### Studio v2 快速上手（无需 Cookie 或 API Key）
+### Studio 离线快速上手（无需 Cookie 或 API Key）
 
 ```bash
 git clone https://github.com/mage0535/ai-self-media-tools.git
@@ -35,26 +50,22 @@ cd ai-self-media-tools
 python -m pip install Pillow requests
 
 # 1. 运行端到端离线 Demo（生成 4 端草稿、小红书 3:4 PNG 卡片、萌宠分镜包与运行简报）
-python -m content_platform.cli studio demo --output ./studio_demo_out --no-video
+python -m content_platform.studio.cli demo --output ./studio_demo_out --no-video
 
-# 2. 运行 Studio v2 单元测试（无需任何私有配置）
+# 2. 运行 Studio 单元测试（无需任何私有配置）
 python -m unittest discover -s tests/studio -v
 
 # 3. 检查任意文本的企业脱敏与 AI 合规门禁
-python -m content_platform.cli studio check-gates --platform wechat --file draft.md --redact
+python -m content_platform.studio.cli check-gates --platform wechat --file draft.md --redact
 ```
 
 ### MCP 服务与客户端接入
 
-启动本地鉴权 HTTP + `/mcp` 服务（或通过 `scripts/media_studio_mcp_proxy.py` 暴露为任意 MCP 客户端可用的 Stdio 工具）：
+为服务与代理分别通过私有环境指定 `STUDIO_AUTH_TOKEN_FILE`，仅允许服务账号读取。配置独立的 `STUDIO_WORKSPACE`，在仓库根目录运行下方命令。远程使用时请先建立 SSH 本地转发。代理默认连接本机端口 `18862`，客户端超时也设为 300 秒。鉴权值不得写入命令、客户端示例或仓库。
 
 ```bash
-export STUDIO_WORKSPACE=./my_studio_workspace
-export STUDIO_AUTH_TOKEN="replace-with-local-random-token"
-python -m content_platform.cli studio serve
+python -m content_platform.studio.cli serve
 ```
-
-在 Claude Desktop / Cursor / Hermes / OpenMausBot 中通过 Stdio 代理接入（10 个工具：`studio_scan_topics`、`studio_generate_bundle`、`studio_push_draft`、`studio_check_gates`、`studio_health_digest`、`studio_record_metrics`、`studio_sync_metrics`、`studio_build_video_pack`、`studio_build_podcast`、`studio_export_garden`）：
 
 ```json
 {
@@ -62,15 +73,15 @@ python -m content_platform.cli studio serve
     "media-studio": {
       "command": "python3",
       "args": ["-u", "scripts/media_studio_mcp_proxy.py"],
-      "env": {
-        "STUDIO_SERVICE_URL": "http://127.0.0.1:18862",
-        "STUDIO_AUTH_TOKEN": "replace-with-local-random-token",
-        "NO_PROXY": "127.0.0.1,localhost,::1"
-      }
+      "env": {"STUDIO_PROXY_TIMEOUT": "300"}
     }
   }
 }
 ```
+
+## 旧版工具箱参考
+
+以下通用工具、渠道表、绑定与夜间任务示例保留旧版开发背景，部分发布模式已过时。Studio v3.1 应按上方 11 账号表及操作指南执行，禁止调用旧版自动发布或上传脚本。
 
 ## 适合解决什么问题
 
@@ -90,7 +101,7 @@ python -m content_platform.cli studio serve
 4. 内容生成：生成长文、图文、知识卡、短视频脚本、标题、正文、标签、SEO/GEO。
 5. 媒体制作：匹配真实素材或合规生成素材，制作图片、知识卡、配音、字幕、BGM、视频。
 6. 质量门禁：检查 preflight、recipe、工具调用、素材授权、BGM 指纹、字幕安全区、重复度、平台格式。
-7. 发布或交接：自动平台进入草稿/定时/postcheck；手工平台输出完整 handoff 包。
+7. 发布或交接：Studio 仅允许图文草稿和人工交付包。
 8. 发布后复盘：采集播放、阅读、点赞、评论、收藏、转发、涨粉、完播等数据，反向更新增长策略。
 
 ## 新增的强约束层
@@ -111,7 +122,7 @@ python -m content_platform.cli studio serve
 | 平台 | 默认模式 | 内容类型 |
 | --- | --- | --- |
 | 公众号 | 草稿/API/Hermes adapter | 长文、GitHub 精选、热点文章、知识卡 |
-| 快手 | 自动上传 + postcheck | 知识卡视频、真实素材短视频、微案例 |
+| 快手 | Studio 仅人工交付 | 知识卡视频、真实素材短视频、微案例 |
 | B站 | handoff 包 | 16:9 横屏教程、知识视频、案例视频 |
 | 知乎 | 草稿/文章包 | 深度回答、观点分析、经验复盘 |
 | 掘金 | 草稿/文章包 | 技术文章、开源项目解读、工程经验 |
@@ -208,7 +219,7 @@ python scripts/check_platform_topic_independence.py 20260807 --platforms wechat,
 # 同平台同赛道爆款完整拆解（缓存7天；缺真实证据会阻断）
 python -m content_platform.cli viral-breakdown \
   --platform zhihu --platform juejin \
-  --sample-file /private/native_samples.json \
+  --sample-file ./samples/article.json \
   --output data/intel/viral_breakdown_latest.json
 
 # 手工发布后写入跨平台选题账本，避免下一批次重复选题
@@ -234,7 +245,7 @@ python scripts/deliver_media.py "视频交付" /path/to/final.mp4 /path/to/cover
 
 分享给朋友时，建议只分享 GitHub 仓库或由发布脚本生成的干净包。更多说明见 [docs/PUBLIC_DISTRIBUTION.md](docs/PUBLIC_DISTRIBUTION.md)。
 
-## Hermes / Agent 使用建议
+## 旧版 Hermes / Agent 流程（历史参考）
 
 Hermes 或其他 Agent 执行自动任务前必须先做：
 
@@ -263,7 +274,7 @@ python scripts/validate_channel_rulebook.py
 
 Each candidate now carries a platform-scoped `platform_source_matrix`, a historical-fit calibration score, and an optional breakout marker calculated against the previous snapshot. Downstream quality gates still decide whether evidence is sufficient to generate or publish. The intelligence layer collects and ranks only; it never changes login state or publishes content.
 
-## Overnight Reliability
+## Overnight Reliability (legacy)
 
 The overnight workflow uses durable `state.json`, an append-only event journal,
 and a separate systemd heartbeat supervisor. The supervisor can recover stale

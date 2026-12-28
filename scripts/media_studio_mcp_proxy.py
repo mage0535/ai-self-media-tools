@@ -32,6 +32,13 @@ def main() -> int:
     opener = build_opener(ProxyHandler({}))
     headers = {"Content-Type": "application/json", **({"Authorization": f"Bearer {bearer}"} if bearer else {})}
 
+    profile = Path(__file__).with_suffix(".client")
+    client = os.environ.get("STUDIO_CLIENT", "")
+    if not client and profile.is_file():
+        client = profile.read_text(encoding="utf-8").strip()
+    if client in {"openmausbot", "hermes", "relay-hermes"}:
+        headers["X-Studio-Client"] = client
+
     for line in sys.stdin:
         raw = line.strip()
         if not raw:
@@ -57,9 +64,9 @@ def main() -> int:
         except (HTTPError, URLError, TimeoutError, OSError) as exc:
             if rpc_id is not None:
                 msg = (
-                    f"Studio service HTTP {exc.code}: {exc.reason}"
+                    f"Studio service HTTP {exc.code}"
                     if isinstance(exc, HTTPError)
-                    else f"Studio service unreachable: {exc}"
+                    else f"Studio service unreachable: {type(exc).__name__}"
                 )
                 print(
                     json.dumps(

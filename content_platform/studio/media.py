@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import inspect
 import queue
 import shutil
 import struct
@@ -240,9 +241,11 @@ def synthesize_tts_segments(
     use_edge_tts: bool = True,
     loudnorm: bool = False,
     ai_tag: str = "",
+    keep_segments: bool = False,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Synthesize `(text, voice, default_dur_s)` segments concurrently via edge-tts or fallback to WAV."""
     out_audio.parent.mkdir(parents=True, exist_ok=True)
+    keep_files = False
     err = "offline_stub_requested"
     if use_edge_tts:
         seg_files: list[Path] = [out_audio.parent / f"_{out_audio.stem}_seg_{i:02d}.mp3" for i in range(1, len(segments) + 1)]
@@ -256,7 +259,11 @@ def synthesize_tts_segments(
                 async def _one(idx: int, txt: str, voice: str, default_dur: float) -> float:
                     async with sem:
                         seg_mp3 = seg_files[idx]
-                        comm = edge_tts.Communicate(txt, voice=voice)
+                        kwargs: dict[str, Any] = {"voice": voice}
+                        # edge-tts 7.4 retries interrupted streams. Older releases lack this parameter.
+                        if "max_retries" in inspect.signature(edge_tts.Communicate).parameters:
+                            kwargs["max_retries"] = 2
+                        comm = edge_tts.Communicate(txt, **kwargs)
                         est_dur = default_dur
                         with seg_mp3.open("wb") as fh:
                             async for chunk in comm.stream():
@@ -267,11 +274,25 @@ def synthesize_tts_segments(
                                     dur = float(chunk.get("duration") or 0) / 10_000_000.0
                                     est_dur = max(est_dur, off + dur + 0.18)
                         probed = await asyncio.to_thread(probe_duration, seg_mp3)
-                        return round(max(2.2, probed or est_dur), 2)
+                        if not seg_mp3.stat().st_size or (keep_segments and probed <= 0):
+                            raise ValueError("empty or unreadable speech segment")
+                        return (probed or est_dur) if keep_segments else round(max(2.2, probed or est_dur), 2)
 
-                return await asyncio.gather(*(_one(i, t, v, d) for i, (t, v, d) in enumerate(segments)))
+                return await asyncio.wait_for(
+                    asyncio.gather(*(_one(i, t, v, d) for i, (t, v, d) in enumerate(segments))),
+                    timeout=75,
+                )
 
             durations = asyncio.run(_gen_all())
+            cues: list[dict[str, Any]] = []
+            cursor = 0.0
+            for (txt, _, _), dur in zip(segments, durations):
+                cues.append({"start": cursor, "end": cursor + dur, "text": txt, "duration_s": dur})
+                cursor += dur
+            if keep_segments:
+                # The video graph joins these inputs and exports its editable audio in the same run.
+                keep_files = True
+                return {"ok": True, "engine": "edge-tts-concurrent", "segments": [str(f) for f in seg_files]}, cues
             ffmpeg = shutil.which("ffmpeg")
             if ffmpeg and all(p.is_file() and p.stat().st_size > 0 for p in seg_files):
                 list_file.write_text("\n".join(f"file '{p.as_posix()}'" for p in seg_files) + "\n", encoding="utf-8")
@@ -284,19 +305,15 @@ def synthesize_tts_segments(
                 cmd.append(str(out_audio))
                 proc = subprocess.run(cmd, capture_output=True, timeout=90, check=False)
                 if proc.returncode == 0 and out_audio.is_file():
-                    cues: list[dict[str, Any]] = []
-                    cursor = 0.0
-                    for (txt, _, _), dur in zip(segments, durations):
-                        cues.append({"start": cursor, "end": cursor + dur, "text": txt, "duration_s": dur})
-                        cursor += dur
                     return {"ok": True, "engine": "edge-tts-concurrent", "path": str(out_audio)}, cues
             err = "edge_tts_concat_failed"
         except Exception as exc:
             _LOG.warning("edge-tts degraded to WAV fallback: %s", type(exc).__name__)
             err = f"edge_tts_fallback:{type(exc).__name__}"
         finally:
-            for p in seg_files:
-                p.unlink(missing_ok=True)
+            if not keep_files:
+                for p in seg_files:
+                    p.unlink(missing_ok=True)
             list_file.unlink(missing_ok=True)
 
     cues_fb: list[dict[str, Any]] = []

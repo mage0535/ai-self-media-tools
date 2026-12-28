@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 import re
+import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -15,9 +16,20 @@ from .diagrams import render_excalidraw_diagram
 from .gates import run_all_gates
 from .ledger import StudioLedger
 from .llm import StudioLLMClient
-from .runtime import assert_in_workspace, atomic_write_text, dir_lock, extract_json_object, slugify
+from .runtime import (
+    assert_in_workspace,
+    atomic_write_text,
+    dir_lock,
+    extract_json_object,
+    slugify,
+)
 from .sources import read_kmm_note_full, strip_yaml_frontmatter, suggest_search_queries
-from .templates import generate_admin_sop_template, load_voice_profile, render_wechat_html, smart_xhs_title
+from .templates import (
+    generate_admin_sop_template,
+    load_voice_profile,
+    render_wechat_html,
+    smart_xhs_title,
+)
 
 
 def _build_titles_and_covers(topic: str, pillar: str) -> tuple[list[str], list[dict[str, str]]]:
@@ -114,7 +126,7 @@ def _sanitize_xhs_spec(raw_xhs: Any, topic: str, pillar: str, headline_fallback:
     kws = suggest_search_queries(topic, pillar)
     tags = [str(t).strip() for t in (data.get("tags") or []) if str(t).strip()][:8] or [f"#{k.replace(' ', '')}" for k in kws] + ["#AI效率工具"]
     cards = [c for c in (data.get("cards") or []) if isinstance(c, dict)]
-    if len(cards) < 3:
+    if len(cards) != 5:
         cards = _default_xhs_cards(topic, pillar, titles[0] or headline_fallback, [c.get("headline") or str(c) for c in cards[:3]] or ["明确适用边界与出处", "避免空洞模板套话", "保留可验证命令行"], kws)
     for idx, c in enumerate(cards, 1):
         c["index"] = idx
@@ -139,7 +151,7 @@ def _call_llm_two_stage(
     """Run Stage 1 (master + mermaid + XHS), then run Stage 2 rewrites and Playwright diagram in parallel."""
     sys_p = (
         "你是一位一线制造/企业AI落地工程师与创作者。严禁编造未经证实的百分比或耗时、严禁AI套话、严禁极限词与硬引流；"
-        "标题禁止英文词截断，小红书标题<=20字；只输出合法 json 对象。"
+        "标题禁止英文词截断，小红书标题<=20字；禁止虚构个人经历、测试结果和客户案例。每个平台含小红书均保留可核验的原始链接或可执行的核验步骤。小红书输出五张卡片。只输出合法 json 对象。"
     )
     if voice_guide:
         sys_p += f"\n风格规范：{voice_guide[:1000]}"
@@ -219,8 +231,15 @@ def compose_master_and_adaptations(
     merged_urls = list(dict.fromkeys([*(evidence_urls or ()), *(note_data.get("urls") or [])]))[:8]
     titles, covers = _build_titles_and_covers(topic, pillar)
 
-    date_str, slug = datetime.now().strftime("%Y-%m-%d"), slugify(topic)
+    date_str, slug = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d"), slugify(topic)
     bundle_dir = assert_in_workspace(config.drafts_dir / f"{date_str}-{slug}", config)
+    try:
+        bundle_dir.mkdir()
+    except FileExistsError:
+        # Never replace a previous job's source, cover or gate report.
+        slug += "-" + uuid.uuid4().hex[:10]
+        bundle_dir = assert_in_workspace(config.drafts_dir / f"{date_str}-{slug}", config)
+        bundle_dir.mkdir()
 
     llm_client = StudioLLMClient(config)
     should_llm = (llm_client.available or llm_callable is not None) if use_llm is None else bool(use_llm)

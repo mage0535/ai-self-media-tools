@@ -1,0 +1,169 @@
+"""Orchestrate strategy-driven work. No live-publish operations are available."""
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from pathlib import Path
+
+from .composer import compose_master_and_adaptations
+from .delivery import (
+    CST,
+    DRAFTS,
+    XHS,
+    archive,
+    draft_link,
+    gate_summary,
+    prepare,
+    remember,
+)
+from .metrics import import_metrics
+from .publishers import push_platform_draft
+from .strategy import DAYS, current_strategy
+from .video import VIDEO_PLATFORMS, build_video_pack
+
+
+def delivery_queue(config, ledger) -> dict:
+    with ledger._tx() as db:
+        prepare(db)
+        items = [dict(json.loads(row["detail"]), published=bool(row["published"])) for row in
+                 db.execute("SELECT * FROM studio_archives ORDER BY rowid DESC LIMIT 500")]
+        # Keep v3.0 receipts visible without asserting that the new remote tree exists.
+        known = {(i["job_id"], i["platform"]) for i in items}
+        rows = db.execute("""SELECT d.*,j.topic FROM studio_deliveries d LEFT JOIN studio_jobs j ON d.job_id=j.id
+                            WHERE d.status IN ('draft_saved','manual_pack_ready','blocked')
+                            ORDER BY d.rowid DESC LIMIT 500""")
+        for row in rows:
+            key = row["job_id"], row["platform"]
+            if key in known:
+                continue
+            known.add(key)
+            items.append(dict(job_id=key[0], platform=key[1], title=row["topic"], status=row["status"],
+                              draft_url=draft_link(key[1], row["external_id"]), archive_status="unverified",
+                              archive_path="", cover_path="", paste_card="", jianying_ready=False,
+                              published=False, gates=[]))
+    return {"items": items}
+
+
+def mark_published(config, ledger, job_id, platform, metrics=None) -> dict:
+    """Only record a publisher's confirmation. Never invoke a network publisher."""
+    with ledger._tx() as db:
+        prepare(db)
+        row = db.execute("SELECT detail FROM studio_archives WHERE job_id=? AND platform=?", (job_id, platform)).fetchone()
+        if not row:
+            raise KeyError("unknown delivery")
+        detail = json.loads(row[0])
+    if detail["status"] not in ("draft_saved", "manual_pack_ready") or detail["archive_status"] != "verified":
+        raise ValueError("delivery not verified")
+    if metrics:
+        fields = {k: metrics[k] for k in ("views", "likes", "comments", "shares", "saves", "completion_rate") if k in metrics}
+        result = import_metrics(ledger, [dict(fields, job_id=job_id, platform=platform, title=detail["title"])])
+        if not result["ok"]:
+            raise ValueError("invalid metrics")
+    with ledger._tx() as db:
+        db.execute("UPDATE studio_archives SET published=1 WHERE job_id=? AND platform=?", (job_id, platform))
+    return {"ok": True, "published": True, "local_only": True}
+
+
+def video_delivery(config, ledger, *, topic, platform="douyin_pet", sync_onedrive=True, **kwargs) -> dict:
+    pack = build_video_pack(config, topic=topic, platform=platform, **kwargs)
+    score = gate_summary(pack.get("gates", {}))
+    jid = ledger.record_job(topic=topic if pack.get("gate_passed") else "内容拦截",
+                            pillar="douyin_pet" if platform == "douyin_pet" else "opensource_automation",
+                            status=pack["status"], bundle_dir=pack.get("pack_dir", ""),
+                            gate_passed=pack["gate_passed"], gate_score=pack.get("gate_score", 0))
+    pack["job_id"] = jid
+    if pack.get("finops"):
+        ledger.record_finops(job_id=jid, stage="video_script", **pack["finops"])
+    if not pack["ok"]:
+        remember(ledger, {"job_id": jid, "platform": platform, "title": topic if pack["gate_passed"] else "内容拦截",
+                          "status": pack["status"], "archive_status": "blocked", "gates": score})
+        return pack
+    src = Path(pack["pack_dir"])
+    draft = src / "jianying_draft"
+    files = {k: src / k for k in ("cover.png", "short_9x16.mp4", "captions.srt", "发布粘贴卡.md")}
+    for path in draft.rglob("*"):
+        if path.is_file() and path.suffix.lower() in {".png", ".mp4", ".wav", ".json"}:
+            files[path.relative_to(src).as_posix()] = path
+    content = json.loads((draft / "draft_content.json").read_text(encoding="utf-8"))
+    for group in ("videos", "audios"):
+        for media in content["materials"][group]:
+            ref = Path(media["path"])
+            if ref.is_absolute() or ".." in ref.parts or "jianying_draft/" + ref.as_posix() not in files:
+                raise ValueError("unresolved draft asset")
+    pack.update(archive(config, ledger, job_id=jid, platform=platform, topic=topic,
+                        title=pack["paste_summary"]["title"], date=pack["date"], status=pack["status"],
+                        gates=score, summary=pack["paste_summary"], files=files, sync=sync_onedrive,
+                        checks=pack["qc"]))
+    ledger.record_delivery(job_id=jid, platform=platform, mode=pack["mode"], status=pack["status"],
+                           artifact_path=pack["paste_card_path"], remote_path=pack["onedrive_sync"].get("remote_path", ""))
+    return pack
+
+
+def _annotate(ledger, job_id, slot):
+    with ledger._tx() as db:
+        prepare(db)
+        keys = (job_id, slot["platform"])
+        row = db.execute("SELECT detail FROM studio_archives WHERE job_id=? AND platform=?", keys).fetchone()
+        if row:
+            detail = json.loads(row[0])
+            detail.update({k: slot[k] for k in ("pillar", "content_style", "title_pattern")})
+            db.execute("UPDATE studio_archives SET detail=? WHERE job_id=? AND platform=?",
+                       (json.dumps(detail, ensure_ascii=False), *keys))
+            return detail.get("gates", [])
+    return []
+
+
+def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True) -> dict:
+    if scope not in ("today", "all"):
+        raise ValueError("unknown scope")
+    strategy = current_strategy(config, ledger)
+    calendar = strategy["calendar"]
+    weekday = DAYS[datetime.now(CST).weekday()]
+    if scope == "today":
+        slots = calendar[weekday]
+    else:
+        by_platform = {}
+        for day in DAYS:
+            for slot in calendar[day]:
+                by_platform.setdefault(slot["platform"], slot)
+        # A manual calendar may omit accounts. Use active topics for those too.
+        slots = []
+        for platform in (*DRAFTS, XHS, *VIDEO_PLATFORMS):
+            if platform in by_platform:
+                slots.append(by_platform[platform])
+                continue
+            pillar = "douyin_pet" if platform == "douyin_pet" else "opensource_automation"
+            idea = next(item for item in strategy["topic_pool"] if item["pillar"] == pillar)
+            slots.append({**idea, **strategy["styles"][pillar], "platform": platform, "time": ""})
+    bundles, items = {}, []
+    for slot in slots:
+        platform = slot["platform"]
+        subject = (topic or slot["topic"]).strip()
+        item = {"platform": platform, "time": slot["time"], "ok": False}
+        try:
+            if platform in VIDEO_PLATFORMS:
+                result = video_delivery(config, ledger, platform=platform, topic=subject, use_llm=use_llm)
+                jid = result["job_id"]
+            else:
+                key = (subject, slot["pillar"], slot["angle"], slot["content_style"], slot["title_pattern"])
+                if key not in bundles:
+                    guidance = "。".join(key[2:]) + "。使用可以复现的编号步骤验证，明确示例与事实。"
+                    bundles[key] = compose_master_and_adaptations(config, topic=subject, pillar=slot["pillar"],
+                                                                  summary=guidance, use_llm=use_llm, ledger=ledger)
+                bundle = bundles[key]
+                jid = bundle["job_id"]
+                if not bundle["gate_passed"]:
+                    result = {"status": "blocked", "error": "content_gate_failed"}
+                    failed = [g for report in bundle["gates"].values() for g in gate_summary(report) if not g["passed"]]
+                    remember(ledger, dict(job_id=jid, platform=platform, title="内容拦截", gates=failed,
+                                          status="blocked", archive_status="blocked"))
+                else:
+                    result = push_platform_draft(platform, bundle, config, ledger=ledger)
+            item.update(job_id=jid, gates=_annotate(ledger, jid, slot))
+            item.update({k: result[k] for k in ("status", "draft_url", "paste_summary", "archive_status", "error") if k in result})
+            item["ok"] = bool(result.get("ok") and result.get("archive_status") == "verified")
+        except Exception as exc:
+            item.update(status="failed", error=type(exc).__name__)
+        items.append(item)
+    return {"ok": all(i["ok"] for i in items), "scope": scope, "strategy_version": strategy["version"],
+            "total": len(items), "succeeded": sum(i["ok"] for i in items), "items": items}

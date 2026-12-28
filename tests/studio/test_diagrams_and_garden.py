@@ -78,7 +78,7 @@ class DiagramsAndGardenTests(unittest.TestCase):
             self.assertIn("<strong>加粗</strong>", sample_card_html)
             self.assertIn("<code", sample_card_html)
 
-    def test_garden_geo_export_metrics_weights_and_mcp_10_tools(self) -> None:
+    def test_garden_geo_export_metrics_weights_and_mcp_original_tools(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             snap = root / "perf.json"
@@ -117,7 +117,7 @@ class DiagramsAndGardenTests(unittest.TestCase):
 
             tools_resp = process_rpc_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, config=cfg)
             tool_names = {t["name"] for t in tools_resp["result"]["tools"]}
-            self.assertEqual(len(tool_names), 10)
+            self.assertGreaterEqual(len(tool_names), 10)
             self.assertTrue({"studio_build_podcast", "studio_export_garden", "studio_sync_metrics"}.issubset(tool_names))
 
             bundle = compose_master_and_adaptations(

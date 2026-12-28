@@ -1,4 +1,4 @@
-"""Unit tests for Studio v3.0 security guards, concurrency, caching, UPSERT dedup, and single-pass QC."""
+"""Unit tests for Studio v3.1 security guards, concurrency, caching, UPSERT dedup, and single-pass QC."""
 
 from __future__ import annotations
 
@@ -27,8 +27,8 @@ from content_platform.video_qc_prescreen import prescreen_video
 
 class StudioV3SecurityAndPerfTests(unittest.TestCase):
     def test_version_and_ssrf_and_workspace_guards(self) -> None:
-        self.assertEqual(__version__, "3.0.0")
-        self.assertEqual(SERVER_INFO["version"], "3.0.0")
+        self.assertEqual(__version__, "3.1.0")
+        self.assertEqual(SERVER_INFO["version"], "3.1.0")
 
         for bad in (
             "http://127.0.0.1:8080/admin",
@@ -113,7 +113,7 @@ class StudioV3SecurityAndPerfTests(unittest.TestCase):
 
             def _fake_partial(cmd, **_kw):
                 if "lsjson" in cmd:
-                    return subprocess.CompletedProcess(cmd, 0, stdout='[{"Name": "a.png"}]', stderr="")
+                    return subprocess.CompletedProcess(cmd, 0, stdout='[{"Path": "a.png", "Size": 1}]', stderr="")
                 return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
             with mock.patch("shutil.which", return_value="/usr/bin/rclone"), mock.patch("subprocess.run", side_effect=_fake_partial):
@@ -123,7 +123,7 @@ class StudioV3SecurityAndPerfTests(unittest.TestCase):
 
             def _fake_complete(cmd, **_kw):
                 if "lsjson" in cmd:
-                    return subprocess.CompletedProcess(cmd, 0, stdout='[{"Name": "a.png"}, {"Name": "b.png"}]', stderr="")
+                    return subprocess.CompletedProcess(cmd, 0, stdout='[{"Path": "a.png", "Size": 1}, {"Path": "b.png", "Size": 1}]', stderr="")
                 return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
             with mock.patch("shutil.which", return_value="/usr/bin/rclone"), mock.patch("subprocess.run", side_effect=_fake_complete):

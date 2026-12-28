@@ -74,8 +74,119 @@ CREATE TABLE IF NOT EXISTS studio_finops (
 _INDEX_SQL = """
 CREATE INDEX IF NOT EXISTS idx_deliveries_created_plat ON studio_deliveries(created_at, platform);
 CREATE INDEX IF NOT EXISTS idx_finops_created ON studio_finops(created_at);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_metrics_plat_title ON studio_metrics(platform, title);
+CREATE TABLE IF NOT EXISTS studio_metric_daily (
+    metric_id TEXT NOT NULL, day TEXT NOT NULL, recorded_at TEXT NOT NULL,
+    snapshot TEXT NOT NULL, PRIMARY KEY(metric_id, day)
+);
+CREATE INDEX IF NOT EXISTS idx_metric_day ON studio_metric_daily(day);
+CREATE TABLE IF NOT EXISTS studio_strategies (
+    version INTEGER PRIMARY KEY, week_start TEXT NOT NULL, effective_at TEXT NOT NULL,
+    source TEXT NOT NULL, strategy TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_strategy_week ON studio_strategies(week_start);
 """
+
+_DIMENSIONS = ("pillar", "content_style", "title_pattern")
+_COUNTS = ("views", "likes", "saves", "comments", "shares")
+_METRIC_FIELDS = (*_COUNTS, "completion_rate")
+_CST = timezone(timedelta(hours=8))
+
+
+def metric_time(value: str | None = None) -> datetime:
+    """Normalize ISO timestamps. A naive date is a Beijing calendar date."""
+    if not value:
+        return datetime.now(timezone.utc)
+    dt = datetime.fromisoformat(value)
+    return (dt if dt.tzinfo else dt.replace(tzinfo=_CST)).astimezone(timezone.utc)
+
+
+def metric_score(row: dict[str, Any]) -> float:
+    """Keep the original rewards, plus up to five points for completion."""
+    factors = (0.02, 1, 2.5, 2, 3, 0.05)
+    return round(sum(float(row.get(key) or 0) * factor for key, factor in zip(_METRIC_FIELDS, factors)), 4)
+
+
+def pillar_weights(rows: list[dict[str, Any]]) -> dict[str, float]:
+    buckets: dict[str, list[float]] = {}
+    for row in rows:
+        buckets.setdefault(row["pillar"], []).append(metric_score(row))
+    if not buckets:
+        return {}
+    mean = sum(sum(v) for v in buckets.values()) / len(rows)
+    return {k: round(max(-4.0, min(6.0, (sum(v) / len(v) / mean - 1) * 5)), 2) if mean else 0.0
+            for k, v in buckets.items()}
+
+
+def _daily(conn: sqlite3.Connection, row: dict[str, Any]) -> bool:
+    day = metric_time(row["recorded_at"]).astimezone(_CST).date().isoformat()
+    change = conn.execute(
+        """INSERT INTO studio_metric_daily(metric_id,day,recorded_at,snapshot) VALUES (?,?,?,?)
+           ON CONFLICT(metric_id,day) DO UPDATE SET snapshot=excluded.snapshot,recorded_at=excluded.recorded_at
+           WHERE excluded.recorded_at >= studio_metric_daily.recorded_at
+             AND excluded.snapshot != studio_metric_daily.snapshot""",
+        (row["id"], day, row["recorded_at"], json.dumps(row, ensure_ascii=False, sort_keys=True)),
+    )
+    return bool(change.rowcount)
+
+
+def _archive_dimensions(conn: sqlite3.Connection, platform: str, job_id: str, title: str) -> dict[str, str]:
+    """Only attribute an observation to an unambiguous delivered work."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='studio_archives'").fetchone():
+        return {}
+    rows = conn.execute(
+        """SELECT job_id,detail FROM studio_archives WHERE platform=? AND json_valid(detail)
+           AND CASE WHEN ? != '' THEN job_id=? ELSE json_extract(detail,'$.title')=? END LIMIT 2""",
+        (platform, job_id, job_id, title),
+    ).fetchall()
+    if len(rows) != 1:
+        return {}
+    info = json.loads(rows[0]["detail"])
+    if not isinstance(info, dict):
+        return {}
+    return {"job_id": rows[0]["job_id"], **{k: str(info.get(k) or "") for k in ("title", *_DIMENSIONS)}}
+
+
+def _migrate_metrics(conn: sqlite3.Connection) -> None:
+    """Add v3.1 fields in one transaction and seed history only from actual observations."""
+    conn.execute("BEGIN IMMEDIATE")
+    columns = {r["name"] for r in conn.execute("PRAGMA table_info(studio_metrics)")}
+    if "metric_key" not in columns:
+        from .sources import _infer_pillar
+
+        for name in (*_DIMENSIONS, "source", "external_id", "metric_key", "observed"):
+            conn.execute(f"ALTER TABLE studio_metrics ADD COLUMN {name} TEXT NOT NULL DEFAULT ''")
+        conn.execute("ALTER TABLE studio_metrics ADD COLUMN completion_rate REAL")
+        # Existing v3.0 snapshots have title identity only. Preserve older collisions as history.
+        conn.execute("DROP INDEX IF EXISTS idx_metrics_plat_title")
+        keys: dict[tuple[str, str], str] = {}
+        rows = conn.execute("""SELECT m.*, j.pillar AS job_pillar FROM studio_metrics m
+                              LEFT JOIN studio_jobs j ON j.id=m.job_id ORDER BY m.recorded_at DESC,m.id DESC""").fetchall()
+        for raw in rows:
+            row = dict(raw)
+            key = "job:" + row["job_id"] if row["job_id"] else "title:" + row["title"]
+            item = (row["platform"], key)
+            mid = keys.setdefault(item, row["id"])
+            row.update(pillar=row.pop("job_pillar") or _infer_pillar(row["title"]), content_style="unknown",
+                       title_pattern="unknown", source="legacy", observed=",".join(sorted(_COUNTS)),
+                       metric_key=key)
+            row["recorded_at"] = metric_time(row["recorded_at"]).isoformat(timespec="seconds")
+            conn.execute("""UPDATE studio_metrics SET pillar=:pillar, content_style=:content_style,
+                            title_pattern=:title_pattern,source=:source,observed=:observed,
+                            metric_key=:metric_key,recorded_at=:recorded_at WHERE id=:id""", row)
+            if mid != row["id"]:
+                # Some installations predate the unique index. Keep the exact old row,
+                # including observations superseded on the very same day.
+                conn.execute("""CREATE TABLE IF NOT EXISTS studio_metric_legacy_duplicates(
+                                id TEXT PRIMARY KEY, snapshot TEXT NOT NULL)""")
+                conn.execute("INSERT INTO studio_metric_legacy_duplicates VALUES(?,?)",
+                             (row["id"], json.dumps(dict(raw), ensure_ascii=False)))
+                conn.execute("DELETE FROM studio_metrics WHERE id=?", (row["id"],))
+                row["id"] = mid
+            _daily(conn, row)
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_metric_work ON studio_metrics(platform, metric_key)")
+    conn.execute("""CREATE INDEX IF NOT EXISTS idx_metric_dimensions
+                    ON studio_metrics(platform,pillar,content_style,title_pattern,recorded_at)""")
+
 
 _INIT_LOCK = threading.Lock()
 _INIT_SEEN: dict[str, int] = {}
@@ -115,19 +226,8 @@ class StudioLedger:
                 return
             with closing(self._open_raw()) as conn, conn:
                 conn.executescript(_SCHEMA_SQL)
-                # Deduplicate legacy (platform, title) rows before enforcing unique index
-                conn.execute(
-                    """
-                    DELETE FROM studio_metrics
-                    WHERE id NOT IN (
-                        SELECT id FROM (
-                            SELECT id, ROW_NUMBER() OVER (PARTITION BY platform, title ORDER BY recorded_at DESC, id DESC) AS rn
-                            FROM studio_metrics
-                        ) WHERE rn = 1
-                    )
-                    """
-                )
                 conn.executescript(_INDEX_SQL)
+                _migrate_metrics(conn)
             _INIT_SEEN[key] = self.db_path.stat().st_ino
 
     @contextmanager
@@ -214,34 +314,84 @@ class StudioLedger:
         platform: str,
         title: str = "",
         job_id: str = "",
-        views: int = 0,
-        likes: int = 0,
-        saves: int = 0,
-        comments: int = 0,
-        shares: int = 0,
+        views: int | None = None,
+        likes: int | None = None,
+        saves: int | None = None,
+        comments: int | None = None,
+        shares: int | None = None,
+        pillar: str = "",
+        content_style: str = "",
+        title_pattern: str = "",
+        completion_rate: float | None = None,
+        recorded_at: str = "",
+        external_id: str = "",
+        source: str = "manual",
     ) -> dict[str, Any]:
-        """Insert or update latest snapshot per (platform, title) cleanly via SQLite UPSERT."""
-        mid = uuid.uuid4().hex[:12]
-        now = _now_iso()
-        plat = platform.casefold()
-        vals = (int(views), int(likes), int(saves), int(comments), int(shares))
+        """UPSERT a work and keep per-day observations. Omitted counters stay unobserved."""
+        from .sources import _infer_pillar
+
+        platform = platform.strip().casefold()
+        at = metric_time(recorded_at).isoformat(timespec="seconds")
+        supplied = dict(zip(_COUNTS, (views, likes, saves, comments, shares)))
+        if any(not 0 <= int(v) <= 2**63 - 1 or int(v) != float(v) for v in supplied.values() if v is not None):
+            raise ValueError("invalid_counter")
+        if completion_rate is not None and not 0 <= float(completion_rate) <= 100:
+            raise ValueError("invalid_completion_rate")
         with self._tx() as conn:
-            conn.execute(
-                """
-                INSERT INTO studio_metrics (id, job_id, platform, title, views, likes, saves, comments, shares, recorded_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(platform, title) DO UPDATE SET
-                    job_id = CASE WHEN excluded.job_id != '' THEN excluded.job_id ELSE studio_metrics.job_id END,
-                    views = excluded.views,
-                    likes = excluded.likes,
-                    saves = excluded.saves,
-                    comments = excluded.comments,
-                    shares = excluded.shares,
-                    recorded_at = excluded.recorded_at
-                """,
-                (mid, job_id, plat, title, *vals, now),
-            )
-        return {"id": mid, "job_id": job_id, "platform": plat, "title": title, "views": vals[0], "likes": vals[1], "saves": vals[2], "comments": vals[3], "shares": vals[4], "recorded_at": now}
+            conn.execute("BEGIN IMMEDIATE")
+            archive = _archive_dimensions(conn, platform, job_id, title.strip())
+            job_id = job_id or archive.get("job_id", "")
+            job = conn.execute("SELECT topic,pillar FROM studio_jobs WHERE id=?", (job_id,)).fetchone() if job_id else None
+            title = title.strip() or archive.get("title") or (job["topic"] if job else "")
+            if not platform or not (title or job_id or external_id):
+                raise ValueError("missing_work_identity")
+            key = "external:" + external_id if external_id else ("job:" + job_id if job_id else "title:" + title)
+            old = conn.execute("SELECT * FROM studio_metrics WHERE platform=? AND metric_key=?", (platform, key)).fetchone()
+            if not old and title:
+                same = conn.execute("SELECT * FROM studio_metrics WHERE platform=? AND title=? LIMIT 2", (platform, title)).fetchall()
+                if len(same) == 1:
+                    found = same[0]
+                    conflict = (external_id and found["external_id"] and external_id != found["external_id"]) or (
+                        job_id and found["job_id"] and job_id != found["job_id"])
+                    if not conflict:
+                        old = found
+                        if not external_id and (old["external_id"] or not job_id):
+                            key = old["metric_key"]
+            prior = dict(old) if old else {}
+            mid = prior.get("id") or uuid.uuid4().hex[:12]
+            fields = {k for k, v in supplied.items() if v is not None}
+            if completion_rate is not None:
+                fields.add("completion_rate")
+            if not fields:
+                raise ValueError("missing_metrics")
+            older = bool(old and at < prior["recorded_at"])
+            base = prior
+            if older:
+                day = metric_time(at).astimezone(_CST).date().isoformat()
+                previous = conn.execute("SELECT snapshot FROM studio_metric_daily WHERE metric_id=? AND day=?",
+                                        (mid, day)).fetchone()
+                base = json.loads(previous[0]) if previous else {}
+            observed = fields | set(filter(None, base.get("observed", "").split(",")))
+            row = dict(id=mid, metric_key=key, job_id=job_id or prior.get("job_id", ""),
+                       platform=platform, title=title or prior.get("title", ""),
+                       external_id=external_id or prior.get("external_id", ""),
+                       pillar=pillar or archive.get("pillar") or (job["pillar"] if job else "") or prior.get("pillar") or _infer_pillar(title),
+                       content_style=content_style or archive.get("content_style") or prior.get("content_style") or "unknown",
+                       title_pattern=title_pattern or archive.get("title_pattern") or prior.get("title_pattern") or "unknown",
+                       source=source, recorded_at=at, observed=",".join(sorted(observed)),
+                       completion_rate=float(completion_rate) if completion_rate is not None else base.get("completion_rate"))
+            row.update({k: int(v) if v is not None else base.get(k, 0) for k, v in supplied.items()})
+            if not older and old and all(prior[k] == v for k, v in row.items() if k != "recorded_at"):
+                same_day = metric_time(at).astimezone(_CST).date() == metric_time(prior["recorded_at"]).astimezone(_CST).date()
+                if (not recorded_at and same_day) or at == prior["recorded_at"]:
+                    return {**prior, "changed": False}
+            if not older:
+                cols = list(row)
+                assignments = ",".join(f"{k}=excluded.{k}" for k in cols if k != "id")
+                conn.execute(f"""INSERT INTO studio_metrics ({','.join(cols)})
+                    VALUES ({','.join(':'+k for k in cols)}) ON CONFLICT(id) DO UPDATE SET {assignments}""", row)
+            changed = _daily(conn, row)
+            return {**row, "changed": changed}
 
     def list_metrics(self, *, platform: str = "", limit: int = 20) -> list[dict[str, Any]]:
         with self._tx() as conn:
@@ -262,25 +412,8 @@ class StudioLedger:
     def compute_pillar_weights(self, *, days: int = 30) -> dict[str, float]:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=max(1, days))).isoformat(timespec="seconds")
         with self._tx() as conn:
-            rows = conn.execute(
-                "SELECT m.title, m.views, m.likes, m.saves, m.comments, m.shares, j.pillar AS job_pillar FROM studio_metrics m LEFT JOIN studio_jobs j ON m.job_id = j.id WHERE m.recorded_at >= ?",
-                (cutoff,),
-            ).fetchall()
-        if not rows:
-            return {}
-        from .sources import _infer_pillar
-
-        by_pillar: dict[str, list[float]] = {}
-        all_eng: list[float] = []
-        for r in rows:
-            eng = int(r["views"] or 0) * 0.02 + int(r["likes"] or 0) + int(r["saves"] or 0) * 2.5 + int(r["comments"] or 0) * 2.0 + int(r["shares"] or 0) * 3.0
-            pillar = str(r["job_pillar"] or "").strip() or _infer_pillar(str(r["title"] or ""))
-            by_pillar.setdefault(pillar, []).append(eng)
-            all_eng.append(eng)
-        avg_all = sum(all_eng) / max(len(all_eng), 1)
-        if avg_all <= 0:
-            return {p: 0.0 for p in by_pillar}
-        return {p: round(max(-4.0, min(6.0, ((sum(vals) / len(vals)) - avg_all) / avg_all * 5.0)), 2) for p, vals in by_pillar.items()}
+            rows = conn.execute("SELECT * FROM studio_metrics WHERE recorded_at >= ?", (cutoff,)).fetchall()
+        return pillar_weights([dict(r) for r in rows])
 
     def summary_counts(self, *, hours: int = 24) -> dict[str, Any]:
         cutoff = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(timespec="seconds")
@@ -318,7 +451,7 @@ class StudioLedger:
         }
 
 
-def parse_cookie_health(raw_text: str) -> list[dict[str, Any]]:
+def parse_cookie_health(raw_text: str, *, include_all: bool = False) -> list[dict[str, Any]]:
     """Parse JSON or CLI cookie-health text and flag platforms with < 7 days left."""
     raw = str(raw_text or "").strip()
     if not raw:
@@ -331,7 +464,7 @@ def parse_cookie_health(raw_text: str) -> list[dict[str, Any]]:
             for plat, info in rows.items():
                 if isinstance(info, dict):
                     days = next((info.get(k) for k in ("days_left", "remaining_days", "auth_expiry_days") if info.get(k) is not None), None)
-                    if info.get("logged_in") is False and (days is None or float(days) >= 7.0):
+                    if info.get("logged_in") is False or info.get("expired") is True:
                         days = 0.0
                 else:
                     days = info
@@ -341,16 +474,19 @@ def parse_cookie_health(raw_text: str) -> list[dict[str, Any]]:
             for row in rows:
                 if isinstance(row, dict) and row.get("platform") is not None:
                     days = next((row.get(k) for k in ("days_left", "remaining_days", "auth_expiry_days") if row.get(k) is not None), None)
+                    if row.get("logged_in") is False or row.get("expired") is True:
+                        days = 0.0
                     if days is not None:
                         items.append({"platform": str(row["platform"]), "days_left": float(days)})
     except ValueError:
         for m in _COOKIE_DAYS_RE.finditer(raw):
             items.append({"platform": m.group("platform"), "days_left": float(m.group("days"))})
-    return [row for row in items if row["days_left"] < 7.0]
+    return items if include_all else [row for row in items if row["days_left"] < 7.0]
 
 
-def collect_cookie_warnings(config: StudioConfig) -> dict[str, Any]:
+def collect_cookie_warnings(config: StudioConfig, *, include_all: bool = False) -> dict[str, Any]:
     """Read cookie status JSON file safely with zero subprocess shell execution."""
+    empty = {"items": []} if include_all else {}
     target: Path | None = config.cookie_status_file
     if target is None and config.cookie_health_cmd:
         try:
@@ -360,17 +496,21 @@ def collect_cookie_warnings(config: StudioConfig) -> dict[str, Any]:
         if len(tokens) == 2 and tokens[0] == "cat":
             target = Path(tokens[1]).expanduser()
         else:
-            return {"checked": False, "warnings": [], "note": "arbitrary cookie_health_cmd disabled; configure STUDIO_COOKIE_STATUS_FILE"}
+            return {**empty, "checked": False, "warnings": [], "note": "arbitrary cookie_health_cmd disabled; configure STUDIO_COOKIE_STATUS_FILE"}
     if target is None:
-        return {"checked": False, "warnings": [], "note": "cookie_status_file not configured"}
+        return {**empty, "checked": False, "warnings": [], "note": "cookie_status_file not configured"}
     if not target.is_file():
-        return {"checked": False, "warnings": [], "note": f"cookie status file missing: {target.name}"}
+        return {**empty, "checked": False, "warnings": [], "note": f"cookie status file missing: {target.name}"}
     try:
         raw = target.read_text(encoding="utf-8", errors="replace")
-        return {"checked": True, "warnings": parse_cookie_health(raw), "note": ""}
-    except OSError as exc:
+        items = parse_cookie_health(raw, include_all=True)
+        result = {"checked": True, "warnings": [r for r in items if r["days_left"] < 7], "note": ""}
+        if include_all:
+            result["items"] = items
+        return result
+    except (TypeError, ValueError, OSError) as exc:
         _LOG.warning("cookie status read error: %s", type(exc).__name__)
-        return {"checked": False, "warnings": [], "note": f"cookie_read_error:{type(exc).__name__}"}
+        return {**empty, "checked": False, "warnings": [], "note": f"cookie_read_error:{type(exc).__name__}"}
 
 
 def build_health_digest(
@@ -436,29 +576,7 @@ def _extract_metric_records(payload: Any) -> list[dict[str, Any]]:
 
 
 def sync_external_metrics(config: StudioConfig, ledger: StudioLedger | None = None) -> dict[str, Any]:
-    """Import external performance snapshots via UPSERT without duplicating rows."""
-    store = ledger or StudioLedger(config.db_path)
-    snap_path = config.perf_snapshot_path
-    if snap_path is None or not snap_path.is_file():
-        return {"ok": True, "source_path": str(snap_path) if snap_path else "", "inserted": 0, "skipped": 0, "note": "perf_snapshot_not_found", "pillar_weights": store.compute_pillar_weights()}
-    try:
-        payload = json.loads(snap_path.read_text(encoding="utf-8", errors="replace"))
-    except (OSError, ValueError) as exc:
-        return {"ok": False, "source_path": str(snap_path), "inserted": 0, "skipped": 0, "error": f"invalid_json:{type(exc).__name__}", "pillar_weights": store.compute_pillar_weights()}
+    """Compatibility entry point for existing CLI and MCP clients."""
+    from .metrics import sync_metrics
 
-    records = _extract_metric_records(payload)
-    inserted = skipped = 0
-    for row in records:
-        platform = str(row.get("platform") or row.get("channel") or "unknown").strip().casefold()
-        title = str(row.get("title") or row.get("article_title") or "").strip()
-        views = int(row.get("views") or row.get("read_count") or row.get("view_count") or 0)
-        likes = int(row.get("likes") or row.get("like_count") or row.get("digg_count") or 0)
-        saves = int(row.get("saves") or row.get("collect_count") or row.get("favorite_count") or 0)
-        comments = int(row.get("comments") or row.get("comment_count") or 0)
-        shares = int(row.get("shares") or row.get("share_count") or 0)
-        if store.has_metric_snapshot(platform=platform, title=title, views=views, likes=likes, saves=saves, comments=comments, shares=shares):
-            skipped += 1
-            continue
-        store.record_metrics(platform=platform, title=title, job_id=str(row.get("job_id") or "").strip(), views=views, likes=likes, saves=saves, comments=comments, shares=shares)
-        inserted += 1
-    return {"ok": True, "source_path": str(snap_path), "records_seen": len(records), "inserted": inserted, "skipped": skipped, "pillar_weights": store.compute_pillar_weights()}
+    return sync_metrics(config, ledger or StudioLedger(config.db_path))

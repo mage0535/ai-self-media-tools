@@ -1,8 +1,84 @@
-# AI Self-Media Tools · Studio v2 → v3.0.0 Continuous Development & Handover Guide (English)
+# AI Self-Media Tools · Studio v2 → v3.1.0 Continuous Development & Handover Guide (English)
 
 [中文版本](CONTINUOUS_DEVELOPMENT_STUDIO.zh.md) · [Documentation Index](index.md) · [Legacy Dev Log (v1.x)](CONTINUOUS_DEVELOPMENT.md) · [Main README](../README.en.md)
 
-> **Current Public Mainline:** `3.0.0-studio` (Git commit `8be7dfd`, branch `main`)  
+## Studio v3.1.0 handover
+
+Check `content_platform.studio.__version__` and MCP `initialize` → `serverInfo.version` for the runtime version. Distribution packaging has an independent version. Studio retains the original ten tools and adds six. See the [Studio skill](../skills/studio-ops/SKILL.md) for the operator workflow.
+
+### From local tests to a shared workspace
+
+1. Use Python 3.11 or later. Core article tools use Pillow and requests. Video installations also need `.[studio-media]`, FFmpeg, ffprobe and Chinese fonts. Install browser dependencies for the rendering workflow and configure rclone for cloud archives. Offline tests cannot establish access to live accounts.
+2. Set `STUDIO_WORKSPACE` and point `STUDIO_KMM_NOTES_DIR` to the read-only knowledge tree. The default database is `studio_ledger.db` under the workspace. Override it with `STUDIO_DB_PATH` if needed. Keep all outputs, the ledger and the cloud archive outside the knowledge tree. Keep runtime data, private addresses, account sessions and private configuration out of the public repository.
+3. Before migration, pause new writes, drain active jobs, take a consistent SQLite backup using the backup API and preserve artifacts and strategy history. Copying a live main database file alone can omit WAL changes. First open adds metric columns, daily observations and strategy versions. Conflicting legacy rows are preserved in `studio_metric_legacy_duplicates`. Before rollback, preserve new data and reconcile remote drafts to avoid accidental replay.
+4. A single HTTP service holds a persistent WAL ledger. Browsers and MCP proxies connect on loopback port `18862`. Use SSH local forwarding for remote access. Provide a restricted `STUDIO_AUTH_TOKEN_FILE`. A configured `STUDIO_AUTH_TOKEN` environment variable takes precedence. Restart affected processes after rotating private configuration. Set both client and proxy budgets to 300 seconds. Keep authentication values out of commands, logs and source control.
+
+```bash
+python -m unittest discover -s tests/studio -v
+python -m content_platform.studio.cli strategy
+python -m content_platform.studio.cli strategy --history
+python -m content_platform.studio.cli serve
+```
+
+### Orchestration and receipts
+
+| Tool | Behavior |
+| --- | --- |
+| `studio_run_workflow` | “开始今日自媒体” uses `scope=today` for all of today's Beijing-time slots. Times guide operators and the workflow starts immediately. “开始全平台自媒体” uses `scope=all` and fills in topics for missing accounts to cover all 11. Both modes attempt real draft or cloud delivery. |
+| `studio_job_status` | Poll the returned `job_id` to a terminal state. Check delivery, gates and archive status for each account. |
+| `studio_strategy` | `current` reads the active plan. `history` returns up to 52 versions. `save` submits editorial changes with the original version number. |
+| `studio_review_week` | Start an asynchronous review of existing ledger data. For current counters run `studio_sync_metrics` first. |
+| `studio_import_metrics` | Submit an array of cumulative observations in `records`. Invalid rows are identified by zero-based indices. |
+| `studio_deliveries` | `list` retrieves the queue. After human confirmation, `mark_published` records local status and optional metrics without contacting a publishing API. |
+
+The retained tools are `studio_scan_topics`, `studio_generate_bundle`, `studio_push_draft`, `studio_check_gates`, `studio_health_digest`, `studio_record_metrics`, `studio_sync_metrics`, `studio_build_video_pack`, `studio_build_podcast` and `studio_export_garden`. Expect 16 entries in `tools/list`.
+
+`jobs.py` tracks work in `studio_workflow_jobs`. Identical requests with the same action and parameters share a queued or running job ID. Terminal states are `succeeded`, `failed` and `interrupted`. Reconcile deliveries before retrying interrupted work. There is no automatic replay. `delivery.py` records draft intent by platform, title and body. If the platform may have accepted a draft without returning a local receipt, check the platform console or a read-only endpoint first.
+
+### Quality gates and delivery boundaries
+
+`operations.py` reads the active plan. `publishers.py` and the video pipeline retain `EnterprisePIIGate`, `AntiSlopGate`, `PlatformComplianceGate`, `AIComplianceGate` and `PetSafetyGate`. Xiaohongshu must clear the gates before rendering or copying cards. Fix rejected content and preserve gate thresholds. Knowledge notes and the Obsidian tree stay read-only.
+
+| Accounts | Successful delivery |
+| --- | --- |
+| `wechat`, `zhihu`, `juejin` | Drafts only. Archive the article, applicable HTML and illustrations, and `receipt.json`. Juejin and Zhihu provide editor links. Use the WeChat draft ID in the account console. The console URL only opens the account home. |
+| `xiaohongshu` | Manual handoff only. Five 1080 × 1440 PNG cards, `发布粘贴卡.md` and a receipt. |
+| `douyin_ai`, `douyin_pet`, `shipinhao`, `kuaishou`, `bilibili`, `youtube_shorts`, `tiktok` | Manual handoff only. A 1080 × 1920 MP4, cover, SRT, paste-ready copy, `jianying_draft/` and a receipt. International accounts include English or bilingual copy. |
+
+An empty `STUDIO_RCLONE_REMOTE` disables upload. A remote name followed by a colon selects `OneDrive/自媒体工坊/<platform>/<YYYY-MM-DD-topic>/`. A dedicated root may be specified instead. `STUDIO_RCLONE_CONFIG` points to private configuration. Different jobs with the same topic on the same day get a short ID suffix. `sync.py` uses `rclone copy --immutable`, then recursive `lsjson` to compare expected paths and byte sizes. `verified` requires a nonempty manifest, `missing_files=[]` and `size_mismatch=[]`. Content hashes and platform draft readback require separate checks. `pending`, `local` and historical `unverified` receipts remain unverified.
+
+`video.py` includes branded 1.5-second intros and outros in a single FFmpeg composition. Narration, burned-in captions and SRT share the shifted timeline. `jianying.py` exports a video track, audio track, text track and local assets. Structural tests cover references and time ranges. Opening and rendering in JianYing Pro 10.8 require a separate desktop test. Media dependencies use edge-tts 7.4 and RapidOCR 3.10.1. `video_qc_prescreen.py` accepts the modern result object and legacy tuple. Compare warmed-up `elapsed_s` and `avg_conf` on the same PNG and MP4 frame. If CPU performance lags, test `STUDIO_OCR_MODEL=mobile` and compare missed detections.
+
+### Weekly strategy and measurement
+
+- Schedule `python -m content_platform.studio.cli review-week --automatic` every Monday at 06:10 Asia/Shanghai through a system timer with the same environment and workspace as the service. Each weekly run refreshes observations and activates the new week immediately. Repeated automatic calls preserve an existing review or manual override for that week. Use `review-week` for a manual review and `--no-llm` for local rules.
+- The first read creates a local baseline. `strategy.py` sends only aggregate signals and public topic seeds to the model. Missing routes, timeouts or invalid output fall back to documented rules. Baseline shares are 30% enterprise administration, 30% technical and open-source practice, 25% manufacturing and 15% pet knowledge. Reserved channels and discrete slots may cause rounding differences.
+- The five editable fields are `calendar`, `pillar_mix`, `topic_pool`, `styles` and `experiments`. Shares must total 100. Each day has unique slot times and accounts. Pass versioned JSON to `strategy --save <file>`. Reload and merge after a version conflict. `studio_strategies` holds effective versions, mirrored to `weekly_strategy.json` and `weekly_strategy_history/<monday>-v<version>.json`. Avoid editing generated files.
+- `metrics.py` concurrently reads `STUDIO_PERF_SNAPSHOT_PATH` and three statistics sources. Juejin and Zhihu use valid sessions from `STUDIO_LEGACY_CONFIG` or public identifiers from `STUDIO_JUEJIN_USER_ID` and `STUDIO_ZHIHU_USER_ID`. Each pass requests up to 30 and 20 recent articles respectively. WeChat uses `STUDIO_WECHAT_ENV_FILE` and optional `STUDIO_WECHAT_PROXY` for articles published on the previous seven complete Beijing dates, taking the latest cumulative detail. `40164` calls for an outbound allowlist check. Missing and timed-out sources do not block production. Inspect individual `collectors` statuses and keep draft receipts separate from engagement.
+- `import-metrics <file>` accepts a JSON array. Each row needs `platform`, a work identity and one measured counter. Identity preference is `external_id`, then `job_id`, then title. The platform plus job ID or a unique exact title supplies missing delivery dimensions. Optional fields include `recorded_at` (ISO date or timestamp), `pillar`, `content_style` and `title_pattern`. Use cumulative `views`, `likes`, `saves`, `comments` and `shares`. Express `completion_rate` as a percentage from 0 to 100. Omit unknown values. The limit is 5000 rows for CLI/MCP or 500 per dashboard request.
+- The 30-day view groups works by platform, pillar, style and title pattern. Each work contributes its last daily observation, without adding cumulative totals across dates. The score is `0.02 × views + likes + 2.5 × saves + 2 × comments + 3 × shares + 0.05 × completion_rate`. The pillar adjustment is `5 × (pillar mean / overall mean − 1)`, bounded to −4 through 6, or zero for a zero overall mean. Multiply baseline shares by `1 + adjustment / 10` and normalize. Exposure, reader and play counts have different definitions across platforms. These weights guide experiments and cannot establish causal effects.
+
+### Dashboard verification
+
+Unauthenticated requests to `/dashboard` and `/api/dashboard/*` should return 401. The login page exchanges a Bearer header for a session lasting at most eight hours with HttpOnly and SameSite=Strict. Logout invalidates it immediately. Session writes require same-origin requests and the `X-Studio-Request` header. MCP still requires its own Bearer header.
+
+| Panel | Routes under `/api/dashboard/` and checks |
+| --- | --- |
+| Overview | `overview` shows the last successful calls from three clients, session days left, WeChat health, seven-day task counts and 30-day usage. Highlight fewer than seven days remaining. Missing rates mean unknown cost. Last-seen timestamps cannot establish live connectivity. |
+| Delivery | `deliveries`, `thumbnail/<job_id>/<platform>` and `published` for local confirmation. |
+| Metrics | `metrics` provides four-dimensional trends, weights, top and bottom five, plus batch entry. |
+| Strategy | `strategy` reads the current plan and history and supports version-checked saves. |
+| Actions and audit | `jobs` accepts `today`, `all`, `review` or `sync_metrics`. Poll `jobs/<job_id>` and inspect gate results via `audit`. |
+
+Run the full test suite and secret scan before release. Separately verify platform drafts, cloud manifests, media timing, database restore and unchanged knowledge manifests. Keep deployment details, account receipts and measured production results in private operations records.
+
+---
+
+## Historical record · Studio v2 through v3.0.0
+
+> The following sections preserve earlier architecture, milestones, settings and measurements. Tool counts, deployment examples and roadmap entries may be obsolete. Use the v3.1 guide above for current setup and verification.
+
+> **Historical Public Mainline:** `3.0.0-studio` (Git commit `8be7dfd`, branch `main`)
 > **Core Package Location:** `content_platform/studio/` (`21` Python modules, `4,986` LOC), `content_platform/video_qc_prescreen.py` (`269` LOC), `scripts/media_studio_mcp_proxy.py` (`75` LOC), plus `10` test files (`25` unit tests) under `tests/studio/`.  
 > **Public Repo Hygiene (SEC1):** Never commit internal filesystem paths, server host aliases, private/public host IPs, cookies, API keys, or confidential customer identifiers into this public repository. All configuration examples below use safe placeholders.
 
@@ -73,7 +149,7 @@ flowchart LR
 | **Studio v2.0.0** | `2ab076b` → `8df5115` | Created 12-module `content_platform/studio/` + `video_qc_prescreen.py`, 7-tool MCP, offline `studio demo`, Playwright cards, read-only `rclone` bounds, 12 unit tests, CI | Completed |
 | **Studio v2.3.0** | `4f7530d` | Added multi-model `llm.py` (`Responses` SSE + 60s breaker), Excalidraw `diagrams.py`, `garden.py`, `podcast.py`, `jianying.py`, 10 MCP tools, live draft publishers | Completed |
 | **Studio v2.3.1** | `fbc041f` → `134521f` | Two-stage LLM split avoiding 8192 truncation, full-duration linear `zoompan` reducing `frozen_ratio` from `0.875` to `0.0`, fixed `cards.py` inline formatting regex import | Completed |
-| **Studio v3.0.0** | **`8be7dfd`** | **Full Performance, Consolidation & Security Overhaul**: `runtime.py` & `media.py` shared core, pooled `BrowserWorker`, DAG parallelism, single-pass FFmpeg & CV QC, WAL/SSRF/path hardening, 25/25 unit tests, 100% OCR review, live benchmarks | **Current Mainline · Deployed & Verified** |
+| **Studio v3.0.0** | **`8be7dfd`** | **Full Performance, Consolidation & Security Overhaul**: `runtime.py` & `media.py` shared core, pooled `BrowserWorker`, DAG parallelism, single-pass FFmpeg & CV QC, WAL/SSRF/path hardening, 25/25 unit tests, 100% OCR review, live benchmarks | **Historically deployed and verified** |
 
 ---
 
@@ -170,7 +246,7 @@ Unit test suite in `tests/studio/` covers `25` tests across `9` test modules (`t
 | `STUDIO_AUTH_TOKEN_FILE` | `/path/to/token` | Bearer token file for `http_service.py` (`/mcp` & `/v1/tools/*`) |
 | `STUDIO_LLM_ENABLED` | `1` / `true` | Enable LLM composition & Critique-Refine loop |
 | `STUDIO_LLM_BASE_URL` / `STUDIO_LLM_API_KEY` / `STUDIO_LLM_MODEL` | `https://api.example.com/v1` / placeholder | Primary LLM provider; optional `STUDIO_LLM_FALLBACKS` JSON chain |
-| `STUDIO_RCLONE_REMOTE` | `onedrive:Obsidian/自媒体工坊` | Scoped remote base for `sync.py` |
+| `STUDIO_RCLONE_REMOTE` | `onedrive:自媒体工坊` | Scoped remote base for `sync.py` |
 | `STUDIO_PROXY_TIMEOUT` | `300` | Request timeout (seconds) for `scripts/media_studio_mcp_proxy.py` |
 
 ### 6.3 1-Minute Verification Commands
@@ -180,7 +256,7 @@ Unit test suite in `tests/studio/` covers `25` tests across `9` test modules (`t
 python3 -m unittest discover -s tests/studio -v
 
 # 2. Run zero-cookie end-to-end offline demo
-python3 -m content_platform.cli studio demo --output /tmp/studio-demo --no-video
+python3 -m content_platform.cli studio demo --output ./studio-demo --no-video
 
 # 3. Start authenticated localhost HTTP / MCP server
 python3 -m content_platform.cli studio serve

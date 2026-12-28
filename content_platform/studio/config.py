@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Mapping
 
 
 class PolicyViolationError(PermissionError):
@@ -157,11 +157,24 @@ def assert_not_in_kmm_dir(target: Path | str, config: StudioConfig) -> Path:
 def assert_safe_rclone_subpath(subpath: str) -> str:
     """Validate that rclone sync stays within safe relative Studio subdirectories."""
     cleaned = subpath.strip().strip("/").replace("\\", "/")
-    if not cleaned or cleaned.startswith(".") or "/../" in f"/{cleaned}/":
+    if (not cleaned or ":" in cleaned or any(p.casefold() in {"", ".", "..", "obsidian"} for p in cleaned.split("/"))):
         raise PolicyViolationError(f"invalid Studio OneDrive subpath: {subpath!r}")
     if "学习笔记" in cleaned or "Study Notes" in cleaned:
         raise PolicyViolationError("write rejected: remote subpath may not target read-only KMM notes")
     return cleaned
+
+
+def delivery_remote(value: str) -> str:
+    """An empty setting opts out. A bare rclone remote uses the Studio root."""
+    if not value.strip():
+        return ""
+    remote, colon, path = value.strip().partition(":")
+    if not colon or not remote or remote.startswith("-") or any(c in remote for c in "/\\{}@"):
+        raise PolicyViolationError("invalid rclone remote")
+    path = path.strip("/")
+    if path.casefold() in ("", "obsidian/自媒体工坊"):
+        path = "自媒体工坊"
+    return remote + ":" + assert_safe_rclone_subpath(path)
 
 
 def _opt_path(raw: str) -> Path | None:
@@ -212,7 +225,7 @@ def load_studio_config(
         db_path=resolved_db,
         pii_blocklist_file=_opt_path(str(src.get("STUDIO_PII_BLOCKLIST_FILE", ""))),
         pet_profiles_file=_opt_path(str(src.get("STUDIO_PET_PROFILES_FILE", ""))),
-        rclone_remote=str(src.get("STUDIO_RCLONE_REMOTE", "")).strip().rstrip("/"),
+        rclone_remote=delivery_remote(str(src.get("STUDIO_RCLONE_REMOTE", ""))),
         rclone_config=_opt_path(raw_rclone_cfg),
         wechat_relay_url=str(src.get("STUDIO_WECHAT_RELAY_URL", "")).strip().rstrip("/"),
         wechat_env_file=_opt_path(str(src.get("STUDIO_WECHAT_ENV_FILE", ""))),

@@ -1,22 +1,32 @@
-"""Pure-stdlib authenticated localhost HTTP/MCP service for Studio v3.0."""
+"""Loopback Studio MCP service and authenticated operations console."""
 
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import json
 import os
+import secrets
+import socket
 import threading
-from http import HTTPStatus
+import time
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlsplit
 
-from .config import StudioConfig, load_studio_config
+from . import jobs
+from .config import StudioConfig, assert_not_in_kmm_dir, load_studio_config
+from .dashboard import Dashboard
+from .dashboard_ui import page
 from .ledger import StudioLedger
 from .mcp_server import SERVER_INFO, TOOLS, call_tool, process_rpc_request
 from .media import shutdown_browser_worker
 
 MAX_BODY_BYTES = 2 * 1024 * 1024
+_API = "/api/dashboard/"
+_SESSION_NAME = "studio_session"
+_SESSION_TTL = 8 * 60 * 60
 
 
 def _load_expected_token(config: StudioConfig) -> str:
@@ -29,118 +39,222 @@ def _load_expected_token(config: StudioConfig) -> str:
 
 
 def _is_authorized(headers: Any, expected: str) -> bool:
-    if not expected:
-        return True
     auth = str(headers.get("Authorization") or "").strip()
-    if not auth.lower().startswith("bearer "):
-        return False
-    return hmac.compare_digest(auth[7:].strip().encode("utf-8"), expected.encode("utf-8"))
+    return bool(expected and auth.lower().startswith("bearer ") and
+                hmac.compare_digest(auth[7:].strip().encode(), expected.encode()))
+
+
+def _bind_host(host: str) -> str:
+    address = ipaddress.ip_address(socket.gethostbyname(host) if host == "localhost" else host)
+    if not address.is_loopback:
+        raise ValueError("Studio requires a loopback bind address")
+    return str(address)
+
+
+class _Sessions:
+    """Opaque session identifiers scoped to this server, never accepted on MCP routes."""
+
+    def __init__(self) -> None:
+        self.sessions: dict[str, float] = {}
+        self.lock = threading.Lock()
+
+    def create(self) -> str:
+        now = time.monotonic()
+        with self.lock:
+            self.sessions = {k: v for k, v in self.sessions.items() if v > now}
+            if len(self.sessions) >= 128:
+                self.sessions.pop(next(iter(self.sessions)))
+            key = secrets.token_urlsafe(32)
+            self.sessions[key] = now + _SESSION_TTL
+            return key
+
+    def valid(self, key: str) -> bool:
+        with self.lock:
+            return self.sessions.get(key, 0) > time.monotonic()
+
+    def discard(self, key: str) -> None:
+        with self.lock:
+            self.sessions.pop(key, None)
 
 
 def make_studio_http_server(config: StudioConfig | None = None) -> ThreadingHTTPServer:
-    """Create the localhost HTTP + /mcp server reusing one persistent SQLite ledger."""
     cfg = config or load_studio_config()
+    host = _bind_host(cfg.http_host)
     expected_token = _load_expected_token(cfg)
     req_sem = threading.Semaphore(cfg.max_concurrent)
-    ledger = StudioLedger(cfg.db_path, persistent=True)
+    sessions = _Sessions()
+    ledger = StudioLedger(assert_not_in_kmm_dir(cfg.db_path, cfg), persistent=True)
+    dashboard = Dashboard(cfg, ledger)
 
     class StudioHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        timeout = 30
 
-        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        def log_message(self, fmt: str, *args: Any) -> None:
             return
 
-        def _write_json(self, status: HTTPStatus, payload: dict[str, Any]) -> None:
-            raw = json.dumps(payload, ensure_ascii=False, default=str).encode("utf-8")
+        def _send(self, status: int, mime: str, raw: bytes, *, cookie: str = "", nonce: str = "") -> None:
             self.send_response(status)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Type", mime)
             self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Frame-Options", "DENY")
+            if nonce:
+                self.send_header("Content-Security-Policy",
+                                 f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
+                                 "img-src 'self'; connect-src 'self'; frame-ancestors 'none'; "
+                                 "base-uri 'none'; form-action 'none'")
+            if cookie:
+                self.send_header("Set-Cookie", cookie)
+            if status >= 400:
+                self.close_connection = True
+                self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(raw)
 
+        def _json(self, status: int, payload: dict[str, Any], *, cookie: str = "") -> None:
+            raw = json.dumps(payload, ensure_ascii=False, default=str, allow_nan=False).encode()
+            self._send(status, "application/json; charset=utf-8", raw, cookie=cookie)
+
+        def _error(self, code: int, message: str) -> None:
+            self._json(code, {"ok": False, "error": message})
+
         def _read_json(self) -> dict[str, Any]:
-            try:
-                length = int(self.headers.get("Content-Length", "0") or 0)
-            except ValueError as exc:
-                raise ValueError("invalid Content-Length") from exc
+            lengths = self.headers.get_all("Content-Length", [])
+            if self.headers.get("Transfer-Encoding") or len(lengths) > 1:
+                raise ValueError("unexpected encoding")
+            length = int(lengths[0]) if lengths else 0
             if length < 0 or length > MAX_BODY_BYTES:
-                raise ValueError("request body length invalid or too large")
-            raw = self.rfile.read(length) if length > 0 else b"{}"
-            parsed = json.loads(raw.decode("utf-8"))
+                raise ValueError("invalid body size")
+            raw = self.rfile.read(length) if length else b"{}"
+            parsed = json.loads(raw.decode())
             if not isinstance(parsed, dict):
-                raise ValueError("JSON object expected")
+                raise TypeError("object expected")
             return parsed
 
-        def _require_auth(self) -> bool:
-            if _is_authorized(self.headers, expected_token):
-                return True
-            self._write_json(HTTPStatus.UNAUTHORIZED, {"ok": False, "error": "unauthorized"})
-            return False
+        def _key(self) -> str:
+            try:
+                item = SimpleCookie(self.headers.get("Cookie", "")).get(_SESSION_NAME)
+                return item.value if item else ""
+            except CookieError:
+                return ""
 
-        def do_GET(self) -> None:
-            if not self._require_auth():
-                return
-            if urlparse(self.path).path in ("/", "/health"):
-                self._write_json(
-                    HTTPStatus.OK,
-                    {
-                        "ok": True,
-                        "status": "ok",
-                        "service": SERVER_INFO["name"],
-                        "version": SERVER_INFO["version"],
-                        "transport": "http",
-                        "draft_only": cfg.draft_only,
-                        "xiaohongshu_mode": cfg.xiaohongshu_publish_mode,
-                        "tools": sorted(TOOLS),
-                    },
-                )
-                return
-            self._write_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not found"})
+        def _allowed(self, dashboard_route: bool) -> bool:
+            if "Authorization" in self.headers:
+                return _is_authorized(self.headers, expected_token)
+            return dashboard_route and sessions.valid(self._key())
 
-        def do_POST(self) -> None:
-            if not self._require_auth():
+        def _safe_write(self) -> bool:
+            origin = self.headers.get("Origin")
+            host_header = self.headers.get("Host", "")
+            if origin and origin not in {f"http://{host_header}", f"https://{host_header}"}:
+                return False
+            if self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
+                return False
+            return "Authorization" in self.headers or self.headers.get("X-Studio-Request") == "dashboard"
+
+        def _dashboard(self, path: str, post: bool) -> None:
+            if not post and path.startswith("thumbnail/"):
+                _, jid, platform = path.split("/")
+                mime, data = dashboard.thumbnail(jid, platform)
+                self._send(200, mime, data)
                 return
+            if post:
+                if not self._safe_write():
+                    self._error(403, "same-origin request required")
+                    return
+                data = self._read_json()
+                if path in {"login", "logout"}:
+                    sessions.discard(self._key())
+                    login = path == "login"
+                    key = sessions.create() if login else ""
+                    cookie = (f"{_SESSION_NAME}={key}; Path=/; HttpOnly; SameSite=Strict; "
+                              f"Max-Age={_SESSION_TTL if login else 0}")
+                    self._json(200, {"ok": True}, cookie=cookie)
+                    return
+                result = dashboard.write(path, data)
+            else:
+                result = dashboard.read(path)
+            self._json(202 if post and path == "jobs" else 200, jobs.public_result(result))
+
+        def _dispatch(self, post: bool) -> None:
+            path = urlsplit(self.path).path
+            is_page = path.rstrip("/") == "/dashboard"
+            is_api = path.startswith(_API)
+            login = path == _API + "login"
+            authorized = self._allowed((is_api and not login) or is_page)
+            if is_page and not post:
+                nonce = secrets.token_urlsafe(18)
+                self._send(200 if authorized else 401, "text/html; charset=utf-8",
+                           page(authorized, nonce).encode(), nonce=nonce)
+                return
+            if not authorized:
+                self._error(401, "unauthorized")
+                return
+            if is_api:
+                self._dashboard(path[len(_API):], post)
+                return
+            if not post and path in {"/", "/health"}:
+                self._json(200, {"ok": True, "status": "ok", "service": SERVER_INFO["name"],
+                                 "version": SERVER_INFO["version"], "transport": "http",
+                                 "draft_only": cfg.draft_only, "xiaohongshu_mode": cfg.xiaohongshu_publish_mode,
+                                 "tools": sorted(TOOLS)})
+                return
+            if post and path in {"/", "/mcp", "/rpc"}:
+                body = self._read_json()
+                resp = process_rpc_request(body, config=cfg, ledger=ledger)
+                if resp and "result" in resp:
+                    dashboard.note_client(self.headers.get("X-Studio-Client", ""))
+                self._json(200, resp if resp is not None else {"jsonrpc": "2.0", "result": {}})
+                return
+            if post and path.startswith("/v1/tools/"):
+                tool_name = path[len("/v1/tools/"):].strip("/")
+                res = call_tool(tool_name, self._read_json(), config=cfg, ledger=ledger)
+                dashboard.note_client(self.headers.get("X-Studio-Client", ""))
+                self._json(200, {"ok": True, "tool": tool_name, "result": res})
+                return
+            self._error(404, "not found")
+
+        def _handle(self, post: bool) -> None:
             if not req_sem.acquire(blocking=False):
-                self._write_json(HTTPStatus.SERVICE_UNAVAILABLE, {"ok": False, "error": "server busy"})
+                self._error(503, "server busy")
                 return
             try:
-                path = urlparse(self.path).path
-                try:
-                    body = self._read_json()
-                except Exception as exc:
-                    self._write_json(HTTPStatus.BAD_REQUEST, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": str(exc)}})
-                    return
-
-                if path in ("/", "/mcp", "/rpc"):
-                    resp = process_rpc_request(body, config=cfg, ledger=ledger)
-                    self._write_json(HTTPStatus.OK, resp if resp is not None else {"jsonrpc": "2.0", "result": {}})
-                    return
-
-                if path.startswith("/v1/tools/"):
-                    tool_name = path[len("/v1/tools/") :].strip("/")
-                    try:
-                        res = call_tool(tool_name, body, config=cfg, ledger=ledger)
-                        self._write_json(HTTPStatus.OK, {"ok": True, "tool": tool_name, "result": res})
-                    except KeyError as exc:
-                        self._write_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": str(exc)})
-                    except PermissionError as exc:
-                        self._write_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": str(exc)})
-                    except Exception as exc:
-                        self._write_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
-                    return
-
-                self._write_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not found"})
+                self._dispatch(post)
+            except KeyError:
+                self._error(404, "not found")
+            except PermissionError:
+                self._error(403, "forbidden")
+            except FileExistsError:
+                self._error(409, "version changed")
+            except (ValueError, TypeError, OverflowError):
+                self._error(400, "invalid request")
+            except (ConnectionError, TimeoutError):
+                self.close_connection = True
+            except Exception:  # noqa: BLE001 - never expose a traceback or credential in responses
+                self._error(500, "operation failed")
             finally:
                 req_sem.release()
 
+        def do_GET(self) -> None:
+            self._handle(False)
+
+        def do_POST(self) -> None:
+            self._handle(True)
+
     class _StudioHTTPServer(ThreadingHTTPServer):
+        address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
+
         def server_close(self) -> None:
             try:
                 super().server_close()
+                jobs.drain()
             finally:
                 ledger.close()
 
-    server = _StudioHTTPServer((cfg.http_host, cfg.http_port), StudioHandler)
+    server = _StudioHTTPServer((host, cfg.http_port), StudioHandler)
     server.studio_ledger = ledger  # type: ignore[attr-defined]
     return server
 
@@ -149,14 +263,14 @@ def main() -> int:
     cfg = load_studio_config()
     cfg.ensure_workspace()
     server = make_studio_http_server(cfg)
-    print(json.dumps({"ok": True, "service": SERVER_INFO["name"], "version": SERVER_INFO["version"], "host": server.server_address[0], "port": server.server_address[1]}, ensure_ascii=False), flush=True)
+    print(json.dumps({"ok": True, "service": SERVER_INFO["name"], "version": SERVER_INFO["version"],
+                      "port": server.server_address[1]}, ensure_ascii=False), flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         server.server_close()
-        getattr(server, "studio_ledger", None) and server.studio_ledger.close()  # type: ignore[attr-defined]
         shutdown_browser_worker()
     return 0
 

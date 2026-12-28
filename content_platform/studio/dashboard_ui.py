@@ -1,0 +1,319 @@
+"""Studio's dependency-free, same-origin web console. Dynamic values are text nodes."""
+from __future__ import annotations
+
+_STYLE = """
+:root{--ink:#183632;--sub:#576d68;--line:#dbe5df;--green:#006653;--mint:#c6f3d9;--paper:#f5f7f4;
+font:15px/1.65 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--paper)}
+*{box-sizing:border-box}body,h1,h2,h3,p{margin:0}h1{font-size:clamp(24px,3.5vw,34px);letter-spacing:-.04em;line-height:1.35}
+h2{font-size:17px;margin-bottom:14px}h3{font-size:15px}small,.dim{color:var(--sub);font-size:13px}
+button,input,select,textarea{font:inherit;color:inherit;border:1px solid #c6d6ce;background:white;border-radius:9px;padding:9px 14px}
+textarea{display:block;width:100%;resize:vertical;margin:8px 0 12px}input,select{max-width:100%;min-width:0}
+button{cursor:pointer;font-size:14px;font-weight:600;transition:background .15s}button:hover{background:#e4f3ea}
+button:disabled{opacity:.5;cursor:wait}.primary{background:var(--green);color:white;border-color:transparent}.primary:hover{background:#124c42}
+:focus-visible{outline:3px solid #45af8a;outline-offset:3px}a{color:var(--green);text-underline-offset:3px}
+header,.row,.spread,.brand,.cell{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header,.spread{justify-content:space-between}
+header{padding:20px clamp(18px,5vw,64px);background:#0e3530;color:white}.brand{font-weight:700;font-size:20px;letter-spacing:.02em}
+.brand b{font-size:11px;font-weight:500;letter-spacing:.12em;text-transform:uppercase;color:#a5d9c8}
+.mark{width:32px;height:32px;display:grid;grid-template-columns:1fr 1fr;gap:3px;transform:rotate(-9deg)}
+.mark i{background:#b1f2c9;border-radius:9px 9px 2px 9px}.mark i:nth-child(2),.mark i:nth-child(3){background:#62bc9e;transform:rotate(90deg)}
+header button{background:transparent;color:#e0f4e8;border-color:#577670;padding:6px 13px}
+header button:hover,header button[aria-current=true]{background:var(--mint);color:var(--ink);border-color:transparent}
+nav{display:flex;gap:5px;flex-wrap:wrap}nav button{border-color:transparent}
+main{width:min(1230px,92%);margin:35px auto 70px}main>.spread{margin-bottom:24px}
+.eyebrow{font-weight:700;letter-spacing:.14em;font-size:11px;color:var(--green);margin-bottom:6px}
+section,.box,dialog,.login{background:white;border:1px solid var(--line);border-radius:17px;padding:22px;min-width:0;
+box-shadow:0 4px 16px #113a3004}section,.grid,.stats,.notice{margin:16px 0}
+section>:last-child,.box>:last-child{margin-bottom:0}.grid,.stats,.shelf,.form{display:grid;gap:16px}
+.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.stats{grid-template-columns:repeat(4,minmax(0,1fr))}
+.shelf{grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr))}.form{grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr))}
+.form label{display:grid;gap:5px}.stat strong{display:block;font-weight:600;font-size:clamp(22px,2.5vw,32px);letter-spacing:-.03em;overflow-wrap:anywhere}
+.stat:first-child{background:#16493e;color:#f3fff7;border:0}.stat:first-child small{color:#bcdbd1}
+.cell{padding:10px 0;justify-content:space-between;border-bottom:1px solid var(--line)}.cell:last-child{border:0}
+.tag{display:inline-block;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:600;background:#edf2f0;color:#4c625d}
+.good{background:#e0f5e7;color:#00644e}.warn{background:#fff0d7;color:#8a4c00}.bad{background:#feeee9;color:#9c311e}
+.notice{padding:14px;border-radius:10px}.empty{padding:24px;text-align:center;color:var(--sub);background:#f5f8f5;border-radius:10px}
+.scroll{overflow:auto;max-height:510px}table{border-collapse:collapse;width:100%;text-align:left;font-size:14px}
+th,td{padding:12px;border-bottom:1px solid var(--line);vertical-align:middle;white-space:nowrap;font-variant-numeric:tabular-nums}
+th{position:sticky;top:0;font-size:12px;color:var(--sub);background:#f4f8f5;z-index:1}td:first-child{white-space:normal;min-width:86px;overflow-wrap:anywhere}
+figure{margin:0}svg{display:block;width:100%;min-height:82px;max-height:165px}figcaption{font-size:12px;color:var(--sub)}
+details{margin:12px 0;border-top:1px solid var(--line);padding-top:12px}summary{cursor:pointer;font-weight:600}
+.cover{width:82px;max-height:110px;border-radius:8px;object-fit:cover;border:1px solid var(--line)}.work{align-items:start;flex-wrap:nowrap}.work div{min-width:0}
+pre,.path,.work h3{overflow-wrap:anywhere;white-space:pre-wrap}pre{font:inherit;font-size:14px;background:var(--paper);padding:13px;border-radius:9px;max-height:320px;overflow:auto}
+dialog{width:min(580px,94vw);max-height:88vh;overflow:auto;color:var(--ink)}dialog::backdrop{background:#11382e64}
+#toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#103d32;color:white;border-radius:12px;padding:11px 18px;
+max-width:92vw;z-index:2}#toast:empty{display:none}.login{width:min(420px,92%);padding:32px;margin:12vh auto}.login input,.login button{display:block;width:100%;margin:12px 0}
+@media(max-width:880px){nav{order:3;width:100%;overflow:auto;flex-wrap:nowrap}nav button{flex-shrink:0}header{gap:14px;padding:16px}
+.grid{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}main{margin-top:24px}}
+@media(max-width:500px){section,.box{padding:16px}.grid,.stats,.shelf,.form{gap:10px}header .brand b{display:none}
+main>.spread{margin-bottom:15px}.form{grid-template-columns:1fr}button{padding:9px 12px}.cell{gap:6px}}
+"""
+_BRAND = """<div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+自媒体工坊 <b>Studio / 3.1</b></div>"""
+_LOGIN = """
+<form class="login" id="access">
+<div class="eyebrow">STUDIO · 工作空间</div>
+<h1>登录管理台</h1><p class="dim">使用工作室访问凭据建立临时会话。</p>
+<label>访问凭据<input type="password" id="accessKey" required autocomplete="off" autofocus></label>
+<button class="primary">进入管理台</button><p role="alert" class="dim" id="message"></p></form>"""
+_LOGIN_SCRIPT = """
+document.querySelector('#access').onsubmit=async event=>{
+ event.preventDefault();
+ const field=document.querySelector('#accessKey'), button=event.target.querySelector('button');
+ button.disabled=true;
+ try{
+   const response=await fetch('/api/dashboard/login',{method:'POST',headers:{Authorization:'Bearer '+field.value.trim()}});
+   field.value='';
+   if(!response.ok) throw Error();
+   location.replace('/dashboard');
+ }catch{document.querySelector('#message').textContent='登录失败，请检查凭据和服务状态。';field.focus()}
+ finally{button.disabled=false}
+};
+"""
+_SHELL = """<nav aria-label="工作区"></nav><button id="logout">退出</button></header>
+<main><div class="spread"><div><div id="date" class="eyebrow"></div><h1></h1></div>
+<div class="row"><button id="refresh">刷新</button><button class="primary" id="today">今日按策略执行</button></div></div>
+<div id="content" aria-live="polite"></div></main>
+<dialog aria-labelledby="dialogTitle"><h2 id="dialogTitle"></h2><div id="dialogContent"></div></dialog>
+<div id="toast" role="status"></div>"""
+_SCRIPT = r"""
+'use strict';
+const $=s=>document.querySelector(s), root=$('#content'), modal=$('dialog');
+const panels={overview:'总览与健康',deliveries:'作品交付',metrics:'数据飞轮',strategy:'每周策略',audit:'任务与审计'};
+const clients={hermes:'Hermes · 主端','relay-hermes':'Hermes · 转发端',openmausbot:'OpenMausBot'};
+const actions={today:'今日按策略执行',all:'全平台执行',review:'立即周复盘',sync_metrics:'刷新指标'};
+const platforms={juejin:'掘金',zhihu:'知乎',wechat:'公众号',xiaohongshu:'小红书',douyin_ai:'抖音 · AI',
+ douyin_pet:'抖音 · 萌宠',shipinhao:'视频号',kuaishou:'快手',bilibili:'哔哩哔哩',youtube_shorts:'YouTube Shorts',tiktok:'TikTok'};
+const statuses={queued:'排队中',running:'进行中',succeeded:'已完成',failed:'失败',interrupted:'中断待核对',
+ draft_saved:'已存草稿',manual_pack_ready:'手工包就绪',verified:'已核验',unverified:'未核验',not_ready:'未就绪',local:'仅本地',pending:'待同步',blocked:'已拦截',published:'已标记发布',draft_packet_ready:'本地待传',ready:'就绪'};
+const pillars={enterprise_admin_ai:'行政办公',manufacturing_ai:'企业实战',opensource_automation:'开源自动化',douyin_pet:'萌宠知识'};
+const gateNames={enterprise_pii:'隐私保护',anti_slop:'内容质量',platform_compliance:'平台合规',ai_compliance:'AI 标识',pet_safety:'宠物安全'};
+let current='overview', generation=0, poll, toastTimer;
+function el(tag,cls,...children){const node=document.createElement(tag);if(cls)node.className=cls;node.append(...children);return node}
+const text=v=>String(v??'—'), lab=v=>platforms[v]||pillars[v]||statuses[v]||text(v);
+const dim=v=>el('small','dim',text(v)), num=v=>v==null?'—':Number(v).toLocaleString('zh-CN',{maximumFractionDigits:6});
+const tag=(v,t='')=>el('span','tag '+t,text(v)), row=(...v)=>el('div','row',...v), box=(...v)=>el('div','box',...v);
+const grid=(...v)=>el('div','grid',...v), section=(title,...v)=>el('section','',el('h2','',title),...v);
+const cell=(k,v)=>el('div','cell',k,v), empty=(msg='暂无记录')=>el('p','empty',msg);
+const stat=(k,v,h)=>el('div','box stat',dim(k),el('strong','',v),dim(h));
+const details=(name,...v)=>el('details','',el('summary','',name),...v);
+const time=v=>v?new Date(v).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false}):'尚未连接';
+function toast(message){$('#toast').textContent=message;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').textContent='',4800)}
+function button(label,fn,primary=false){
+ const b=el('button',primary?'primary':'',label);
+ b.onclick=async()=>{b.disabled=true;try{await fn()}catch(e){if(modal.open)$('#dialogContent').append(el('p','notice bad',e.message));else toast(e.message)}
+ finally{b.disabled=false}};return b
+}
+function table(heads,rows){
+ if(!rows.length)return empty();
+ const tr=(vals,tag)=>el('tr','',...vals.map(v=>el(tag,'',v instanceof Node?v:text(v))));
+ return el('div','scroll',el('table','',el('thead','',tr(heads,'th')),el('tbody','',...rows.map(r=>tr(r,'td')))))
+}
+async function api(path,body){
+ const opt=body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json','X-Studio-Request':'dashboard'},body:JSON.stringify(body)};
+ const resp=await fetch('/api/dashboard/'+path,opt);
+ if(resp.status===401){location.replace('/dashboard');throw Error('会话已过期')}
+ if(!resp.ok)throw Error(({409:'策略已更新，请刷新后再编辑',400:'请检查输入内容和格式',403:'操作受策略限制',503:'服务繁忙，请稍后重试'})[resp.status]||'请求失败，请刷新后核对状态');
+ return resp.json()
+}
+function chart(rows,key,caption){
+ const points=rows.filter(r=>r[key]!=null&&Number.isFinite(Number(r[key])));if(!points.length)return empty('数据积累后显示趋势');
+ const max=Math.max(...points.map(p=>+p[key]));
+ const svg=(tag,props)=>{const n=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v]of Object.entries(props))n.setAttribute(k,v);return n};
+ const g=svg('svg',{viewBox:'0 0 480 128',role:'img','aria-label':caption});
+ for(const y of [12,46,80,114])g.append(svg('line',{x1:8,x2:472,y1:y,y2:y,stroke:'#dbe5df'}));
+ const xy=points.map((p,i)=>[points.length>1?8+i*464/(points.length-1):240,114-p[key]*100/(max||1)]);
+ g.append(svg('polyline',{points:xy.join(' '),fill:'none',stroke:'#007760','stroke-width':3}));
+ xy.forEach(([cx,cy],i)=>{const c=svg('circle',{cx,cy,r:4,fill:'#007760'}),t=svg('title',{});t.textContent=points[i].date+' · '+num(points[i][key]);c.append(t);g.append(c)});
+ return el('figure','',g,el('figcaption','spread',points[0].date+' — '+points.at(-1).date,caption+'峰值 '+num(max)))
+}
+function dialog(name,...items){$('#dialogTitle').textContent=name;$('#dialogContent').replaceChildren(...items);modal.showModal()}
+function controls(label,fn){return row(button('取消',()=>modal.close()),button(label,fn,true))}
+function trigger(action){
+ const delivery=['today','all'].includes(action);
+ dialog(actions[action],el('p','notice warn',delivery?'将实际生成作品、写入草稿箱并同步手工包。不会公开发布。':
+ action==='review'?'将生成并立即应用新一版周策略。':'将拉取或导入可用指标，保留已有记录。',),
+ controls('确认执行',async()=>{await api('jobs',{action});modal.close();await load('audit')}))
+}
+
+function overview(data){
+ const w=data.wechat, cookie=data.cookie_check;
+ const chips=data.clients.map(c=>cell(clients[c.client],tag(time(c.last_seen),c.last_seen?'good':'')));
+ const auths=cookie.items.map(i=>cell(lab(i.platform),tag(num(i.days_left)+' 天',i.days_left<7?'warn':'good')));
+ return [
+  el('div','stats',stat('近期任务通过率',data.success_rate==null?'—':data.success_rate+'%', '近 7 天 · '+data.completed_7d+' / '+data.total_7d),
+   stat('已存草稿',num(data.drafts_24h),'近 24 小时 · 仅草稿箱'),stat('模型用量',num(data.tokens_24h),'近 24 小时 · Token'),
+   stat('模型费用',data.cost_usd_24h==null?'未计价':'$'+num(data.cost_usd_24h),'近 24 小时 · 美元')),
+  grid(box(el('h2','','三端最近访问'),...chips,dim('仅显示最近通过认证的请求时间，不代表持续在线。')),
+       box(el('h2','','授权与到期提醒'),cell('公众号',tag(!w.checked?'未检查':w.ok?'正常 · '+w.expires_in+' 秒':
+        w.errcode===40164?'待配置白名单':'异常 · '+(w.errcode||'请求失败'),!w.checked?'':w.ok?'good':'warn')),
+        ...(auths.length?auths:[dim(cookie.checked?'暂无可计算的到期日':'未配置登录状态快照')]))),
+  grid(box(el('h2','','模型调用 · 近 30 天'),chart(data.finops,'calls','调用次数')),
+       box(el('h2','','费用趋势 · 美元'),chart(data.finops,'cost_usd','费用'),dim('仅统计有完整计价记录的日期。'))),
+  section('每日用量与费用',table(['日期','模型调用','Token','美元'],[...data.finops].reverse().map(x=>[x.date,x.calls,num(x.tokens),x.cost_usd==null?'未计价':num(x.cost_usd)])))
+ ]
+}
+function metricsForm(item){
+ const fields=[['views','曝光'],['likes','点赞'],['saves','收藏'],['completion_rate','完播率（%）']];
+ const form=el('div','form'),values={};
+ for(const [key,title] of fields){
+  const f=el('input');f.type='number';f.min='0';f.placeholder='可留空';if(key==='completion_rate'){f.max='100';f.step='.01'}
+  form.append(el('label','',title,f));values[key]=f
+ }
+ const published=item.published||item.status==='published';
+ dialog(published?'更新指标':'确认已在平台发布',el('p','notice warn','仅记录 '+lab(item.platform)+' 的发布状态和指标，不向平台发送内容。'),
+  el('h3','',item.title),form,el('br'),controls(published?'保存指标':'标记已发布',async()=>{
+   const metrics={};
+   for(const [key,f] of Object.entries(values)){if(!f.reportValidity())return;if(f.value!=='')metrics[key]=Number(f.value)}
+   const data={job_id:item.job_id,platform:item.platform};
+   if(Object.keys(metrics).length) data.metrics=metrics;
+   if(published&&!data.metrics)throw Error('请填写指标');
+   const r=await api('published',data);
+   if(r.ok===false)throw Error('未能记录，请核对作品状态');
+   modal.close();await load('deliveries');toast('已记录')
+  }))
+}
+function deliveries(data){
+ const counts={};
+ const cards=data.items.map(item=>{
+  counts[item.platform]=(counts[item.platform]||0)+1;
+  const link=el('a','',item.platform==='wechat'?'公众号后台 ↗':'打开草稿 ↗');link.href=item.draft_url||'';link.target='_blank';link.rel='noopener noreferrer';
+  const title=el('div','',dim(lab(item.platform)),el('h3','',item.title||'未命名作品'));
+  const heading=row(title);heading.classList.add('work');
+  if(item.has_cover){
+   const img=el('img','cover');img.alt='作品封面';img.loading='lazy';
+   img.src='/api/dashboard/thumbnail/'+encodeURIComponent(item.job_id)+'/'+encodeURIComponent(item.platform);heading.prepend(img)
+  }
+  const tags=row(tag(item.published?'已标记发布':lab(item.status)),tag('归档 · '+lab(item.archive_status),['verified','synced','archived'].includes(item.archive_status)?'good':''));
+  if(item.jianying_ready)tags.append(tag('剪映就绪','good'));
+  const options=row();
+  if(item.draft_url) options.append(link);
+  if(item.paste_card)options.append(button('复制粘贴卡',async()=>{try{await navigator.clipboard.writeText(item.paste_card);toast('已复制')}
+    catch{dialog('发布粘贴卡',el('pre','',item.paste_card),button('关闭',()=>modal.close()))}}));
+  if(item.job_id&&item.archive_status==='verified'&&['draft_saved','manual_pack_ready'].includes(item.status))options.append(button(item.published?'录入指标':'标记已发布',()=>metricsForm(item)));
+  const checks=(item.gates||[]).map(g=>[gateNames[g.name]||g.name,g.score,g.passed?'通过':'拦截',(g.findings||[]).join(' · ')||'—']);
+  return box(heading,el('br'),tags,checks.length?details('本次门禁',table(['门禁','分数','结果','原因'],checks)):'',el('p','path dim',item.archive_path||'暂无归档路径'),el('br'),options)
+ });
+ return [section('平台与账号',row(...Object.entries(platforms).map(([k,v])=>tag(v+' · '+(counts[k]||0),counts[k]?'good':'')))),
+ dim('草稿仅保存到平台。卡片与视频请在网盘下载后手动发布。'),el('br'),el('br'),
+ cards.length?el('div','shelf',...cards):empty('暂无作品。执行工作流后可在此核对交付状态。')]
+}
+function importMetrics(){
+ const editor=el('textarea');editor.rows=9;editor.placeholder='粘贴 JSON 数组，每条记录包含 platform 和 title 或 job_id';editor.setAttribute('aria-label','指标记录');
+ dialog('批量录入指标',el('p','dim','最多 500 条。支持 views、likes、saves、comments、shares 和 completion_rate（0–100）。'),
+  editor,controls('导入',async()=>{
+   let records;try{records=JSON.parse(editor.value)}catch{throw Error('请检查 JSON 格式')}
+   const r=await api('metrics',{records});
+   modal.close();await load('metrics');toast('写入 '+r.inserted+' 条 · 跳过 '+r.skipped+' 条 · 拒绝 '+r.rejected+' 条')
+  }))
+}
+function selector(values,label){
+ const select=el('select');select.setAttribute('aria-label',label);
+ for(const [key,title]of values){const option=el('option','',title);option.value=key;select.append(option)}
+ return select
+}
+function metrics(data){
+ const dims=['platform','pillar','content_style','title_pattern'];
+ const filters=dims.map((k,i)=>{const label=['平台','支柱','风格','标题套路'][i];
+  return selector([['','全部'+label],...[...new Set(data.groups.map(x=>x[k]).filter(Boolean))].map(v=>[v,lab(v)])],label)});
+ const result=el('div'),trend=el('div');
+ function draw(){
+  const match=x=>dims.every((k,i)=>!filters[i].value||x[k]===filters[i].value);
+  const rows=data.groups.filter(match),days=new Map();
+  for(const x of data.trend.filter(match))if(x.views!=null)days.set(x.date,(days.get(x.date)||0)+Number(x.views));
+  trend.replaceChildren(chart([...days].sort().map(([date,views])=>({date,views})),'views','曝光'));
+  result.replaceChildren(table(['平台','支柱','风格','标题套路','作品','曝光','点赞','收藏','完播率','得分'],
+   rows.map(x=>[...dims.map(k=>lab(x[k])),x.posts,num(x.views),num(x.likes),num(x.saves),num(x.completion_rate),num(x.score)])))
+ }
+ filters.forEach(f=>f.onchange=draw);draw();
+ const rank=(title,items)=>box(el('h2','',title),table(['作品','平台','得分'],items.map(x=>[x.title,lab(x.platform),num(x.score)])));
+ const pillarsList=[...new Set([...Object.keys(data.pillar_weights),...data.weights.flatMap(x=>Object.keys(x.pillar_weights))])];
+ const weights=selector(pillarsList.map(k=>[k,lab(k)]),'支柱权重'),history=el('div');
+ weights.onchange=()=>history.replaceChildren(chart(data.weights.filter(x=>x.pillar_weights[weights.value]!=null)
+  .map(x=>({date:x.date,weight:x.pillar_weights[weights.value]})),'weight','权重'));
+ weights.onchange();
+ return [row(button('批量录入',importMetrics),button('刷新指标',()=>trigger('sync_metrics'))),
+  section('内容维度',row(...filters),el('br'),result),grid(box(el('h2','','曝光趋势 · 当前筛选'),trend),
+   box(el('h2','','近 30 天权重变化'),weights,history)),grid(rank('表现领先',data.top),rank('优先复盘',data.bottom))]
+}
+function strategy(data){
+ const s=data.current;
+ if(!s?.calendar)return [empty('尚无生效策略'),button('立即周复盘',()=>trigger('review'))];
+ const versions=[s,...data.history.filter(i=>i.version!==s.version)];
+ const pick=selector(versions.map((v,i)=>[i,(i===0?'生效中 · ':'')+v.week_start+' · v'+v.version]),'历史周报');
+ const body=el('div');
+ function edit(){
+  const editor=el('textarea');editor.rows=17;editor.spellcheck=false;editor.setAttribute('aria-label','策略内容');
+  const fields=['calendar','pillar_mix','topic_pool','styles','experiments'];
+  editor.value=JSON.stringify(Object.fromEntries(fields.map(k=>[k,s[k]])),null,2);
+  dialog('微调本周策略',dim('修改结构化策略并保存新版本。支柱占比合计需为 100。'),editor,controls('保存并生效',async()=>{
+   let strategy;try{strategy=JSON.parse(editor.value)}catch{throw Error('请检查 JSON 格式')}
+   const saved=await api('strategy',{version:s.version,strategy});
+   if(saved.ok===false)throw Error('未保存，请检查策略格式');
+   modal.close();await load('strategy');toast('周策略已生效')
+  }))
+ }
+ pick.onchange=()=>{
+  const v=versions[+pick.value];
+  const days=['monday','tuesday','wednesday','thursday','friday','saturday','sunday'];
+  const schedule=days.flatMap((k,i)=>(v.calendar[k]||[]).map(x=>['周'+'一二三四五六日'[i],x.time,lab(x.platform),lab(x.pillar),x.topic,x.angle]));
+  body.replaceChildren(section('错峰排期 · 北京时间',table(['星期','时间','账号','支柱','选题','角度'],schedule)),
+   grid(box(el('h2','','支柱占比'),...Object.entries(v.pillar_mix).map(([k,n])=>cell(lab(k),tag(n+'%','good')))),
+    box(el('h2','','风格与标题'),...Object.entries(v.styles).map(([k,x])=>cell(lab(k),dim(x.content_style+' · '+x.title_pattern))))),
+   section('选题与切入角度',table(['支柱','选题','角度'],v.topic_pool.map(x=>[lab(x.pillar),x.topic,x.angle]))),
+   section('A/B 实验',table(['假设','方案 A','方案 B','指标'],v.experiments.map(x=>[x.hypothesis,x.a,x.b,x.metric]))))
+ };
+ pick.onchange();
+ return [row(pick,button('微调当前策略',edit),button('立即周复盘',()=>trigger('review'))),body]
+}
+
+function audit(data){
+ const log=el('div');
+ function renderJobs(list){
+  const rows=list.map(j=>details(row(tag(lab(j.status),j.status==='succeeded'?'good':j.status==='failed'?'bad':'warn'),
+     actions[j.action]||j.action,dim(time(j.created_at)),dim(j.job_id.slice(0,8))),
+     el('pre','',j.error||'',j.result?'\n'+JSON.stringify(j.result,null,2):'')));
+  log.replaceChildren(...(rows.length?rows:[empty('暂无操作记录')]))
+ }
+ async function refresh(){
+  const id=generation;
+  try{
+   const j=await api('jobs');if(id!==generation)return;
+   renderJobs(j.items);
+   if(j.items.some(x=>['queued','running'].includes(x.status)))poll=setTimeout(refresh,2500)
+  }catch(e){if(id===generation)toast(e.message)}
+ }
+ refresh();
+ const audits=data.items.map(x=>details(row(tag(x.gate_passed?'通过':'拦截',x.gate_passed?'good':'bad'),
+  x.topic,dim(num(x.gate_score)+' 分 · '+time(x.created_at))),
+  dim(x.blocker||''),x.gates.length?table(['适配','门禁','分数','结果','详情'],x.gates.map(g=>
+  [lab(g.channel),gateNames[g.name]||g.name,g.score,g.passed?'通过':'拦截',[...g.issues,...g.hints].join(' · ')||'—'])):empty('无匹配版本的门禁明细')));
+ return [section('执行任务',row(...Object.entries(actions).map(([k,v])=>button(v,()=>trigger(k))))),
+   section('异步队列 · 最近 30 项',log),section('质量审计 · 最近 50 项',
+    dim('隐私保护、内容质量、平台合规、AI 标识和宠物安全。仅显示本次实际执行的门禁。'),
+    ...(audits.length?audits:[empty()]))]
+}
+const views={overview,deliveries,metrics,strategy,audit},nav={};
+async function load(name){
+ clearTimeout(poll);const id=++generation;current=name;
+ for(const [k,b] of Object.entries(nav))b.setAttribute('aria-current',String(k===name));
+ $('h1').textContent=panels[name];root.replaceChildren(empty('正在读取工作台…'));
+ try{const data=await api(name);if(id===generation)root.replaceChildren(...views[name](data))}
+ catch(e){if(id===generation)root.replaceChildren(el('p','notice bad','暂时无法载入，请刷新重试。'))}
+}
+for(const [name,title] of Object.entries(panels)){
+ const b=button(title,()=>load(name));$('nav').append(b);nav[name]=b
+}
+$('#today').onclick=()=>trigger('today');
+$('#refresh').onclick=()=>load(current);
+$('#logout').onclick=async()=>{try{await api('logout',{});location.replace('/dashboard')}catch{toast('退出失败，请重试')}};
+$('#date').textContent=new Date().toLocaleDateString('zh-CN',{dateStyle:'full',timeZone:'Asia/Shanghai'})+' · 北京时间';
+load(current);
+"""
+
+
+def page(authorized: bool, nonce: str) -> str:
+    content, script = (_SHELL, _SCRIPT) if authorized else ("</header>" + _LOGIN, _LOGIN_SCRIPT)
+    return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>自媒体工坊 · Studio</title><style nonce="{nonce}">{_STYLE}</style></head>
+<body><header>{_BRAND}{content}<script nonce="{nonce}">{script}</script></body></html>"""

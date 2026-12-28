@@ -1,4 +1,4 @@
-"""Unified CLI entrypoint for Studio v3.0 (`content-platform studio ...` or `python -m content_platform.studio.cli`)."""
+"""Unified CLI entrypoint for Studio v3.1 (`content-platform studio ...` or `python -m content_platform.studio.cli`)."""
 
 from __future__ import annotations
 
@@ -9,17 +9,19 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+from . import jobs, metrics, strategy
 from .composer import compose_master_and_adaptations
 from .config import load_studio_config
 from .garden import export_garden_article
 from .gates import run_all_gates
 from .http_service import main as serve_http_main
-from .ledger import StudioLedger, build_health_digest, sync_external_metrics
+from .ledger import StudioLedger, build_health_digest
 from .mcp_server import run_stdio_server
+from .operations import video_delivery
 from .podcast import build_podcast_overview
 from .publishers import check_wechat_token_health, push_platform_draft
 from .sources import fetch_public_trends, generate_topic_brief, scan_kmm_notes
-from .video import build_video_pack
+from .video import VIDEO_PLATFORMS, build_video_pack
 
 
 def run_demo(output_dir: Path | str, *, render_video: bool = True) -> dict[str, Any]:
@@ -127,7 +129,22 @@ def build_studio_parser(subparsers: Any = None) -> argparse.ArgumentParser:
     sub.add_parser("wechat-health", help="Check WeChat Official Account token health via configured proxy")
     sub.add_parser("sync-metrics", help="Import external metrics snapshot into local SQLite and compute pillar weights")
 
+    flow = sub.add_parser("run", help="开始今日自媒体或开始全平台自媒体")
+    flow.add_argument("scope", choices=["today", "all", "开始今日自媒体", "开始全平台自媒体"])
+    flow.add_argument("--topic", default="")
+    flow.add_argument("--no-llm", action="store_true")
+    review = sub.add_parser("review-week")
+    review.add_argument("--automatic", action="store_true")
+    review.add_argument("--no-llm", action="store_true")
+    plan = sub.add_parser("strategy")
+    plan.add_argument("--history", action="store_true")
+    plan.add_argument("--save", type=Path)
+    sub.add_parser("import-metrics").add_argument("file", type=Path)
+    sub.add_parser("job-status").add_argument("job_id")
+
     vid_p = sub.add_parser("video-pack", help="Build 9:16 Pet Knowledge short-video pack")
+    vid_p.add_argument("--platform", choices=VIDEO_PLATFORMS, default="douyin_pet")
+    vid_p.add_argument("--no-sync", action="store_true")
     vid_p.add_argument("--topic", required=True)
     vid_p.add_argument("--pet-ip", default="tuanzi_orange_cat")
     vid_p.add_argument("--no-tts", action="store_true")
@@ -202,10 +219,29 @@ def dispatch_studio_cli(args: argparse.Namespace) -> dict[str, Any] | int:
         return build_health_digest(cfg)
     if cmd == "wechat-health":
         return check_wechat_token_health(cfg)
-    if cmd == "sync-metrics":
-        return sync_external_metrics(cfg)
+    if cmd in {"run", "review-week", "job-status", "strategy", "import-metrics", "sync-metrics"}:
+        store = StudioLedger(cfg.db_path)
+        if cmd == "job-status":
+            return jobs.job_status(store, args.job_id)
+        if cmd == "strategy":
+            if args.save:
+                return strategy.save_strategy(cfg, store, json.loads(args.save.read_text(encoding="utf-8")))
+            if args.history:
+                return {"items": strategy.strategy_history(cfg, store)}
+            return strategy.current_strategy(cfg, store)
+        if cmd == "import-metrics":
+            return metrics.import_metrics(store, json.loads(args.file.read_text(encoding="utf-8")))
+        if cmd == "sync-metrics":
+            return metrics.sync_metrics(cfg, store)
+        if cmd == "run":
+            scope = {"开始今日自媒体": "today", "开始全平台自媒体": "all"}.get(args.scope, args.scope)
+            job = jobs.enqueue(cfg, store, scope, {"topic": args.topic, "use_llm": not args.no_llm})
+        else:
+            job = jobs.enqueue(cfg, store, "review", {"automatic": args.automatic, "use_llm": not args.no_llm})
+        jobs.drain()
+        return jobs.job_status(store, job["job_id"])
     if cmd == "video-pack":
-        return build_video_pack(cfg, topic=args.topic, pet_profile_id=args.pet_ip, render_video=not args.no_render, use_edge_tts=not args.no_tts, fetch_stock=bool(args.fetch_stock), export_jianying=not args.no_jianying, run_qc=not args.no_qc)
+        return video_delivery(cfg, StudioLedger(cfg.db_path), platform=args.platform, sync_onedrive=not args.no_sync, topic=args.topic, pet_profile_id=args.pet_ip, render_video=not args.no_render, use_edge_tts=not args.no_tts, fetch_stock=bool(args.fetch_stock), export_jianying=not args.no_jianying, run_qc=not args.no_qc)
     if cmd == "podcast":
         return build_podcast_overview(cfg, args.bundle_dir, use_edge_tts=not args.no_tts, use_llm=(False if args.no_llm else None))
     if cmd == "garden":
@@ -218,7 +254,7 @@ def main(argv: list[str] | None = None) -> int:
     if isinstance(res, int):
         return res
     print(json.dumps(res, ensure_ascii=False, indent=2))
-    return 0
+    return 1 if res.get("status") in ("failed", "interrupted") else 0
 
 
 if __name__ == "__main__":

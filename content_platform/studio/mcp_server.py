@@ -1,4 +1,4 @@
-"""Pure-stdlib JSON-RPC 2.0 MCP server exposing Studio v3.0 workflows."""
+"""Pure-stdlib JSON-RPC 2.0 MCP server exposing Studio v3.1 workflows."""
 
 from __future__ import annotations
 
@@ -9,18 +9,25 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+from . import jobs, metrics, strategy
 from .composer import compose_master_and_adaptations
 from .config import PolicyViolationError, StudioConfig, load_studio_config
 from .garden import export_garden_article
 from .gates import run_all_gates
-from .ledger import StudioLedger, build_health_digest, sync_external_metrics
+from .ledger import StudioLedger, build_health_digest
+from .operations import delivery_queue, mark_published, video_delivery
 from .podcast import build_podcast_overview
 from .publishers import check_wechat_token_health, push_platform_draft
 from .sources import fetch_public_trends, generate_topic_brief, scan_kmm_notes
-from .video import build_video_pack
+from .video import VIDEO_PLATFORMS
 
-SERVER_INFO = {"name": "ai-self-media-studio", "version": "3.0.0"}
+SERVER_INFO = {"name": "ai-self-media-studio", "version": "3.1.0"}
 PROTOCOL_VERSION = "2024-11-05"
+
+
+def _spec(name, description, properties, required=()):
+    return {"name": "studio_" + name, "description": description, "inputSchema": {
+        "type": "object", "properties": properties, "required": list(required), "additionalProperties": False}}
 
 
 def _tool_definitions() -> list[dict[str, Any]]:
@@ -105,11 +112,17 @@ def _tool_definitions() -> list[dict[str, Any]]:
                     "platform": {"type": "string", "default": ""},
                     "title": {"type": "string", "default": ""},
                     "job_id": {"type": "string", "default": ""},
-                    "views": {"type": "integer", "default": 0},
-                    "likes": {"type": "integer", "default": 0},
-                    "saves": {"type": "integer", "default": 0},
-                    "comments": {"type": "integer", "default": 0},
-                    "shares": {"type": "integer", "default": 0},
+                    "pillar": {"type": "string"},
+                    "content_style": {"type": "string"},
+                    "title_pattern": {"type": "string"},
+                    "recorded_at": {"type": "string"},
+                    "external_id": {"type": "string"},
+                    "completion_rate": {"type": "number", "minimum": 0, "maximum": 100},
+                    "views": {"type": "integer", "minimum": 0},
+                    "likes": {"type": "integer", "minimum": 0},
+                    "saves": {"type": "integer", "minimum": 0},
+                    "comments": {"type": "integer", "minimum": 0},
+                    "shares": {"type": "integer", "minimum": 0},
                     "limit": {"type": "integer", "default": 20},
                 },
             },
@@ -121,8 +134,11 @@ def _tool_definitions() -> list[dict[str, Any]]:
                 "type": "object",
                 "properties": {
                     "topic": {"type": "string"},
+                    "platform": {"type": "string", "enum": list(VIDEO_PLATFORMS), "default": "douyin_pet"},
+                    "sync_onedrive": {"type": "boolean", "default": True},
                     "pet_profile_id": {"type": "string", "default": "tuanzi_orange_cat"},
                     "render_video": {"type": "boolean", "default": True},
+                    "use_llm": {"type": "boolean"},
                     "use_edge_tts": {"type": "boolean", "default": True},
                     "fetch_stock": {"type": "boolean", "default": False},
                     "export_jianying": {"type": "boolean", "default": True},
@@ -151,9 +167,24 @@ def _tool_definitions() -> list[dict[str, Any]]:
         },
         {
             "name": "studio_sync_metrics",
-            "description": "Idempotently sync performance snapshots into the local SQLite ledger and compute pillar weights.",
+            "description": "Collect read-only performance data and snapshots, update daily observations and pillar weights.",
             "inputSchema": {"type": "object", "properties": {}},
         },
+        _spec("run_workflow", "开始今日自媒体 / 开始全平台自媒体。异步执行策略，图文仅草稿，其余人工交付。", {
+            "scope": {"type": "string", "enum": ["today", "all"]}, "topic": {"type": "string"},
+            "use_llm": {"type": "boolean"}}, ["scope"]),
+        _spec("job_status", "Poll an asynchronous operation for per-account outcomes and paste summaries.",
+              {"job_id": {"type": "string"}}, ["job_id"]),
+        _spec("strategy", "Read the active plan, list history, or save a validated versioned override.",
+              {"action": {"type": "string", "enum": ["current", "history", "save"]},
+               "strategy": {"type": "object"}}),
+        _spec("review_week", "Review accumulated metrics and activate a new strategy asynchronously.",
+              {"use_llm": {"type": "boolean"}}),
+        _spec("import_metrics", "Batch import cumulative measurements, including manual channels.",
+              {"records": {"type": "array", "items": {"type": "object"}, "maxItems": 5000}}, ["records"]),
+        _spec("deliveries", "List deliveries or record local confirmation only. Never publishes.",
+              {"action": {"type": "string", "enum": ["list", "mark_published"]}, "job_id": {"type": "string"},
+               "platform": {"type": "string"}, "metrics": {"type": "object"}}),
     ]
 
 
@@ -251,21 +282,17 @@ def call_tool(
     if name == "studio_record_metrics":
         if str(args.get("action") or "record").casefold() == "list":
             return {"ok": True, "items": store.list_metrics(platform=str(args.get("platform") or ""), limit=int(args.get("limit") or 20))}
-        return {
-            "ok": True,
-            "recorded": store.record_metrics(
-                platform=str(args.get("platform") or "unknown"), title=str(args.get("title") or ""), job_id=str(args.get("job_id") or ""),
-                views=int(args.get("views") or 0), likes=int(args.get("likes") or 0), saves=int(args.get("saves") or 0),
-                comments=int(args.get("comments") or 0), shares=int(args.get("shares") or 0),
-            ),
-        }
+        fields = {k: args[k] for k in TOOLS[name]["inputSchema"]["properties"] if k in args and k not in {"action", "limit"}}
+        return {"ok": True, "recorded": store.record_metrics(**fields)}
 
     if name == "studio_build_video_pack":
-        return build_video_pack(
-            cfg, topic=_require_str(args, "topic"), pet_profile_id=str(args.get("pet_profile_id") or "tuanzi_orange_cat"),
+        return video_delivery(
+            cfg, store, platform=str(args.get("platform") or "douyin_pet"),
+            sync_onedrive=bool(args.get("sync_onedrive", True)),
+            topic=_require_str(args, "topic"), pet_profile_id=str(args.get("pet_profile_id") or "tuanzi_orange_cat"),
             render_video=bool(args.get("render_video", True)), use_edge_tts=bool(args.get("use_edge_tts", True)),
             fetch_stock=bool(args.get("fetch_stock", False)), export_jianying=bool(args.get("export_jianying", True)),
-            run_qc=bool(args.get("run_qc", True)),
+            run_qc=bool(args.get("run_qc", True)), use_llm=args.get("use_llm"),
         )
 
     if name == "studio_build_podcast":
@@ -276,7 +303,33 @@ def call_tool(
         return export_garden_article(cfg, Path(_require_str(args, "bundle_dir")), include_english=bool(args.get("include_english", True)), sync_onedrive=bool(args.get("sync_onedrive", False)))
 
     if name == "studio_sync_metrics":
-        return sync_external_metrics(cfg, ledger=store)
+        return metrics.sync_metrics(cfg, store)
+    if name == "studio_import_metrics":
+        return metrics.import_metrics(store, args["records"])
+    if name == "studio_strategy":
+        action = args.get("action", "current")
+        if action == "history":
+            return {"items": strategy.strategy_history(cfg, store)}
+        if action == "save":
+            return strategy.save_strategy(cfg, store, args["strategy"])
+        if action == "current":
+            return strategy.current_strategy(cfg, store)
+        raise ValueError("unknown strategy action")
+    if name == "studio_run_workflow":
+        scope = args.get("scope")
+        if scope not in ("today", "all") or set(args) - {"scope", "topic", "use_llm"}:
+            raise ValueError("invalid workflow parameters")
+        return jobs.enqueue(cfg, store, scope, {k: v for k, v in args.items() if k != "scope"})
+    if name == "studio_job_status":
+        return jobs.job_status(store, _require_str(args, "job_id"))
+    if name == "studio_review_week":
+        return jobs.enqueue(cfg, store, "review", {"use_llm": args.get("use_llm", True)})
+    if name == "studio_deliveries":
+        if args.get("action", "list") == "list":
+            return delivery_queue(cfg, store)
+        if args.get("action") == "mark_published":
+            return mark_published(cfg, store, _require_str(args, "job_id"), _require_str(args, "platform"), args.get("metrics"))
+        raise ValueError("unknown delivery action")
 
     raise KeyError(f"unknown tool: {name}")
 
@@ -304,10 +357,10 @@ def process_rpc_request(
         try:
             res = tool_caller(name, arguments) if tool_caller else call_tool(name, arguments, config=config, ledger=ledger)
             return {"jsonrpc": "2.0", "id": rpc_id, "result": {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False, indent=2)}], "structuredContent": res, "isError": False}}
-        except KeyError as exc:
-            return {"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32601, "message": str(exc)}}
+        except KeyError:
+            return {"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32601, "message": "unknown tool or record"}}
         except Exception as exc:
-            return {"jsonrpc": "2.0", "id": rpc_id, "result": {"content": [{"type": "text", "text": json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)}], "isError": True}}
+            return {"jsonrpc": "2.0", "id": rpc_id, "result": {"content": [{"type": "text", "text": json.dumps({"ok": False, "error": type(exc).__name__}, ensure_ascii=False)}], "isError": True}}
     return {"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32601, "message": f"method not found: {method}"}}
 
 
@@ -325,5 +378,6 @@ def run_stdio_server(config: StudioConfig | None = None) -> int:
             if (resp := process_rpc_request(payload, config=cfg, ledger=ledger)) is not None:
                 print(json.dumps(resp, ensure_ascii=False), flush=True)
     finally:
+        jobs.drain()
         ledger.close()
     return 0

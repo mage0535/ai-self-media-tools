@@ -26,6 +26,7 @@ class VideoFactoryTests(unittest.TestCase):
                 pet_profile_id="tuanzi_orange_cat",
                 render_video=has_ffmpeg,
                 use_edge_tts=False,
+                use_llm=False,
                 run_qc=False,
             )
             self.assertEqual(res["aspect"], "9:16")
@@ -44,7 +45,7 @@ class VideoFactoryTests(unittest.TestCase):
             self.assertFalse(prescreen_video(missing_video)["available"])
             dummy_video = Path(tmp) / "dummy.mp4"
             dummy_video.write_bytes(b"not-a-video")
-            with mock.patch.dict(sys.modules, {"cv2": None, "rapidocr_onnxruntime": None}):
+            with mock.patch.dict(sys.modules, {"cv2": None, "rapidocr": None, "rapidocr_onnxruntime": None}):
                 res = prescreen_video(dummy_video)
                 self.assertFalse(res["available"])
                 self.assertIn("cv2_unavailable", res["reason"])

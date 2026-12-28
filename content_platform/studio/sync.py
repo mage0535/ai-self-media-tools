@@ -8,7 +8,12 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from .config import StudioConfig, assert_not_in_kmm_dir, assert_safe_rclone_subpath
+from .config import (
+    StudioConfig,
+    assert_not_in_kmm_dir,
+    assert_safe_rclone_subpath,
+    delivery_remote,
+)
 
 
 def sync_to_onedrive(
@@ -18,7 +23,7 @@ def sync_to_onedrive(
     *,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Copy a Studio output directory to OneDrive under Obsidian/自媒体工坊 and verify via lsjson."""
+    """Copy a Studio output directory to OneDrive outside the knowledge vault and verify via lsjson."""
     safe_subpath = assert_safe_rclone_subpath(relative_subpath)
     src = assert_not_in_kmm_dir(Path(local_dir), config)
     if not src.exists():
@@ -29,7 +34,7 @@ def sync_to_onedrive(
     if not rclone_bin:
         return {"synced": False, "reason": "rclone_binary_missing", "local_path": str(src)}
 
-    remote_dest = f"{config.rclone_remote}/{safe_subpath}"
+    remote_dest = f"{delivery_remote(config.rclone_remote)}/{safe_subpath}"
     base_cmd = [rclone_bin]
     if config.rclone_config:
         base_cmd.extend(["--config", str(config.rclone_config)])
@@ -47,7 +52,7 @@ def sync_to_onedrive(
         "copy",
         str(src),
         remote_dest,
-        "--update",
+        "--immutable",
         "--transfers",
         "6",
         "--checkers",
@@ -62,11 +67,10 @@ def sync_to_onedrive(
         return {
             "synced": False,
             "reason": f"rclone_copy_failed:{proc.returncode}",
-            "detail": (proc.stderr or proc.stdout)[:240],
             "remote_path": remote_dest,
         }
 
-    ls_cmd = [*base_cmd, "lsjson", remote_dest]
+    ls_cmd = [*base_cmd, "lsjson", remote_dest, "--recursive", "--files-only"]
     try:
         verify = subprocess.run(ls_cmd, capture_output=True, text=True, timeout=60, check=False)
     except subprocess.TimeoutExpired:
@@ -75,20 +79,24 @@ def sync_to_onedrive(
         return {
             "synced": False,
             "reason": f"rclone_readback_failed:{verify.returncode}",
-            "detail": (verify.stderr or verify.stdout)[:240],
             "remote_path": remote_dest,
         }
     try:
         entries = json.loads(verify.stdout or "[]")
     except ValueError:
         entries = []
-    expected = sorted(p.name for p in src.iterdir()) if src.is_dir() else [src.name]
-    verified = [str(item.get("Name") or "") for item in entries if isinstance(item, dict) and item.get("Name")]
-    missing = sorted(set(expected) - set(verified))
+    expected = {p.relative_to(src).as_posix(): p.stat().st_size for p in src.rglob("*") if p.is_file()} if src.is_dir() else {src.name: src.stat().st_size}
+    actual = {e["Path"]: e.get("Size") for e in entries if isinstance(e, dict) and e.get("Path")}
+    missing = sorted(set(expected) - set(actual))
+    extra = sorted(set(actual) - set(expected))
+    wrong_size = sorted(k for k in expected.keys() & actual.keys() if expected[k] != actual[k])
     return {
-        "synced": len(verified) > 0 and not missing,
+        "synced": bool(expected) and not missing and not wrong_size and not extra,
         "remote_path": remote_dest,
-        "verified_files": verified,
-        "verified_count": len(verified),
+        "verified_files": sorted(actual),
+        "verified_count": len(actual),
+        "expected_count": len(expected),
         "missing_files": missing,
+        "size_mismatch": wrong_size,
+        "extra_count": len(extra),
     }
