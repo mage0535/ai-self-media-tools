@@ -27,7 +27,7 @@ Provision a regular `.lock` file at the absolute path in `STUDIO_GPU_ADMISSION_L
 |---|---|---|
 | `preflight` | `ready` | Check admission coverage and service isolation. A bypass or unknown condition must prevent wake-up. |
 | `state` | `Stopped` or `Running` | Check other leases and cloud state under admission. A cold-start controller must decline an existing running instance. |
-| `start`, `ready` | `starting` or `Running` for start, `starting` or `ready` for readiness | Start only from stopped after creating a lease. Limit startup to 300 seconds within the batch budget. |
+| `start`, `ready` | `starting` or `Running` for start, `starting` or `ready` for readiness | Start only from stopped after creating a lease. Allow up to 480 seconds for cold start, background warm-up, verified native cache release and renderer readiness within the batch budget. |
 | `reserve`, `check` | `exclusive` | Verify identity, service readiness and free space. Recheck on heartbeats and before submissions. Stop submitting on failure. |
 | `release` | `released` | Ensure this batch has stopped. After verifying downloads, remove its artifacts from isolated ComfyUI `output/` and `temp/` directories. Also clean up on errors. Never touch other workloads or weights. |
 

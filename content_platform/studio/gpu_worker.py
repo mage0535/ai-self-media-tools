@@ -295,7 +295,9 @@ class Session:
         self.thread.start()
         if state == b"Stopped":
             self._control("start", {b"starting", b"Running"}, timeout=20)
-        until = min(self.deadline, self.started + 300)
+        # A cold worker may finish warming its own engines after HTTP
+        # readiness. Draining them still counts against this batch.
+        until = min(self.deadline, self.started + 480)
         while time.monotonic() < until and not self.stop.is_set():
             if _foreign(cfg.gpu_lease_dir, self.path):
                 raise Unavailable("foreign_lease")
@@ -304,7 +306,7 @@ class Session:
                 left = until - time.monotonic()
                 if left <= 0:
                     break
-                self._control("reserve", {b"exclusive"}, timeout=min(left, 120))
+                self._control("reserve", {b"exclusive"}, timeout=min(left, 150))
                 self.check()
                 from .comfy_client import ComfyClient
                 self.client = ComfyClient(cfg, deadline=self.deadline, cancelled=self.stop.is_set,
