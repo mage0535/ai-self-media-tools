@@ -155,6 +155,8 @@ def _deliver_video(config, ledger, pack, topic, platform, sync_onedrive):
                         visual_recipe=pack["visual_recipe"],
                         checks={**pack["qc"], "cover_score": pack["poster"]["score"],
                                 "fallback_reason": pack["video"]["fallback_reason"],
+                                **{key: pack[key] for key in ("outro_qr_embedded", "outro_qr_size",
+                                                              "outro_duration_s", "outro_evidence") if key in pack},
                                 "strategy_version": pack.get("strategy_version"),
                                 "renderer": pack["renderer"], "voice": pack["voice"], "bgm": pack["bgm"],
                                 "transitions": pack["transitions"], "probe": pack["probe"]}))

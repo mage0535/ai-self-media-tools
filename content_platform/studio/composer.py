@@ -317,7 +317,8 @@ def compose_master_and_adaptations(
     gate_reports["xiaohongshu"], xhs_spec["body"] = xhs_rep.to_dict(), xhs_rep.redacted_text
 
     wechat_title = final_titles[2] if len(final_titles) > 2 else final_titles[0]
-    wechat_html = render_wechat_html(gated["wechat_md"], title=wechat_title)
+    wechat_html = render_wechat_html(gated["wechat_md"], title=wechat_title,
+                                     shipinhao_qr_file=config.shipinhao_qr_file)
     all_passed = all(r["passed"] for r in gate_reports.values())
     avg_score = round(sum(r["overall_score"] for r in gate_reports.values()) / len(gate_reports))
 

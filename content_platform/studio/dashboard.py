@@ -228,6 +228,15 @@ class Dashboard:
                 item = {k: row[k] for k in ("job_id", "platform", "title", "status", "published", "archive_status",
                                             "archive_path", "paste_card", "jianying_ready", "created_at", "gates") if k in row}
                 item["draft_url"] = _safe_link(row.get("draft_url"))
+                bgm = row.get("bgm") or {}
+                if isinstance(bgm, dict) and bgm.get("id"):
+                    item["bgm"] = {k: bgm[k] for k in ("id", "style", "semantic_pool") if k in bgm}
+                    item["bgm_match_reason"] = row.get("bgm_match_reason") or bgm.get("bgm_match_reason", "")
+                if row.get("visual_recipe"):
+                    item["template_id"] = row["visual_recipe"].get("template_id", "")
+                for key in ("outro_qr_embedded", "cross_promo_qr_embedded"):
+                    if key in row:
+                        item[key] = row[key] is True
                 item["has_cover"] = bool(_cover(self.config, row))
                 item["created_day"] = _created_day(row.get("created_at"))
                 item["history_reason"] = delivery_history_reason(self.config, row)

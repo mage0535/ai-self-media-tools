@@ -10,6 +10,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from PIL import Image
+
 from . import gates
 from .cards import render_xhs_carousel
 from .config import PolicyViolationError, StudioConfig, load_env_key_values
@@ -31,6 +33,7 @@ from .draft_media import (
     html_parts,
     replace_images,
     verify_remote,
+    verify_wechat_qr,
 )
 from .gates import (
     EnterprisePIIGate,
@@ -109,8 +112,10 @@ def _wechat_upload(url: str, img_path: Path, proxy: str) -> dict[str, Any]:
     ctype = "image/jpeg" if img_path.suffix.lower() in {".jpg", ".jpeg"} else "image/png"
     body = f'--{bnd}\r\nContent-Disposition: form-data; name="media"; filename="{img_path.name}"\r\nContent-Type: {ctype}\r\n\r\n'.encode() + img_path.read_bytes() + f"\r\n--{bnd}--\r\n".encode()
     raw = http_fetch(url, data=body, headers={"Content-Type": f"multipart/form-data; boundary={bnd}"}, method="POST", timeout=45, proxy=proxy, bypass_proxy=not proxy)
-    return json.loads(raw.decode("utf-8"))
-
+    result = json.loads(raw.decode("utf-8"))
+    if result.get("errcode"):
+        raise ValueError("wechat media upload failed")
+    return result
 
 
 def _failure(stage: str, *, sent: bool, external_id: str = "") -> dict:
@@ -252,53 +257,122 @@ def _push_juejin_live_draft(title: str, markdown: str, cookie_str: str, storage:
         return _failure(f"juejin draft: {type(exc).__name__}", sent=sent, external_id=external_id)
 
 
-def _push_wechat_live_draft(config: StudioConfig, title: str, html_content: str, summary_text: str,
-                            cover_img: Path, images: list[Path]) -> dict:
+_WECHAT_API = "https://api.weixin.qq.com/cgi-bin/"
+
+
+def _wechat_query(config: StudioConfig) -> str:
     creds = load_env_key_values(config.wechat_env_file)
     aid, sec = creds.get("WECHAT_APP_ID", ""), creds.get("WECHAT_APP_SECRET", "")
     if not aid or not sec:
-        return _failure("wechat credentials not configured", sent=False)
+        raise ValueError("wechat credentials not configured")
+    params = urllib.parse.urlencode({"grant_type": "client_credential", "appid": aid, "secret": sec})
+    raw = http_fetch(_WECHAT_API + "token?" + params, timeout=20,
+                     proxy=config.wechat_proxy, bypass_proxy=not config.wechat_proxy)
+    tok = json.loads(raw).get("access_token")
+    if not tok:
+        raise ValueError("wechat token failed")
+    return "?" + urllib.parse.urlencode({"access_token": tok})
+
+
+def _wechat_post(config, query, action, body):
+    if action not in {"draft/add", "draft/get"}:
+        raise PolicyViolationError("draft actions only")
+    raw = http_fetch(_WECHAT_API + action + query, data=json.dumps(body, ensure_ascii=False).encode(),
+                     headers={"Content-Type": "application/json"}, method="POST",
+                     timeout=30, proxy=config.wechat_proxy, bypass_proxy=not config.wechat_proxy)
+    result = json.loads(raw)
+    if result.get("errcode"):
+        raise ValueError("wechat draft request failed")
+    return result
+
+
+def read_wechat_draft(config: StudioConfig, external_id: str) -> dict:
+    """Read a single draft again out of band. Never echo request URLs or the raw response."""
+    if not re.fullmatch(r"wechat:[\w-]+", external_id):
+        raise ValueError("invalid draft identity")
+    try:
+        result = _wechat_post(config, _wechat_query(config), "draft/get", {"media_id": external_id.split(":")[1]})
+        news = result.get("news_item", [])
+        if len(news) == 1 and isinstance(news[0], dict):
+            return news[0]
+    except (OSError, TypeError, ValueError, KeyError, AttributeError):
+        pass
+    raise ValueError("wechat draft unavailable")
+
+
+def _wechat_qr_hash(config: StudioConfig) -> str:
+    path = config.shipinhao_qr_file
+    if not path or not path.exists():
+        return ""
+    if (path.resolve() != path or not path.is_file() or path.stat().st_size > 8_000_000
+            or path.suffix.lower() not in {".jpg", ".jpeg", ".png"}):
+        raise ValueError("invalid follow card source")
+    with Image.open(path, formats=("JPEG", "PNG")) as image:
+        if min(image.size) < 128 or image.width * image.height > 16_000_000:
+            raise ValueError("invalid follow card geometry")
+        image.load()
+    return digest(path.read_bytes())
+
+
+def _push_wechat_live_draft(config: StudioConfig, title: str, html_content: str, summary_text: str,
+                            cover_img: Path, images: list[Path], *, expected_qr_hash: str | None = None) -> dict:
+    from .templates import wechat_article_only, wechat_follow_card
+
     proxy = config.wechat_proxy
     sent, external_id = False, ""
     try:
-        api = "https://api.weixin.qq.com/cgi-bin/"
-        params = urllib.parse.urlencode({"grant_type": "client_credential", "appid": aid, "secret": sec})
-        tok = json.loads(http_fetch(api + "token?" + params, timeout=20, proxy=proxy, bypass_proxy=not proxy)).get("access_token")
-        if not tok:
-            return _failure("wechat token failed", sent=False)
-        query = "?" + urllib.parse.urlencode({"access_token": tok})
-
-        def post(action, body):
-            return json.loads(http_fetch(api + action + query, data=json.dumps(body, ensure_ascii=False).encode(),
-                                         headers={"Content-Type": "application/json"}, method="POST",
-                                         timeout=30, proxy=proxy, bypass_proxy=not proxy))
-
-        material = _wechat_upload(api + "material/add_material" + query + "&type=image", cover_img, proxy)
+        rich = wechat_article_only(html_content)
+        if not PlatformComplianceGate().audit(html_parts(rich)[0], platform="wechat").passed:
+            return _failure("unapproved article promotion", sent=False)
+        qr_hash = _wechat_qr_hash(config)
+        if expected_qr_hash is not None and expected_qr_hash != qr_hash:
+            return _failure("follow card changed before upload", sent=False)
+        query = _wechat_query(config)
+        material = _wechat_upload(_WECHAT_API + "material/add_material" + query + "&type=image", cover_img, proxy)
         tid = material.get("media_id")
         if not tid:
             return _failure("wechat add_material failed", sent=False)
-        urls = [_wechat_upload(api + "media/uploadimg" + query, img, proxy).get("url", "") for img in images]
-        body = replace_images("wechat", html_content, images, urls)
+        upload = _WECHAT_API + "media/uploadimg" + query
+        urls = [_wechat_upload(upload, img, proxy).get("url", "") for img in images]
+        body = replace_images("wechat", rich, images, urls)
+        qr_url = ""
+        if qr_hash:
+            qr_result = _wechat_upload(upload, config.shipinhao_qr_file, proxy)
+            qr_url = qr_result.get("url", "")
+            if (qr_result.get("errcode") or not qr_url
+                    or cdn_key("wechat", qr_url) in {cdn_key("wechat", url) for url in urls}
+                    or _wechat_qr_hash(config) != qr_hash):
+                return _failure("wechat follow card upload failed", sent=False)
+        body += wechat_follow_card(qr_url=qr_url)
         article = {"title": title[:64], "author": "工程实测笔记", "thumb_media_id": tid, "content": body,
                    "digest": re.sub(r"\s+", " ", MARKDOWN_IMAGE.sub("", summary_text)).strip()[:54],
                    "need_open_comment": 1, "only_fans_can_comment": 0}
         sent = True
-        mid = post("draft/add", {"articles": [article]}).get("media_id")
+        mid = _wechat_post(config, query, "draft/add", {"articles": [article]}).get("media_id")
         if not isinstance(mid, str) or not re.fullmatch(r"[\w-]+", mid):
             return _failure("wechat draft/add unconfirmed", sent=True)
         external_id = f"wechat:{mid}"
-        news = post("draft/get", {"media_id": mid}).get("news_item", [])
+        news = _wechat_post(config, query, "draft/get", {"media_id": mid}).get("news_item", [])
         if len(news) != 1 or news[0].get("title") != article["title"] or news[0].get("thumb_media_id") != tid:
             return _failure("wechat draft readback mismatch", sent=True, external_id=external_id)
-        visible, actual = html_parts(news[0]["content"])
+        content = news[0]["content"]
+        visible, actual = html_parts(content)
         if re.sub(r"\s+", "", visible) != re.sub(r"\s+", "", html_parts(body)[0]):
             return _failure("wechat draft changed", sent=True, external_id=external_id)
+        # The footer cannot count towards the article's minimum text or three illustrations.
+        card = {"cross_promo_qr_embedded": False}
+        if qr_hash:
+            card = verify_wechat_qr(content, qr_url, config.shipinhao_qr_file)
+            if _wechat_qr_hash(config) != qr_hash:
+                return _failure("follow card changed", sent=True, external_id=external_id)
+            actual = actual[:-1]
         cover_url = news[0].get("thumb_url") or material.get("url", "")
-        proof = verify_remote("wechat", visible=visible, actual=actual, expected=urls, images=images,
+        proof = verify_remote("wechat", visible=html_parts(rich)[0], actual=actual, expected=urls, images=images,
                               cover=cover_img, cover_url=cover_url)
-        return _saved(external_id, proof)
-    except (OSError, TypeError, ValueError, KeyError) as exc:
+        return _saved(external_id, {**proof, **card})
+    except (OSError, TypeError, ValueError, KeyError, AttributeError, Image.DecompressionBombError) as exc:
         return _failure(f"wechat draft: {type(exc).__name__}", sent=sent, external_id=external_id)
+
 
 _ZH_TITLE = 'textarea[placeholder*="标题"]'
 _ZH_BODY = ".public-DraftEditor-content"
@@ -501,6 +575,7 @@ def _push_reviewed(config, store, *, platform, packet, pkt_path, files, bundle, 
 
     images = [Path(path) for path in packet["inline_image_paths"]]
     cover = files["cover.png"]
+    qr_hash = packet["asset_hashes"].get("cross_promo_qr", "")
     key, prior_id = reserve_draft(store, platform, packet, job_id)
     if not key:
         proof = saved_proof(store, platform, packet, prior_id) if prior_id else {}
@@ -516,7 +591,8 @@ def _push_reviewed(config, store, *, platform, packet, pkt_path, files, bundle, 
         live = _push_zhihu_live_draft(title, packet["markdown"], storage, cover, images)
     else:
         mode = "wechat-draft-api"
-        live = _push_wechat_live_draft(config, title, packet["html"], packet["markdown"], cover, images)
+        live = _push_wechat_live_draft(config, title, packet["html"], packet["markdown"], cover, images,
+                                       expected_qr_hash=qr_hash)
 
     proof, identifier = live.get("readback") or {}, live.get("external_id", "")
     if key and live.get("unsent") and not identifier:
@@ -524,6 +600,9 @@ def _push_reviewed(config, store, *, platform, packet, pkt_path, files, bundle, 
     if live.get("ok") or live.get("status") == "draft_saved":
         if (not live.get("ok") or live.get("status") != "draft_saved" or not identifier
                 or proof.get("verified") is not True or proof.get("cover_verified") is not True
+                or (platform == "wechat" and proof.get("cross_promo_qr_embedded", False) is not bool(qr_hash))
+                or (qr_hash and (proof.get("cross_promo_qr_at_end") is not True
+                                 or not re.fullmatch(r"[a-f0-9]{64}", proof.get("cross_promo_qr_pixels_sha256") or "")))
                 or proof.get("body_chars", 0) < 1800 or proof.get("remote_images") != len(images) or len(images) < 3):
             live = _failure("incomplete draft readback", sent=True, external_id=identifier)
         elif key:
@@ -691,6 +770,13 @@ def push_platform_draft(
               "cover_image_path": str(cover or ""), "inline_image_paths": [str(p) for p in images],
               "inline_diagram_path": str(images[0]) if images else "",
               "asset_hashes": {name: digest(path.read_bytes()) for name, path in files.items()}}
+    if plat == "wechat":
+        try:
+            if qr_hash := _wechat_qr_hash(config):
+                # Bind the receipt to this card without copying its private path or bytes.
+                packet["asset_hashes"]["cross_promo_qr"] = qr_hash
+        except (OSError, ValueError, RuntimeError, Image.DecompressionBombError):
+            return blocked("invalid_wechat_follow_card")
     pkt_path = assert_in_workspace(root / f"{plat}_draft_packet.json", config)
     atomic_write_text(pkt_path, json.dumps(packet, ensure_ascii=False, indent=2))
     if preview:

@@ -109,6 +109,14 @@ class DeliveryPanelTests(unittest.TestCase):
         self.assertFalse(self.tab.locator("#delivery-error").is_visible())
         self.assert_cards("today", "yesterday", "day7", "day8", "day30", "day31")
 
+    def test_delivery_music_detail(self):
+        self.items[0].update(bgm=dict(id="Demo", semantic_pool="lifestyle_bright"),
+                             bgm_match_reason="给做饭步骤留出节拍", template_id="street_bold_sticker")
+        self.tab.locator("#refresh").click()
+        self.tab.get_by_text("画面与选曲理由", exact=True).click()
+        self.assertTrue(self.tab.get_by_text("给做饭步骤留出节拍", exact=True).is_visible())
+        self.assertTrue(self.tab.get_by_text("生活大字贴纸", exact=True).is_visible())
+
     def test_all_platforms_filter_and_highlight_exclusively(self):
         tab = self.tab
         platforms = ("juejin", "zhihu", "wechat", "xiaohongshu", "douyin_ai", "douyin_pet", "shipinhao",

@@ -12,13 +12,15 @@ import tempfile
 from pathlib import Path
 
 from .cinema_script import ACCOUNTS
-from .gates import AIComplianceGate
-from .recipes import resolve_recipe
+from .gates import AIComplianceGate, PlatformComplianceGate, WECHAT_ECOSYSTEM_CTA, WECHAT_ECOSYSTEM_TEXT
+from .recipes import TEMPLATES, resolve_recipe
 from .runtime import atomic_write_text
 
 FPS = 24
+OUTRO_SECONDS = 2.75
+QR_SIDE = 640
 _MOVES = ("push_in", "pan_right", "pull_out", "pan_left", "drift_up", "push_in")
-_CUTS = {"fade", "dissolve", "wipeleft", "wipeup", "slideleft", "smoothleft", "zoomin", "smoothright", "slideright"}
+_CUTS = {"fade", "fadegrays", "dissolve", "wipeleft", "wipeup", "slideleft", "smoothleft", "zoomin", "smoothright", "slideright"}
 _PACE = {"fast": (.25, .22), "steady": (.5, .17), "gentle": (.75, .14)}
 
 
@@ -29,16 +31,8 @@ def remotion_complete(result):
 
 def validate_recipe(recipe, spec):
     """Only known layout IDs and filter names may reach Chromium and FFmpeg."""
-    if spec["width"] > spec["height"]:
-        allowed = {"bili_explainer"}
-    elif spec["language"] == "en":
-        allowed = {"kinetic_pop", "global_shorts"}
-    elif spec["bgm"] == "pet_warm":
-        allowed = {"warm_journal"}
-    else:
-        allowed = {"kinetic_pop", "bold_headline"}
     cuts, moves = recipe["transitions"], recipe["camera_moves"]
-    if (recipe["template_id"] not in allowed or recipe["pacing"] not in _PACE
+    if (recipe["template_id"] != TEMPLATES[spec["platform"]] or recipe["pacing"] not in _PACE
             or recipe["highlight"] not in {"word", "phrase", "number"}
             or recipe["bgm_mood"] != spec["bgm"] or not recipe["reason"].strip()
             or not re.fullmatch(r"#[0-9a-fA-F]{6}", recipe["accent"])
@@ -104,7 +98,7 @@ def timeline(spec, scenes, voice_cues, platform, *, recipe=None):
     raw = sum(c["duration_s"] for c in voice_cues)
     lead = 0.45 if platform == "tiktok" else 0.70
     gap = {"fast": .25, "steady": .4, "gentle": .5}[recipe["pacing"]]
-    tail = 1.1
+    tail = 1.1 + (OUTRO_SECONDS if platform == "shipinhao" else 0)
     silence = lead + gap * (len(scenes) - 1) + tail
     target = max(spec["min_seconds"] + 0.8, min(raw + silence, spec["max_seconds"] - 0.8))
     speed = raw / (target - silence)
@@ -116,6 +110,10 @@ def timeline(spec, scenes, voice_cues, platform, *, recipe=None):
         length = cue["duration_s"] / speed
         stop = start + length
         end = math.ceil((stop + (tail if i == len(scenes)-1 else gap)) * FPS) / FPS
+        if platform == "shipinhao" and i == len(scenes) - 1:
+            # Both 12 fps graphics and the 24 fps master switch on the same exact frame.
+            end = math.ceil(end * 12) / 12
+            scene["outro_duration_s"] = OUTRO_SECONDS
         scene.update(start_s=cursor, end_s=end, duration_s=end - cursor, speech_start=start,
                      speech_end=stop, movement=moves[i % len(moves)], speed=speed)
         phrases = split_caption(scene["narration"], english, spec["width"] > spec["height"])
@@ -271,6 +269,7 @@ def _mix(scenes, speech, music, scratch):
         )
     n = len(scenes)
     total = round(scenes[-1]["end_s"] * 44100)
+    fade_out = scenes[-1].get("outro_duration_s", .85)
     args.extend(["-threads", "1", "-stream_loop", "-1", "-i", str(music)])
     voices = "".join(f"[voice{i}]" for i in range(n))
     filters += [
@@ -278,7 +277,7 @@ def _mix(scenes, speech, music, scratch):
         f"apad,atrim=end_sample={total},asetpts=N/SR/TB,asplit=3[voice][key][voice_check]",
         f"[{n}:a]aresample=44100,aformat=channel_layouts=stereo,atrim=end_sample={total},asetpts=N/SR/TB,"
         f"loudnorm=I=-23:TP=-4:LRA=8,aresample=44100,afade=t=in:d=0.35,"
-        f"afade=t=out:st={total/44100-.85:.4f}:d=0.85,asetpts=N/SR/TB[bed]",
+        f"afade=t=out:st={total/44100-fade_out:.4f}:d={fade_out},asetpts=N/SR/TB[bed]",
         "[bed][key]sidechaincompress=threshold=0.022:ratio=7:attack=10:release=350:link=maximum,"
         "asplit=2[ducked][music_check]",
         "[voice][ducked]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=9,"
@@ -310,22 +309,66 @@ def _mix(scenes, speech, music, scratch):
     return levels
 
 
-def _shade(path, width, height):
-    """Smooth luminance falloff under lettering. Preserve the focal area between both overlays."""
+def _outro(account, scenes, qr_file):
+    if account != "shipinhao":
+        return None
+    start = scenes[-1]["end_s"] - OUTRO_SECONDS
+    if start < scenes[-1]["speech_end"] or scenes[-1].get("outro_duration_s") != OUTRO_SECONDS:
+        raise ValueError("outro_timing")
+    has_qr = bool(qr_file and qr_file.is_file())
+    text = (WECHAT_ECOSYSTEM_CTA if has_qr else WECHAT_ECOSYSTEM_TEXT)[account]
+    if not PlatformComplianceGate().audit(text, platform=account, ecosystem_cta=True).passed:
+        raise ValueError("outro_copy_not_allowed")
+    return dict(start=start, side=QR_SIDE if has_qr else 0, text=text)
+
+
+def official_qr(qr_file):
+    """Only the configured original is eligible. No URL, path or QR bytes go into browser props."""
+    from PIL import Image, ImageStat
+
+    if qr_file.is_symlink() or qr_file.stat().st_size > 4_000_000:
+        raise ValueError("invalid_qr_file")
+    with Image.open(qr_file, formats=("JPEG", "PNG")) as image:
+        if image.width != image.height or not 320 <= image.width <= 4096:
+            raise ValueError("invalid_qr_dimensions")
+        if ImageStat.Stat(image.convert("L")).stddev[0] < 32:
+            raise ValueError("invalid_qr_contrast")
+        return image.convert("RGB").resize((QR_SIDE, QR_SIDE), Image.Resampling.NEAREST)
+
+
+def _seal_outro(pattern, outro, qr_file):
+    """Keep the full PNG sequence RGBA. An opaque RGB outro would reset FFmpeg's filter graph."""
+    from io import BytesIO
     from PIL import Image
 
-    stops = ((0, 160), (.19, 128), (.39, 0), (.55, 0), (.71, 148), (.81, 148), (1, 51))
-    alpha = []
-    for row in range(height):
-        position = row / height
-        for (a, start), (b, end) in zip(stops, stops[1:]):
-            if a <= position < b:
-                t = (position - a) / (b - a)
-                alpha.append(round(start + (end - start) * t * t * (3 - 2 * t)))
-                break
-    shade = Image.new("RGBA", (1, height), (4, 9, 15, 0))
-    shade.putalpha(Image.frombytes("L", (1, height), bytes(alpha)))
-    shade.resize((width, height)).save(path)
+    frames = sorted(pattern.parent.glob(pattern.name))[round(outro["start"] * 12):]
+    if len(frames) != round(OUTRO_SECONDS * 12):
+        raise ValueError("incomplete_outro")
+    with Image.open(frames[-1]) as original:
+        card = original.convert("RGBA")
+    if card.getextrema()[3] != (255, 255):
+        raise ValueError("transparent_outro")
+    if outro["side"]:
+        qr = official_qr(qr_file)
+        card.paste(qr, ((card.width - QR_SIDE)//2, (card.height - QR_SIDE)//2))
+    # The end card is a still. Decode once and repeat identically, without browser access to the source.
+    encoded = BytesIO()
+    card.save(encoded, "PNG", compress_level=1)
+    for file in frames:
+        file.write_bytes(encoded.getvalue())
+
+
+# Reframe the demonstration inside its own aperture. Never dim all seven media alike.
+_GRADES = {
+    "douyin_ai": "eq=contrast=1.12:saturation=1.12,colorbalance=bs=.06:gs=.025,vignette=PI/6",
+    "douyin_pet": "eq=brightness=.035:saturation=1.025,colorbalance=rs=.045:bs=-.03,"
+                  "crop=1080:920:0:500,pad=1080:1920:0:290:color=0xF8E8CF",
+    "shipinhao": "eq=brightness=.035:saturation=.9,crop=1080:688:0:616,pad=1080:1920:0:284:color=0xF7F3E9",
+    "kuaishou": "eq=contrast=1.08:saturation=1.32,colorbalance=rs=.04",
+    "bilibili": "eq=contrast=1.04:saturation=1.1,scale=1168:658,pad=1920:1080:630:162:color=0x091C2E",
+    "youtube_shorts": "eq=brightness=.025:saturation=.93,colorbalance=gs=.012:bs=.015",
+    "tiktok": "eq=contrast=1.1:saturation=1.2,colorbalance=rs=.04:bs=.045",
+}
 
 
 def _picture(inputs, scenes, transitions, data, enhanced, root, scratch, target):
@@ -355,15 +398,11 @@ def _picture(inputs, scenes, transitions, data, enhanced, root, scratch, target)
         prev = f"m{i}"
     n = len(inputs)
     args += ["-i", str(scratch / "mix.wav")]
-    tint = "rs=.04:bs=-.045" if data["account"] in ("douyin_pet","tiktok","kuaishou") else "bs=.032:rs=-.025"
-    _shade(scratch / "shading.png", width, height)
-    args += ["-threads", "1", "-i", str(scratch / "shading.png")]
-    filters.append(f"[{prev}]eq=contrast=1.06:saturation=1.12,colorbalance={tint},vignette=PI/5[grade]")
-    filters.append(f"[grade][{n+1}:v]overlay=eof_action=repeat[base]")
+    filters.append(f"[{prev}]{_GRADES[data['account']]}[base]")
     prev = "base"
     if enhanced:
         args.extend(["-threads", "1", "-framerate", "12", "-pattern_type", "glob", "-i", str(enhanced)])
-        filters.append(f"[base][{n+2}:v]overlay=eof_action=pass[enhanced]")
+        filters.append(f"[base][{n+1}:v]overlay=eof_action=repeat[enhanced]")
         prev = "enhanced"
     filters.append(f"[{prev}]ass=overlay.ass,format=yuv420p[final]")
     args += ["-filter_complex_threads", "3", "-filter_complex", ";".join(filters),
@@ -374,9 +413,11 @@ def _picture(inputs, scenes, transitions, data, enhanced, root, scratch, target)
     return subprocess.run(args, cwd=root, capture_output=True, timeout=480, check=False).returncode == 0
 
 
-def render(root, spec, account, scenes, inputs, speech, music, cues, *, recipe=None):
+def render(root, spec, account, scenes, inputs, speech, music, cues, *, recipe=None, qr_file=None):
     recipe = resolve_recipe(None, account) if recipe is None else recipe
     validate_recipe(recipe, spec)
+    if account != spec["platform"]:
+        raise ValueError("platform_layout_mismatch")
     wide = spec["width"] > spec["height"]
     dest = root / ("feature_16x9.mp4" if wide else "short_9x16.mp4")
     frames = math.ceil(scenes[-1]["end_s"] * 12)
@@ -392,10 +433,17 @@ def render(root, spec, account, scenes, inputs, speech, music, cues, *, recipe=N
     data = {"width": spec["width"], "height": spec["height"], "english": english, "frames": frames,
             "brand": ACCOUNTS[account][int(english)], "accent": recipe["accent"], "account": account, "recipe": recipe,
             "scenes": scenes, "cues": cues}
+    outro = _outro(account, scenes, qr_file)
+    if outro:
+        if any(cue["end"] > outro["start"] for cue in cues):
+            raise ValueError("outro_caption_overlap")
+        data["outro"] = outro
     with tempfile.TemporaryDirectory(dir=root) as tmp:
         scratch = Path(tmp)
         audio = _mix(scenes, speech, music, scratch)
         overlay, reason = _overlay(scratch, data)
+        if overlay and outro:
+            _seal_outro(overlay, outro, qr_file)
         write_subtitles(root, data, bool(overlay))
         rendered = _picture(inputs, scenes, transitions, data, overlay, root, scratch, dest)
         if not rendered and overlay:
@@ -408,5 +456,6 @@ def render(root, spec, account, scenes, inputs, speech, music, cues, *, recipe=N
     return {"path": str(dest), "width": spec["width"], "height": spec["height"], "duration_s": scenes[-1]["end_s"],
             "rendered": True, "burned_subtitles": True, "fps": FPS, "transitions": transitions, "audio": audio,
             "visual_recipe": recipe if overlay else None,
+            "outro": outro if overlay else None,
             "renderer": "remotion+ffmpeg" if overlay else "ffmpeg_enhanced",
             "fallback_reason": reason}

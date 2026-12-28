@@ -60,7 +60,7 @@ def get_playbook(platform: str) -> dict:
         return _article(1280, 720, "零基础读者能跟做的完整科普母稿，事实可复核，明确示例与实测的区别", 3000, 2200)
     if platform not in PLAYBOOKS:
         raise ValueError("unknown_studio_account")
-    return dict(PLAYBOOKS[platform], audience=(
+    return dict(PLAYBOOKS[platform], platform=platform, audience=(
         "AI 工具实操初学者" if platform == "juejin" else
         "Curious beginners with no technical background" if platform in ENGLISH else
         "初次养宠的普通家庭" if platform == "douyin_pet" else

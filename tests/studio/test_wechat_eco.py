@@ -1,0 +1,192 @@
+"""Only synthetic, non-scannable image fixtures and isolated draft endpoints are used."""
+import json
+import secrets
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from PIL import Image, ImageDraw
+
+from content_platform.studio import delivery, draft_media, gates, publishers, templates
+from content_platform.studio.config import load_studio_config
+from content_platform.studio.ledger import StudioLedger
+
+
+class WechatFollowTests(unittest.TestCase):
+    def setUp(self):
+        space = tempfile.TemporaryDirectory()
+        self.addCleanup(space.cleanup)
+        root = Path(space.name)
+        self.card = root / "portrait.jpg"
+        poster = Image.new("RGB", (380, 560), "white")
+        ImageDraw.Draw(poster).ellipse((70, 180, 300, 410), fill="navy")
+        poster.save(self.card)
+        empty = root / "empty"
+        empty.touch()
+        self.cfg = load_studio_config(workspace_dir=root / "workspace", env={
+            "STUDIO_WECHAT_ENV_FILE": str(empty), "STUDIO_SHIPINHAO_QR_FILE": str(self.card)})
+        self.assertEqual(self.cfg.shipinhao_qr_file, self.card)
+        self.ws = self.cfg.workspace_dir
+        self.ws.mkdir()
+        self.cover = self.ws / "cover.png"
+        self.images = [self.ws / f"figure-{i}.png" for i in range(3)]
+        for i, path in enumerate([self.cover, *self.images]):
+            Image.new("RGB", (320, 180), (i * 63, 100, 115)).save(path)
+        self.text = "对照表格，怎样找出遗漏的信息？原始数据需要备份，重复操作需要逐行复核。" * 65
+        self.html = templates.render_wechat_html(
+            self.text + "\n" + "\n".join(f"![步骤](./wechat/{p.name})" for p in self.images),
+            shipinhao_qr_file=self.card)
+        self.news = {}
+        self.calls = []
+        self.uploads = []
+        self.edit = lambda html: html
+        self.base = "https://mmbiz.qpic.cn/"
+        self.enterContext(patch.object(publishers, "load_env_key_values", return_value=MagicMock()))
+        self.enterContext(patch.object(publishers, "_wechat_upload", side_effect=self.upload))
+        self.enterContext(patch.object(publishers, "http_fetch", side_effect=self.api))
+        self.enterContext(patch.object(draft_media, "http_fetch", side_effect=self.download))
+
+    def upload(self, url, path, proxy):
+        self.uploads.append((url.partition("?")[0].split("cgi-bin/")[1], path))
+        return {"media_id": "image", "url": self.base + path.name}
+
+    def api(self, url, **kwargs):
+        method = url.partition("?")[0].split("cgi-bin/")[1]
+        self.calls.append(method)
+        if method == "token":
+            return json.dumps({"access_token": secrets.token_urlsafe()}).encode()
+        if method == "draft/add":
+            self.news = json.loads(kwargs["data"])["articles"][0]
+            return b'{"media_id":"sample"}'
+        self.assertEqual(method, "draft/get")
+        article = {**self.news, "content": self.edit(self.news["content"])}
+        return json.dumps({"news_item": [article]}).encode()
+
+    def download(self, url, **kwargs):
+        return {p.name: p.read_bytes() for p in (self.cover, *self.images, self.card)}[url.split("/")[-1]]
+
+    def send(self):
+        return publishers._push_wechat_live_draft(self.cfg, "操作核查", self.html, self.text, self.cover, self.images)
+
+    def test_only_the_exact_owned_and_platform_specific_block_is_allowed(self):
+        gate = gates.PlatformComplianceGate()
+        for copy in (gates.WECHAT_ECOSYSTEM_CTA, gates.WECHAT_ECOSYSTEM_TEXT):
+            for platform, message in copy.items():
+                for target in ("wechat", "shipinhao", "zhihu", "juejin", "xiaohongshu", "bilibili"):
+                    self.assertEqual(gate.audit(message, platform=target, ecosystem_cta=True).passed, platform == target)
+                self.assertFalse(gate.audit(message, platform=platform).passed)
+                self.assertFalse(gate.audit(message + "加微信", platform=platform, ecosystem_cta=True).passed)
+                self.assertFalse(gate.audit(message.replace("马吉克AI", "别的账号"), platform=platform,
+                                            ecosystem_cta=True).passed)
+        for term in ("添加微信", "加我微信", "加个微信", "加我的V", "微信号：示例", "关注小红书", "关注知乎", "关注掘金", "扫下方二维码",
+                     "长按识别下方二维码", "微\u200b信号", "微信扫码关注公众号"):
+            self.assertFalse(gate.audit(term, platform="wechat").passed)
+            self.assertFalse(gate.audit(term, platform="wechat", ecosystem_cta=True).passed)
+
+    def test_real_slot_is_the_last_image_and_get_is_independent(self):
+        self.edit = lambda s: s.replace(templates.WECHAT_CTA_MARKER, "").replace(
+            self.base + self.card.name, self.base + "rewritten/" + self.card.name)
+        result = self.send()
+        self.assertEqual(self.calls, ["token", "draft/add", "draft/get"])
+        self.assertEqual(self.uploads[-1], ("media/uploadimg", self.card))
+        proof = result["readback"]
+        self.assertTrue(proof["cross_promo_qr_embedded"])
+        self.assertTrue(proof["cross_promo_qr_at_end"])
+        self.assertEqual(proof["remote_images"], 3)
+        self.assertEqual(self.news["content"].count(templates.WECHAT_CTA_MARKER), 1)
+        self.assertNotIn(str(self.card), self.news["content"])
+        independent = publishers.read_wechat_draft(self.cfg, result["external_id"])
+        self.assertEqual(draft_media.wechat_qr_tail(independent["content"]), self.base + "rewritten/" + self.card.name)
+        self.assertEqual(self.calls[-2:], ["token", "draft/get"])
+
+    def test_missing_file_gets_text_without_scan_claim_or_extra_image(self):
+        self.cfg = replace(self.cfg, shipinhao_qr_file=self.ws / "missing.jpg")
+        proof = self.send()["readback"]
+        self.assertEqual(len(self.uploads), 4)
+        self.assertIn(gates.WECHAT_ECOSYSTEM_TEXT["wechat"], self.news["content"])
+        self.assertNotIn("二维码", self.news["content"])
+        self.assertFalse(proof["cross_promo_qr_embedded"])
+
+    def test_bad_upload_never_reaches_draft_add(self):
+        for bad in ({}, {"url": "https://untrusted.invalid/image"}, {"url": self.base + "figure-1.png"},
+                    {"errcode": 1, "url": self.base + "portrait.jpg"}):
+            def upload(url, path, proxy):
+                return bad if path == self.card else self.upload(url, path, proxy)
+
+            with patch.object(publishers, "_wechat_upload", side_effect=upload):
+                response = self.send()
+                self.assertTrue(response["unsent"])
+                self.assertNotIn("readback", response)
+                self.assertNotIn("draft/add", self.calls)
+
+    def test_invalid_or_changed_source_stops_before_upload(self):
+        before = publishers._wechat_qr_hash(self.cfg)
+        Image.new("RGB", (380, 560), "pink").save(self.card)
+        result = publishers._push_wechat_live_draft(
+            self.cfg, "复核", self.html, self.text, self.cover, self.images, expected_qr_hash=before)
+        self.assertTrue(result["unsent"])
+        self.card.write_text("damaged")
+        self.assertTrue(self.send()["unsent"])
+        self.card.unlink()
+        self.card.symlink_to(self.cover)
+        self.assertTrue(self.send()["unsent"])
+        self.assertFalse(self.calls)
+        self.assertFalse(self.uploads)
+
+    def test_unauthorized_marker_and_invalid_origin_are_blocked_before_submission(self):
+        self.html += "关注其他视频号"
+        self.assertTrue(self.send()["unsent"])
+        self.assertFalse(self.calls)
+        with self.assertRaises(ValueError):
+            templates.wechat_follow_card(qr_url="https://untrusted.invalid/art")
+        with self.assertRaises(ValueError):
+            templates.wechat_article_only(self.html.replace("其他视频号", "掘金"))
+
+    def test_readback_rejects_changed_pixels_missing_and_misplaced_cards(self):
+        copied = self.card.read_bytes()
+        for transform in (lambda s: s.replace(self.base + self.card.name, self.base + "figure-1.png"),
+                          lambda s: s.replace("<img src=\"" + self.base + self.card.name, "<p data-test=\""),
+                          lambda s: s.replace(gates.WECHAT_ECOSYSTEM_CTA["wechat"], "") + gates.WECHAT_ECOSYSTEM_CTA["wechat"]):
+            self.edit = transform
+            self.assertEqual(self.send()["status"], "unconfirmed")
+        self.edit = lambda s: s
+        with patch.object(draft_media, "http_fetch", return_value=copied):
+            self.assertEqual(self.send()["status"], "unconfirmed")
+        wrong = self.ws / "wrong.jpg"
+        Image.new("RGB", (380, 560), "white").save(wrong)
+        with patch.object(draft_media, "http_fetch", return_value=wrong.read_bytes()):
+            with self.assertRaises(ValueError):
+                draft_media.verify_wechat_qr(self.news["content"], self.base + self.card.name, self.card)
+
+    def test_archive_reuses_only_verified_assets_and_does_not_copy_the_private_file(self):
+        store = StudioLedger(self.cfg.db_path)
+        self.addCleanup(store.close)
+        files = {"cover.png": self.cover, **{f"wechat/{p.name}": p for p in self.images}}
+        files["wechat.md"] = self.ws / "wechat.md"
+        files["wechat.md"].write_text(self.text)
+        files["wechat.html"] = self.ws / "wechat.html"
+        files["wechat.html"].write_text(self.html)
+        hashes = {k: draft_media.digest(v.read_bytes()) for k, v in files.items()}
+        hashes["cross_promo_qr"] = publishers._wechat_qr_hash(self.cfg)
+        packet = dict(title="操作核查", markdown=self.text, html=self.html, asset_hashes=hashes,
+                      inline_image_paths=[str(p) for p in self.images])
+
+        def push():
+            return publishers._push_reviewed(
+                self.cfg, store, platform="wechat", packet=packet, files=files, pkt_path=self.ws / "packet.json",
+                bundle={"job_id": "sample", "topic": "操作核查"}, checks={}, scores=[{"name": "art", "passed": True}])
+
+        with patch.object(delivery, "sync_to_onedrive", return_value={"synced": True}):
+            result = push()
+            self.assertTrue(result["ok"])
+            folder = Path(result["archive_dir"])
+            receipt = json.loads((folder / "receipt.json").read_bytes())
+            self.assertTrue(receipt["cross_promo_qr_embedded"])
+            self.assertFalse((folder / self.card.name).exists())
+            self.assertNotIn(str(self.card), json.dumps(receipt))
+            self.assertEqual(push()["mode"], "draft-reused")
+            hashes["cross_promo_qr"] = "changed"
+            self.assertEqual(push()["status"], "unconfirmed")
+            self.assertEqual(self.calls.count("draft/add"), 1)

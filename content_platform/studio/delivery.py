@@ -112,16 +112,30 @@ def archive(config: StudioConfig, ledger: StudioLedger, *, job_id: str, platform
                        "draft_id": external_id, "created_at": datetime.now(CST).isoformat(timespec="seconds"), "draft_url": draft_link(platform, external_id),
                        "gates": gates, "qc": checks or {}, "paste_summary": summary or {}, "files": sorted(files),
                        "sha256": {k: _hash(folder / k) for k in files}}
+            if platform == "wechat":
+                readback = (checks or {}).get("readback", {})
+                receipt["cross_promo_qr_embedded"] = all(
+                    readback.get(k) is True for k in ("verified", "cross_promo_qr_embedded", "cross_promo_qr_at_end")
+                )
             if visual_recipe is not None:
                 receipt["visual_recipe"] = visual_recipe
                 if checks and checks.get("strategy_version") is not None:
                     receipt["strategy_version"] = checks["strategy_version"]
                 if checks and "bgm" in checks:
                     receipt["bgm"] = checks["bgm"]
+                    if checks["bgm"].get("bgm_match_reason"):
+                        receipt["bgm_match_reason"] = checks["bgm"]["bgm_match_reason"]
+                if platform == "shipinhao":
+                    for key in ("outro_qr_embedded", "outro_qr_size", "outro_duration_s", "outro_evidence"):
+                        if key in checks:
+                            receipt[key] = checks[key]
             atomic_write_text(receipt_file, json.dumps(receipt, ensure_ascii=False, indent=2))
         receipt = json.loads(receipt_file.read_text(encoding="utf-8"))
         if (receipt["job_id"] != job_id or receipt["draft_id"] != external_id or receipt["platform"] != platform
                 or receipt["status"] != status or receipt["title"] != title
+                or (platform == "wechat" and (checks or {}).get("readback", {}).get("cross_promo_qr_embedded")
+                    and (receipt.get("cross_promo_qr_embedded") is not True
+                         or receipt["qc"].get("readback") != checks["readback"]))
                 or receipt.get("visual_recipe") != visual_recipe
                 or (visual_recipe is not None and receipt.get("bgm") != (checks or {}).get("bgm"))
                 or (platform in VIDEO_PLATFORMS and (receipt["qc"] != checks

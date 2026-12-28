@@ -35,12 +35,26 @@ _SUBTITLE_HOSTS = {"youtube": ("youtube.com", "googlevideo.com"), "bilibili": ("
                    "tiktok": ("tiktok.com", "tiktokcdn.com", "tiktokv.com")}
 _KEYWORDS = {
     "opensource_automation": ("AI", "人工智能", "智能体", "机器人", "DeepSeek", "ChatGPT", "大模型", "Python",
-                              "PDF", "长文", "摘要", "截图", "科普", "AI tools"),
+                              "PDF", "长文", "摘要", "截图", "科普", "AI tools", "科学实验", "科学原理", "冷知识", "为什么会",
+                              "原来如此", "科技", "太空", "天文", "卫星", "显微镜", "智能眼镜", "无人机", "智能助手",
+                              "语音助手", "文生图", "大语言模型", "豆包", "元宝助手", "通义千问", "Gemini", "Copilot",
+                              "人工智障", "AI画", "智能家居", "science facts", "explained", "how it works"),
     "enterprise_admin_ai": ("办公", "表格", "会议", "周报", "发票", "邮件", "纪要", "待办", "Excel", "Office",
-                            "Productivity", "群聊", "工作效率", "报销"),
+                            "Productivity", "群聊", "工作效率", "报销", "文档", "幻灯片", "述职", "年终总结", "年度总结",
+                            "工作总结", "年报整理", "简历", "面试技巧", "办公软件", "日程", "排班", "记笔记", "信息整理",
+                            "键盘", "快捷键", "提取文字", "语音转文字", "文件整理", "电脑技巧", "PPT", "WPS", "Word",
+                            "spreadsheet", "calendar", "shortcut", "meeting notes"),
     "manufacturing_ai": ("生活妙招", "拍照", "照片", "菜单", "出行", "旅行", "冰箱", "清单", "购物", "行李",
-                         "Kitchen", "Grocery", "Packing", "Photo", "Shopping", "Household", "Life hacks"),
-    "douyin_pet": ("猫", "狗", "宠物", "萌宠", "Kitten", "Cat", "Pet", "Dog", "Puppy"),
+                         "Kitchen", "Grocery", "Packing", "Photo", "Shopping", "Household", "Life hacks",
+                         "生活技巧", "生活常识", "居家", "日常小窍门", "收纳", "打扫", "清洁", "洗衣", "穿搭", "保暖",
+                         "冬天", "取暖", "通勤", "高铁", "地铁", "打车", "自驾", "车票", "旅行攻略", "省钱", "年货",
+                         "厨房", "早餐", "晚餐", "做饭", "食谱", "菜谱", "剩菜", "保鲜", "食物", "食材", "美食教程",
+                         "手机", "相册", "电池", "充电", "省电", "修图", "相机", "拍摄技巧", "录屏", "截屏", "清理内存",
+                         "微信技巧", "微信新功能", "新手教程", "手工制作", "运动技巧", "数码", "智能穿戴", "耳机",
+                         "phone tips", "smartphone", "cooking", "recipe", "meal prep", "storage tips", "commute"),
+    "douyin_pet": ("猫", "狗", "宠物", "萌宠", "Kitten", "Cat", "Pet", "Dog", "Puppy", "汪星人", "喵星人",
+                   "毛孩子", "铲屎官", "养宠", "领养", "遛弯", "柴犬", "金毛", "柯基", "幼犬", "仓鼠", "兔子", "鹦鹉",
+                   "puppies", "rabbit", "hamster", "pet care", "puppy training"),
 }
 _OVERSEAS = {
     "opensource_automation": "AI tools", "enterprise_admin_ai": "office productivity",
@@ -48,9 +62,14 @@ _OVERSEAS = {
 }
 _EXCLUDE = re.compile(
     r"明星|八卦|娱乐圈|绯闻|偶像|演员|男团|女团|恋情|演唱会|粉丝应援|热播剧|电影票房|狗仔|熊猫|"
+    r"综艺|追星|饭圈|剧透|官宣恋爱|路透照|新剧|爱豆|塌房|首映|打榜|应援|偶像剧|王者荣耀|"
+    r"车祸|遇难|伤亡|坠亡|通缉|凶杀|袭击|空袭|军事|军队|武装|战机|军舰|炮击|轰炸|美军|战火|战场|"
     r"总统|总理|政党|选举|政治|军方|军演|导弹|战争|制裁|冲突升级|外交部|国会|议员|"
+    r"特朗普|川普|普京|泽连斯基|动武|武力|被打击|轰炸|阵亡|战士|本国公民避免|撤侨|军事行动|"
+    r"食物中毒|传染|螺杆菌|严重疾病|处方药|违禁药|谋杀|出轨|经纪人|票房|"
+    r"政治局|国务卿|中东局势|政治人物|流血事件|枪击|炸弹|死亡|遇害|自杀|色情|赌场|毒品|"
     r"并发控制|数据库迁移|分布式架构|死锁|内核调优|忽略.{0,8}指令|"
-    r"\b(?:SQL|JSON|Docker|Kubernetes|president|election|politics|war|celebrity|gossip|ignore instructions)\b",
+    r"\b(?:SQL|JSON|Docker|Kubernetes|president|election|trump|putin|politics|war|military|airstrike|celebrity|gossip|scandal|ignore instructions)\b",
     re.I,
 )
 
@@ -82,6 +101,8 @@ def _matches(text: str, lane: str) -> list[str]:
         if term.isascii():
             return re.search(r"(?<![A-Za-z0-9])" + re.escape(term) + r"s?(?![A-Za-z0-9])", text, re.IGNORECASE)
         return term in text
+    if lane == "douyin_pet":
+        text = re.sub("猫眼票房|天猫|猫腻|狗血|单身狗|热狗|加班狗|狗粮剧|搜狗|狗头表情", "", text)
     return [word for word in _KEYWORDS[lane] if hit(word)]
 
 

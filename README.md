@@ -1,10 +1,10 @@
 # AI Self-Media Tools
 
-[English](README.en.md) | 当前版本：`4.1.0` | [连续开发与交接文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md) · [Continuous Dev (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md)
+[English](README.en.md) | 当前版本：`4.2.0` | [连续开发与交接文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md) · [Continuous Dev (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md)
 
-Studio v4.1.0 为 11 个账号分别生成图文或视频。通过 MCP 和私有管理台查看选题、执行排期、审核内容并核对交付。工作区使用 SQLite 记录策略版本、任务和回执。
+Studio v4.2.0 为 11 个账号分别生成图文或视频。通过 MCP 和私有管理台查看选题、执行排期、审核内容并核对交付。工作区使用 SQLite 记录策略版本、任务和回执。
 
-## Studio v4.1.0 快速入口
+## Studio v4.2.0 快速入口
 
 - 本地先运行下方测试，再阅读 [操作指南](skills/studio-ops/SKILL.md) 和 [双语交接说明](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)。离线样例只能用来验证流程，不能用于正式交付。
 - `python -m content_platform.studio.cli strategy` 查看当前排期。周一自动复盘结合自有表现、公开热度和同赛道样本。竞品采集禁止使用发布账号会话。
@@ -20,22 +20,24 @@ Studio v4.1.0 为 11 个账号分别生成图文或视频。通过 MCP 和私有
 | `zhihu` | 封面 1280 × 720，1800–2800 字 | 从生活疑问入手、对比表和可核对引用，至少 3 幅正文图 |
 | `wechat` | 封面 900 × 383，1800–2600 字 | 职场小困扰、安全裁切和排查清单，至少 3 幅正文图 |
 | `xiaohongshu` | 1080 × 1440，5–7 张 | 摄影封面、每卡一步、流程图和对照核查 |
-| `bilibili` | 1920 × 1080，60–120 秒 | 中文横屏科普，动手做小实验，`tech_pulse` |
-| `douyin_ai` | 1080 × 1920，35–60 秒 | 零基础 AI 演示与常见误区，`tech_pulse` |
-| `douyin_pet` | 1080 × 1920，30–50 秒 | 新手养宠与陪伴，含执业兽医免责，`pet_warm` |
-| `shipinhao` | 1080 × 1920，45–75 秒 | 上班族当天能照做的技巧，`office_lofi` |
-| `kuaishou` | 1080 × 1920，30–55 秒 | 用家中常见物品示范生活技巧，`tech_pulse` |
-| `youtube_shorts` | 1080 × 1920，30–55 秒 | 英文生活 AI 演示与逐词英文字幕，`global_upbeat` |
-| `tiktok` | 1080 × 1920，25–45 秒 | 英文生活妙招、快节奏配音和动态英文字幕，`global_upbeat` |
+| `bilibili` | 1920 × 1080，60–120 秒 | `bili_explainer` · 横屏章节条，左侧大纲树，右侧实操 |
+| `douyin_ai` | 1080 × 1920，35–60 秒 | `ai_chat_demo` · 暗色聊天气泡演示 AI 改写与纠错 |
+| `douyin_pet` | 1080 × 1920，30–50 秒 | `warm_journal` · 暖光相纸与柔和溶解，保留兽医免责 |
+| `shipinhao` | 1080 × 1920，45–75 秒 | `light_magazine_split` · 米白职场杂志分屏对照误区与做法 |
+| `kuaishou` | 1080 × 1920，30–55 秒 | `street_bold_sticker` · 生活实景配黄黑步骤贴纸 |
+| `youtube_shorts` | 1080 × 1920，30–55 秒 | `yt_clean_tech` · 通透留白、英文关键词高亮和细进度条 |
+| `tiktok` | 1080 × 1920，25–45 秒 | `tiktok_kinetic_pop` · 英文快切，逐词弹跳字幕落在画面下半部 |
 
 三端长文从 2200–3000 字母稿分开改写，按汉字和连续英数字词计数，不计图片标记和链接网址。每篇独立制作横封面、手绘流程图及两幅小节图。封面终审至少 8.5 分。视频使用多镜头背景、动态转场、烧录字幕和人声自动闪避混音。海外成片的脚本、配音与字幕全英文，双语说明仅留在粘贴卡。
 
 ### 从选题到验收
 
 1. 掘金用短代码演示实用工具。其余十个账号面向初学者，萌宠专号只讲养宠。比如写“开完会总漏事？”时，先用三条模拟记录演示如何核对任务和日期。`PlainLanguageGate` 检查大众内容正文或旁白前 30 个字符的困扰、问题或收益，并拦截标题中的工程黑话及密集未解释术语。
-2. 用 `studio_sync_metrics` 刷新自有数据，再用 `studio_review_week` 生成周策略。在管理台“每周策略”查看 `pre_analysis_report` 中的来源状态、样本数、热点、同类作品结构和本号近 30 天表现。缺测留空，受限来源单列。
-3. 视频根据账号和实测信号选择 `kinetic_pop` 弹跳字幕、`warm_journal` 暖色手账、`bold_headline` 分步大字、`bili_explainer` 横屏分章或 `global_shorts` 英文逐词强调。生产前按[交接指南](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)配置四类授权配乐，每类至少四首，逐首核验风格和授权。
-4. 核对视频 `receipt.json` 的 `visual_recipe.reason`、实际渲染器和 `bgm` 曲目。分别核验草稿回读、云端文件和终审，离线测试无法证明这些外部操作成功。
+2. 用 `studio_sync_metrics` 刷新自有数据，再用 `studio_review_week` 生成周策略。在管理台“每周策略”查看 `pre_analysis_report` 中的来源状态、样本数、热点、同类作品结构和本号近 30 天表现。对比大众科普、手机办公、生活妙招、AI 趣闻和萌宠日常的相关样本数，排除娱乐八卦和敏感内容。缺测留空，受限来源单列。
+3. 七个视频账号各用上表中的独立模板。抽取成片画面核对构图、字幕与转场，在 `receipt.json` 中确认 `visual_recipe.template_id`、`visual_recipe.reason` 和实际渲染器。
+4. 按[交接指南](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)安装四类基础配乐及轻快生活、俏皮萌宠曲目。选题和旁白共同决定候选曲目，先排除禁配项，再轮换。展开交付卡的“画面与选曲理由”，对照 `bgm.id`、`bgm.semantic_pool` 和 `bgm_match_reason`。
+5. 微信互导只使用已核对归属的自有官方原图。在服务的私有环境中设置 `STUDIO_SHIPINHAO_QR_FILE` 供公众号文末卡片使用，设置 `STUDIO_WECHAT_MP_QR_FILE` 供视频号独立尾帧使用。缺图时使用文字提示。二维码原图及带码证据均不得进入公开库。
+6. 从平台独立回读公众号草稿末图，核对 `cross_promo_qr_embedded`。视频号检查成片尾帧和 `outro_qr_embedded`。分别核实云端清单及终审，离线测试无法证明线上结果。
 
 这个仓库只包含公开源码、规则、示例配置和工具脚本，不包含作者个人 cookie、浏览器状态、API Key、代理节点、账号数据、作品、截图、日志或数据库。
 
@@ -80,7 +82,7 @@ python -m content_platform.studio.cli serve
 
 ## 旧版工具箱参考
 
-以下通用工具、渠道表、绑定与夜间任务示例保留旧版开发背景，部分发布模式已过时。Studio v4.1.0 应按上方 11 账号表及操作指南执行，禁止调用旧版自动发布或上传脚本。
+以下通用工具、渠道表、绑定与夜间任务示例保留旧版开发背景，部分发布模式已过时。Studio v4.2.0 应按上方 11 账号表及操作指南执行，禁止调用旧版自动发布或上传脚本。
 
 ## 适合解决什么问题
 

@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .cinema_render import remotion_complete, render, timeline
-from .cinema_review import digest, inventory, review
+from .cinema_review import capture_outro, digest, inventory, review
 from .cinema_script import ACCOUNTS, plan
 from .config import StudioConfig
 from .gates import EnterprisePIIGate, PlatformComplianceGate, run_all_gates
@@ -35,7 +35,8 @@ def _backgrounds(config, root, account, topic, scenes):
     def produce(scene, redraw=False):
         target = folder / f"scene_{scene['scene']:02d}.png"
         prompt = f"{scene['prompt']}. {ACCOUNTS[account][3]}. Place the main subject in the middle third. No text."
-        result = background(config, account, topic, prompt, target, skip_stock=redraw)
+        result = background(config, account, topic, prompt, target, storyboard=True,
+                            skip_stock=redraw or account in ("douyin_pet", "douyin_ai"))
         if not result.get("path") or result.get("passed") is False or not result.get("source"):
             raise ValueError("background_rejected")
         src = Path(result["path"])
@@ -70,14 +71,17 @@ def _backgrounds(config, root, account, topic, scenes):
     return [path for path, _ in results]
 
 
-def _music(config, account, spec, job_id):
-    from .music import select_track
+def _music(config, account, spec, job_id, topic, script):
+    from .music import select_track, validate_match
 
-    track = select_track(config, account, job_id)
+    track = select_track(config, account, job_id, topic=topic, script=script)
     path = Path(track["path"])
     data = {k: track.get(k) for k in ("category", "style", "id", "sha256", "source", "license", "fit_reason")}
     if not all(data.values()) or digest(path) != data["sha256"] or data["category"] != spec["bgm"]:
         raise ValueError("bgm_contract_failed")
+    data.update({k: track[k] for k in ("semantic_pool", "bgm_match_reason", "mood_tags", "energy", "avoid_topics")})
+    if not validate_match(data, topic, script):
+        raise ValueError("music_mood_mismatch")
     if any(str(v).startswith(("/", "\\")) or "?" in str(v) for v in data.values()):
         raise ValueError("unsafe_music_metadata")
     return path, data
@@ -92,6 +96,8 @@ def _gate(config, account, story):
     lines = [headline, story["subtitle"], *story["tags"]]
     for s in scenes:
         lines.extend([f"{s['scene']}. {s['headline']}", s["narration"]])
+        if "mistake" in s:
+            lines.extend([s["mistake"], s["correction"]])
     report = run_all_gates(
         "\n".join([*lines, disclosure]), platform=account,
         pillar="douyin_pet" if account == "douyin_pet" else "opensource_automation",
@@ -217,12 +223,13 @@ def build_video_pack(
             visuals = _backgrounds(config, root, platform, topic, scenes)
             pack["frame_paths"] = [str(p) for p in visuals]
             stage = "bgm"
-            track_path, bgm = _music(config, platform, spec, uuid.uuid4().hex)
+            track_path, bgm = _music(config, platform, spec, uuid.uuid4().hex, topic, script)
             if bgm["category"] != recipe["bgm_mood"]:
                 raise ValueError("music_recipe_mismatch")
-            pack["bgm"] = bgm
+            pack.update(bgm=bgm, bgm_match_reason=bgm["bgm_match_reason"])
             stage = "render"
-            movie = render(root, spec, platform, scenes, visuals, pieces, track_path, captions, recipe=recipe)
+            movie = render(root, spec, platform, scenes, visuals, pieces, track_path, captions,
+                           recipe=recipe, qr_file=config.wechat_mp_qr_file)
         srt = root/"captions.srt"
         mix = root/"mix.wav"
         pack["tts"]["path"] = str(mix)
@@ -254,19 +261,27 @@ def _finish_pack(pack, caption_count):
     if not report["passed"] or not all(v["passed"] for v in report["gates"].values()):
         return _stop(pack, "script_gates_failed")
     pack.pop("error", None)
+    durations = [s["duration_s"] for s in scenes]
+    outro = capture_outro(movie) if platform == "shipinhao" else {}
+    editable = list(visuals)
+    if outro:
+        editable.append(root / outro["outro_evidence"])
+        durations[-1] -= outro["outro_duration_s"]
+        durations.append(outro["outro_duration_s"])
     draft = export_jianying_draft(
-        root/"jianying_draft", draft_name=title, visual_paths=visuals,
-        durations_s=[s["duration_s"] for s in scenes], audio_path=mix,
+        root/"jianying_draft", draft_name=title, visual_paths=editable,
+        durations_s=durations, audio_path=mix,
         srt_text=srt.read_text(encoding="utf-8"), width=spec["width"], height=spec["height"], fps=movie["fps"],
     )
     pack["jianying_draft"] = draft
     pack.update(review(platform, spec, scenes, visuals, movie, bgm, title))
     pack["qc"]["three_tracks"] = (
-        draft["video_tracks"] == len(visuals) and draft["audio_tracks"] == 1 and draft["subtitle_cues"] == caption_count
+        draft["video_tracks"] == len(editable) and draft["audio_tracks"] == 1 and draft["subtitle_cues"] == caption_count
     )
     evidence = {k: pack[k] for k in ("platform", "voice", "renderer", "transitions", "visual_recipe",
                                      "bgm", "cinema", "body_visual",
                                      "probe", "scene_manifest", "evidence", "qc")}
+    evidence.update(outro)
     evidence["files"] = inventory(root, Path(movie["path"]))
     evidence.update(poster_score=poster["score"], audio=movie["audio"], fallback_reason=movie["fallback_reason"])
     pack["evidence_path"] = str(atomic_write_text(root/"cinema_evidence.json",
@@ -279,6 +294,7 @@ def _finish_pack(pack, caption_count):
                    gate_passed=True, ok=True, gate_score=report["overall_score"], qc=pack["qc"],
                    visual_recipe=pack["visual_recipe"], renderer=pack["renderer"], bgm=bgm,
                    files=[Path(movie["path"]).name, cover.name, card.name, srt.name, "script.md", "evidence/", "jianying_draft/", "cinema_evidence.json"])
+    receipt.update(outro, bgm_match_reason=bgm["bgm_match_reason"])
     if "strategy_version" in pack:
         receipt["strategy_version"] = pack["strategy_version"]
     receipt_path = atomic_write_text(root/"receipt.json", json.dumps(receipt, ensure_ascii=False, indent=2))

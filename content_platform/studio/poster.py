@@ -105,7 +105,7 @@ def _stock_terms(prompt):
     return " ".join([w for w in words if w not in skip][:5])[:72].strip()
 
 
-def background(config, platform, topic, prompt, output: Path, *, skip_stock=False) -> dict:
+def background(config, platform, topic, prompt, output: Path, *, skip_stock=False, storyboard=False) -> dict:
     book = get_playbook(platform)
     output = assert_in_workspace(output, config)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -113,6 +113,8 @@ def background(config, platform, topic, prompt, output: Path, *, skip_stock=Fals
         raise ValueError("unsafe_image_brief")
     size = "1920x1080" if book["width"] > book["height"] else "1080x1920"
     terms = _stock_terms(prompt)
+    # Video scenes supply their own medium and lighting. Keep the cover art direction separate.
+    finish = "no words, letters, numbers, watermark, or logo" if storyboard else _LENS
     routes = []
     if not skip_stock and terms and platform not in ("zhihu", "juejin"):
         routes.append(("stock", image_provider._stock_image, {"search_terms": terms}))
@@ -123,7 +125,7 @@ def background(config, platform, topic, prompt, output: Path, *, skip_stock=Fals
             try:
                 raw = Path(tmp) / f"{route}.png"
                 with _LIMIT:
-                    data = generate(prompt[:1400] + ", " + _LENS, raw, size=size, **options)
+                    data = generate(prompt[:1400] + ", " + finish, raw, size=size, **options)
                 with Image.open(raw) as im:
                     if min(im.size) < 720 or max(im.size) > 8192:
                         raise ValueError("background_resolution")

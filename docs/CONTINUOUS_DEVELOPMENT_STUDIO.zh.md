@@ -1,10 +1,10 @@
-# AI Self-Media Tools · Studio v2 → v4.1.0 连续开发与架构交接文档（中文版）
+# AI Self-Media Tools · Studio v2 → v4.2.0 连续开发与架构交接文档（中文版）
 
 [English Version](CONTINUOUS_DEVELOPMENT_STUDIO.en.md) · [返回文档索引](index.md) · [历史开发记录（v1.x）](CONTINUOUS_DEVELOPMENT.md) · [项目主说明（中文）](../README.md)
 
-## Studio v4.1.0 交接
+## Studio v4.2.0 交接
 
-本节延续 v4.0.0 的制品终审和交付边界，更新受众、周策略、模板、配乐与访问方式。每次部署都要以当批制品和回执重新验收。下方兼容说明保留 v3.1 的接入、账本和管理台细节，制作规范以本节为准。
+本节沿用既有终审与交付边界，补充微信互导、七套独立模板、按题材选曲和管理台核验。每次部署都要以当批制品和回执重新验收。下方兼容说明保留 v3.1 的接入、账本和管理台细节，制作规范以本节为准。
 
 ### 账号契约与边界
 
@@ -16,13 +16,13 @@
 | `zhihu` | 封面 1280 × 720，1800–2800 字 | 从生活疑问入手、对比表和可核对引用，至少 3 幅正文图 |
 | `wechat` | 封面 900 × 383，1800–2600 字 | 职场小困扰、安全裁切和排查清单，至少 3 幅正文图 |
 | `xiaohongshu` | 1080 × 1440，5–7 张 | 摄影封面、每卡一步、流程图和对照核查 |
-| `bilibili` | 1920 × 1080，60–120 秒 | 中文横屏科普，动手做小实验，`tech_pulse` |
-| `douyin_ai` | 1080 × 1920，35–60 秒 | 零基础 AI 演示与常见误区，`tech_pulse` |
-| `douyin_pet` | 1080 × 1920，30–50 秒 | 新手养宠与陪伴，含执业兽医免责，`pet_warm` |
-| `shipinhao` | 1080 × 1920，45–75 秒 | 上班族当天能照做的技巧，`office_lofi` |
-| `kuaishou` | 1080 × 1920，30–55 秒 | 用家中常见物品示范生活技巧，`tech_pulse` |
-| `youtube_shorts` | 1080 × 1920，30–55 秒 | 英文生活 AI 演示与逐词英文字幕，`global_upbeat` |
-| `tiktok` | 1080 × 1920，25–45 秒 | 英文生活妙招、快节奏配音和动态英文字幕，`global_upbeat` |
+| `bilibili` | 1920 × 1080，60–120 秒 | `bili_explainer` · 横屏章节条，左侧大纲树，右侧实操 |
+| `douyin_ai` | 1080 × 1920，35–60 秒 | `ai_chat_demo` · 暗色聊天气泡演示 AI 改写与纠错 |
+| `douyin_pet` | 1080 × 1920，30–50 秒 | `warm_journal` · 暖光相纸与柔和溶解，保留兽医免责 |
+| `shipinhao` | 1080 × 1920，45–75 秒 | `light_magazine_split` · 米白职场杂志分屏对照误区与做法 |
+| `kuaishou` | 1080 × 1920，30–55 秒 | `street_bold_sticker` · 生活实景配黄黑步骤贴纸 |
+| `youtube_shorts` | 1080 × 1920，30–55 秒 | `yt_clean_tech` · 通透留白、英文关键词高亮和细进度条 |
+| `tiktok` | 1080 × 1920，25–45 秒 | `tiktok_kinetic_pop` · 英文快切，逐词弹跳字幕落在画面下半部 |
 
 掘金面向愿意试用小工具的读者，示范几行可运行的代码、输出和局限。其他十个账号面向普通人，从通勤、办公、家庭或养宠中选一个问题。先示范，再带读者回查原始信息。保留各端的引用、图示、深度和合规要求。萌宠账号只做日常养宠题材。
 
@@ -38,11 +38,24 @@
 
 1. 将 `STUDIO_WORKSPACE` 和 `STUDIO_AUTH_TOKEN_FILE` 放在私有配置中，限制凭据文件的读取权限。默认服务仅监听回环。需要 NetBird 直连时，将 `STUDIO_EXTRA_BIND_HOST` 配为本机已分配的 RFC 6598 接口地址，并在网络策略中仅允许授权设备。额外监听仅接受回环或 RFC 6598 地址，要求鉴权，拒绝通配和公网地址。地址范围校验无法证明设备已获授权。
 2. 两个不同地址在同一进程使用同一端口，共享账本、会话管理、管理台和并发上限。第二个地址尚未就绪时每 15 秒重试绑定，回环继续工作。停用直连时移除额外地址配置并重启服务。
-3. 分别从回环和授权设备核验。未认证访问 `/dashboard`、`/api/dashboard/*`、`/health`、`/mcp` 应返回 401。管理台登录后可用会话，健康检查和 MCP 用独立请求鉴权。写请求的 `Host` 必须匹配当前入口，存在 `Origin` 时必须同源。通过鉴权的跨源写请求应返回 403。两端核对同一活动策略版本、MCP `initialize` 返回 `4.1.0`、`tools/list` 返回 16 项。仅测回环无法证明远端可达。
+3. 分别从回环和授权设备核验。未认证访问 `/dashboard`、`/api/dashboard/*`、`/health`、`/mcp` 应返回 401。管理台登录后可用会话，健康检查和 MCP 用独立请求鉴权。写请求的 `Host` 必须匹配当前入口，存在 `Origin` 时必须同源。通过鉴权的跨源写请求应返回 403。两端核对同一活动策略版本、MCP `initialize` 返回 `4.2.0`、`tools/list` 返回 16 项。仅测回环无法证明远端可达。
 
-### 现代配乐库
+### 微信互导与回读
 
-在 `STUDIO_LEGACY_CONFIG` 对应的私有配置中填写 `audio_plan_resolver` 的 `sources`、`license_grants`、`native_quality_script` 和 `native_quality_sha256`。优先使用本地已有且授权可核验的 CC0 1.0 录音。当前解析器还接受附署名信息的 CC BY 4.0。两种许可都必须有覆盖目标平台、商用、改编和嵌入式配乐的授权记录。仅标注“免版税”无法通过校验。每一项指定 `audio_path`、`record_path`、`category`，对应的 `bgm_source.json` 应含来源、曲名、作者、许可证据、相同的类别与下列一种 `style`。不得按清单顺序猜测曲风。
+仅使用已核对归属和目标账号的自有官方原图。把下列占位符替换为服务账号可读的私有绝对路径，文件权限建议 `0600`。原图、包含二维码的成片和截图、远程图片链接与原始回执均留在私有环境。
+
+| 私有配置示例 | 原图内容 | 展示位置 |
+| --- | --- | --- |
+| `STUDIO_SHIPINHAO_QR_FILE=<CHANNELS_IMAGE>` | 视频号官方码 | 公众号文章末尾 |
+| `STUDIO_WECHAT_MP_QR_FILE=<OFFICIAL_ACCOUNT_IMAGE>` | 公众号官方方码 | 视频号独立尾帧 |
+
+1. **公众号草稿**。检查 `wechat.html` 中的 `<!-- studio:wechat-ecosystem-cta -->`。正式写草稿时，用 `cgi-bin/media/uploadimg` 单独上传视频号原图，将微信 CDN 图片放在文末。通过 `cgi-bin/draft/get` 独立取回正文，检查唯一引导语、末图位置、远端图像细节及原图一致性。平台可能移除注释或改写图片地址。卡片文字和图片不计入正文字数和三幅正文图。核对归档 `receipt.json` 的 `cross_promo_qr_embedded=true` 及 `qc.readback` 中的 `verified`、`cross_promo_qr_at_end` 和 `cross_promo_qr_pixels_sha256`。写入后回读失败时先核对原草稿，禁止盲重推。
+2. **视频号手工包**。公众号原图须为 320–4096 像素的清晰方图。正文、配音与字幕结束后保留 2.75 秒独立尾帧，居中显示 640 × 640 像素的二维码，配乐淡出。核对 `outro_qr_embedded=true`、`outro_qr_size`、`outro_duration_s` 与 `outro_evidence`。从编码后的成片尾段开头、中间和末尾取帧，比对 `evidence/shot_outro.png` 和原图。微信扫码落地需单独核验，画面相似度只验证图像。
+3. **缺图与合规**。未配置或文件缺失时，使用固定文字引导，对应嵌入标志为 `false`。禁止造码或把文字降级记为二维码验收成功。只允许对应平台的结构化自有互导区块使用规定文案。正文内加微信、外部账号和跨平台引流仍应拦截，上传、回读或终审失败不得跳过校验。
+
+### 配乐安装与题材匹配
+
+在 `STUDIO_LEGACY_CONFIG` 对应的私有配置中填写 `audio_plan_resolver` 的 `sources`、`license_grants`、`native_quality_script` 和 `native_quality_sha256`。优先使用本地已有且授权可核验的 CC0 1.0 录音。四个基础类别还接受附署名信息的 CC BY 4.0，两种新增类别仅限 CC0 1.0。两种许可都必须有覆盖目标平台、商用、改编和嵌入式配乐的授权记录。仅标注“免版税”无法通过校验。每一项指定 `audio_path`、`record_path`、`category`，对应的 `bgm_source.json` 应含来源、曲名、作者、许可证据、相同的类别与下列一种 `style`。不得按清单顺序猜测曲风。
 
 | 类别 | 选曲方向 | 可用风格 |
 | --- | --- | --- |
@@ -50,8 +63,12 @@
 | `office_lofi` | 轻快办公节拍 | `lofi_chillhop`、`lofi`、`chillhop` |
 | `pet_warm` | 温暖原声或轻钢琴 | `acoustic_guitar`、`soft_piano` |
 | `global_upbeat` | 流行鼓点 | `upbeat_power_pop`、`pop_beat` |
+| `lifestyle_bright` | 轻快生活与美食 | `acoustic_pop`、`ukulele`、`light_electronic`、`pop_beat`、`acoustic_guitar`、`lofi_chillhop` |
+| `pet_playful` | 俏皮萌宠 | `playful_acoustic`、`ukulele`、`pizzicato`、`acoustic_guitar`、`soft_piano`、`playful_instrumental`、`lofi_chillhop` |
 
-运行 `content_platform.studio.music.install_library(config)`。每类至少四首，总计至少 16 首。核对授权、频谱与音质、文件摘要及前 40 秒解码音频指纹，全部通过才替换 `instrumentals/library.json`。选曲使用 `rotation.sqlite` 轮换，并复核音频与授权文件摘要。曲目重复、授权缺失或音质不足均应停止。录音、授权文件和曲库不进入公开仓库。
+1. **准备曲库**。保留前四类各至少 4 首的库存下限。建议按 16 首基础录音加 3 首 `lifestyle_bright`、2 首 `pet_playful` 组成 21 首安装清单。把全部来源传给 `content_platform.studio.music.install_library(config, sources=sources)`，或省略 `sources` 使用私有配置。安装器依次校验授权、频谱与音质、文件摘要、前 40 秒解码音频指纹，全部通过才替换 `instrumentals/library.json`。录音、授权文件和曲库不进入公开仓库。
+2. **标注情绪**。在每个 `bgm_source.json` 里按听感填写 `mood_tags`、`energy` 和 `avoid_topics`。前后两项用小写标签数组，能量选 `low`、`medium` 或 `high`。例如明快生活曲可标 `["bright", "food", "lifestyle"]`，萌宠曲可标 `["warm", "playful", "pet"]`。无禁配项用 `[]`。旧记录缺字段时按类别补足默认值，保留原授权记录。
+3. **验证选曲**。选题和旁白共同确定场景，先排除禁配项，再用 `rotation.sqlite` 在最匹配的候选中轮换。做饭与生活技巧优先轻快生活曲，萌宠互动优先俏皮曲，休息镜头优先轻柔曲。暗调电子乐不得用于生活、美食或萌宠。自动轮换排除 `Strange Signal` 和 `Nocturne Op. 15 No. 1`。选用时再次核对目标平台授权、音频与来源摘要。无适配曲目时按 `no_matching_music` 阻断，不得回退到禁配曲。
 
 ### 选题、编排与追踪
 
@@ -60,11 +77,13 @@
 3. 可选 `viral-snapshot.json` 放在工作区根目录。顶层为 `source_statuses` 与 `samples`。只接受 `douyin`、`xiaohongshu` 样本，`published_at` 和 `observed_at` 均应带时区。发布时间不能晚于观测时间，观测应在最近七天内且不在未来。通过 `hot_viral_intelligence` 原生证据判定后才使用。缺失、过期、不足或异常的信号不得补造。
 4. 复盘综合近 30 日自有权重、同类样本结构和实时热度，在 `weekly_strategy.json` 的 `trend_intelligence.accounts` 保存各账号的选题、开场、长尾词、标签与互动引导。管理台按活动版本读取。人工复盘前可先调用 `studio_sync_metrics`。
 
+**核对热榜。** 对照 `pre_analysis_report.sources` 的 `status`、`count` 和 `matched`。逐榜抽查大众科普、手机与办公效率、生活妙招、AI 趣闻和萌宠日常。娱乐八卦与敏感内容继续过滤。采到样本但没有相关标题时保留零命中，单独记录限流和不可用来源。
+
 **复核前置分析。** 手动刷新指标后调用 `studio_review_week`，跟踪任务至完成。核对 SQLite 的活动策略与 `weekly_strategy.json`，在管理台“每周策略”查看 `pre_analysis_report`。检查观测时间、缓存命中、每个来源的状态、样本数、匹配数、`keywords`、`patterns` 和 `snapshot_status`。自有数据按北京时间近 30 个自然日统计，曝光、点赞、收藏分别求和，完播率取已观测作品均值。每项都看样本数，未测值保留为空。首次初始化和纯离线复盘不请求实时数据。
 
-**核对选型。** 逐账号检查 `accounts` 中的选题、`topic_reason`、开场、关键词与表现。四个非视频账号的 `visual_recipe` 为空。视频按活动报告和本次主题重算受控参数。抖音 AI 与快手按信号分配 `kinetic_pop` 的弹跳逐词字幕或 `bold_headline` 的双色步骤徽章。视频号用步骤徽章，萌宠用 `warm_journal` 暖色衬线字幕和柔和溶解。B 站专用 `bili_explainer` 横屏章节和侧边要点卡。YouTube Shorts 用 `global_shorts` 英文大标题和逐词高亮，TikTok 可切换到快切弹跳模板。
+**核对选型。** 逐账号检查 `accounts` 中的选题、`topic_reason`、开场、关键词与表现。四个非视频账号的 `visual_recipe` 为空。七个视频账号按上表各用独立模板，活动报告和选题影响节奏、转场、运镜与高亮。每个平台从成片抽取代表镜头并排检查，尤其比较视频号与快手、YouTube Shorts 与 TikTok 的底图、明暗、字幕位置和动态效果。
 
-在视频 `receipt.json` 核对 `visual_recipe` 的 `template_id`、`pacing`、`transitions`、`camera_moves`、`highlight`、`accent`、`bgm_mood` 和 `reason`。核对 `bgm.id`、`bgm.category`、`bgm.style`，比对 `cinema_evidence.json` 中的实际镜头和转场及成片抽帧。只有 `renderer=remotion+ffmpeg` 才能确认为 Remotion 实渲。降级时保留失败原因、实际渲染器和完整终审结果。
+在视频 `receipt.json` 核对 `visual_recipe` 的 `template_id`、`pacing`、`transitions`、`camera_moves`、`highlight`、`accent`、`bgm_mood` 和 `reason`。`bgm.category` 对应账号编排类别，`bgm.semantic_pool` 对应实际曲库类别。检查 `bgm.id`、`bgm.style` 和 `bgm_match_reason`，比对 `cinema_evidence.json` 中的实际镜头和转场及成片抽帧。只有 `renderer=remotion+ffmpeg` 才能确认为 Remotion 实渲。降级时保留失败原因、实际渲染器和完整终审结果。
 
 长任务调用 `studio_run_workflow` 后以 `studio_job_status` 轮询。测试单端时，给 `studio_generate_bundle` 的 `platforms` 传单元素数组，例如 `["juejin"]`，同时提供公开可查的 `evidence_urls` 和复现条件。只指定需要的账号，避免重复制作其余账号的图像。即使指定全平台主题，萌宠专号也只能采用宠物题材。
 
@@ -74,7 +93,7 @@
 2. **长文深度**。母稿 2200–3000 字。`gates.body_chars` 忽略图片标记和网址，每个汉字或连续英数字词计一单位。正文至少三个不同的二级小节，有可执行示例、对比表或排查清单。按平台规则另查代码或引用。首版失败后最多修订两轮。仅深度不足时按实测字数缺口补写独立分析小节，过滤重复段落，保留完整章节和原结尾。其他问题按失败项重写。每轮完整复审。未达标不得进入制作。
 3. **章节插图**。`articles_visuals.py` 利用 `article_illustrator` 提炼关键段落，生成一幅手绘流程图和两张用英文描述的章节图。`asset_cache` 按平台、主题、小节和提示组织缓存。缓存命中也重新核验，按文件摘要和解码像素防重。`asset_semantic_review` 校验真实观测、主体、关联理由及分值。低于 0.72 或观察缺失不得采用，重试不通过则拦截。
 4. **封面**。普通渠道依次尝试授权图库、Cloudflare 和 OpenAI Codex。掘金、知乎从 Cloudflare 开始。只生成无字底图，由 Chromium 排版文字。检查像素对比度、裁切安全区、OCR、构图、光影、可读性和畸变，视觉总分须达到 8.5/10。首版加最多两次重绘。`cover.review.json`、成品 SHA-256 和归档回执应一致。
-5. **视频与声音**。4–6 个镜头，检查背景审图、运镜、转场和字幕。Remotion 并发上限为 4。增强层不可用时记录原因，FFmpeg 继续完成动效并接受相同终审。检查 `sidechaincompress` 人声闪避、`loudnorm` 目标 −14 LUFS、44.1 kHz 立体声、配乐凭证及真实取帧。剪映三轨及画布随平台切换。桌面端打开和重新导出需要独立验收。
+5. **视频与声音**。4–6 个镜头，检查背景审图、运镜、转场和字幕。Remotion 并发上限为 4。增强层不可用时记录原因，降级渲染仅供本地预览。检查 `sidechaincompress` 人声闪避、`loudnorm` 目标 −14 LUFS、44.1 kHz 立体声、配乐凭证及真实取帧。剪映三轨及画布随平台切换。桌面端打开和重新导出需要独立验收。
 6. **合规**。保留个人与企业信息脱敏、平台禁用语、AI 套话、GB 45438-2025 显隐式标识和宠物健康红线。任何适用硬门禁失败都要修正内容并重审。
 
 ### 回读与故障处理
@@ -87,7 +106,7 @@
 
 ## v3.1 兼容接口与历史资料
 
-> 以下接入和账本说明保留供迁移查阅。旧制作流程、画幅、工具示例和过往测试记录不代表 v4.1.0 验收结果。
+> 以下接入和账本说明保留供迁移查阅。旧制作流程、画幅、工具示例和过往测试记录不代表 v4.2.0 验收结果。
 
 ## Studio v3.1.0 交接
 
@@ -163,6 +182,7 @@ python -m content_platform.studio.cli serve
 2. 切换“包含历史记录”或日期，核对 11 个平台按钮的计数。点选平台后，列表与汇总条应同时更新。核对交付总数、已核验数、已标记发布数。再点同一平台或“全部”可取消筛选。
 3. 按平台和 `job_id` 关联指标。指标缺少任务编号时，只匹配该平台全部交付中唯一的精确标题。按作品汇总各字段最新实测值，曝光、点赞、收藏分别求和，完播率和飞轮分各自只对有值的作品取均值。实测零计入，无观测显示“—”。
 4. 已就绪且归档状态为 `verified`、`local` 或 `pending` 的作品，如有归档路径，须核对本地 `receipt.json` 的平台与任务编号。仅缺封面不影响有效性。`has_cover=false` 时显示平台色块，不请求缩略图。其余图片按需加载，最多同时请求两张，预览尺寸上限为 192 × 256 像素，原件保持不变。勾选历史记录可查未核验的旧回执、已退役或未就绪的作品及原因。
+5. 在 `deliveries` 核对 `today` 以及各条记录的 `created_day`、`is_current`、`history_reason`、`metrics` 和 `has_cover`。在“画面与选曲理由”核对 `template_id`、`bgm.id`、`bgm.semantic_pool` 和 `bgm_match_reason`。微信两端的徽标分别来自 `cross_promo_qr_embedded` 和 `outro_qr_embedded`。历史记录缺字段时不推定已验证。
 
 **移档与恢复。** 移走旧测试目录前，将对应 `studio_archives.detail` 中的 `archive_status` 设为 `retired`，保留原状态、回执、退役时间和原因，禁止删除账本记录。未标记就移走的目录在下次读取时自动归入历史，面板不回写账本。恢复原位后刷新即可重检。显式退役的记录仍保留在历史中。
 

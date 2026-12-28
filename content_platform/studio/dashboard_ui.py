@@ -247,6 +247,8 @@ function coverImage(item,placeholder){
  if(!img.hasAttribute('src'))coverObserver.observe(img);
  return img
 }
+const looks={ai_chat_demo:'AI 对话演示',warm_journal:'暖光手账',light_magazine_split:'职场杂志分屏',
+ street_bold_sticker:'生活大字贴纸',bili_explainer:'横屏知识讲解',yt_clean_tech:'极简科技',tiktok_kinetic_pop:'逐词弹跳'};
 function deliveryCard(item){
  const card=box();card.dataset.jobId=item.job_id;
  const title=el('div','',dim(lab(item.platform)+' · '+(item.created_day||'日期未知')),el('h3','',item.title||'未命名作品'));
@@ -267,7 +269,16 @@ function deliveryCard(item){
  if(item.is_current&&item.job_id&&item.archive_status==='verified'&&['draft_saved','manual_pack_ready'].includes(item.status))
   options.append(button(item.published?'录入指标':'标记已发布',()=>metricsForm(item)));
  const checks=(item.gates||[]).map(g=>[gateNames[g.name]||g.name,g.score,g.passed?'通过':'拦截',(g.findings||[]).join(' · ')||'—']);
+ if(item.outro_qr_embedded)tags.append(tag('公众号尾帧','good'));
+ if(item.cross_promo_qr_embedded)tags.append(tag('视频号卡片已回读','good'));
  card.append(heading,tags);
+ if(item.bgm?.id){
+  const media=[el('p','',item.bgm.id)];
+  if(item.template_id)media.push(dim(looks[item.template_id]||item.template_id));
+  if(item.bgm.semantic_pool)media.push(el('p','dim','曲目类别 · '+item.bgm.semantic_pool));
+  if(item.bgm_match_reason)media.push(el('p','',item.bgm_match_reason));
+  card.append(details('画面与选曲理由',...media))
+ }
  if(checks.length)card.append(details('本次门禁',table(['门禁','分数','结果','原因'],checks)));
  card.append(el('p','path dim',item.archive_path||'暂无归档路径'));
  if(options.childElementCount)card.append(options);
@@ -400,7 +411,7 @@ function analysisPanel(report){
   fast:'短平快',steady:'分步讲解',gentle:'舒缓观察',unknown:'未测时长',youtube:'YouTube',
   question:'提问',contrast:'反差',steps:'步骤',demo:'演示',warm_journal:'温暖日记',bold_headline:'大字分步',
   kinetic_pop:'动感弹字',bili_explainer:'横屏讲解',global_shorts:'英文快剪',office_lofi:'职场轻拍',
-  pet_warm:'温暖原声',tech_pulse:'电子脉冲',global_upbeat:'流行鼓点'};
+  pet_warm:'温暖原声',tech_pulse:'电子脉冲',global_upbeat:'流行鼓点',...looks};
  const show=x=>x?(labels[x]||lab(x)):'—';
  const feeds=report.sources||[], patterns=Object.entries(report.patterns||{}), accounts=Object.entries(report.accounts||{});
  const success=feeds.filter(x=>x.status==='ok').length;

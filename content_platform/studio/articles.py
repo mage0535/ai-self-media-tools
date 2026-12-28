@@ -398,7 +398,8 @@ def produce_articles(config, store, bundle_dir: Path, *, topic, pillar, summary,
                     path = bundle_dir / f"{platform}.md"
                     art["word_count"] = gates.body_chars(text)
                     if platform == "wechat":
-                        formatted = render_wechat_html(text, title=title)
+                        formatted = render_wechat_html(text, title=title,
+                                                       shipinhao_qr_file=config.shipinhao_qr_file)
                         if formatted.count('<img ') != len(art["illustrations"]):
                             raise ValueError("wechat_illustrations_missing")
                         art["html_sha256"] = _digest(formatted)

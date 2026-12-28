@@ -1,10 +1,10 @@
 # AI Self-Media Tools
 
-[中文](README.md) | Current version: `4.1.0` | [Continuous Dev Guide (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) · [连续开发文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)
+[中文](README.md) | Current version: `4.2.0` | [Continuous Dev Guide (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) · [连续开发文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)
 
-Studio v4.1.0 produces platform-specific articles, carousels and videos for 11 accounts. Use MCP and a private dashboard to inspect topics, run schedules, review work and reconcile deliveries. A SQLite ledger tracks strategy versions, jobs and receipts.
+Studio v4.2.0 produces platform-specific articles, carousels and videos for 11 accounts. Use MCP and a private dashboard to inspect topics, run schedules, review work and reconcile deliveries. A SQLite ledger tracks strategy versions, jobs and receipts.
 
-## Start with Studio v4.1.0
+## Start with Studio v4.2.0
 
 - Run the local tests below and consult the [operations guide](skills/studio-ops/SKILL.md) and [handover](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md). Offline examples exercise the workflow only and are ineligible for production delivery.
 - Read the plan with `python -m content_platform.studio.cli strategy`. Monday reviews use first-party performance, public trends and comparable work. Never use publishing account sessions to research other creators.
@@ -20,22 +20,24 @@ Studio v4.1.0 produces platform-specific articles, carousels and videos for 11 a
 | `zhihu` | 1280 × 720 cover, 1800–2800 units | Everyday question, comparison table and traceable citations, at least three figures |
 | `wechat` | 900 × 383 cover, 1800–2600 units | Workplace problem, safe center crop and checklist, at least three figures |
 | `xiaohongshu` | 1080 × 1440, 5–7 cards | Photographic cover, one step per card, diagram and comparison |
-| `bilibili` | 1920 × 1080, 60–120 seconds | Landscape experiment for curious beginners, `tech_pulse` |
-| `douyin_ai` | 1080 × 1920, 35–60 seconds | Everyday AI demo and common mistakes, `tech_pulse` |
-| `douyin_pet` | 1080 × 1920, 30–50 seconds | First-time pet care with veterinary disclaimer, `pet_warm` |
-| `shipinhao` | 1080 × 1920, 45–75 seconds | Practical tips for office workers, `office_lofi` |
-| `kuaishou` | 1080 × 1920, 30–55 seconds | Hands-on household tips, `tech_pulse` |
-| `youtube_shorts` | 1080 × 1920, 30–55 seconds | Everyday AI demo with English voice and word highlights, `global_upbeat` |
-| `tiktok` | 1080 × 1920, 25–45 seconds | Everyday tips with fast English voice and animated captions, `global_upbeat` |
+| `bilibili` | 1920 × 1080, 60–120 seconds | `bili_explainer` · Landscape chapters with a left outline and a right demo |
+| `douyin_ai` | 1080 × 1920, 35–60 seconds | `ai_chat_demo` · Dark chat bubbles for AI edits and corrections |
+| `douyin_pet` | 1080 × 1920, 30–50 seconds | `warm_journal` · Warm photo frames, soft dissolves and a veterinary disclaimer |
+| `shipinhao` | 1080 × 1920, 45–75 seconds | `light_magazine_split` · Light editorial split comparing a workplace mistake with its fix |
+| `kuaishou` | 1080 × 1920, 30–55 seconds | `street_bold_sticker` · Everyday scenes with bold yellow and black step stickers |
+| `youtube_shorts` | 1080 × 1920, 30–55 seconds | `yt_clean_tech` · Airy layout, highlighted English keywords and a fine progress bar |
+| `tiktok` | 1080 × 1920, 25–45 seconds | `tiktok_kinetic_pop` · Fast English cuts and bouncing words in the lower half |
 
 Three independent rewrites start from a 2200–3000-unit master. Each Chinese character or contiguous alphanumeric word counts as one unit. Image markup and link destinations are excluded. Every article receives its own landscape cover, sketched flow diagram and two section illustrations. A cover needs a score of at least 8.5 out of 10. Videos use multiple visual scenes, transitions, embedded captions and voice-triggered music ducking. International videos use English throughout. Bilingual notes stay in the handoff card.
 
 ### From a reader question to a verified handoff
 
 1. Juejin explains practical tools with short runnable code. The other ten accounts serve beginners, with pet care kept separate. For a piece on missed meeting tasks, show readers how to check owners and dates against three sample notes. For general audiences, `PlainLanguageGate` checks the first 30 characters of the body or narration for a problem, question or benefit. It also flags technical jargon in titles and clusters of unexplained terms.
-2. Refresh first-party metrics with `studio_sync_metrics`, then run `studio_review_week`. Open the weekly strategy panel to inspect the `pre_analysis_report` for source status, sample counts, trends, patterns in comparable work and 30-day account performance. Keep missing values empty and identify restricted sources.
-3. Account rules and observations guide the choice of animated word highlights (`kinetic_pop`), a soft journal frame (`warm_journal`), step badges (`bold_headline`), landscape chapters (`bili_explainer`) or English word emphasis (`global_shorts`). Follow the [handover guide](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) to install four music categories with at least four recordings each. Check the style and rights of every recording.
-4. Verify `visual_recipe.reason`, the actual renderer and the `bgm` track in each video’s `receipt.json`. Check artifact review, draft readback and cloud files independently. Offline tests cannot certify external delivery.
+2. Refresh first-party metrics with `studio_sync_metrics`, then run `studio_review_week`. Open the weekly strategy panel to inspect the `pre_analysis_report` for source status, sample counts, trends, patterns in comparable work and 30-day account performance. Compare relevant samples for popular science, mobile and office tips, household tasks, AI curiosities and pets. Exclude gossip and sensitive content. Keep missing values empty and identify restricted sources.
+3. Each video account uses its own template in the table above. Compare frames from the finished video with the planned layout, captions and transitions. Verify `visual_recipe.template_id`, `visual_recipe.reason` and the actual renderer in `receipt.json`.
+4. Follow the [handover guide](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) to install the four base music categories plus bright lifestyle and playful pet recordings. The topic and narration determine which tracks qualify. Exclusions apply before rotation. Open the delivery card’s visual and music details and check `bgm.id`, `bgm.semantic_pool` and `bgm_match_reason`.
+5. Verify ownership of both official WeChat images. Set `STUDIO_SHIPINHAO_QR_FILE` privately for the Official Account article footer and `STUDIO_WECHAT_MP_QR_FILE` for the separate Channels end card. Missing images use text guidance. Keep originals and evidence containing codes out of the public repository.
+6. Fetch the saved Official Account draft independently. Check the last image against the official original and verify `cross_promo_qr_embedded`. Inspect the actual Channels end frame and `outro_qr_embedded`. Verify cloud files and final review separately. Offline tests cannot certify external delivery.
 
 This public repository contains source code, rules, example configuration, and helper scripts only. It does not include cookies, browser profiles, API keys, proxy nodes, account data, generated works, screenshots, logs, or databases.
 
@@ -80,7 +82,7 @@ python -m content_platform.studio.cli serve
 
 ## Legacy toolkit reference
 
-The following general utilities, channel tables, onboarding and overnight examples provide historical context. Some publishing modes are obsolete. Use the 11-account table and operations guide above for Studio v4.1.0. Never invoke legacy publishing or upload scripts from Studio.
+The following general utilities, channel tables, onboarding and overnight examples provide historical context. Some publishing modes are obsolete. Use the 11-account table and operations guide above for Studio v4.2.0. Never invoke legacy publishing or upload scripts from Studio.
 
 ## What It Solves
 

@@ -1,10 +1,10 @@
-# AI Self-Media Tools · Studio v2 → v4.1.0 Continuous Development & Handover Guide (English)
+# AI Self-Media Tools · Studio v2 → v4.2.0 Continuous Development & Handover Guide (English)
 
 [中文版本](CONTINUOUS_DEVELOPMENT_STUDIO.zh.md) · [Documentation Index](index.md) · [Legacy Dev Log (v1.x)](CONTINUOUS_DEVELOPMENT.md) · [Main README](../README.en.md)
 
-## Studio v4.1.0 handover
+## Studio v4.2.0 handover
 
-This release retains the v4.0.0 artifact checks and delivery rules while updating audiences, weekly decisions, layouts, music and access. Validate every deployment against its own artifacts and receipts. The compatibility notes below preserve v3.1 connection, ledger and dashboard details. Use this section for current production rules.
+This release retains the existing final checks and delivery rules and adds WeChat cross-promotion, seven separate templates, topic-based music and dashboard checks. Validate every deployment against its own artifacts and receipts. The compatibility notes below preserve v3.1 connection, ledger and dashboard details. Use this section for current production rules.
 
 ### Account contracts and boundaries
 
@@ -16,13 +16,13 @@ Generation and acceptance both use `playbooks.get_playbook(platform)`. Juejin, Z
 | `zhihu` | 1280 × 720 cover, 1800–2800 units | Everyday question, comparison table and traceable citations, at least three figures |
 | `wechat` | 900 × 383 cover, 1800–2600 units | Workplace problem, safe center crop and checklist, at least three figures |
 | `xiaohongshu` | 1080 × 1440, 5–7 cards | Photographic cover, one step per card, diagram and comparison |
-| `bilibili` | 1920 × 1080, 60–120 seconds | Landscape experiment for curious beginners, `tech_pulse` |
-| `douyin_ai` | 1080 × 1920, 35–60 seconds | Everyday AI demo and common mistakes, `tech_pulse` |
-| `douyin_pet` | 1080 × 1920, 30–50 seconds | First-time pet care with veterinary disclaimer, `pet_warm` |
-| `shipinhao` | 1080 × 1920, 45–75 seconds | Practical tips for office workers, `office_lofi` |
-| `kuaishou` | 1080 × 1920, 30–55 seconds | Hands-on household tips, `tech_pulse` |
-| `youtube_shorts` | 1080 × 1920, 30–55 seconds | Everyday AI demo with English voice and word highlights, `global_upbeat` |
-| `tiktok` | 1080 × 1920, 25–45 seconds | Everyday tips with fast English voice and animated captions, `global_upbeat` |
+| `bilibili` | 1920 × 1080, 60–120 seconds | `bili_explainer` · Landscape chapters with a left outline and a right demo |
+| `douyin_ai` | 1080 × 1920, 35–60 seconds | `ai_chat_demo` · Dark chat bubbles for AI edits and corrections |
+| `douyin_pet` | 1080 × 1920, 30–50 seconds | `warm_journal` · Warm photo frames, soft dissolves and a veterinary disclaimer |
+| `shipinhao` | 1080 × 1920, 45–75 seconds | `light_magazine_split` · Light editorial split comparing a workplace mistake with its fix |
+| `kuaishou` | 1080 × 1920, 30–55 seconds | `street_bold_sticker` · Everyday scenes with bold yellow and black step stickers |
+| `youtube_shorts` | 1080 × 1920, 30–55 seconds | `yt_clean_tech` · Airy layout, highlighted English keywords and a fine progress bar |
+| `tiktok` | 1080 × 1920, 25–45 seconds | `tiktok_kinetic_pop` · Fast English cuts and bouncing words in the lower half |
 
 Juejin shows readers how to use a practical tool with a short runnable example, expected output and limits. The other ten accounts serve beginners. Choose one question from work or everyday life, demonstrate a solution and show how to check the source. Keep citations, figures, depth and compliance checks. Reserve the pet account for everyday pet care.
 
@@ -38,11 +38,24 @@ Juejin shows readers how to use a practical tool with a short runnable example, 
 
 1. Configure `STUDIO_WORKSPACE` and `STUDIO_AUTH_TOKEN_FILE` privately and restrict read access to the credential file. The default listener uses loopback. For direct NetBird access, set `STUDIO_EXTRA_BIND_HOST` to the device’s assigned RFC 6598 interface address. Admit only authorized peers through network policy. The second listener requires authentication and accepts only loopback or RFC 6598 addresses. Wildcard and public binds are rejected. A valid address alone cannot establish peer authorization.
 2. Distinct addresses share a port, process, ledger, session manager, dashboard and concurrency limit. If the second address is unavailable, the service retries binding every 15 seconds while loopback remains usable. To disable direct access, remove the extra setting and restart the service.
-3. Test loopback and an authorized peer separately. Unauthenticated requests to `/dashboard`, `/api/dashboard/*`, `/health` and `/mcp` should return 401. A signed-in browser can use a dashboard session. Health and MCP require request authentication. Writes must match the active listener’s `Host` and use a same-origin `Origin` when supplied. Authenticated cross-origin writes should return 403. Compare active strategy versions across both listeners. Confirm `4.1.0` via MCP `initialize` and 16 tools via `tools/list`. Loopback tests cannot establish peer reachability.
+3. Test loopback and an authorized peer separately. Unauthenticated requests to `/dashboard`, `/api/dashboard/*`, `/health` and `/mcp` should return 401. A signed-in browser can use a dashboard session. Health and MCP require request authentication. Writes must match the active listener’s `Host` and use a same-origin `Origin` when supplied. Authenticated cross-origin writes should return 403. Compare active strategy versions across both listeners. Confirm `4.2.0` via MCP `initialize` and 16 tools via `tools/list`. Loopback tests cannot establish peer reachability.
 
-### Modern music library
+### WeChat cross-promotion and readback
 
-In the private configuration identified by `STUDIO_LEGACY_CONFIG`, set `sources`, `license_grants`, `native_quality_script` and `native_quality_sha256` under `audio_plan_resolver`. Prefer local CC0 1.0 recordings with verified provenance. The resolver also accepts CC BY 4.0 with attribution details. In both cases, the grant record must cover the target platform, commercial use, derivatives and embedded background music. A royalty-free label alone is insufficient. Each source specifies `audio_path`, `record_path` and `category`. The corresponding `bgm_source.json` should document source, title, artist, licensing evidence, the same category and an allowed `style`. Catalog order carries no style information.
+Verify ownership and the destination account of each official image. Replace these placeholders with private absolute paths readable by the service account. Use restrictive file permissions such as `0600`. Keep originals, screenshots and videos containing codes, remote image links and raw receipts private.
+
+| Private setting | Original image | Placement |
+| --- | --- | --- |
+| `STUDIO_SHIPINHAO_QR_FILE=<CHANNELS_IMAGE>` | Official Channels code | Official Account article footer |
+| `STUDIO_WECHAT_MP_QR_FILE=<OFFICIAL_ACCOUNT_IMAGE>` | Square Official Account code | Separate Channels end card |
+
+1. **Official Account draft**. Check `wechat.html` for `<!-- studio:wechat-ecosystem-cta -->`. When saving the draft, upload the Channels image separately through `cgi-bin/media/uploadimg` and put the WeChat CDN image at the end. Fetch the draft independently through `cgi-bin/draft/get`. Check the single invitation, last image position and remote image details against the original. WeChat may strip comments or rewrite image URLs. Exclude the footer from both the body length and the three required illustrations. Verify `cross_promo_qr_embedded=true` in the archived `receipt.json` and check `verified`, `cross_promo_qr_at_end` and `cross_promo_qr_pixels_sha256` under `qc.readback`. Reconcile a failed readback with the existing draft before retrying.
+2. **Channels handoff**. Use a clear square Official Account image between 320 and 4096 pixels per side. Reserve 2.75 seconds after the main content, narration and captions for a centered 640 × 640 code and a music fade. Verify `outro_qr_embedded=true`, `outro_qr_size`, `outro_duration_s` and `outro_evidence`. Compare frames near the start, middle and end of the encoded outro with `evidence/shot_outro.png` and the original. Check the actual scan destination separately in WeChat. Image similarity verifies only the artwork.
+3. **Missing files and compliance**. A missing setting or file selects fixed text guidance and sets the corresponding flag to `false`. Never fabricate a code or count text guidance as a verified code. Only the exact approved copy inside the corresponding platform’s structured block is eligible. Continue blocking contact requests and external promotion in article or narration text. A failed upload, readback or final review must block acceptance.
+
+### Music installation and matching
+
+In the private configuration identified by `STUDIO_LEGACY_CONFIG`, set `sources`, `license_grants`, `native_quality_script` and `native_quality_sha256` under `audio_plan_resolver`. Prefer local CC0 1.0 recordings with verified provenance. The four base categories also accept CC BY 4.0 with attribution details. The two additional categories require CC0 1.0. In both cases, the grant record must cover the target platform, commercial use, derivatives and embedded background music. A royalty-free label alone is insufficient. Each source specifies `audio_path`, `record_path` and `category`. The corresponding `bgm_source.json` should document source, title, artist, licensing evidence, the same category and an allowed `style`. Catalog order carries no style information.
 
 | Category | Sound | Allowed styles |
 | --- | --- | --- |
@@ -50,8 +63,12 @@ In the private configuration identified by `STUDIO_LEGACY_CONFIG`, set `sources`
 | `office_lofi` | Relaxed office beats | `lofi_chillhop`, `lofi`, `chillhop` |
 | `pet_warm` | Acoustic guitar or light piano | `acoustic_guitar`, `soft_piano` |
 | `global_upbeat` | Upbeat pop drums | `upbeat_power_pop`, `pop_beat` |
+| `lifestyle_bright` | Bright lifestyle and food | `acoustic_pop`, `ukulele`, `light_electronic`, `pop_beat`, `acoustic_guitar`, `lofi_chillhop` |
+| `pet_playful` | Playful pet scenes | `playful_acoustic`, `ukulele`, `pizzicato`, `acoustic_guitar`, `soft_piano`, `playful_instrumental`, `lofi_chillhop` |
 
-Run `content_platform.studio.music.install_library(config)` with at least four tracks per category and at least 16 overall. The installer checks rights, spectral quality, file hashes and decoded audio fingerprints from the first 40 seconds before replacing `instrumentals/library.json`. Selection rotates tracks via `rotation.sqlite` and rechecks recording and provenance digests. Reject duplicates, missing rights or poor quality. Keep recordings, rights records and the catalog outside the public repository.
+1. **Prepare the library**. Keep at least four recordings in each of the first four categories. A recommended 21-track setup adds three `lifestyle_bright` and two `pet_playful` recordings to the 16 base tracks. Pass the complete list to `content_platform.studio.music.install_library(config, sources=sources)` or omit `sources` to use the private configuration. The installer checks rights, spectral quality, file hashes and decoded audio fingerprints from the first 40 seconds before replacing `instrumentals/library.json`. Keep recordings, rights records and the catalog private.
+2. **Describe the sound**. Listen to each recording and set `mood_tags`, `energy` and `avoid_topics` in its `bgm_source.json`. Use arrays of lowercase tags and an energy level of `low`, `medium` or `high`. Example moods include `["bright", "food", "lifestyle"]` for a lively kitchen demo and `["warm", "playful", "pet"]` for pet play. Use `[]` for no exclusions. Category defaults fill missing fields in older records while preserving the original rights evidence.
+3. **Verify selection**. Both topic and narration inform the scene. Apply exclusions before rotating the closest matches via `rotation.sqlite`. Cooking and household tips favor bright music. Playful pet scenes favor warm, lively music and resting pets favor gentle tracks. Exclude dark electronic music from household, food and pet topics. Automatic rotation omits `Strange Signal` and `Nocturne Op. 15 No. 1`. Recheck platform rights and audio and provenance hashes at selection. Stop on `no_matching_music` when no suitable track remains.
 
 ### Topic selection, orchestration and tracking
 
@@ -60,11 +77,13 @@ Run `content_platform.studio.music.install_library(config)` with at least four t
 3. Optional `viral-snapshot.json` belongs in the workspace root. It contains `source_statuses` and `samples`. Eligible `douyin` and `xiaohongshu` samples have timezone-aware `published_at` and `observed_at` timestamps. Publication cannot follow observation. Observations must be less than seven days old and cannot be in the future. Only native evidence accepted by `hot_viral_intelligence` contributes to ranking. Leave missing, stale, insufficient or failed sources unmeasured.
 4. The weekly review combines 30-day first-party weights, comparable content structures and current heat. `trend_intelligence.accounts` in `weekly_strategy.json` holds each account’s topic, hook, long-tail terms, tags and engagement prompt. The dashboard reads the active version. Refresh counters with `studio_sync_metrics` before a manual review when needed.
 
+**Check rankings.** Compare `status`, `count` and `matched` under `pre_analysis_report.sources`. Sample titles for popular science, mobile and office productivity, household tips, AI curiosities and everyday pet care. Keep gossip and sensitive topics out. Preserve zero matches when no collected titles qualify. Report throttling and unavailable sources separately.
+
 **Verify the analysis.** After refreshing metrics manually, call `studio_review_week` and track the job to completion. Compare the active SQLite strategy with `weekly_strategy.json` and open `pre_analysis_report` in the weekly strategy panel. Check observation time, cache status, source availability, sample counts, matches, `keywords`, `patterns` and `snapshot_status`. First-party results cover 30 Beijing calendar days. Views, likes and saves are separate sums. Completion rate is the mean across measured works. Check each field’s sample count and leave missing values empty. Initial setup and offline reviews skip live collection.
 
-**Verify the choice.** Inspect the topic, `topic_reason`, hook, keywords and results under `accounts`. The four non-video accounts have a null `visual_recipe`. Video production derives allowed parameters from the active report and the requested topic. Douyin AI and Kuaishou divide animated word highlights (`kinetic_pop`) and two-tone step badges (`bold_headline`) according to signals. WeChat Channels uses step badges. Pet videos use serif captions and soft dissolves (`warm_journal`). Bilibili has landscape chapters and side cards (`bili_explainer`). YouTube Shorts uses bold English hooks and word emphasis (`global_shorts`). TikTok can switch to the faster pop layout.
+**Verify the choice.** Inspect the topic, `topic_reason`, hook, keywords and results under `accounts`. The four non-video accounts have a null `visual_recipe`. Each video account has its own template in the table above. The active report and topic guide pacing, transitions, camera moves and highlights. Compare representative frames from all seven finished videos side by side. Pay special attention to the backgrounds, brightness, caption placement and motion of Channels versus Kuaishou and Shorts versus TikTok.
 
-Inspect each video’s `receipt.json` for `template_id`, `pacing`, `transitions`, `camera_moves`, `highlight`, `accent`, `bgm_mood` and `reason` under `visual_recipe`. Check `bgm.id`, `bgm.category` and `bgm.style`. Compare the shots and transitions in `cinema_evidence.json` with sampled frames. Only count a Remotion render when `renderer=remotion+ffmpeg`. For a fallback, preserve the cause, actual renderer and full review.
+Inspect each video’s `receipt.json` for `template_id`, `pacing`, `transitions`, `camera_moves`, `highlight`, `accent`, `bgm_mood` and `reason` under `visual_recipe`. `bgm.category` identifies the account’s planned category. `bgm.semantic_pool` identifies the actual recording family. Check `bgm.id`, `bgm.style` and `bgm_match_reason`. Compare the shots and transitions in `cinema_evidence.json` with sampled frames. Only count a Remotion render when `renderer=remotion+ffmpeg`. For a fallback, preserve the cause, actual renderer and full review.
 
 For long jobs, start `studio_run_workflow` and poll `studio_job_status`. To prepare just one platform, pass a single-item `platforms` array such as `["juejin"]` to `studio_generate_bundle`. Include traceable public `evidence_urls` and reproduction details. Select only the required accounts to avoid unnecessary rendering. A global topic must never override the pet-only lane.
 
@@ -74,7 +93,7 @@ For long jobs, start `studio_run_workflow` and poll `studio_job_status`. To prep
 2. **Article depth**. The master requires 2200–3000 units. `gates.body_chars` counts each Chinese character or contiguous alphanumeric word and excludes image markup and URLs. Require three distinct level-two sections and a runnable example, comparison table or diagnostic checklist. Additional rules apply to code and citations. Allow two revisions. For a short article that passes the other checks, request independent analysis sections to fill the measured gap. Drop repeated passages and preserve complete sections and the original ending. Rewrite other rejections using specific feedback. Repeat the full review each time. Reject unresolved failures before generating illustrations.
 3. **In-body illustrations**. `articles_visuals.py` uses `article_illustrator` to identify key passages and generates one sketched flow diagram plus two targeted section images from English visual briefs. `asset_cache` keys include platform, topic, section and prompt. Cache hits undergo review again. Compare file digests and decoded pixels for duplication. `asset_semantic_review` validates observations, subjects, relevance explanations and scores. Missing observations or scores below 0.72 require regeneration. Reject after a failed retry.
 4. **Cover**. Standard channels try licensed stock, Cloudflare and OpenAI Codex in order. Juejin and Zhihu start with Cloudflare. Generate a text-free background and use Chromium for typography. Check contrast, crop safety, OCR, composition, lighting, legibility and distortions. Require at least 8.5/10, allowing up to two redraws. Match `cover.review.json`, the final SHA-256 and the archive receipt.
-5. **Video and sound**. Check 4–6 scenes, background reviews, camera movement, transitions and captions. Remotion concurrency is capped at four. Record any overlay failure and apply the same acceptance criteria to enhanced FFmpeg rendering. Verify voice ducking with `sidechaincompress`, a `loudnorm` target of −14 LUFS, 44.1 kHz stereo, music provenance and sampled frames. The three-track JianYing draft follows each platform's canvas. Desktop opening and re-export require independent verification.
+5. **Video and sound**. Check 4–6 scenes, background reviews, camera movement, transitions and captions. Remotion concurrency is capped at four. Record any overlay failure and keep fallback renders for local preview only. Verify voice ducking with `sidechaincompress`, a `loudnorm` target of −14 LUFS, 44.1 kHz stereo, music provenance and sampled frames. The three-track JianYing draft follows each platform's canvas. Desktop opening and re-export require independent verification.
 6. **Compliance**. Retain privacy redaction, platform restrictions, anti-slop checks, visible and embedded AI disclosures under GB 45438-2025, and pet health safeguards. Fix content and repeat review after any mandatory rejection.
 
 ### Readback and incident handling
@@ -87,7 +106,7 @@ For long jobs, start `studio_run_workflow` and poll `studio_job_status`. To prep
 
 ## v3.1 compatibility notes and history
 
-> The connection and ledger reference below is retained for migration. Earlier workflows, aspect ratios, tool examples and measurements do not establish v4.1.0 acceptance.
+> The connection and ledger reference below is retained for migration. Earlier workflows, aspect ratios, tool examples and measurements do not establish v4.2.0 acceptance.
 
 ## Studio v3.1.0 handover
 
@@ -163,6 +182,7 @@ Unauthenticated requests to `/dashboard` and `/api/dashboard/*` should return 40
 2. Change the dates or toggle history and check the counts on all 11 platform buttons. Select a platform and verify that the list and summary update together. Check the total, verified and marked-as-published counts. Select the same platform again or choose All to clear the selection.
 3. Match metrics by platform and `job_id`. If a metric lacks a job ID, require an exact title unique across all deliveries on that platform. Use the latest observation per work and field. Sum views, likes and saves. Average completion rates and flywheel scores separately over works with values. Count measured zeros and show “—” for missing data.
 4. For ready deliveries with an archive path and status `verified`, `local` or `pending`, check that the local `receipt.json` matches the platform and job ID. A missing cover alone leaves a delivery current. When `has_cover=false`, show a platform color tile and skip the thumbnail request. Include history to inspect unverified legacy receipts, retired deliveries and unfinished work with their reasons. Load up to two previews at a time near the viewport. Each is bounded to 192 × 256 pixels and the original is preserved.
+5. Check `today` in `deliveries` and inspect each entry’s `created_day`, `is_current`, `history_reason`, `metrics` and `has_cover`. Open the visual and music details to verify `template_id`, `bgm.id`, `bgm.semantic_pool` and `bgm_match_reason`. WeChat badges use `cross_promo_qr_embedded` and `outro_qr_embedded`. Treat absent legacy fields as unverified.
 
 **Moving and restoring archives.** Before moving an old test directory, set `archive_status` to `retired` in its `studio_archives.detail`. Keep the original status, receipt, retirement time and reason. Never delete ledger records. The panel classifies unmarked moves as historical on the next read without modifying the ledger. Restore the directory in place and refresh to recheck. Explicitly retired entries stay in history.
 

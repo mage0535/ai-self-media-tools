@@ -3,7 +3,7 @@ import {AbsoluteFill, Composition, registerRoot, useCurrentFrame, useVideoConfig
 
 const sans = '"Noto Sans CJK SC", "DejaVu Sans", sans-serif';
 const latin = '"DejaVu Sans", "Noto Sans CJK SC", sans-serif';
-const journal = '"Noto Serif CJK SC", "Noto Sans CJK SC", serif';
+const journal = '"Noto Sans CJK SC", sans-serif';
 const clamp = x => Math.max(0, Math.min(1, x));
 const number = n => String(n).padStart(2, "0");
 const shade = "0 5px 4px #10101499, 0 2px 16px #10101499";
@@ -29,14 +29,14 @@ function Karaoke({cue,t,recipe,accent,english,pop}) {
   if (!cue) return null;
   const tokens = cue.tokens;
   const active = tokens.findLastIndex(token => token.start <= t);
-  const pulse = clamp((t - tokens[Math.max(0,active)].start) * 8 * rates[recipe.pacing]);
+  const pulse = clamp((t - tokens[Math.max(0,active)].start) * 5 * rates[recipe.pacing]);
   return <Subtitle cue={cue} y={pop?70:72} size={pop?90:84} font={english?latin:sans}
-    width={786} style={{...stroke, lineHeight:1.37}}>
+    width={800} style={{...(pop?stroke:{textShadow:shade}), lineHeight:1.37}}>
     {tokens.map(({word,leading,tail},i) => {
       const on = i === active;
       const numeric = recipe.highlight === "number" && /[0-9一二三四五六七八九十]/u.test(word);
       const lit = on || numeric;
-      const lift = on ? Math.sin(Math.PI * pulse) : 0;
+      const lift = on && pop ? Math.sin(Math.PI * clamp(pulse+.18)) : 0;
       return <React.Fragment key={i}>{leading}
         <span style={{display:"inline-block", position:"relative", color:lit?accent:"white",
           transform:"translateY("+(-11*lift)+"px) scale("+(1+(pop?0.15:0.07)*lift)+")"}}>
@@ -48,127 +48,196 @@ function Karaoke({cue,t,recipe,accent,english,pop}) {
   </Subtitle>;
 }
 
-function KineticPop(props) {
-  const {s,age,accent,english} = props;
-  const spring = 1 - Math.exp(-8*age) * Math.cos(16*age);
-  const [before, digit, after] = s.headline.split(/(\d+[%×x]?)/,3);
-  const keyDigit = digit && s.headline === before+digit+after;
+function ChatDemo({s,cue,enter,age,accent}) {
+  const answer=1-Math.pow(1-clamp((age-.45)/.33),3);
+  const bubble=(text,human,t)=> <div style={{position:"absolute",left:human?245:82,right:human?116:240,
+    top:human?314:480, opacity:t, transform:"translateY("+((1-t)*28)+"px)",
+    fontSize:fitted(text,51,626),fontWeight:800,borderRadius:human?"45px 45px 8px 45px":"45px 45px 45px 8px",
+    padding:"25px 35px 31px",background:human?"#212E44":accent,color:human?"white":"#091923",
+    boxShadow:human?"0 8px 40px #0006":"0 0 54px #6FFFE04D", whiteSpace:"nowrap"}}>{text}</div>;
   return <>
-    <div style={{position:"absolute", left:"50%", top:"17%",
-      transform:"translateX(-50%) rotate(-4deg) scale("+(0.7+0.3*spring)+")"}}>
-      <div style={{position:"absolute",inset:"-18px -26px",borderRadius:22,background:"#141025",
-        transform:"skewX(-9deg)",boxShadow:"9px 10px 0 "+accent}}/>
-      <div style={{position:"relative",whiteSpace:"nowrap",fontSize:fitted(s.headline,91,755),
-        fontWeight:900,color:accent}}>
-        {keyDigit ? <>{before}<span style={{display:"inline-block",color:"white",margin:"0 9px",
-          transform:"scale("+(1.25+.27*Math.sin(10*age)*Math.exp(-2*age))+")"}}>{digit}</span>{after}</> : s.headline}
-      </div>
-      <svg width="100" height="88" viewBox="0 0 100 88" style={{position:"absolute",left:-56,
-        top:-74,transform:"scale("+spring+")"}} fill="none" stroke={accent} strokeWidth={12} strokeLinecap="round">
-        <path d="M30 45L10 34 M52 29L41 9 M76 26L79 10"/>
-      </svg>
+    <AbsoluteFill style={{background:"linear-gradient(#070C1A 0%, #070C1ADC 26%, transparent 45%, transparent 60%, #070C1AEF 80%)"}}/>
+    <div style={{position:"absolute",left:90,top:188,fontSize:40,fontFamily:latin,color:accent,fontWeight:800}}>
+      AI　/　{number(s.scene)}
     </div>
-    <Karaoke {...props} english={english} pop/>
+    <div style={{position:"absolute",right:115,top:172,fontWeight:900,fontSize:fitted(s.headline,57,638),
+      transform:"translateX("+((1-enter)*80)+"px)"}}>{s.headline}</div>
+    {bubble(s.mistake || s.headline,true,enter)}
+    {answer>0 ? bubble(s.correction || s.headline,false,answer) :
+      <div style={{position:"absolute",left:120,top:455,fontSize:68,color:accent}}>•••</div>}
+    <Subtitle cue={cue} y={73} width={800} size={83} style={{...stroke, lineHeight:1.39}}/>
   </>;
 }
 
 function WarmJournal({s,cue,enter,t,accent,brand}) {
   const settle=cue?clamp((t-cue.start)*4):0;
   return <>
-    <div style={{position:"absolute",inset:"9% 5% 13%",borderRadius:95,
-      boxShadow:"0 0 0 260px #fdddb12b, inset 0 0 120px #431f0e38",
-      border:"5px solid #fff2d5d6"}}/>
-    <div style={{position:"absolute",top:"13%",left:"50%",color:"#482b21",
-      transform:"translateX(-50%) rotate("+(1.5-4*enter)+"deg)",background:"#fff3d9",borderRadius:12,
-      padding:"18px 37px 25px",boxShadow:"0 8px 29px #482b2144",textAlign:"center"}}>
-      <div style={{position:"absolute",width:210,height:40,top:-22,left:"34%",background:accent,
-        opacity:.85,transform:"rotate(-5deg)"}}/>
-      <div style={{fontSize:30,letterSpacing:4,marginBottom:8,fontWeight:600}}>{brand} · {number(s.scene)}</div>
-      <div style={{fontFamily:journal,fontWeight:700,whiteSpace:"nowrap",
-        fontSize:fitted(s.headline,67,718,journal,700)}}>{s.headline}</div>
+    <div style={{position:"absolute",left:84,top:302,width:912,height:863,borderRadius:54,
+      boxShadow:"0 0 0 38px #FFFDF7, 0 26px 42px 42px #81542C1A, 0 0 0 1600px #FAE9D0"}}/>
+    <div style={{position:"absolute",width:240,height:66,top:235,left:408,background:accent,
+      borderRadius:12,opacity:.84,transform:"rotate(-5deg)"}}/>
+    <div style={{position:"absolute",top:170,left:110,fontSize:41,letterSpacing:6,color:"#805934",fontWeight:700}}>
+      {brand}　{number(s.scene)}
     </div>
-    <Subtitle cue={cue} font={journal} y={73} size={74} width={769}
-      style={{padding:"15px 33px 25px",borderRadius:42,background:"#311c18d9",textShadow:"0 3px 4px #1e120f",
-        marginTop:10*(1-settle),borderBottom:"5px solid "+accent}}/>
+    <svg width="120" height="110" viewBox="0 0 100 100" fill="#C97B51"
+      style={{position:"absolute",top:143,right:138,transform:"rotate("+(10+9*enter)+"deg)"}}>
+      <ellipse cx="50" cy="65" rx="25" ry="19"/><ellipse cx="20" cy="45" rx="8" ry="12"/>
+      <ellipse cx="38" cy="28" rx="9" ry="13"/><ellipse cx="62" cy="28" rx="9" ry="13"/>
+      <ellipse cx="80" cy="45" rx="8" ry="12"/>
+    </svg>
+    <div style={{position:"absolute",left:"50%",top:1226,color:"#593224",whiteSpace:"nowrap",
+      fontSize:fitted(s.headline,76,784,journal,700),fontFamily:journal,fontWeight:700,
+      transform:"translateX(-50%) rotate("+(-1.8*enter)+"deg)"}}>{s.headline}</div>
+    <Subtitle cue={cue} y={77} size={76} width={775}
+      style={{padding:"14px 38px 25px",borderRadius:64,background:"#4B3327",marginTop:11*(1-settle),
+        fontFamily:'"Noto Sans CJK SC", sans-serif',WebkitTextStroke:"2px white"}}/>
   </>;
 }
 
-function BoldHeadline({s,cue,enter,scenes,accent,recipe,account}) {
-  const first = s.scene === 1;
-  const badge = first ? "先看这里" : s.scene === scenes.length ? "划重点" : "第 "+(s.scene-1)+" 步";
-  const lines = cue?.text.split("\n") || [];
-  const reverse = account === "kuaishou";
+function LightMagazine({s,cue,accent,enter,scenes}) {
   return <>
-    <div style={{position:"absolute",left:"8%",right:"10%",top:"12%",display:"flex",alignItems:"center",
-      flexDirection:reverse?"row-reverse":"row",background:"#0a1d29e6",borderRadius:42,padding:13,
-      gap:23,transform:"translateX("+((reverse?1:-1)*70*(1-enter))+"px)"}}>
-      <div style={{background:accent,color:"#0b1820",borderRadius:32,fontWeight:900,
-        padding:"22px 23px",fontSize:44,whiteSpace:"nowrap"}}>{badge}</div>
-      <div style={{flex:1,textAlign:"center",fontWeight:900,whiteSpace:"nowrap",
-        fontSize:fitted(s.headline,65,590)}}>{s.headline}</div>
+    <div style={{position:"absolute",left:90,top:171,color:accent,fontWeight:900,fontSize:52}}>
+      职场手账　<span style={{fontFamily:latin,fontSize:32}}>WORK NOTES</span>
     </div>
-    <Subtitle cue={cue} size={82} width={775} y={72} style={{lineHeight:1.48}}>
-      {lines.map((line,i)=><div key={i} style={{width:"fit-content",margin:"0 auto 6px",
-        background:"#081823f2",borderRadius:18,padding:"0 23px 9px",color:i?accent:"white",
-        boxShadow:recipe.highlight==="phrase"?"-8px 0 "+accent:"none"}}>{line}</div>)}
+    <div style={{position:"absolute",right:110,top:188,color:accent,fontFamily:latin,fontSize:32}}>
+      {number(s.scene)} / {number(scenes.length)}
+    </div>
+    <div style={{position:"absolute",left:0,top:280,height:438,width:"100%",
+      background:"linear-gradient(#051C2144,transparent)"}}/>
+    <div style={{position:"absolute",left:84,top:349,padding:"15px 27px 24px",fontWeight:900,
+      background:"#FFFDF4",color:"#143C36",fontSize:fitted(s.headline,65,780),boxShadow:"0 8px 24px #1234"}}>
+      {s.headline}
+    </div>
+    <div style={{position:"absolute",top:908,left:81,right:99,borderRadius:25,background:"white",
+      boxShadow:"0 12px 34px #17392A19",overflow:"hidden",transform:"translateY("+((1-enter)*40)+"px)"}}>
+      {[[s.mistake,"常见踩坑"],[s.correction,"AI 正确做法"]].map(([copy,label],i)=>
+        <div key={i} style={{display:"flex",alignItems:"center",gap:22,padding:"33px 29px 38px",
+          background:i?"#DEEFE8":"#FFFDF9",color:i?accent:"#87422E"}}>
+          <div style={{fontSize:35,width:210,fontWeight:700,whiteSpace:"nowrap"}}>{label}</div>
+          <div style={{fontSize:fitted(copy||s.headline,52,595),color:"#16332D",fontWeight:900,whiteSpace:"nowrap"}}>
+            {copy||s.headline}</div>
+        </div>)}
+    </div>
+    <Subtitle cue={cue} y={72} size={79} width={785}
+      style={{background:"#123E36",borderRadius:22,padding:"15px 35px 26px",lineHeight:1.4}}/>
+  </>;
+}
+
+function MagazineOutro({outro}) {
+  const [guide,benefit] = outro.text.split("｜");
+  return <AbsoluteFill style={{background:"radial-gradient(ellipse at top left,#FFFDF4,#F2EDDF)",color:"#173C35",
+    alignItems:"center",justifyContent:"center",fontWeight:800}}>
+    <div style={{fontSize:34,color:"#357867",fontFamily:latin,letterSpacing:8}}>WORK NOTES</div>
+    <div style={{marginTop:32,fontSize:fitted(guide,64,870),marginBottom:64,whiteSpace:"nowrap"}}>{guide}</div>
+    {outro.side>0 && <div style={{width:outro.side+92,height:outro.side+92,position:"absolute",
+      top:"50%",left:"50%",transform:"translate(-50%,-50%)",boxShadow:"0 30px 68px #36634C26",
+      borderRadius:38,background:"white"}}/>}
+    {outro.side>0 && <div style={{height:outro.side+88}}/>}
+    <div style={{fontSize:56,marginTop:72,color:"#185A4D"}}>{benefit}</div>
+  </AbsoluteFill>;
+}
+
+function StreetSticker({s,cue,age,scenes,accent}) {
+  const spring=1-Math.exp(-6*age)*Math.cos(17*age);
+  const badge=s.scene===1?"先看这里":s.scene===scenes.length?"别忘了":"第 "+(s.scene-1)+" 步";
+  return <>
+    <div style={{position:"absolute",left:102,top:233,transform:"rotate(-5deg) scale("+(0.68+.32*spring)+")",
+      transformOrigin:"left center",fontWeight:900}}>
+      <div style={{background:"#EF3825",padding:"12px 38px 18px",width:"fit-content",fontSize:48,
+        borderRadius:"34px 34px 0 0",boxShadow:"8px 0 #19170B"}}>{badge}</div>
+      <div style={{fontSize:fitted(s.headline,89,735),padding:"12px 40px 30px",background:accent,
+        color:"#141310",borderRadius:"0 26px 26px 26px",boxShadow:"10px 12px 0 #19170B",whiteSpace:"nowrap"}}>
+        {s.headline}</div>
+    </div>
+    <Subtitle cue={cue} size={82} width={785} y={72} style={{lineHeight:1.47}}>
+      {cue?.text.split("\n").map((line,i)=><div key={i} style={{width:"fit-content",margin:"0 auto 9px",
+        background:"#131315",borderRadius:17,padding:"0 25px 10px",boxShadow:"-10px 0 "+(i?accent:"#F53925")}}>{line}</div>)}
     </Subtitle>
   </>;
 }
 
-function BiliExplainer({scenes,s,cue,enter,accent,phase,recipe}) {
-  const index = s.scene - 1;
-  const end = index === scenes.length-1;
+function BiliExplainer({scenes,s,cue,enter,accent,phase}) {
+  const index=s.scene-1;
   return <>
-    <div style={{position:"absolute",left:"8%",right:"8%",top:"11%",display:"flex",gap:10}}>
-      {scenes.map((chapter,i)=><div key={i} style={{flex:1,background:"#071624df",borderRadius:17,
-        fontWeight:800,textAlign:"center",fontSize:33,color:index===i?accent:"white",padding:"9px 0 16px"}}>
+    <div style={{position:"absolute",left:146,top:115,fontWeight:800,color:accent,fontSize:42}}>生活实验桌</div>
+    <div style={{position:"absolute",left:631,right:122,top:86,display:"flex",gap:10}}>
+      {scenes.map((chapter,i)=><div key={i} style={{flex:1,fontWeight:800,fontSize:30,
+        textAlign:"center",color:i===index?accent:"#D3DFE9"}}>
         {number(i+1)}　{i===0?"问题":i===scenes.length-1?"回顾":"要点 "+i}
-        <div style={{height:5,marginTop:7,borderRadius:5,background:accent,
-          width:(i<index?100:i===index?phase*100:0)+"%"}}/>
+        <div style={{height:7,marginTop:9,borderRadius:6,background:"#274259",overflow:"hidden"}}>
+          <div style={{height:"100%",background:accent,width:(i<index?100:i===index?phase*100:0)+"%"}}/>
+        </div>
       </div>)}
     </div>
-    <div style={{position:"absolute",left:"8%",top:"31%",width:512,borderRadius:34,
-      background:"linear-gradient(125deg,#061524f7,#0a283bdb)",padding:"36px 39px 44px",
-      transform:"translateX("+(-65*(1-enter))+"px)",boxShadow:"0 15px 40px #07151e4d"}}>
-      <div style={{display:"flex",alignItems:"center",gap:20,color:accent,fontWeight:800,fontSize:38}}>
-        <div style={{width:80,height:80,textAlign:"center",lineHeight:"80px",background:accent,
-          color:"#091925",borderRadius:"50%",fontFamily:latin,
-          transform:"scale("+(0.8+0.2*enter+(recipe.highlight==="number" ? .1*Math.sin(phase*3.14):0))+")"}}>{number(s.scene)}</div>
-        {!index?"从这里开始":end?"记住这一点":"一起试一试"}
-      </div>
-      <div style={{marginTop:17,fontSize:fitted(s.headline,71,837),fontWeight:850,
-        lineHeight:1.33,overflowWrap:"anywhere",textWrap:"balance"}}>{s.headline}</div>
+    <div style={{position:"absolute",left:147,width:450,top:228,height:564,display:"flex",
+      flexDirection:"column",justifyContent:"space-between"}}>
+      <div style={{position:"absolute",left:30,top:33,bottom:33,width:4,background:"#34546F"}}/>
+      {scenes.map((chapter,i)=><div key={i} style={{display:"flex",position:"relative",alignItems:"center",gap:20,
+        color:i===index?"white":"#B5CBDC",transform:"translateX("+(i===index?-24*(1-enter):0)+"px)"}}>
+        <div style={{fontSize:25,flexShrink:0,fontWeight:800,fontFamily:latin,width:62,height:62,lineHeight:"62px",
+          borderRadius:"50%",background:i===index?accent:"#1C3B54",color:i===index?"#052235":"white",textAlign:"center"}}>
+          {number(i+1)}</div>
+        <div style={{fontSize:fitted(chapter.headline,i===index?45:39,358),fontWeight:i===index?900:600,
+          whiteSpace:"nowrap"}}>{chapter.headline}</div>
+      </div>)}
     </div>
-    <Subtitle cue={cue} y={81} width={1510} size={67}
-      style={{background:"#06101be0",borderRadius:21,padding:"13px 37px 18px",textShadow:shade}}/>
+    <Subtitle cue={cue} y={85} width={1510} size={67} style={{padding:"13px 37px 18px",textShadow:shade}}/>
   </>;
 }
 
-function GlobalShorts(props) {
-  const {s,enter,age,accent} = props;
-  const opening = s.scene === 1;
-  const hook = s.headline.toUpperCase();
+function CleanTech(props) {
+  const {s,enter,accent,phase,scenes}=props;
   return <>
-    <div style={{position:"absolute",left:"9%",top:opening?"16%":"14%",width:820,
-      fontFamily:latin,fontWeight:900,transform:"translateY("+(22*(1-enter))+"px)"}}>
-      <div style={{width:openWidth(age),height:15,background:accent,marginBottom:17}}/>
-      <div style={{fontSize:fitted(hook,opening?105:81,1420,latin),lineHeight:1.05,
-        letterSpacing:-2,overflowWrap:"anywhere",textWrap:"balance",...stroke}}>{hook}</div>
+    <AbsoluteFill style={{background:"linear-gradient(transparent 53%, #071E29E0 72%, #071E29E0 78%, transparent 93%)"}}/>
+    <div style={{position:"absolute",left:0,top:0,width:"100%",height:484,background:"#F4FAF8"}}/>
+    <div style={{position:"absolute",left:96,top:202,width:838,color:"#092D31",fontFamily:latin,
+      transform:"translateY("+(28*(1-enter))+"px)"}}>
+      <div style={{fontSize:34,letterSpacing:5,color:"#13665A",fontWeight:700}}>FIELD TEST　{number(s.scene)}</div>
+      <div style={{fontSize:fitted(s.headline,86,1380,latin),lineHeight:1.08,fontWeight:900,
+        letterSpacing:-2,marginTop:23,textWrap:"balance",overflowWrap:"anywhere"}}>{s.headline}</div>
+    </div>
+    <div style={{position:"absolute",left:92,right:115,top:472,height:7,background:"#AACFC8"}}>
+      <div style={{height:"100%",width:(100*(s.scene-1+phase)/scenes.length)+"%",background:"#086F61"}}/>
     </div>
     <Karaoke {...props}/>
   </>;
 }
-const openWidth = age => 54+165*clamp(age*2);
+
+function KineticPop(props) {
+  const {s,age,accent}=props;
+  const spring=1-Math.exp(-7*age)*Math.cos(15*age);
+  const title=s.headline.toUpperCase();
+  return <>
+    <div style={{position:"absolute",left:100,top:282,transformOrigin:"left center",
+      transform:"rotate(-6deg) scale("+(0.7+0.3*spring)+")"}}>
+      <div style={{position:"absolute",inset:"-25px -35px",background:"#15112B",borderRadius:65,
+        boxShadow:"12px 14px 0 "+accent}}/>
+      <div style={{position:"absolute",left:63,bottom:-76,width:0,height:0,borderTop:"62px solid #15112B",
+        borderRight:"57px solid transparent"}}/>
+      <div style={{position:"relative",fontSize:fitted(title,87,755,latin),fontFamily:latin,
+        whiteSpace:"nowrap",fontWeight:900,color:"#8CFFF2"}}>{title}</div>
+      <svg width="100" height="88" viewBox="0 0 100 88" style={{position:"absolute",left:-56,
+        top:-97,transform:"scale("+spring+")"}} fill="none" stroke={accent} strokeWidth={12} strokeLinecap="round">
+        <path d="M30 45L10 34 M52 29L41 9 M76 26L79 10"/>
+      </svg>
+    </div>
+    <Karaoke {...props} pop/>
+  </>;
+}
 
 const layouts = {
-  kinetic_pop:KineticPop, warm_journal:WarmJournal, bold_headline:BoldHeadline,
-  bili_explainer:BiliExplainer, global_shorts:GlobalShorts,
+  ai_chat_demo:ChatDemo, warm_journal:WarmJournal, light_magazine_split:LightMagazine,
+  street_bold_sticker:StreetSticker, bili_explainer:BiliExplainer,
+  yt_clean_tech:CleanTech, tiktok_kinetic_pop:KineticPop,
 };
 
 function Overlay(props) {
   const {scenes,cues,recipe} = props;
   const {fps} = useVideoConfig();
   const t = useCurrentFrame()/fps;
+  if(props.account==="shipinhao" && props.outro && t>=props.outro.start) {
+    return <AbsoluteFill style={{fontFamily:sans}}><MagazineOutro outro={props.outro}/></AbsoluteFill>;
+  }
   const s = scenes.find(x=>t>=x.start_s && t<x.end_s) || scenes.at(-1);
   const cue = cues.find(x=>t>=x.start && t<x.end);
   const age = (t-s.start_s)*rates[recipe.pacing];

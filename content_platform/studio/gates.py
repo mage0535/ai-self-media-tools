@@ -8,6 +8,7 @@ import re
 import shutil
 import struct
 import subprocess
+import unicodedata
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -75,8 +76,20 @@ _EVIDENCE_PATTERNS: tuple[re.Pattern[str], ...] = (
 _PLATFORM_ABSOLUTE_RE = re.compile(
     r"(?:全网最[强好快低]|绝对有效|100%\s*(?:成功|有效|准确)|稳赚不赔|包治百病|史上第一)"
 )
+WECHAT_ECOSYSTEM_CTA = {
+    "wechat": "长按识别下方二维码，关注【马吉克AI】视频号，看 1 分钟小白实操演示",
+    "shipinhao": "微信扫码关注公众号【马吉克AI】｜领取完整图文步骤与模板",
+}
+WECHAT_ECOSYSTEM_TEXT = {
+    "wechat": "在微信搜索视频号【马吉克AI】，看 1 分钟小白实操演示",
+    "shipinhao": "在微信搜索公众号【马吉克AI】｜查看完整图文步骤与模板",
+}
 _HARD_FUNNEL_RE = re.compile(
-    r"(?:加\s?[Vv微]|威信|vx[:：\s]|微信[号：:]\s*[A-Za-z0-9_-]+|私聊免费领|扫(?:描)?下方二维码)"
+    r"(?:加\s*(?:一下|个|我的?|好友)?\s*(?:[V微]|WeChat)|威信|V信|vx(?:号|[:：\s])|微\s*信\s*[号：:]|私聊免费领|扫(?:描)?下方二维码"
+    r"|(?:扫(?:描)?码|长按识别|扫描|识别).{0,8}(?:二维码|关注|加群|添加|领取)"
+    r"|(?:关注|搜索|私信|转到|前往|跳转至).{0,16}(?:微信|视频号|公众号|小红书|知乎|掘金)"
+    r"|(?:我的|私聊|联系|联系我|私信我).{0,3}(?:微信|WeChat|VX)|(?:add|message) me on wechat"
+    r"|(?:小红书|知乎|掘金|视频号|公众号).{0,6}(?:私信我|找我|领资料|领取资料))", re.IGNORECASE
 )
 
 _PET_UNSAFE_CLAIM_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -227,12 +240,19 @@ class AntiSlopGate:
 class PlatformComplianceGate:
     """Catch advertising-law absolutes and hard-funnel triggers that cause platform shadowbans."""
 
-    def audit(self, text: str) -> GateResult:
+    def audit(self, text: str, *, platform: str = "", ecosystem_cta: bool = False) -> GateResult:
+        # Only the renderer calls this for an isolated, fixed footer. Never exempt a whole post.
+        if ecosystem_cta:
+            allowed = (ecosystem_cta is True and platform in WECHAT_ECOSYSTEM_CTA
+                       and text in (WECHAT_ECOSYSTEM_CTA[platform], WECHAT_ECOSYSTEM_TEXT[platform]))
+            return GateResult(name="platform_compliance", passed=allowed, score=100 if allowed else 0,
+                              findings=[] if allowed else [{"kind": "hard_funnel_trigger"}])
         findings: list[dict[str, Any]] = []
         hints: list[str] = []
         for match in _PLATFORM_ABSOLUTE_RE.finditer(text):
             findings.append({"kind": "absolute_claim", "term": match.group(0)})
-        for match in _HARD_FUNNEL_RE.finditer(text):
+        normalized = re.sub(r"[\u200b-\u200f\ufeff]", "", unicodedata.normalize("NFKC", text))
+        for match in _HARD_FUNNEL_RE.finditer(normalized):
             findings.append({"kind": "hard_funnel_trigger", "term": match.group(0)})
         if any(f["kind"] == "absolute_claim" for f in findings):
             hints.append("替换绝对化用语（最/第一/100%/包治），改为限定条件下的实测说明")

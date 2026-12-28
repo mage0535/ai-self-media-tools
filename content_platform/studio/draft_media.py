@@ -36,10 +36,12 @@ class _Article(HTMLParser):
         self.images = []
         self.text = []
         self.hidden = 0
+        self.last_image_at = -1
 
     def handle_starttag(self, tag, attrs):
         if tag == "img":
             values = dict(attrs)
+            self.last_image_at = -1 if self.hidden else len(self.text)
             self.images.append(values.get("data-src") or values.get("src") or "")
         elif tag in {"script", "style"}:
             self.hidden += 1
@@ -58,6 +60,24 @@ def html_parts(body: str) -> tuple[str, list[str]]:
     parsed.feed(body)
     parsed.close()
     return "\n".join(parsed.text), parsed.images
+
+
+def wechat_qr_tail(content: str) -> str:
+    """Check visible placement, since WeChat can drop comments and change CDN paths."""
+    from .gates import WECHAT_ECOSYSTEM_CTA
+
+    parsed = _Article()
+    parsed.feed(content)
+    parsed.close()
+    split = parsed.last_image_at
+    before = re.sub(r"\s+", "", "".join(parsed.text[:split]))
+    after = "".join(parsed.text[split:]).strip()
+    message = re.sub(r"\s+", "", WECHAT_ECOSYSTEM_CTA["wechat"])
+    if split < 0 or after or not before.endswith(message) or before.count(message) != 1:
+        raise ValueError("missing or misplaced WeChat follow card")
+    url = parsed.images[-1]
+    cdn_key("wechat", url)
+    return url
 
 
 def article_files(root: Path, platform: str, title: str, body: str, assets: dict) -> tuple[Path, list[Path], str]:
@@ -115,7 +135,7 @@ def replace_images(platform: str, body: str, paths: list[Path], urls: list[str])
     return rewritten
 
 
-def _verify_image(platform: str, url: str, local: Path, *, downloaded=None) -> str:
+def _verify_image(platform: str, url: str, local: Path, *, downloaded=None, fine_detail=False) -> str:
     from PIL import Image, ImageChops, ImageStat
 
     cdn_key(platform, url)
@@ -128,11 +148,29 @@ def _verify_image(platform: str, url: str, local: Path, *, downloaded=None) -> s
                 or min(remote.size) < 128 or abs(original.width / original.height - remote.width / remote.height) > 0.04):
             raise ValueError("invalid draft image geometry")
         # Accommodate CDN re-encoding, while rejecting placeholder images or swapped assets.
-        before, after = (image.convert("RGB").resize((48, 48)) for image in (original, remote))
-        diff = ImageStat.Stat(ImageChops.difference(before, after))
+        # Inspect the full portrait artwork at higher resolution for the extra follow card.
+        # A low-resolution global mean alone can miss a swapped code within a white panel.
+        size = (384, 576) if fine_detail else (48, 48)
+        before, after = (image.convert("RGB").resize(size) for image in (original, remote))
+        delta = ImageChops.difference(before, after)
+        diff = ImageStat.Stat(delta)
+        if fine_detail:
+            patches = delta.convert("L").resize((12, 18), Image.Resampling.BOX)
+            if max(diff.rms) > 18 or patches.getextrema()[1] > 30:
+                raise ValueError("follow card pixels differ")
         if max(diff.mean) > 18:
             raise ValueError("remote image differs from the reviewed original")
         return digest(after.tobytes())
+
+
+def verify_wechat_qr(content: str, uploaded: str, source: Path) -> dict:
+    actual = wechat_qr_tail(content)
+    fingerprint = _verify_image("wechat", actual, source, fine_detail=True)
+    if cdn_key("wechat", uploaded) != cdn_key("wechat", actual):
+        if fingerprint != _verify_image("wechat", uploaded, source, fine_detail=True):
+            raise ValueError("rewritten follow card differs")
+    return {"cross_promo_qr_embedded": True, "cross_promo_qr_at_end": True,
+            "cross_promo_qr_pixels_sha256": fingerprint}
 
 
 def verify_remote(platform: str, *, visible: str, actual: list[str], expected: list[str],

@@ -21,8 +21,8 @@ class TemplateTests(unittest.TestCase):
         self.config = load_studio_config(workspace_dir=self.root, env={})
         self.config.ensure_workspace()
 
-    def test_all_five_layouts_reach_renderer_with_distinct_transitions(self):
-        samples = ("douyin_ai", "douyin_pet", "shipinhao", "bilibili", "youtube_shorts")
+    def test_all_seven_layouts_reach_renderer_with_distinct_transitions(self):
+        samples = video.VIDEO_PLATFORMS
         templates = set()
         for platform in samples:
             with self.subTest(platform=platform):
@@ -43,6 +43,7 @@ class TemplateTests(unittest.TestCase):
 
                 with (patch.object(cinema_render, "_mix", side_effect=mix),
                       patch.object(cinema_render, "_overlay", return_value=(Path("frames"), "")) as overlay,
+                      patch.object(cinema_render, "_seal_outro"),
                       patch.object(cinema_render, "_picture", return_value=True) as picture):
                     movie = cinema_render.render(self.root, spec, platform, shots, [], [], None, cues, recipe=recipe)
                 self.assertEqual(movie["visual_recipe"], recipe)
@@ -53,7 +54,8 @@ class TemplateTests(unittest.TestCase):
                 self.assertEqual(ass.count("Dialogue:"), 1)
                 self.assertIn("GB 45438-2025", ass)
                 self.assertIn(cues[0]["text"], (self.root / "captions.srt").read_text(encoding="utf-8"))
-        self.assertEqual(templates, {"bili_explainer", "warm_journal", "kinetic_pop", "global_shorts", "bold_headline"})
+        self.assertEqual(templates, {"bili_explainer", "warm_journal", "ai_chat_demo", "yt_clean_tech",
+                                    "street_bold_sticker", "light_magazine_split", "tiktok_kinetic_pop"})
 
     def test_selection_responds_to_current_performance(self):
         prior = resolve_recipe(self.config, "tiktok", "Packing")
@@ -61,7 +63,8 @@ class TemplateTests(unittest.TestCase):
         data = {"pre_analysis_report": {"accounts": {"tiktok": account}}}
         (self.root / "weekly_strategy.json").write_text(json.dumps(data), encoding="utf-8")
         actual = resolve_recipe(self.config, "tiktok", "Packing")
-        self.assertNotEqual(prior["template_id"], actual["template_id"])
+        self.assertEqual(prior["template_id"], actual["template_id"])
+        self.assertNotEqual(prior["transitions"], actual["transitions"])
         self.assertNotEqual(prior["camera_moves"], actual["camera_moves"])
         self.assertEqual(actual, make_recipe("tiktok", "Packing", {"tiktok": account}))
 
@@ -152,5 +155,6 @@ class TemplateTests(unittest.TestCase):
               patch.object(operations, "_annotate", return_value=[])):
             job = operations.run_workflow(self.config, None)
         recipes = [item["visual_recipe"] for item in job["items"]]
-        self.assertEqual([r["template_id"] for r in recipes], ["bold_headline", "kinetic_pop"])
-        self.assertEqual(resolve_recipe(self.config, "kuaishou")["template_id"], "bold_headline")
+        self.assertEqual([r["template_id"] for r in recipes], ["ai_chat_demo", "street_bold_sticker"])
+        self.assertEqual(recipes[1], make_recipe("kuaishou", slots[1]["topic"], accounts))
+        self.assertNotEqual(resolve_recipe(self.config, "kuaishou")["camera_moves"], recipes[1]["camera_moves"])

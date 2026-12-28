@@ -50,6 +50,108 @@ class MusicRotationTests(unittest.TestCase):
             sources=sources, license_grants={}, native_quality_script="", native_quality_sha256="",
         )}), encoding="utf-8")
 
+    def _sources(self, *extra):
+        sources = json.loads(self.settings.read_text())["audio_plan_resolver"]["sources"]
+        for i, (category, tags) in enumerate(extra):
+            index = f"new{i}"
+            record, audio = self.settings.parent/f"metadata{index}", self.settings.parent/f"resource{index}"
+            record.write_text(json.dumps(dict(title=index, category=category, style="ukulele") | tags))
+            audio.write_text(f"offline-only fixture {index}")
+            sources.append(dict(category=category, audio_path=str(audio), record_path=str(record)))
+        return sources
+
+    def _offline_catalog(self, sources):
+        def resolve(config, job, directory):
+            plan = _fixture_result(config, job, directory)
+            plan["license"] = music._CC0
+            plan["attribution"]["title"] = json.loads(plan["attribution"]["title"])["title"]
+            return plan
+
+        self.enterContext(mock.patch.object(music, "resolve_audio_plan", side_effect=resolve))
+        self.enterContext(mock.patch.object(music, "_pcm_hash", side_effect=_sha))
+        return music.install_library(self.config, sources=sources)
+
+    def test_match_scene_before_platform_then_rotate_across_accounts(self):
+        tracks = self._offline_catalog(self._sources(
+            ("lifestyle_bright", {"style": "lofi_chillhop"}), ("lifestyle_bright", {"style": "light_electronic"}),
+            ("pet_playful", {"style": "playful_instrumental"}), ("pet_playful", {"style": "lofi_chillhop"}),
+        ))
+        self.assertEqual(len(tracks), 20)
+        self.assertTrue(all(t["mood_tags"] and t["energy"] and "avoid_topics" in t for t in tracks))
+        first = music.select_track(self.config, "kuaishou", "a", topic="让 AI 帮你做晚饭")
+        second = music.select_track(self.config, "tiktok", "b", topic="Quick steps", script="Check the fridge for dinner.")
+        self.assertEqual((first["category"], second["category"]), ("tech_pulse", "global_upbeat"))
+        self.assertEqual({first["semantic_pool"], second["semantic_pool"]}, {"lifestyle_bright"})
+        self.assertEqual({first["id"], second["id"]}, {"new0", "new1"})
+        self.assertIn("做饭", first["bgm_match_reason"])
+        self.assertTrue(music.validate_match(second, "Quick steps", "Check the fridge for dinner."))
+        self.assertFalse(music.validate_match(second, "Review your email", "Office notes"))
+        self.assertFalse(music.validate_match(dict(first, bgm_match_reason="错误"), "让 AI 帮你做晚饭", ""))
+        self.assertEqual(music.select_track(self.config, "kuaishou", "a", topic="让 AI 帮你做晚饭"), first)
+        with self.assertRaisesRegex(ValueError, "music_context_changed"):
+            music.select_track(self.config, "kuaishou", "a", topic="猫咪追逐纸球")
+        pet = music.select_track(self.config, "douyin_pet", "c", topic="陪幼猫玩纸球")
+        self.assertEqual(pet["semantic_pool"], "pet_playful")
+        calm = music.select_track(self.config, "douyin_pet", "d", topic="小狗午睡")
+        self.assertEqual(calm["semantic_pool"], "pet_warm")
+
+    def test_declared_and_intrinsic_exclusions_cannot_be_overridden(self):
+        sources = self._sources(
+            ("lifestyle_bright", {"mood_tags": ["bright", "dark_electronic"]}),
+            ("lifestyle_bright", {"avoid_topics": ["food"]}),
+            ("lifestyle_bright", {"energy": "low"}),
+            ("lifestyle_bright", {}),
+            ("pet_playful", {"mood_tags": ["warm", "suspense"]}),
+            ("pet_playful", {"avoid_topics": ["pet"]}),
+        )
+        self._offline_catalog(sources)
+        for i in range(3):
+            pick = music.select_track(self.config, "douyin_ai", str(i), topic="AI 快速演示", script="用剩菜做晚饭")
+            self.assertEqual(pick["id"], "new3")
+            self.assertFalse(music.validate_match(dict(pick, avoid_topics=["food"]), "美食", ""))
+            self.assertFalse(music.validate_match(dict(pick, mood_tags=["bright", "dark_electronic"]), "美食", ""))
+        pet = music.select_track(self.config, "douyin_pet", "kitten", topic="猫咪踢小球")
+        self.assertEqual(pet["semantic_pool"], "pet_warm")
+
+    def test_no_music_is_selected_if_every_matching_recording_is_excluded(self):
+        sources = self._sources(("lifestyle_bright", {"avoid_topics": ["cooking"]}))
+        for source in sources:
+            if source["category"] == "global_upbeat":
+                record = Path(source["record_path"])
+                record.write_text(json.dumps(dict(json.loads(record.read_text()), avoid_topics=["food"])))
+        self._offline_catalog(sources)
+        with self.assertRaisesRegex(ValueError, "no_matching_music"):
+            music.select_track(self.config, "kuaishou", "dinner", topic="晚饭怎么准备")
+        self.assertFalse((self.library / "rotation.sqlite").exists())
+
+    def test_old_inventory_is_readable_but_retired_tracks_do_not_rotate(self):
+        sources = self._sources()
+        for i, name in ((0, "Strange Signal"), (8, "Nocturne Op. 15 no. 1 In F major")):
+            path = Path(sources[i]["record_path"])
+            path.write_text(json.dumps(dict(json.loads(path.read_text()), title=name)))
+        tracks = self._offline_catalog(sources)
+        for t in tracks:
+            for key in ("energy", "mood_tags", "avoid_topics"):
+                del t[key]
+        (self.library/"library.json").write_text(json.dumps(tracks))
+        for platform in ("bilibili", "douyin_pet"):
+            picks = [music.select_track(self.config, platform, str(i)) for i in range(4)]
+            self.assertTrue(all(t["id"].startswith("sample") for t in picks))
+            self.assertEqual(len({t["sha256"] for t in picks}), 3)
+
+    def test_new_pools_require_cc0_and_verified_profiles(self):
+        sources = self._sources(("lifestyle_bright", {}))
+        with mock.patch.object(music, "resolve_audio_plan", side_effect=_fixture_result), \
+                mock.patch.object(music, "_pcm_hash", side_effect=_sha):
+            with self.assertRaisesRegex(ValueError, "cc0_required"):
+                music.install_library(self.config, sources=sources)
+        self.assertFalse((self.library/"library.json").exists())
+        tracks = self._offline_catalog(sources)
+        tracks[-1]["avoid_topics"] = ["office"]
+        (self.library/"library.json").write_text(json.dumps(tracks))
+        with self.assertRaisesRegex(ValueError, "music_profile_changed"):
+            music.select_track(self.config, "kuaishou", "job", topic="做饭")
+
     def test_install_four_per_category_and_rotate(self):
         with mock.patch.object(music, "resolve_audio_plan", side_effect=_fixture_result) as resolver, \
                 mock.patch.object(music, "_pcm_hash", side_effect=_sha):

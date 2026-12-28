@@ -56,7 +56,8 @@ def _motion(path, scenes, transitions):
         for i, scene in enumerate(scenes):
             crops = []
             for fraction in (0.25, 0.72):
-                at = scene["start_s"] + scene["duration_s"] * fraction
+                body = scene["duration_s"] - scene.get("outro_duration_s", 0)
+                at = scene["start_s"] + body * fraction
                 capture.set(cv2.CAP_PROP_POS_MSEC, at*1000)
                 success, frame = capture.read()
                 if not success:
@@ -138,6 +139,75 @@ def review(platform, spec, scenes, visuals, movie, bgm, title):
                 qc_prescreen=prescreen, qc=checks, metadata_preserved=metadata, evidence=motion["samples"])
 
 
+def capture_outro(movie):
+    """Extract a still from the deliverable, not the pre-encode graphics."""
+    import cv2
+
+    path = Path(movie["path"])
+    info = movie["outro"]
+    capture = cv2.VideoCapture(str(path))
+    try:
+        capture.set(cv2.CAP_PROP_POS_MSEC, (info["start"] + movie["duration_s"]) * 500)
+        ok, frame = capture.read()
+        if not ok:
+            raise ValueError("outro_not_decoded")
+        ok, png = cv2.imencode(".png", frame)
+        if not ok:
+            raise ValueError("outro_not_encoded")
+    finally:
+        capture.release()
+    folder = path.parent / "evidence"
+    if folder.is_symlink():
+        raise ValueError("unsafe_media_folder")
+    folder.mkdir(exist_ok=True)
+    atomic_write_bytes(folder / "shot_outro.png", png.tobytes())
+    side = info["side"]
+    return dict(outro_qr_embedded=bool(side), outro_qr_size=[side, side],
+                outro_duration_s=round(movie["duration_s"]-info["start"], 6),
+                outro_evidence="evidence/shot_outro.png")
+
+
+def _verify_outro(config, pack, record, root, end_us):
+    """Require the actual official square in the encoded video, not just a receipt flag."""
+    from PIL import Image, ImageChops, ImageStat
+    from .cinema_render import OUTRO_SECONDS, QR_SIDE, official_qr
+    import cv2
+
+    qr_file = config.wechat_mp_qr_file
+    has_qr = bool(qr_file and qr_file.is_file())
+    expected = dict(outro_qr_embedded=has_qr, outro_qr_size=[QR_SIDE, QR_SIDE] if has_qr else [0, 0],
+                    outro_duration_s=OUTRO_SECONDS, outro_evidence="evidence/shot_outro.png")
+    if any(pack.get(k) != v or record.get(k) != v for k, v in expected.items()):
+        return False
+    source = Path(pack["video"]["path"])
+    start = record["probe"]["duration_seconds"] - OUTRO_SECONDS
+    if end_us > start * 1e6 or expected["outro_evidence"] not in record["files"]:
+        return False
+    with Image.open(root / expected["outro_evidence"]) as still:
+        evidence = still.convert("RGB")
+    original = official_qr(qr_file) if has_qr else None
+    if original and not cv2.QRCodeDetector().detect(cv2.imread(str(qr_file)))[0]:
+        return False
+    capture = cv2.VideoCapture(str(source))
+    try:
+        for offset in (.12, OUTRO_SECONDS/2, OUTRO_SECONDS - .12):
+            capture.set(cv2.CAP_PROP_POS_MSEC, (start + offset) * 1000)
+            ok, frame = capture.read()
+            if not ok:
+                return False
+            image = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+            if max(ImageStat.Stat(ImageChops.difference(image, evidence)).mean) > 3:
+                return False
+            if original:
+                left, top = (image.width - QR_SIDE)//2, (image.height - QR_SIDE)//2
+                square = image.crop((left, top, left + QR_SIDE, top + QR_SIDE))
+                if max(ImageStat.Stat(ImageChops.difference(square, original)).mean) > 12:
+                    return False
+    finally:
+        capture.release()
+    return True
+
+
 def inventory(root: Path, movie: Path) -> dict[str, str]:
     """Keep the digest table portable. Include every editable source, not the mutable receipt."""
     files = [movie, *(root / name for name in ("cover.png", "script.md", "captions.srt", "发布粘贴卡.md"))]
@@ -158,6 +228,7 @@ def final_video_check(config, pack):
     """Re-open the exact files destined for manual archiving. Missing or changed proof blocks handoff."""
     from .cinema_render import remotion_complete, validate_recipe
     from .jianying import parse_srt_cues
+    from .music import validate_match
     from .playbooks import CJK, get_playbook, validate_script
     from .runtime import assert_in_workspace
 
@@ -216,6 +287,9 @@ def final_video_check(config, pack):
                 or [s["motion"]["background"] for s in shots] != [moves[i % len(moves)] for i in range(len(shots))]):
             failures.append("visual_recipe_mismatch")
         lines = [s["narration"] for s in shots]
+        if (not validate_match(record["bgm"], pack["topic"], "\n".join(lines))
+                or record["bgm"]["bgm_match_reason"] != pack.get("bgm_match_reason")):
+            failures.append("music_mood_mismatch")
         if not validate_script(platform, pack["topic"], lines).get("passed"):
             failures.append("script_contract")
         if not all(len(record["audio"][k]) == len(lines) for k in ("voice_check", "music_check")):
@@ -242,6 +316,9 @@ def final_video_check(config, pack):
         cues = parse_srt_cues(srt)
         if not cues or cues[-1]["start_us"] + cues[-1]["duration_us"] > probe["duration_seconds"] * 1e6:
             failures.append("caption_timing")
+        elif platform == "shipinhao" and not _verify_outro(
+                config, pack, record, root, cues[-1]["start_us"] + cues[-1]["duration_us"]):
+            failures.append("outro_not_verified")
         spoken = "\n".join(lines)
         if (spoken != pack["script"] or spoken not in script or
                 "".join(spoken.split()) != "".join("".join(c["text"] for c in cues).split())):

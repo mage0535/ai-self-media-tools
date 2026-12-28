@@ -181,7 +181,7 @@ class PreAnalysisTests(unittest.TestCase):
         self.assertTrue(sample["pain_point"] and sample["emotion"])
         self.assertNotIn(row["title"], json.dumps(report, ensure_ascii=False))
 
-    def test_real_sqlite_observations_recipe_switch_and_persistence(self):
+    def test_real_sqlite_observations_recipe_adaptation_and_persistence(self):
         record = self.ledger.record_metrics
         record(platform="kuaishou", title="拍照整理", views=120, likes=5, saves=0, completion_rate=30)
         record(platform="kuaishou", title="拍照整理", views=180, likes=9, completion_rate=20)
@@ -210,9 +210,11 @@ class PreAnalysisTests(unittest.TestCase):
             self.assertEqual(len(set(recipe["transitions"][:3])), 3)
             self.assertTrue(recipe["reason"] and recipe["camera_moves"] and recipe["bgm_mood"])
             layouts.append(recipe["template_id"])
-        self.assertEqual((len(layouts), len(set(layouts))), (7, 5))
-        self.assertNotEqual(recipes.resolve_recipe(None, "kuaishou")["template_id"],
-                            report["accounts"]["kuaishou"]["visual_recipe"]["template_id"])
+        self.assertEqual((len(layouts), len(set(layouts))), (7, 7))
+        base = recipes.resolve_recipe(None, "kuaishou")
+        adapted = report["accounts"]["kuaishou"]["visual_recipe"]
+        self.assertEqual(base["template_id"], adapted["template_id"])
+        self.assertNotEqual(base["camera_moves"], adapted["camera_moves"])
         page = dashboard_ui.page(True, "test")
         self.assertIn("前置数据分析与视觉选型报告", page)
         self.assertIn("analysisPanel(v.pre_analysis_report)", page)

@@ -1,4 +1,4 @@
-"""Pure-stdlib JSON-RPC 2.0 MCP server exposing Studio v4.1 workflows."""
+"""Pure-stdlib JSON-RPC 2.0 MCP server exposing Studio v4.2 workflows."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from . import jobs, metrics, strategy
+from . import __version__, jobs, metrics, strategy
 from .composer import compose_master_and_adaptations
 from .config import PolicyViolationError, StudioConfig, load_studio_config
 from .garden import export_garden_article
@@ -21,7 +21,7 @@ from .publishers import check_wechat_token_health, push_platform_draft
 from .sources import fetch_public_trends, generate_topic_brief, scan_kmm_notes
 from .video import VIDEO_PLATFORMS
 
-SERVER_INFO = {"name": "ai-self-media-studio", "version": "4.1.0"}
+SERVER_INFO = {"name": "ai-self-media-studio", "version": __version__}
 PROTOCOL_VERSION = "2024-11-05"
 
 

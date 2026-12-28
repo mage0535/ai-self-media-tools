@@ -74,6 +74,8 @@ class StudioConfig:
     llm_base_url: str
     llm_api_key: str
     llm_model: str
+    wechat_mp_qr_file: Path | None = None
+    shipinhao_qr_file: Path | None = None
     cookie_status_file: Path | None = None
     llm_enabled: bool = True
     llm_fallbacks_json: str = ""
@@ -229,6 +231,8 @@ def load_studio_config(
         rclone_remote=delivery_remote(str(src.get("STUDIO_RCLONE_REMOTE", ""))),
         rclone_config=_opt_path(raw_rclone_cfg),
         wechat_relay_url=str(src.get("STUDIO_WECHAT_RELAY_URL", "")).strip().rstrip("/"),
+        wechat_mp_qr_file=_opt_path(str(src.get("STUDIO_WECHAT_MP_QR_FILE", ""))),
+        shipinhao_qr_file=_opt_path(str(src.get("STUDIO_SHIPINHAO_QR_FILE", ""))),
         wechat_env_file=_opt_path(str(src.get("STUDIO_WECHAT_ENV_FILE", ""))),
         wechat_proxy=str(src.get("STUDIO_WECHAT_PROXY", "")).strip(),
         legacy_config_path=_opt_path(raw_legacy),

@@ -6,10 +6,12 @@ import html
 import math
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from content_platform import gzh_design
 
 from .config import StudioConfig
+from .gates import PlatformComplianceGate, WECHAT_ECOSYSTEM_CTA, WECHAT_ECOSYSTEM_TEXT
 
 _HEADING_RE = re.compile(r"^(#{1,3})\s+(.+?)$")
 _BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
@@ -111,7 +113,38 @@ def _format_inline_html(text: str) -> str:
     return _LINK_RE.sub(r"<a href=\"\2\" style=\"color:#c2410c;text-decoration:underline;\">\1</a>", escaped)
 
 
-def render_wechat_html(markdown_text: str, *, title: str = "", author: str = "工程笔记") -> str:
+WECHAT_CTA_MARKER = "<!-- studio:wechat-ecosystem-cta -->"
+
+
+def wechat_follow_card(*, qr_url: str = "", pending: bool = False) -> str:
+    """Local HTML carries a reviewed slot only. Never put a private file path into the article."""
+    message = (WECHAT_ECOSYSTEM_CTA if qr_url or pending else WECHAT_ECOSYSTEM_TEXT)["wechat"]
+    if not PlatformComplianceGate().audit(message, platform="wechat", ecosystem_cta=True).passed:
+        raise ValueError("invalid_wechat_cta")
+    image = ""
+    if qr_url:
+        from .draft_media import cdn_key
+
+        cdn_key("wechat", qr_url)
+        image = (f'<img src="{html.escape(qr_url, quote=True)}" alt="马吉克AI视频号" '
+                 'style="display:block;width:100%;max-width:340px;height:auto;margin:16px auto 0;"/>')
+    return (WECHAT_CTA_MARKER + '<section style="margin:28px 0 8px;padding:20px 16px;text-align:center;'
+            'background:#f2f7f3;border-radius:14px;">'
+            f'<p style="font-size:16px;line-height:1.8;color:#154b3d;margin:0;">{message}</p>{image}</section>')
+
+
+def wechat_article_only(content: str) -> str:
+    """Legacy articles may lack a card. A marker inside arbitrary content grants no exemption."""
+    if WECHAT_CTA_MARKER not in content:
+        return content
+    article, _, suffix = content.partition(WECHAT_CTA_MARKER)
+    if WECHAT_CTA_MARKER + suffix not in (wechat_follow_card(), wechat_follow_card(pending=True)):
+        raise ValueError("unexpected_wechat_footer")
+    return article
+
+
+def render_wechat_html(markdown_text: str, *, title: str = "", author: str = "工程笔记",
+                       shipinhao_qr_file: Path | None = None) -> str:
     """Render inline-styled rich HTML compatible with WeChat Official Account draft box."""
     theme = "留白禅意风"
     palette = gzh_design.THEME_COLORS[theme]
@@ -201,4 +234,6 @@ def render_wechat_html(markdown_text: str, *, title: str = "", author: str = "�
         blocks.append(magazine(stripped))
         idx += 1
 
-    return "<section style=\"font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Noto Sans CJK SC','Microsoft YaHei',sans-serif;max-width:680px;margin:0 auto;padding:8px 4px;\">" + "".join(blocks) + "</section>"
+    article = "<section style=\"font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Noto Sans CJK SC','Microsoft YaHei',sans-serif;max-width:680px;margin:0 auto;padding:8px 4px;\">" + "".join(blocks) + "</section>"
+    pending = bool(shipinhao_qr_file and shipinhao_qr_file.is_file())
+    return article + wechat_follow_card(pending=pending)

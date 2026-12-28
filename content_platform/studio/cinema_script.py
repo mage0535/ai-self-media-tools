@@ -10,13 +10,31 @@ from .playbooks import ACCOUNT_SEEDS, check_invitation
 from .runtime import extract_json_object
 
 ACCOUNTS = {
-    "bilibili": ("生活实验桌", "TRY IT OUT", "#82E0FF", "cool blue documentary photography with practical props"),
-    "douyin_ai": ("办公实验桌", "AI IN PRACTICE", "#45F5D2", "dark cinematic teal office technology"),
-    "douyin_pet": ("萌宠观察室", "PAW JOURNAL", "#FFC67B", "natural warm sunlight, safe home environment"),
-    "shipinhao": ("职场手账", "WORK NOTES", "#B8E5C3", "candid professional workplace, natural window light"),
-    "kuaishou": ("手机就能拍", "HANDS ON", "#FFB256", "bright punchy high-contrast tabletop photography"),
-    "youtube_shorts": ("DAILY SHORTCUTS", "FIELD TEST", "#FFD676", "clean editorial photography, warm highlights and cool shadows"),
-    "tiktok": ("TRY THIS", "FRAME BY FRAME", "#84F0F0", "high energy lifestyle editorial, rich amber daylight"),
+    "bilibili": ("生活实验桌", "TRY IT OUT", "#82E0FF", "landscape studio tutorial, overhead demonstration on a blue workbench, crisp side light, subject in center"),
+    "douyin_ai": ("办公实验桌", "AI IN PRACTICE", "#45F5D2", "dark graphite technology studio, electric cyan rim lights, isometric product render, deep blacks"),
+    "douyin_pet": ("萌宠观察室", "PAW JOURNAL", "#FFC67B", "bright hand-painted storybook gouache, soft apricot watercolor washes, round silhouettes, sunny safe home"),
+    "shipinhao": ("职场手账", "WORK NOTES", "#B8E5C3", "high-key workplace editorial on ivory paper, diffused window light, matte sage accents, centered subject"),
+    "kuaishou": ("手机就能拍", "HANDS ON", "#FFB256", "saturated street-market colors, real everyday home, candid mobile photography, golden daylight"),
+    "youtube_shorts": ("DAILY SHORTCUTS", "FIELD TEST", "#FFD676", "minimal clean tech product photography, airy white background, cool mint accents, generous negative space"),
+    "tiktok": ("TRY THIS", "FRAME BY FRAME", "#84F0F0", "playful ultra-wide action photography, punchy magenta and cobalt, flash-lit lifestyle, dynamic perspective"),
+}
+
+# Comparisons are part of the reviewed script, not arbitrary copy from a template.
+_COMPARISONS = {
+    "douyin_ai": [
+        ("原话：初稿刚发出", "改为：初稿已提交"),
+        ("原话：文案还在改", "归组：进行中"),
+        ("如何整理三张便签？", "分三组，保留原话"),
+        ("场地问过，等回复", "场地：待确认"),
+        ("可以发出周报了吗？", "逐条核对动作词"),
+    ],
+    "shipinhao": [
+        ("把最后一句当成定论", "先区分问句和答复"),
+        ("只记最初的两点", "按时间排好每次变更"),
+        ("四点行吗＝四点见", "把未确认提议单列"),
+        ("跟着最后的问句走", "原话确认三点半"),
+        ("整段聊天直接转发", "隐去姓名，核对时间地点"),
+    ],
 }
 
 # Editorial scripts apply only to their exact account and topic.
@@ -123,6 +141,7 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
     if brief and brief[0] == platform:
         _, title, subtitle, tags, shots = brief
         mode = "editorial"
+        pairs = _COMPARISONS.get(platform, [])
     else:
         if use_llm is False:
             raise ValueError("storyboard_required")
@@ -137,6 +156,12 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
         else:
             invitation = (f"For {platform}, close with a specific question about this demonstration. "
                           "Do not request engagement, gifts, channel support, or use of platform controls.")
+        comparison = {
+            "shipinhao": "For each scene also give mistake and correction, a common mistake and a better action,",
+            "douyin_ai": "For each scene also give mistake and correction, a user question and a helpful AI reply,",
+        }.get(platform, "")
+        if comparison:
+            comparison += " both grounded in its narration and each at most 12 Chinese characters. "
         instructions = (
             f"Write in {language} for absolute beginners. In the first 30 characters of narration ask a short question "
             "about a familiar frustration or an immediate benefit. Avoid specialist vocabulary in titles and narration. "
@@ -147,7 +172,7 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
             f"{invitation} "
             f"Aim for {amount} of narration in total. Keep each headline under 12 Chinese characters or 22 Latin characters. "
             "Return JSON only: title, subtitle, tags (3 strings), scenes (5 objects with headline, narration, prompt). "
-            "Each prompt is a different specific English photo composition directly illustrating the current claim. "
+            f"{comparison}Each prompt describes a distinct English-language visual composition illustrating this claim. "
             "No URLs, credentials, formatting codes or contact details."
         )
         result = llm.complete(system_prompt=instructions, user_prompt=json.dumps(
@@ -159,19 +184,25 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
         data = extract_json_object(result.text) or {}
         title, subtitle, tags = data["title"], data["subtitle"], data["tags"]
         shots = [(s["headline"], s["narration"], s["prompt"]) for s in data["scenes"]]
+        pairs = [(s["mistake"], s["correction"]) for s in data["scenes"]] if comparison else []
         mode = "llm"
     if not isinstance(tags, list) or not 2 <= len(tags) <= 6 or not 4 <= len(shots) <= 6:
         raise ValueError("invalid_storyboard_shape")
-    all_text = [title, subtitle, *tags, *(text for shot in shots for text in shot)]
+    comparisons = [text for pair in pairs for text in pair]
+    if any(not isinstance(t, str) or len(t) > 18 for t in comparisons):
+        raise ValueError("invalid_comparison")
+    all_text = [title, subtitle, *tags, *comparisons, *(text for shot in shots for text in shot)]
     if any(not isinstance(t, str) or not t.strip() or len(t) > 400 or re.search(r"[\\{}\x00-\x1f]|https?://", t)
            for t in all_text):
         raise ValueError("invalid_storyboard_text")
     if english and any(re.search(r"[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]", t) for t in all_text):
         raise ValueError("english_script_required")
     # Review visible copy too. Photography directions are not shown to the viewer.
-    check_invitation(platform, [title, subtitle, *tags, *(s[0] for s in shots)])
+    check_invitation(platform, [title, subtitle, *tags, *comparisons, *(s[0] for s in shots)])
     if len({row[2] for row in shots}) != len(shots):
         raise ValueError("repeated_shot")
     scenes = [dict(headline=head, narration=voice, prompt=prompt, scene=i)
               for i, (head, voice, prompt) in enumerate(shots, 1)]
+    for scene, (mistake, correction) in zip(scenes, pairs):
+        scene.update(mistake=mistake, correction=correction)
     return dict(title=title, subtitle=subtitle, tags=["#" + t.lstrip("#") for t in tags], scenes=scenes, mode=mode)
