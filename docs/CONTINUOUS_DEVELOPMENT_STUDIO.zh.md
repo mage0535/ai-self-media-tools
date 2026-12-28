@@ -1,10 +1,44 @@
-# AI Self-Media Tools · Studio v2 → v4.2.0 连续开发与架构交接文档（中文版）
+# AI Self-Media Tools · Studio v2 → v5.0.0 连续开发与架构交接文档（中文版）
 
 [English Version](CONTINUOUS_DEVELOPMENT_STUDIO.en.md) · [返回文档索引](index.md) · [历史开发记录（v1.x）](CONTINUOUS_DEVELOPMENT.md) · [项目主说明（中文）](../README.md)
 
-## Studio v4.2.0 交接
+## Studio v5.0.0 交接
 
-本节沿用既有终审与交付边界，补充微信互导、七套独立模板、按题材选曲和管理台核验。每次部署都要以当批制品和回执重新验收。下方兼容说明保留 v3.1 的接入、账本和管理台细节，制作规范以本节为准。
+v5.0.0 在 v4.2.0 的七套模板、微信自有账号互导、按题材选曲与终审之上加入可选的按批推理。MCP 维持 16 个工具。下文是部署条件与验收步骤。工作流文件、离线测试和旧版回执均不能证明目标环境已运行 ComfyUI、完成动态出片或自动关机。
+
+### 共享显卡的部署条件
+
+- 将 Studio、私有控制器、无界面 ComfyUI 和既有数字人服务隔离为不同的 Linux 服务角色。ComfyUI 使用独立用户、虚拟环境、模型与缓存目录、开机自启单元和专用隧道，仅监听回环。禁止改动数字人端口、重用其工作目录或让 Studio 直接持有云端管理权限。私有控制器仅提供下表的有限操作。
+- `STUDIO_GPU_MODE` 默认 `off`。只有显式设为 `auto` 才尝试共享显卡。用私有配置指定 `STUDIO_GPU_CONTROL`、`STUDIO_GPU_LEASE_DIR` 和 `STUDIO_GPU_ACTIVITY_FILE`，均须为无符号链接的绝对路径。控制器须可执行，禁止组和其他用户写入。租约目录和活动文件必须与关机监控共用，并远离只读知识库。`STUDIO_GPU_AVATAR_URL` 和 `STUDIO_COMFY_URL` 只接受带端口的回环 HTTP 根地址，禁止内嵌凭据。
+- `STUDIO_GPU_BUDGET_SECONDS` 每批默认 1800，上限 14400，零或非法值阻止唤醒。先留足数字人、基础权重、缓存和临时文件空间，剩余不足 55 GB 或无法确认时保留 `STUDIO_GPU_POSTER=z_image`，使用 Z-Image 与 Playwright 合成。仅当余量达标并已验证可选模型后才设为 `qwen_image`。容量由部署方和控制器核实，环境变量本身不探盘。
+- [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo)、[Qwen-Image](https://huggingface.co/Qwen/Qwen-Image) 与 [Wan2.2-I2V-A14B](https://huggingface.co/Wan-AI/Wan2.2-I2V-A14B) 的官方模型卡标注 Apache-2.0。[ComfyUI 程序](https://github.com/Comfy-Org/ComfyUI/blob/master/LICENSE) 使用 GPL-3.0。部署前单独核验实际下载的精度转换版、编码器、VAE、加速 LoRA、节点及素材的来源、许可证与校验和，保存版本清单。模型许可不保证成片权利。
+
+### 私有控制器与关机保护
+
+`gpu_worker.py` 调用 `<controller> <action> <lease_id>`。要求零退出且标准输出只含一个允许的应答。租约及 `flock` 保护关机判定，不能充当推理互斥锁。所有能向数字人或 ComfyUI 提交任务的入口必须在推理端使用同一原子准入机制，覆盖直接调用与排队任务。仅看健康快照存在竞态。
+
+| 操作 | 应答 | 要求 |
+|---|---|---|
+| `preflight` | `ready` | 唤醒前核实统一互斥、容量和独立环境均就绪。存在绕行入口或未知项时拒绝，沿用 v4.2，不开机。 |
+| `state` | `Stopped` 或 `Running` | 锁内检查其他租约。运行中先验数字人健康。 |
+| `start`、`ready` | 前者 `starting` 或 `Running`，后者 `starting` 或 `ready` | 建立租约后仅从停止状态启动。预算内最多等 180 秒，再查健康。 |
+| `reserve`、`check` | `exclusive` | 原子独占并在心跳与每次提交前复核。健康检查需 `busy=false` 且 `active_jobs=0`，忙碌、异常或未知时禁止推理。 |
+| `release` | `released` | 仅释放本批占用。控制端须确认残留任务已退出，异常需对账，不得强关其他业务。 |
+
+租约记录进程、批次与时间，每 15 秒续约，有效期 90 秒。退出时清理自身租约并更新活动时间。空闲 300 秒后由既有关机监控处理，须独立查询到 `Stopped` 才记录关机成功。
+
+### 从五幕剧本到三帧审片
+
+1. 在 `auto` 下，`studio_run_workflow` 的 `today` 或 `all` 先准备文案、角色与场景设定、旁白和分镜。依次安排开场三秒、痛点、解法、反转和行动引导。分离 `keyframe_prompt`、`motion_prompt` 与 `negative_prompt`。萌宠不植入 AI 推销。确认文本与平台门禁后，`production.run_batch` 为待制作项共用一次会话，顺序调用工作流。
+2. `workflows/` 的 `t2i_keyframe.json`、`t2i_poster.json` 和 `i2v_action_clip.json` 分别用于关键帧、可选海报和动作。抖音萌宠、快手、YouTube Shorts、TikTok 全镜动态。抖音 AI、视频号、B 站仅开场、痛点和反转动态，保留实操讲解与平台结尾。每段 720p、16 fps、81 帧，按旁白和转场所需时长接上段末帧续拍，再对齐 24 fps 时间线。禁止循环、冻结或慢放凑时长。
+3. `motion_review.py` 从每段原片解码首、中、尾帧，由 `gpt-6.2-sol` 确认见图，检查肢体自然、动作对应及角色连续性，三项均须明确通过且各不低于 8.5。仅凭通过隐私及平台检查的反馈修正动作，每段最多重绘两次。片段或证据不全、静帧、分数不合格均不得进入动态成片。整套动态未通过时回退或阻断。
+4. 释放租约后最多两项并行收尾。对照 `cinema_evidence.json`、`evidence/*.triptych.png` 及制品复验哈希、字幕、声音、实际动态轨和三轨剪映工程。回退到 v4.2 仍须通过全部终审。Remotion 模板合成失败时只允许本地预览。
+
+### 回执与上线验收
+
+- 核对 `receipt.json` 与作品交付详情。`render_backend` 区分 `digital_24g_wan22` 动态成片、`digital_24g_t2i` 图文和 `v42_fallback` 回退。`gpu_images_count` 计图，`i2v_shots_count` 计通过的动态镜头，续拍片段不另计镜头。`vlm_motion_score` 为各片段三项均分的最低值。`gpu_fallback_reason` 记录回退原因。
+- 总览 `gpu_24h` 仅汇总近 24 小时有相关字段的已核验归档，历史缺测留空。`gpu_cost_cny` 按分摊工作秒数 `gpu_elapsed_s × 2.05 ÷ 3600` 估算，不含等待关机。实际开机时长及账单需另查供应方。
+- 经 `deploy_files.py` 部署并检查服务、受保护文件基线与只读笔记。先验拒绝唤醒、忙碌、预算耗尽与异常释放，再经授权执行一次全平台批次。留存启动、监控判忙、峰值显存低于 24 GB、三帧证据、七套模板、配乐闪避、微信尾帧、草稿回读、手工包云端零缺失及关机记录。缺少实机证据时分别标明回退、阻断或待验。严禁正式发布。回退配置时恢复 `off` 并重载 Studio，先核对在途任务与回执再重试。清理旧测试制品前备份、复核哈希并按下文退役，保留账本。
 
 ### 账号契约与边界
 
@@ -38,7 +72,7 @@
 
 1. 将 `STUDIO_WORKSPACE` 和 `STUDIO_AUTH_TOKEN_FILE` 放在私有配置中，限制凭据文件的读取权限。默认服务仅监听回环。需要 NetBird 直连时，将 `STUDIO_EXTRA_BIND_HOST` 配为本机已分配的 RFC 6598 接口地址，并在网络策略中仅允许授权设备。额外监听仅接受回环或 RFC 6598 地址，要求鉴权，拒绝通配和公网地址。地址范围校验无法证明设备已获授权。
 2. 两个不同地址在同一进程使用同一端口，共享账本、会话管理、管理台和并发上限。第二个地址尚未就绪时每 15 秒重试绑定，回环继续工作。停用直连时移除额外地址配置并重启服务。
-3. 分别从回环和授权设备核验。未认证访问 `/dashboard`、`/api/dashboard/*`、`/health`、`/mcp` 应返回 401。管理台登录后可用会话，健康检查和 MCP 用独立请求鉴权。写请求的 `Host` 必须匹配当前入口，存在 `Origin` 时必须同源。通过鉴权的跨源写请求应返回 403。两端核对同一活动策略版本、MCP `initialize` 返回 `4.2.0`、`tools/list` 返回 16 项。仅测回环无法证明远端可达。
+3. 分别从回环和授权设备核验。未认证访问 `/dashboard`、`/api/dashboard/*`、`/health`、`/mcp` 应返回 401。管理台登录后可用会话，健康检查和 MCP 用独立请求鉴权。写请求的 `Host` 必须匹配当前入口，存在 `Origin` 时必须同源。通过鉴权的跨源写请求应返回 403。两端核对同一活动策略版本、MCP `initialize` 返回 `5.0.0`、`tools/list` 返回 16 项。仅测回环无法证明远端可达。
 
 ### 微信互导与回读
 
@@ -106,7 +140,7 @@
 
 ## v3.1 兼容接口与历史资料
 
-> 以下接入和账本说明保留供迁移查阅。旧制作流程、画幅、工具示例和过往测试记录不代表 v4.2.0 验收结果。
+> 以下接入和账本说明保留供迁移查阅。旧制作流程、画幅、工具示例和过往测试记录不代表 v5.0.0 验收结果。
 
 ## Studio v3.1.0 交接
 

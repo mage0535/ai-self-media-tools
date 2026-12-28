@@ -1,16 +1,24 @@
 # AI Self-Media Tools
 
-[中文](README.md) | Current version: `4.2.0` | [Continuous Dev Guide (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) · [连续开发文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)
+[中文](README.md) | Current version: `5.0.0` | [Continuous Dev Guide (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) · [连续开发文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)
 
-Studio v4.2.0 produces platform-specific articles, carousels and videos for 11 accounts. Use MCP and a private dashboard to inspect topics, run schedules, review work and reconcile deliveries. A SQLite ledger tracks strategy versions, jobs and receipts.
+Studio v5.0.0 produces platform-specific articles, carousels and videos for 11 accounts. Use MCP and a private dashboard to inspect topics, run schedules, review work and reconcile deliveries. A SQLite ledger tracks strategy versions, jobs and receipts.
 
-## Start with Studio v4.2.0
+## Start with Studio v5.0.0
 
 - Run the local tests below and consult the [operations guide](skills/studio-ops/SKILL.md) and [handover](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md). Offline examples exercise the workflow only and are ineligible for production delivery.
 - Read the plan with `python -m content_platform.studio.cli strategy`. Monday reviews use first-party performance, public trends and comparable work. Never use publishing account sessions to research other creators.
 - “开始今日自媒体” runs today’s scheduled accounts immediately. “开始全平台自媒体” covers all 11. Both can create real drafts and cloud files. Poll `studio_job_status` with the returned identifier and inspect each result before any retry.
 - Sign in at `/dashboard` over loopback or an authorized NetBird connection for health, deliveries, trends, strategy and job audits. Marking an item as published only records human confirmation.
 - In Deliveries, select a Beijing date range and click an account to see its work and performance. Click again to clear it. Include history to review retired, unverified or unfinished work.
+
+## Shared GPU and motion video
+
+v5.0 adds optional shared GPU batches while retaining the 16 MCP tools, seven account templates, WeChat cross-promotion and topic-based music from v4.2. The default is `STUDIO_GPU_MODE=off`. Enable `auto` only with a private controller that checks storage capacity and enforces mutual exclusion across every inference entry point. If `preflight` does not return `ready`, Studio keeps the v4.2 workflow without waking the GPU. A lease only protects running work against shutdown.
+
+- The director splits keyframes and motion instructions across five acts. Review the first, middle and last frames of every clip. Reject any clip with a dimension below 8.5.
+- Check the overview and delivery details for the actual backend, motion shot count, review score, fallback reason and estimated cost allocation. Only `digital_24g_wan22` identifies reviewed motion. Fallback edits must pass every existing gate.
+- See the [deployment and acceptance guide](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) for Linux service isolation, license checks and power records. Offline tests cannot confirm live ComfyUI output or automatic shutdown.
 
 **Delivery boundaries**　Juejin, Zhihu and WeChat accept drafts only. Xiaohongshu and all seven video accounts receive manual handoff packages. Cloud archives go under `OneDrive/自媒体工坊/<platform>/<YYYY-MM-DD-topic>/`. Knowledge notes remain read-only. Missing final evidence or a failed mandatory gate blocks delivery.
 
@@ -82,7 +90,7 @@ python -m content_platform.studio.cli serve
 
 ## Legacy toolkit reference
 
-The following general utilities, channel tables, onboarding and overnight examples provide historical context. Some publishing modes are obsolete. Use the 11-account table and operations guide above for Studio v4.2.0. Never invoke legacy publishing or upload scripts from Studio.
+The following general utilities, channel tables, onboarding and overnight examples provide historical context. Some publishing modes are obsolete. Use the 11-account table and operations guide above for Studio v5.0.0. Never invoke legacy publishing or upload scripts from Studio.
 
 ## What It Solves
 

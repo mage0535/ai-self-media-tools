@@ -1,10 +1,44 @@
-# AI Self-Media Tools · Studio v2 → v4.2.0 Continuous Development & Handover Guide (English)
+# AI Self-Media Tools · Studio v2 → v5.0.0 Continuous Development & Handover Guide (English)
 
 [中文版本](CONTINUOUS_DEVELOPMENT_STUDIO.zh.md) · [Documentation Index](index.md) · [Legacy Dev Log (v1.x)](CONTINUOUS_DEVELOPMENT.md) · [Main README](../README.en.md)
 
-## Studio v4.2.0 handover
+## Studio v5.0.0 handover
 
-This release retains the existing final checks and delivery rules and adds WeChat cross-promotion, seven separate templates, topic-based music and dashboard checks. Validate every deployment against its own artifacts and receipts. The compatibility notes below preserve v3.1 connection, ledger and dashboard details. Use this section for current production rules.
+v5.0.0 adds optional batched inference to the seven templates, owned WeChat account links, topic-based music and final checks from v4.2.0. The 16 MCP tools remain unchanged. The following sections describe deployment requirements and acceptance steps. Workflow files, offline tests and older receipts cannot establish live ComfyUI execution, motion output or automatic shutdown.
+
+### Shared GPU prerequisites
+
+- Separate Studio, the private controller, headless ComfyUI and the existing avatar service into distinct Linux service roles. Give ComfyUI its own user, virtual environment, model and cache directories, boot unit and tunnel. Listen only on loopback. Leave avatar ports and working directories alone. Keep cloud management privileges out of Studio. Limit the controller to the operations below.
+- `STUDIO_GPU_MODE` defaults to `off`. Only explicit `auto` attempts shared inference. Privately configure `STUDIO_GPU_CONTROL`, `STUDIO_GPU_LEASE_DIR` and `STUDIO_GPU_ACTIVITY_FILE` with absolute paths free of symlinks. The controller must be executable with group and other writes disabled. Share the lease directory and activity file with the shutdown watchdog, outside read-only knowledge storage. Use loopback HTTP origins with explicit ports and no credentials for `STUDIO_GPU_AVATAR_URL` and `STUDIO_COMFY_URL`.
+- `STUDIO_GPU_BUDGET_SECONDS` defaults to 1800 per batch and caps at 14400. Invalid or zero values prevent wake-up. Reserve space for avatar work, base weights, caches and temporary files. If less than 55 GB remains or capacity is unknown, keep `STUDIO_GPU_POSTER=z_image` for Z-Image and Playwright composition. Set `qwen_image` only after checking capacity and validating the optional model. The operator and controller must check storage explicitly.
+- Official model cards for [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo), [Qwen-Image](https://huggingface.co/Qwen/Qwen-Image) and [Wan2.2-I2V-A14B](https://huggingface.co/Wan-AI/Wan2.2-I2V-A14B) specify Apache-2.0. [ComfyUI](https://github.com/Comfy-Org/ComfyUI/blob/master/LICENSE) uses GPL-3.0. Independently verify sources, licenses and checksums for the actual converted weights, encoders, VAEs, acceleration LoRAs, nodes and assets. Record versions. Model licenses alone cannot establish rights to the finished work.
+
+### Private controller and shutdown protection
+
+`gpu_worker.py` calls `<controller> <action> <lease_id>`. Require exit code zero and a single accepted response on stdout. Leases and `flock` protect the shutdown decision. They cannot enforce inference exclusivity. Every avatar and ComfyUI submission path, including direct and queued jobs, must use the same atomic admission mechanism at the worker. A health snapshot alone leaves a race.
+
+| Action | Response | Requirement |
+|---|---|---|
+| `preflight` | `ready` | Confirm unified admission, capacity and isolation before wake-up. Any bypass or unknown condition must refuse wake-up and retain the v4.2 workflow. |
+| `state` | `Stopped` or `Running` | Check other leases under lock. Check avatar health first if running. |
+| `start`, `ready` | `starting` or `Running` for start, `starting` or `ready` for readiness | Start only from stopped after creating a lease. Wait up to 180 seconds within budget, then recheck health. |
+| `reserve`, `check` | `exclusive` | Reserve atomically and recheck on heartbeats and before each submission. Require `busy=false` and `active_jobs=0`. Reject busy, unhealthy or unknown status. |
+| `release` | `released` | Release only this batch. The controller must ensure outstanding work has ended. Reconcile errors without forcing other services down. |
+
+The lease records the process, batch and timestamps. Renew every 15 seconds with 90 seconds of validity. Remove only the owned lease and update activity on exit. Leave shutdown to the existing watchdog after 300 idle seconds. Independently confirm `Stopped` before reporting success.
+
+### From five acts to three-frame review
+
+1. In `auto`, `studio_run_workflow` with `today` or `all` first prepares copy, character and setting notes, narration and shots. Plan the first three seconds, problem, solution, payoff and call to action. Separate `keyframe_prompt`, `motion_prompt` and `negative_prompt`. Keep AI pitches out of pet stories. After text and platform gates, `production.run_batch` processes waiting items sequentially in one shared session.
+2. Under `workflows/`, use `t2i_keyframe.json`, `t2i_poster.json` and `i2v_action_clip.json` for keyframes, optional posters and motion. Douyin Pets, Kuaishou, YouTube Shorts and TikTok animate all shots. Douyin AI, WeChat Channels and Bilibili animate the hook, problem and payoff, retaining instructional sections and platform endings. Shoot 81 frames at 16 fps in 720p per clip. Extend from each preceding last frame to cover narration and transitions, then conform to the 24 fps timeline. Never pad with loops, freezes or slow motion.
+3. `motion_review.py` decodes each source clip's first, middle and last frames. Require `gpt-6.2-sol` to confirm image observation and explicitly pass anatomy, action match and character continuity, each at 8.5 or above. Only privacy- and platform-screened feedback may revise the motion, with at most two redraws per clip. Reject incomplete clips, missing evidence, static frames and failed scores. Fall back or block if the full motion set fails.
+4. Release the lease before finishing up to two items concurrently. Check `cinema_evidence.json`, `evidence/*.triptych.png` and delivered assets for hashes, captions, audio, actual motion and the three-track JianYing project. A v4.2 fallback still requires all final gates. If Remotion template composition fails, keep the result for local preview only.
+
+### Receipts and deployment acceptance
+
+- Compare `receipt.json` with delivery details. `render_backend` distinguishes `digital_24g_wan22` motion, `digital_24g_t2i` illustrated articles and `v42_fallback` edits. `gpu_images_count` counts images. `i2v_shots_count` counts approved motion shots without counting continuations separately. `vlm_motion_score` is the lowest clip mean across its three dimensions. `gpu_fallback_reason` explains fallback.
+- Overview `gpu_24h` summarizes verified archives with relevant fields from the past 24 hours. Leave missing measurements blank. `gpu_cost_cny` estimates allocated work at `gpu_elapsed_s × 2.05 ÷ 3600`, excluding shutdown wait. Obtain actual uptime and billing separately from the provider.
+- Deploy through `deploy_files.py` and verify service health, protected file baselines and read-only notes. Test denied starts, busy status, budget exhaustion and release on failure first. Then run one authorized all-account batch. Record startup, watchdog busy status, peak VRAM below 24 GB, review strips, seven templates, music ducking, WeChat end card, draft readback, complete cloud handoffs and shutdown. Mark fallback, blocked and unverified items individually when live evidence is missing. Never publish. To revert, restore `off` and reload Studio. Reconcile in-flight jobs and receipts before retrying. Back up and hash-check old test artifacts before retirement as described below. Preserve the ledger.
 
 ### Account contracts and boundaries
 
@@ -38,7 +72,7 @@ Juejin shows readers how to use a practical tool with a short runnable example, 
 
 1. Configure `STUDIO_WORKSPACE` and `STUDIO_AUTH_TOKEN_FILE` privately and restrict read access to the credential file. The default listener uses loopback. For direct NetBird access, set `STUDIO_EXTRA_BIND_HOST` to the device’s assigned RFC 6598 interface address. Admit only authorized peers through network policy. The second listener requires authentication and accepts only loopback or RFC 6598 addresses. Wildcard and public binds are rejected. A valid address alone cannot establish peer authorization.
 2. Distinct addresses share a port, process, ledger, session manager, dashboard and concurrency limit. If the second address is unavailable, the service retries binding every 15 seconds while loopback remains usable. To disable direct access, remove the extra setting and restart the service.
-3. Test loopback and an authorized peer separately. Unauthenticated requests to `/dashboard`, `/api/dashboard/*`, `/health` and `/mcp` should return 401. A signed-in browser can use a dashboard session. Health and MCP require request authentication. Writes must match the active listener’s `Host` and use a same-origin `Origin` when supplied. Authenticated cross-origin writes should return 403. Compare active strategy versions across both listeners. Confirm `4.2.0` via MCP `initialize` and 16 tools via `tools/list`. Loopback tests cannot establish peer reachability.
+3. Test loopback and an authorized peer separately. Unauthenticated requests to `/dashboard`, `/api/dashboard/*`, `/health` and `/mcp` should return 401. A signed-in browser can use a dashboard session. Health and MCP require request authentication. Writes must match the active listener’s `Host` and use a same-origin `Origin` when supplied. Authenticated cross-origin writes should return 403. Compare active strategy versions across both listeners. Confirm `5.0.0` via MCP `initialize` and 16 tools via `tools/list`. Loopback tests cannot establish peer reachability.
 
 ### WeChat cross-promotion and readback
 
@@ -106,7 +140,7 @@ For long jobs, start `studio_run_workflow` and poll `studio_job_status`. To prep
 
 ## v3.1 compatibility notes and history
 
-> The connection and ledger reference below is retained for migration. Earlier workflows, aspect ratios, tool examples and measurements do not establish v4.2.0 acceptance.
+> The connection and ledger reference below is retained for migration. Earlier workflows, aspect ratios, tool examples and measurements do not establish v5.0.0 acceptance.
 
 ## Studio v3.1.0 handover
 

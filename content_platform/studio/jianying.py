@@ -6,6 +6,7 @@ import json
 import math
 import re
 import shutil
+import subprocess
 import uuid
 from pathlib import Path
 from typing import Any
@@ -105,9 +106,21 @@ def export_jianying_draft(
         end = round(elapsed * 1_000_000)
         duration = end - cursor_us
         kind = "video" if src.suffix.lower() in {".mp4", ".mov", ".webm", ".mkv"} else "photo"
+        available = duration
+        if kind == "video":
+            # The editable source includes the outgoing cut handle. The track only
+            # uses its spoken interval, so the handle never extends the timeline.
+            probe = subprocess.run(
+                ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-select_streams", "v:0",
+                 "-show_entries", "stream=width,height,duration", "-of", "json", str(root / path)],
+                capture_output=True, timeout=20, check=True)
+            stream, = json.loads(probe.stdout)["streams"]
+            available = round(float(stream["duration"]) * 1_000_000)
+            if available + 1 < duration or (stream["width"], stream["height"]) != (width, height):
+                raise ValueError("incompatible draft video")
         materials["videos"].append({
             "id": material_id, "type": kind, "path": path, "width": width, "height": height,
-            "duration": duration, "material_name": Path(path).name, "category_name": "local",
+            "duration": available, "material_name": Path(path).name, "category_name": "local",
             "local_material_id": "", "crop_ratio": "free", "crop_scale": 1.0, "check_flag": 63487,
         })
         video["segments"].append(_segment("video", material_id, cursor_us, duration))

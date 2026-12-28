@@ -1,17 +1,25 @@
 ---
 name: studio-ops
-description: Studio 4.2.0 大众科普选题、前置数据分析、微信自有账号互导、七平台独立模板与题材选曲、草稿箱回读、OneDrive 手工交付、六类终审、周复盘与受控管理台操作。
+description: Studio 5.0.0 大众科普选题、前置数据分析、共享显卡按批推理、三帧审片与费用核验、微信自有账号互导、七平台独立模板与题材选曲、草稿箱回读、OneDrive 手工交付、六类终审、周复盘与受控管理台操作。
 ---
 
-# Studio 4.2.0 操作指南
+# Studio 5.0.0 操作指南
 
-使用 `media-studio` 的 MCP 工具。用 `initialize` 核对运行时版本 `4.2.0`，`tools/list` 应返回下列 16 项。客户端和代理请求预算均为 300 秒。先用 `studio_health_digest` 看阻断、账号会话和交付统计。检查公众号授权时通过该工具按需启用 `check_wechat_token`。不要展示鉴权值、原始授权响应、私有配置或整篇草稿。
+使用 `media-studio` 的 MCP 工具。用 `initialize` 核对运行时版本 `5.0.0`，`tools/list` 应返回下列 16 项。客户端和代理请求预算均为 300 秒。先用 `studio_health_digest` 看阻断、账号会话和交付统计。检查公众号授权时通过该工具按需启用 `check_wechat_token`。不要展示鉴权值、原始授权响应、私有配置或整篇草稿。
 
 ## 接入预检
 
 - 默认使用回环。仅在私有环境中设置 `STUDIO_EXTRA_BIND_HOST` 为本机 NetBird 的 RFC 6598 地址，并将网络访问限于授权设备。保留回环入口。两个入口共享账本和会话管理，分别验证 `/dashboard`、`/api/dashboard/*`、`/health`、`/mcp` 未认证返回 401，认证后版本与策略一致。跨源写请求应拒绝。禁止公网监听。
 - 检查私有 `audio_plan_resolver` 配置和 `bgm_source.json` 的来源、授权、类别、风格。按[交接说明](../../docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)安装曲库，现代轻电子、办公 Lo-Fi、温暖原声或轻钢琴、流行鼓点每类至少四首。建议在 16 首基础录音外增加 3 首 `lifestyle_bright` 和 2 首 `pet_playful`，新增类别仅限 CC0。检查 `mood_tags`、`energy` 和 `avoid_topics`，用 `music.install_library(config, sources=sources)` 校验完整清单。文件和解码音频均须去重。授权或质量不符时阻断。
 - 微信互导仅限自有账号。核对私有设置 `STUDIO_SHIPINHAO_QR_FILE` 对应公众号文末展示的视频号原图，`STUDIO_WECHAT_MP_QR_FILE` 对应视频号尾帧展示的公众号方码。原图、含码截图与私有回执不得放入公开库。缺图时使用固定文字引导并报告对应标志为 `false`。仅允许系统生成的固定结构和原文，正文内加微信、外部账号或跨平台引流继续拦截。
+
+## 共享显卡与动态视频验收
+
+1. 按[部署与控制器协议](../../docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)检查 Linux 服务隔离、回环隧道、模型及插件授权、磁盘和预算。默认 `STUDIO_GPU_MODE=off`。仅在数字人和 ComfyUI 的全部入口统一互斥、盘面足够时允许 `auto`。私有控制器 `preflight` 未返回 `ready` 时禁止唤醒。租约只保护运行中不被关机，不能替代推理端互斥。忙碌或状态不明时禁止抢占。
+2. 在 `today` 或 `all` 跟踪原任务。确认开场三秒、痛点、解法、反转、平台引导五幕和角色设定，分开核对关键帧与动作指令。抖音萌宠、快手、YouTube Shorts、TikTok 全镜动态。抖音 AI、视频号、B 站核对开场、痛点、反转三镜。禁止循环或冻结补时长。
+3. 逐段对照 `evidence/*.triptych.png` 和 `cinema_evidence.json`。首、中、尾三帧须经 `gpt-6.2-sol` 确认见图、肢体自然、动作对应、角色连续，三个维度均需通过且各不低于 8.5。仅按合规反馈重绘，每段最多两次。缺证、畸变或未达标片段禁止进入成片。
+4. 在作品交付详情与 `receipt.json` 核对 `render_backend`，动态成片为 `digital_24g_wan22`，图文推理为 `digital_24g_t2i`，回退为 `v42_fallback`。核对 `gpu_images_count`、`i2v_shots_count`、`vlm_motion_score`、`gpu_fallback_reason`。回退必须重新核验全套门禁，不得报成动态成功。
+5. 总览 `gpu_24h` 统计近 24 小时有相应记录的已核验归档。`gpu_elapsed_s` 与 `gpu_cost_cny` 为分摊工作秒数和估算费用，不含等待关机。单独核查供应方开机时长、费用、峰值显存、租约期间监控判忙和空闲后停止状态。没有真实记录时写明待验，严禁把离线检查、回退成片当成真机验收。
 
 ## 触发与状态
 
@@ -28,7 +36,7 @@ description: Studio 4.2.0 大众科普选题、前置数据分析、微信自有
 
 ## 制作前先看周策略
 
-1. 通过 `studio_strategy` 的 `current` 核对活动版本。若需新一轮复盘，先调用 `studio_sync_metrics`，再用 `studio_review_week` 提交，跟踪原任务至完成。查看“每周策略”里的 `pre_analysis_report`，检查来源状态与时间、样本量、匹配数、热点词、同类开场和本号近 30 天表现。对比各来源 `count` 和 `matched`，抽查大众科普、手机和办公效率、生活妙招、AI 趣闻、萌宠日常，排除娱乐八卦和敏感内容。零命中按实记录，缺测留空，遇到限流保留原因。不要把初始排期或离线复盘当成实时采集。知乎和微博没有可用的 DailyHot 时，先查 UAPI 署名、平台和两小时内的更新时间。两者均失败再检查 DataXAPI 昨日榜的归属、数据日和访问日，勿计作实时信号。按字段核对观测日期，批量生产沿用同版策略。降级视频只许本地预览。检查各片末句，弹幕、投币和三连只适用于 B 站。
+1. 通过 `studio_strategy` 的 `current` 核对活动版本。若需新一轮复盘，先调用 `studio_sync_metrics`，再用 `studio_review_week` 提交，跟踪原任务至完成。查看“每周策略”里的 `pre_analysis_report`，检查来源状态与时间、样本量、匹配数、热点词、同类开场和本号近 30 天表现。对比各来源 `count` 和 `matched`，抽查大众科普、手机和办公效率、生活妙招、AI 趣闻、萌宠日常，排除娱乐八卦和敏感内容。零命中按实记录，缺测留空，遇到限流保留原因。不要把初始排期或离线复盘当成实时采集。知乎和微博没有可用的 DailyHot 时，先查 UAPI 署名、平台和两小时内的更新时间。两者均失败再检查 DataXAPI 昨日榜的归属、数据日和访问日，勿计作实时信号。按字段核对观测日期，批量生产沿用同版策略。Remotion 模板渲染失败的视频只许本地预览。检查各片末句，弹幕、投币和三连只适用于 B 站。
 2. 按账号核对选题、`topic_reason`、关键词和开场。掘金演示可运行的小工具。其他十个账号围绕新手常见问题，萌宠只讲养宠。正文或旁白前 30 个字符点明困扰、问题或收获。若 `PlainLanguageGate` 拦截标题黑话、难懂开场或密集术语，改用日常说法并补上生活类比和步骤，重新完整审核。
 3. 用下表核对七套独立模板和 `visual_recipe`。检查实际镜头和字幕，尤其比较视频号与快手、YouTube Shorts 与 TikTok 的构图和动效。非视频账号不要求视频配方。
 4. 结合选题与完整旁白检查配乐理由。餐饮和家务优先明快生活配乐，宠物玩耍优先俏皮暖调，休息镜头宜舒缓。先排除禁配曲目，再在最合适的候选中轮换。生活、美食、萌宠禁配暗调电子乐。自动排除 `Strange Signal` 与 `Nocturne Op. 15 No. 1`。遇到 `no_matching_music` 时补足合规候选再制作。
@@ -60,7 +68,7 @@ description: Studio 4.2.0 大众科普选题、前置数据分析、微信自有
 
 - 母稿 2200–3000 字。每端独立改写，至少三节，含真实可执行代码、对比表或排查清单。每篇长文配一幅手绘流程图和两幅章节图，逐图去重、核对小节语义。封面必须单独制作。
 - 封面审核要求目标尺寸、对比度、OCR 安全区、图像实审和至少 8.5/10。最多两次重绘。小红书使用审核通过的原封面。不得用纯色图、占位卡或竖版卡代替横封面。
-- 视频检查 4–6 镜、真实背景、多种转场和运镜、字幕、44.1 kHz 立体声、配乐来源、人声闪避及 −14 LUFS 响度目标。从视频 `receipt.json` 查 `visual_recipe` 的模板、节奏、运镜、转场、高亮、配乐类别和理由，核对 `bgm.id`、`bgm.style` 和 `bgm_match_reason`。`bgm.category` 是账号编排类别，`bgm.semantic_pool` 是实际曲库类别。对照 `cinema_evidence.json` 和实际抽帧。仅 `renderer=remotion+ffmpeg` 可确认为 Remotion 实渲，若降级则说明原因，仅供本地预览。海外成片脚本、配音与字幕全英文，双语只在粘贴卡。
+- 视频检查 4–6 镜、真实背景、多种转场和运镜、字幕、44.1 kHz 立体声、配乐来源、人声闪避及 −14 LUFS 响度目标。从视频 `receipt.json` 查 `visual_recipe` 的模板、节奏、运镜、转场、高亮、配乐类别和理由，核对 `bgm.id`、`bgm.style` 和 `bgm_match_reason`。`bgm.category` 是账号编排类别，`bgm.semantic_pool` 是实际曲库类别。对照 `cinema_evidence.json` 和实际抽帧。仅 `renderer=remotion+ffmpeg` 可确认为 Remotion 实渲，若模板合成失败则说明原因，仅供本地预览。海外成片脚本、配音与字幕全英文，双语只在粘贴卡。
 - 保留隐私脱敏、AI 套话、平台用语、GB 45438-2025 显隐式标识和萌宠健康红线。任何硬门禁不通过时先修正内容，再完整复审。禁止调低阈值、把离线样例交付或替未通过的作品补写证明。
 
 ## 指标与复盘

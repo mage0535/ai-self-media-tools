@@ -12,7 +12,7 @@ from typing import Any
 
 from PIL import Image
 
-from . import gates
+from . import gates, gpu_worker
 from .cards import render_xhs_carousel
 from .config import PolicyViolationError, StudioConfig, load_env_key_values
 from .delivery import (
@@ -740,7 +740,7 @@ def push_platform_draft(
                 if not final["passed"] or not final.get("gates"):
                     return blocked("article_final_review_failed", final)
                 report["gates"].update(final["gates"])
-            checks = _cover_checks(cover)
+            checks = {**_cover_checks(cover), **gpu_worker.telemetry(assets)}
         except (OSError, KeyError, TypeError, ValueError, PolicyViolationError):
             return blocked("unverified_article_assets")
 
@@ -763,7 +763,7 @@ def push_platform_draft(
                 if not final["passed"] or not final.get("gates"):
                     return blocked("card_final_review_failed", final)
                 report["gates"].update(final["gates"])
-                checks = _cover_checks(cards[0])
+                checks.update(_cover_checks(cards[0]))
         except (OSError, KeyError, TypeError, ValueError, PolicyViolationError):
             return blocked("unverified_cards")
         summary = {"title": title, "body": body, "tags": spec.get("tags", [])}

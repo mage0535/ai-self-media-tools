@@ -1,0 +1,117 @@
+from contextlib import contextmanager
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import patch
+
+from content_platform.studio import production, shoot, operations, gpu_worker
+
+
+class BatchTests(TestCase):
+    def test_gpu_stages_are_bounded_by_one_lease_before_delivery(self):
+        events = []
+
+        @contextmanager
+        def lease(config):
+            events.append("wake")
+            try:
+                yield "exclusive"
+            finally:
+                events.append("release")
+
+        def stages(index):
+            events.append(("text", index))
+            session = yield
+            self.assertEqual(session, "exclusive")
+            events.append(("gpu", index))
+            yield
+            events.append(("local", index))
+            return index
+
+        cfg = SimpleNamespace(max_concurrent=3)
+        with patch.object(production, "batch_session", lease):
+            jobs = [production.produce(cfg, stages(i), True) for i in range(11)]
+            self.assertEqual(production.run_batch(cfg, jobs), list(range(11)))
+        self.assertEqual(events[:11], [("text", i) for i in range(11)])
+        self.assertEqual(events[11:24], ["wake", *[("gpu", i) for i in range(11)], "release"])
+        self.assertEqual(sorted(events[24:]), [("local", i) for i in range(11)])
+
+    def test_single_failed_title_does_not_abort_its_peers(self):
+        def stages(i):
+            yield
+            if i == 1:
+                raise ValueError("private")
+            yield
+            if i == 2:
+                raise OSError("private")
+            return i
+
+        tasks = [production.Production(stages(i)) for i in range(4)]
+        cfg = SimpleNamespace(max_concurrent=2, gpu_mode="off")
+        self.assertEqual(production.run_batch(cfg, tasks), [0, None, None, 3])
+        self.assertEqual([job.error for job in tasks], [None, "ValueError", "OSError", None])
+
+    def test_no_wake_for_all_rejected_text(self):
+        def invalid():
+            if False:
+                yield
+            return {"ok": False}
+
+        with patch.object(production, "batch_session") as lease:
+            tasks = [production.Production(invalid())]
+            self.assertEqual(production.run_batch(SimpleNamespace(max_concurrent=1), tasks), [{"ok": False}])
+            lease.assert_not_called()
+
+    def test_failed_motion_has_one_initial_attempt_and_two_corrections(self):
+        import tempfile
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as tmp:
+            gpu = Mock(config=SimpleNamespace(pii_blocklist_file=None))
+            scene = dict(scene=1, i2v=True, motion_prompt="She taps the screen.", negative_prompt="no distortion")
+            pack = dict(scenes=[scene], pack_dir=tmp, visual_recipe={}, aspect="9:16")
+            with patch.object(shoot, "motion_seconds", return_value=4.0), patch.object(
+                    shoot, "review_motion", return_value={"passed": False, "feedback": "Keep fingers steady."}):
+                with self.assertRaisesRegex(ValueError, "motion_rejected"):
+                    shoot.directed_clips(gpu, pack, [Path(tmp) / "frame.png"])
+            self.assertEqual(gpu.motion.call_count, 3)
+            self.assertIn("Keep fingers steady", gpu.motion.call_args.args[0])
+            self.assertNotIn("motion_paths", scene)
+
+    def test_no_partial_motion_when_later_scene_is_rejected(self):
+        import tempfile
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as tmp:
+            gpu = Mock(config=SimpleNamespace(pii_blocklist_file=None))
+            scenes = [dict(scene=i+1, i2v=True, motion_prompt="Tap.", negative_prompt="no distortion") for i in range(2)]
+            pack = dict(scenes=scenes, pack_dir=tmp, visual_recipe={}, aspect="16:9")
+            with patch.object(shoot, "motion_seconds", return_value=3.0), patch.object(
+                    shoot, "review_motion", side_effect=[{"passed": True, "score": 9}, {"passed": False}]):
+                with self.assertRaisesRegex(ValueError, "motion_rejected"):
+                    shoot.directed_clips(gpu, pack, [Path(tmp)/"image.png"] * 2)
+            self.assertTrue(all("motion_paths" not in s for s in scenes))
+
+    def test_workflow_releases_before_draft_and_video_delivery(self):
+        order = []
+        def stages(kind):
+            order.append(kind)
+            gpu = yield
+            self.assertEqual(gpu.reason, "not_configured")
+            yield
+            order.append("finish")
+            return {"ok": True, "gate_passed": True, "job_id": kind, "assets": {}}
+        def dispatch(*args, **kwargs):
+            self.assertEqual(order.count("finish"), 2)
+            self.assertIsNone(gpu_worker.CURRENT.get())
+            return {"job_id": "clip", "archive_status": "verified", "ok": True}
+        slots = [dict(platform=name, time="", topic="猫咪", pillar="douyin_pet", angle="",
+                      title_pattern="", content_style="") for name in ["douyin_pet", "wechat"]]
+        cfg = SimpleNamespace(gpu_mode="auto", gpu_budget_seconds=30, gpu_lease_dir=None, max_concurrent=2)
+        with patch.object(operations, "current_strategy", return_value={"calendar": dict.fromkeys(
+                operations.DAYS, slots), "version": 4}), patch.object(
+                operations, "build_video_pack", side_effect=lambda *a, **kw: production.Production(stages("video"))), patch.object(
+                operations, "compose_master_and_adaptations", side_effect=lambda *a, **kw: production.Production(stages("article"))), patch.object(
+                operations, "_deliver_video", side_effect=dispatch), patch.object(
+                operations, "push_platform_draft", side_effect=dispatch), patch.object(operations, "_annotate", return_value=[]):
+            result = operations.run_workflow(cfg, None)
+        self.assertTrue(result["ok"])
+        self.assertEqual(order, ["video", "article", "finish", "finish"])

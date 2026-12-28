@@ -41,6 +41,13 @@ figure{margin:0}svg{display:block;width:100%;min-height:82px;max-height:165px}fi
 details{margin:12px 0;border-top:1px solid var(--line);padding-top:12px}summary{cursor:pointer;font-weight:600}
 .cover{width:82px;max-height:110px;border-radius:8px;object-fit:cover;border:1px solid var(--line)}.work{align-items:start;flex-wrap:nowrap}.work div{min-width:0}
 pre,.path,.work h3{overflow-wrap:anywhere;white-space:pre-wrap}pre{font:inherit;font-size:14px;background:var(--paper);padding:13px;border-radius:9px;max-height:320px;overflow:auto}
+#gpu-overview h2{margin:0}.gpu-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;
+margin:16px 0 8px;background:var(--paper);padding:14px;border-radius:12px}
+.gpu-stats dt{color:var(--sub);font-size:13px}.gpu-stats dd{margin:0;font-weight:650;font-size:19px;
+overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#delivery-list .gpu-stats{grid-template-columns:repeat(2,minmax(0,1fr));margin:10px 0}
+#delivery-list .gpu-stats dd{font-size:16px}.gpu-stats div:last-child dd{color:var(--green)}
+@media(max-width:740px){.gpu-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .delivery-filters h2,.summary-strip h2{margin:0}
 .delivery-filters .dates{padding-bottom:16px;margin:12px 0 16px;border-bottom:1px solid var(--line)}
 .dates label,.history-switch{display:flex;gap:7px;align-items:center;color:var(--sub);font-size:14px}
@@ -175,6 +182,34 @@ function trigger(action){
  controls('确认执行',async()=>{await api('jobs',{action});modal.close();await load('audit')}))
 }
 
+const gpuBackends={digital_24g_wan22:'Wan 2.2 动态',digital_24g_t2i:'GPU 生图',v42_fallback:'4.2 备用渲染'};
+const gpuReason={off:'算力卡已停用',budget:'未分配算力预算',not_configured:'算力卡尚未配置',
+ avatar_busy_or_unknown:'数字人正在使用或状态未知',lock_busy:'算力卡正忙',foreign_lease:'其他任务持有租约',
+ startup_timeout:'算力卡启动超时',gpu_budget_or_lease:'预算用尽或租约中止',heartbeat_interrupted:'租约续期中断',
+ control_preflight:'共享算力预检未通过',motion_review_failed:'动态镜头未通过审片',
+ motion_rejected:'动态镜头未通过审片',motion_unavailable:'动态镜头生成未完成',
+ t2i_unavailable:'GPU 生图不可用',comfy_cancel_unconfirmed:'尚未确认推理任务已取消'};
+const gpuNote='按分摊工作时长估算，每小时 ¥2.05，不含空闲关机等待。实际费用以云账单为准。';
+function gpuStats(data){
+ const amounts=el('dl','gpu-stats');
+ for(const [key,label,unit] of [['gpu_images_count','GPU 生图',' 张'],['i2v_shots_count','动态镜头',' 个'],
+     ['vlm_motion_score','三帧审片最低分',' / 10'],['gpu_elapsed_s','分摊工作时长',' 秒'],['gpu_cost_cny','算力费用估算','']]){
+  const v=data[key],value=!Number.isFinite(v)?'—':key==='gpu_cost_cny'?'¥'+num(v):num(v)+unit;
+  const number=el('dd','',value);number.dataset.gpu=key;
+  amounts.append(el('div','',el('dt','',label),number))
+ }
+ return amounts
+}
+function gpuOverview(data){
+ const title=el('h2','','渲染与算力 · 近 24 小时'),panel=el('section');
+ panel.id='gpu-overview';
+ if(!data){panel.append(title,dim('暂无带算力记录的已核验交付。'));return panel}
+ const counts=Object.entries(gpuBackends).map(([key,name])=>tag(name+' · '+num(data.backend_counts[key]),
+     key==='v42_fallback'&&data.backend_counts[key]?'warn':''));
+ panel.append(el('div','spread',title,row(...counts)),gpuStats(data),dim('仅统计带算力记录的已核验交付。'+gpuNote));
+ return panel
+}
+
 function overview(data){
  const w=data.wechat, cookie=data.cookie_check;
  const chips=data.clients.map(c=>cell(clients[c.client],tag(time(c.last_seen),c.last_seen?'good':'')));
@@ -183,6 +218,7 @@ function overview(data){
   el('div','stats',stat('近期任务通过率',data.success_rate==null?'—':data.success_rate+'%', '近 7 天 · '+data.completed_7d+' / '+data.total_7d),
    stat('已存草稿',num(data.drafts_24h),'近 24 小时 · 仅草稿箱'),stat('模型用量',num(data.tokens_24h),'近 24 小时 · Token'),
    stat('模型费用',data.cost_usd_24h==null?'未计价':'$'+num(data.cost_usd_24h),'近 24 小时 · 美元')),
+  gpuOverview(data.gpu_24h),
   grid(box(el('h2','','三端最近访问'),...chips,dim('仅显示最近通过认证的请求时间，不代表持续在线。')),
        box(el('h2','','授权与到期提醒'),cell('公众号',tag(!w.checked?'未检查':w.ok?'正常 · '+w.expires_in+' 秒':
         w.errcode===40164?'待配置白名单':'异常 · '+(w.errcode||'请求失败'),!w.checked?'':w.ok?'good':'warn')),
@@ -272,6 +308,13 @@ function deliveryCard(item){
  if(item.outro_qr_embedded)tags.append(tag('公众号尾帧','good'));
  if(item.cross_promo_qr_embedded)tags.append(tag('视频号卡片已回读','good'));
  card.append(heading,tags);
+ if(Object.hasOwn(gpuBackends,item.render_backend)){
+  const backend=tag(gpuBackends[item.render_backend],item.render_backend==='v42_fallback'?'warn':'good');
+  backend.dataset.backend=item.render_backend;tags.append(backend);
+  const block=details('渲染与算力',gpuStats(item));
+  if(item.gpu_fallback_reason)block.append(el('p','dim','回退原因 · '+(gpuReason[item.gpu_fallback_reason]||'共享算力不可用')));
+  block.append(dim(gpuNote));card.append(block)
+ }
  if(item.bgm?.id){
   const media=[el('p','',item.bgm.id)];
   if(item.template_id)media.push(dim(looks[item.template_id]||item.template_id));

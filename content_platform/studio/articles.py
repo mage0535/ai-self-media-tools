@@ -4,10 +4,11 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import gates
+from . import gates, gpu_worker, production
 from .articles_visuals import illustrate
 from .playbooks import get_playbook
 from .runtime import atomic_write_text, extract_json_object, get_logger
@@ -311,7 +312,11 @@ def _xhs(request, config, pillar, topic, master):
     raise ValueError("xhs_editorial_rejected")
 
 
-def produce_articles(config, store, bundle_dir: Path, *, topic, pillar, summary, platforms, note_text, evidence_urls,
+def produce_articles(config, store, bundle_dir: Path, *, _defer=False, **kwargs):
+    return production.produce(config, _article_stages(config, store, bundle_dir, **kwargs), _defer)
+
+
+def _article_stages(config, store, bundle_dir: Path, *, topic, pillar, summary, platforms, note_text, evidence_urls,
                      kmm_note_ref, include_admin_template, voice, date_str, slug, client):
     selected = tuple(CHANNELS if platforms is None else platforms)
     if not selected or len(set(selected)) != len(selected) or set(selected) - set(CHANNELS):
@@ -386,7 +391,12 @@ def produce_articles(config, store, bundle_dir: Path, *, topic, pillar, summary,
                 except Exception as exc:
                     blocked(key, "article_generation", exc)
 
+        if approved:
+            gpu = yield
+            if not gpu.client:
+                yield
         for platform, body in approved.items():
+            started = time.monotonic()
             key, title = _key(platform), titles[platform]
             try:
                 text, art = illustrate(request, config, bundle_dir, platform, title, clean_topic, body)
@@ -408,11 +418,19 @@ def produce_articles(config, store, bundle_dir: Path, *, topic, pillar, summary,
                 if platform == XHS or not manifest["diagram_png"]:
                     for ext in ("png", "svg"):
                         manifest["diagram_" + ext] = str(bundle_dir / platform / ("diagram." + ext))
+                # Count accepted art only. Failed attempts still contribute to elapsed time.
+                used = sum(image.get("source") == "studio_t2i"
+                           for image in (art.get("cover", {}), *art.get("illustrations", ())))
+                art.update(gpu_worker.metrics(
+                    time.monotonic() - started if gpu.client else 0, images=used,
+                    reason=gpu.reason or ("" if used else "t2i_unavailable")))
                 assets[platform] = art
                 _check(reports[key], "article_visuals", [])
             except Exception as exc:
                 blocked(key, "article_visuals", exc)
 
+        if approved and gpu.client:
+            yield
     ok = len(assets) == len(selected) and all(r["passed"] for r in reports.values())
     score = round(sum(r["overall_score"] for r in reports.values()) / len(reports)) if ok else 0
     job = store.record_job(topic=clean_topic, pillar=pillar, status="composed" if ok else "blocked",

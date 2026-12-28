@@ -371,12 +371,75 @@ _GRADES = {
 }
 
 
+def motion_seconds(scenes, recipe, index):
+    """Use the measured narration grid, including the outgoing overlap but never the QR card."""
+    scene = scenes[index]
+    fade = _PACE[recipe["pacing"]][0] if index+1 < len(scenes) else 0
+    seconds = scene["duration_s"] - scene.get("outro_duration_s", 0) + fade
+    if not 0 < seconds <= 120:
+        raise ValueError("invalid_motion_duration")
+    return round(seconds * FPS) / FPS
+
+
+def _join_motion(paths, seconds, width, height, dest):
+    # Use five seconds of real action per clip. An 81st frame at 16 fps bridges to
+    # the next generation. Do not loop, stretch or freeze the clip to fill a gap.
+    frames = round(seconds * FPS)
+    if len(paths) != math.ceil(seconds / 5):
+        raise ValueError("motion_coverage")
+    args = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-xerror"]
+    filters = []
+    for i, path in enumerate(paths):
+        args.extend(["-protocol_whitelist", "file", "-f", "mov", "-threads", "1", "-i", str(path)])
+        filters.append(f"[{i}:v]setpts=PTS-STARTPTS,fps={FPS},trim=end_frame={5*FPS},"
+                       f"setsar=1,format=yuv420p[v{i}]")
+    labels = "".join(f"[v{i}]" for i in range(len(paths)))
+    filters.append(f"{labels}concat=n={len(paths)}:v=1:a=0,trim=end_frame={frames},"
+                   f"scale={width}:{height}:flags=lanczos,setsar=1[out]")
+    args.extend(["-filter_complex_threads", "2", "-filter_complex", ";".join(filters), "-map", "[out]",
+                 "-an", "-c:v", "libx264", "-crf", "15", "-preset", "veryfast", "-threads:v", "3",
+                 "-r", str(FPS), str(dest)])
+    subprocess.run(args, check=True, capture_output=True, timeout=240)
+    measured = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                               "stream=nb_frames", "-of", "csv=p=0", str(dest)],
+                              check=True, capture_output=True, timeout=20)
+    if int(measured.stdout) != frames:
+        raise ValueError("motion_coverage")
+
+
+def _prepare_motion(root, scenes, spec, recipe):
+    from .motion_review import approved_clips, motion_indices
+
+    used = set()
+    for i in sorted(motion_indices(spec["platform"], scenes)):
+        scene = scenes[i]
+        paths = approved_clips(root, scene, spec["width"] > spec["height"])
+        dest = root / "motion" / f"edit_{i+1:02d}.mp4"
+        if dest.is_symlink() or dest in paths:
+            raise ValueError("motion_edit_path")
+        for j, (src, proof) in enumerate(zip(paths, scene["motion_reviews"], strict=True)):
+            if proof["sha256"] in used:
+                raise ValueError("duplicate_action_clip")
+            used.add(proof["sha256"])
+            evidence = root / "evidence" / f"shot_{i+1:02d}_{j+1:02d}.triptych.png"
+            if evidence.parent.is_symlink() or evidence.is_symlink():
+                raise ValueError("motion_evidence_path")
+            evidence.parent.mkdir(exist_ok=True)
+            shutil.copyfile(src.with_suffix(".triptych.png"), evidence)
+        _join_motion(paths, motion_seconds(scenes, recipe, i), spec["width"], spec["height"], dest)
+        scene["motion_edit"] = str(dest)
+
+
 def _picture(inputs, scenes, transitions, data, enhanced, root, scratch, target):
     width, height = data["width"], data["height"]
     args = ["ffmpeg", "-v", "error", "-nostdin", "-y"]
     filters = []
     fade, zoom = _PACE[data["recipe"]["pacing"]]
     for i, (scene, src) in enumerate(zip(scenes, inputs)):
+        if scene.get("motion_edit"):
+            args += ["-threads", "1", "-i", scene["motion_edit"]]
+            filters.append(f"[{i}:v]format=yuv444p,setsar=1,settb=AVTB,setpts=PTS-STARTPTS[v{i}]")
+            continue
         args += ["-threads", "1", "-i", str(src)]
         frames = round((scene["duration_s"] + (fade if i+1 < len(inputs) else 0)) * FPS)
         p = f"on/{frames}"
@@ -430,9 +493,11 @@ def render(root, spec, account, scenes, inputs, speech, music, cues, *, recipe=N
         scene["movement"] = moves[i % len(moves)]
     transitions = recipe["transitions"]
     transitions = [transitions[i % len(transitions)] for i in range(len(scenes)-1)]
+    _prepare_motion(root, scenes, spec, recipe)
+    overlay_scenes = [{k: v for k, v in scene.items() if not k.startswith("motion_")} for scene in scenes]
     data = {"width": spec["width"], "height": spec["height"], "english": english, "frames": frames,
             "brand": ACCOUNTS[account][int(english)], "accent": recipe["accent"], "account": account, "recipe": recipe,
-            "scenes": scenes, "cues": cues}
+            "scenes": overlay_scenes, "cues": cues}
     outro = _outro(account, scenes, qr_file)
     if outro:
         if any(cue["end"] > outro["start"] for cue in cues):

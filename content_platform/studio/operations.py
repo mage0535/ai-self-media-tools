@@ -17,7 +17,7 @@ from .delivery import (
     remember,
 )
 from .metrics import import_metrics
-from . import gates
+from . import gates, gpu_worker, production
 from .runtime import assert_in_workspace, get_logger
 
 _LOG = get_logger("studio.operations")
@@ -153,7 +153,7 @@ def _deliver_video(config, ledger, pack, topic, platform, sync_onedrive):
                         title=pack["paste_summary"]["title"], date=pack["date"], status=pack["status"],
                         gates=score, summary=pack["paste_summary"], files=files, sync=sync_onedrive,
                         visual_recipe=pack["visual_recipe"],
-                        checks={**pack["qc"], "cover_score": pack["poster"]["score"],
+                        checks={**pack["qc"], **gpu_worker.telemetry(pack), "cover_score": pack["poster"]["score"],
                                 "fallback_reason": pack["video"]["fallback_reason"],
                                 **{key: pack[key] for key in ("outro_qr_embedded", "outro_qr_size",
                                                               "outro_duration_s", "outro_evidence") if key in pack},
@@ -206,7 +206,8 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True) -> di
             pillar = "douyin_pet" if platform == "douyin_pet" else "opensource_automation"
             idea = next(item for item in strategy["topic_pool"] if item["pillar"] == pillar)
             slots.append({**idea, **strategy["styles"][pillar], "platform": platform, "time": ""})
-    bundles, items = {}, []
+    deferred = config.gpu_mode == "auto"
+    bundles, jobs, items = {}, [], []
     for slot in slots:
         platform = slot["platform"]
         override = bool(topic.strip()) and platform != "douyin_pet"
@@ -214,19 +215,38 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True) -> di
         prompt = "" if override else " ".join([slot.get("hook", ""), *slot.get("keywords", []),
                                                 *slot.get("tags", []), slot.get("cta", "")])
         item = {"platform": platform, "time": slot["time"], "ok": False}
+        items.append(item)
         try:
             if platform in VIDEO_PLATFORMS:
-                result = video_delivery(config, ledger, platform=platform, topic=subject, use_llm=use_llm,
-                                        guidance=prompt, _strategy_snapshot=strategy)
-                jid = result["job_id"]
+                kwargs = dict(platform=platform, topic=subject, use_llm=use_llm,
+                              guidance=prompt, _strategy_snapshot=strategy)
+                work = (build_video_pack(config, **kwargs, _defer=True) if deferred
+                        else video_delivery(config, ledger, **kwargs))
             else:
                 key = (subject, platform, "" if override else slot["angle"], slot["content_style"], slot["title_pattern"], prompt)
                 if key not in bundles:
                     guidance = "。".join(key[2:]) + "。使用可以复现的编号步骤验证，明确示例与事实。"
                     bundles[key] = compose_master_and_adaptations(config, topic=subject, pillar=slot["pillar"],
                                                                   summary=guidance, use_llm=use_llm, ledger=ledger,
-                                                                  platforms=(platform,))
-                bundle = bundles[key]
+                                                                  platforms=(platform,), _defer=deferred)
+                work = bundles[key]
+            jobs.append((item, slot, subject, work))
+        except Exception as exc:
+            item.update(status="failed", error=type(exc).__name__)
+    if deferred:
+        # Repeated editorial slots share one approved bundle, never a second generation.
+        production.run_batch(config, list(dict.fromkeys(job[-1] for job in jobs)))
+    for item, slot, subject, work in jobs:
+        if deferred and work.error is not None:
+            item.update(status="failed", error=work.error)
+            continue
+        platform = slot["platform"]
+        try:
+            if platform in VIDEO_PLATFORMS:
+                result = _deliver_video(config, ledger, work.result, subject, platform, True) if deferred else work
+                jid = result["job_id"]
+            else:
+                bundle = work.result if deferred else work
                 jid = bundle["job_id"]
                 if not bundle["gate_passed"]:
                     result = {"status": "blocked", "error": "content_gate_failed"}
@@ -236,12 +256,13 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True) -> di
                 else:
                     result = push_platform_draft(platform, bundle, config, ledger=ledger)
             item.update(job_id=jid, gates=_annotate(ledger, jid, slot))
+            item.update(gpu_worker.telemetry(result if platform in VIDEO_PLATFORMS
+                                             else bundle.get("assets", {}).get(platform, {})))
             item.update({k: result[k] for k in ("status", "draft_url", "paste_summary", "archive_status", "error",
                                                   "visual_recipe") if k in result})
             item["ok"] = bool(result.get("ok") and result.get("archive_status") == "verified")
         except Exception as exc:
             _LOG.warning("workflow failed account=%s error=%s", platform, type(exc).__name__)
             item.update(status="failed", error=type(exc).__name__)
-        items.append(item)
     return {"ok": all(i["ok"] for i in items), "scope": scope, "strategy_version": strategy["version"],
             "total": len(items), "succeeded": sum(i["ok"] for i in items), "items": items}

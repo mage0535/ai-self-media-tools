@@ -6,7 +6,7 @@ import json
 import re
 import threading
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
@@ -18,6 +18,7 @@ from PIL import Image
 from . import jobs
 from .config import StudioConfig
 from .delivery import CST
+from .gpu_worker import telemetry
 from .ledger import StudioLedger, collect_cookie_warnings, metric_score, metric_time
 from .publishers import check_wechat_token_health
 from .runtime import assert_in_workspace
@@ -122,6 +123,58 @@ def _delivery_metrics(ledger: StudioLedger, items: list[dict]) -> None:
         item["metrics"]["score"] = metric_score(fields) if fields else None
 
 
+_RENDERERS = ("digital_24g_wan22", "digital_24g_t2i", "v42_fallback")
+
+
+def _render_stats(row):
+    """Do not label historical deliveries as fallbacks or expose private worker diagnostics."""
+    if row.get("render_backend") not in _RENDERERS:
+        return {}
+    data = telemetry(row)
+    for key in ("gpu_images_count", "i2v_shots_count", "vlm_motion_score", "gpu_elapsed_s", "gpu_cost_cny"):
+        value = data.get(key)
+        if (type(value) not in (int, float) or not 0 <= value <= (10 if key == "vlm_motion_score" else 1e12)
+                or (key.endswith("_count") and type(value) is not int)):
+            data[key] = None
+    reason = data.get("gpu_fallback_reason")
+    if not isinstance(reason, str) or reason not in {
+        "off", "budget", "not_configured", "unsafe_configuration", "unsafe_control", "startup_timeout",
+        "avatar_busy_or_unknown", "lock_busy", "foreign_lease", "budget_or_contention", "gpu_budget_or_lease",
+        "heartbeat_interrupted", "control_preflight", "control_state", "control_reserve", "control_start",
+        "control_ready", "control_check", "control_release", "gpu_unavailable", "motion_review_failed",
+        "motion_rejected", "motion_unavailable", "t2i_unavailable", "comfy_cancel_unconfirmed",
+    }:
+        data["gpu_fallback_reason"] = "gpu_unavailable" if reason else ""
+    return data
+
+
+def _gpu_24h(db):
+    """Aggregate one allocation per verified archive. Unknown fees invalidate the subtotal."""
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='studio_archives'").fetchone():
+        return None
+    now = datetime.now(UTC)
+    rows = []
+    for (raw,) in db.execute("""SELECT detail FROM studio_archives WHERE json_valid(detail)
+            AND json_extract(detail,'$.archive_status')='verified' AND json_extract(detail,'$.render_backend') IS NOT NULL"""):
+        item = json.loads(raw)
+        try:
+            if not item.get("created_at") or not now - timedelta(hours=24) <= metric_time(item["created_at"]) <= now:
+                continue
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if stats := _render_stats(item):
+            rows.append(stats)
+    if not rows:
+        return None
+    counts = {name: sum(r["render_backend"] == name for r in rows) for name in _RENDERERS}
+    scores = [r["vlm_motion_score"] for r in rows if r["render_backend"] == "digital_24g_wan22"]
+    summary = {"backend_counts": counts, "vlm_motion_score": min(scores) if scores and None not in scores else None}
+    for key in ("gpu_images_count", "i2v_shots_count", "gpu_elapsed_s", "gpu_cost_cny"):
+        values = [r[key] for r in rows]
+        summary[key] = round(sum(values), 5) if None not in values else None
+    return summary
+
+
 def _gates(config: StudioConfig, row: dict[str, Any]) -> list[dict[str, Any]]:
     directory = row.pop("bundle_dir")
     if not directory:
@@ -186,6 +239,7 @@ class Dashboard:
         counts = self.ledger.summary_counts(hours=24)
         with self.ledger._tx() as db:
             seen = dict(db.execute("SELECT client,last_seen FROM studio_clients"))
+            gpu = _gpu_24h(db)
             success, total = db.execute("""SELECT count(CASE WHEN gate_passed=1 AND status NOT IN
                 ('blocked','failed','not_ready') THEN 1 END),count(*) FROM studio_jobs
                 WHERE datetime(created_at) >= datetime('now','-7 days')""").fetchone()
@@ -203,7 +257,7 @@ class Dashboard:
                 "wechat": self._wechat(), "completed_7d": success, "total_7d": total,
                 "success_rate": round(success * 100 / total, 1) if total else None,
                 "drafts_24h": counts["drafts_remote_total"], "tokens_24h": counts["finops_tokens"],
-                "cost_usd_24h": cost_24h, "finops": [dict(row) for row in costs]}
+                "gpu_24h": gpu, "cost_usd_24h": cost_24h, "finops": [dict(row) for row in costs]}
 
     def _deliveries(self, identity=None) -> list[dict[str, Any]]:
         from .operations import delivery_queue
@@ -228,6 +282,7 @@ class Dashboard:
                 item = {k: row[k] for k in ("job_id", "platform", "title", "status", "published", "archive_status",
                                             "archive_path", "paste_card", "jianying_ready", "created_at", "gates") if k in row}
                 item["draft_url"] = _safe_link(row.get("draft_url"))
+                item.update(_render_stats(row))
                 bgm = row.get("bgm") or {}
                 if isinstance(bgm, dict) and bgm.get("id"):
                     item["bgm"] = {k: bgm[k] for k in ("id", "style", "semantic_pool") if k in bgm}

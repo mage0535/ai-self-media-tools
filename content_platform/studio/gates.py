@@ -644,10 +644,34 @@ def audit_xhs_delivery(config, *, bundle, spec, cards, offline_only=False):
     return report
 
 
+def _motion_telemetry(video):
+    """A fallback must not advertise GPU shots and a GPU receipt needs positive per-clip proof."""
+    from .motion_review import motion_indices
+
+    try:
+        scenes = video.get("scenes", [])
+        indices = motion_indices(video["platform"], scenes)
+        count = video.get("i2v_shots_count", 0)
+        score = video.get("vlm_motion_score")
+        if type(count) is not int or count != len(indices):
+            return False
+        if not indices:
+            return video.get("render_backend", "v42_fallback") == "v42_fallback" and score in (0, None)
+        proofs = [p for i in indices for p in scenes[i]["motion_reviews"]]
+        return (video["render_backend"] == "digital_24g_wan22"
+                and all(p["passed"] is True and 8.5 <= p["score"] <= 10 for p in proofs)
+                and score == min(p["score"] for p in proofs))
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+
+
 def final_video_check(config, pack):
     from .cinema_review import final_video_check as review
 
     result = review(config, pack)
+    if not _motion_telemetry(pack):
+        result["failures"].append("motion_telemetry_mismatch")
+        result["passed"] = False
     if not PlainLanguageGate().audit(pack.get("script") or "", platform=pack.get("platform"),
                                      titles=[(pack.get("paste_summary") or {}).get("title") or pack.get("title") or ""]).passed:
         result["failures"].append("plain_language")
@@ -670,6 +694,8 @@ def acceptance(platform, files, gates, *, proof=None, video=None):
                   renderer="chromium", cover=next((f for f in files if f in ("cover.png", "01_封面.png")), ""),
                   inline_images=[k for k in files if k.endswith(".png") and k.startswith(platform + "/")])
     if video:
+        if not _motion_telemetry(video):
+            packet["quality_gate"] = False
         packet.update(renderer=video["renderer"], video=dict(
             aspect_ratio="16:9" if book["width"] > book["height"] else "9:16",
             duration=video["probe"]["duration_seconds"], audio_track=video["probe"]["channels"],

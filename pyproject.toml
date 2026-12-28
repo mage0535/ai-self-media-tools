@@ -21,6 +21,9 @@ content-studio = "content_platform.studio.cli:main"
 [tool.setuptools.packages.find]
 include = ["content_platform*"]
 
+[tool.setuptools.package-data]
+"content_platform.studio" = ["workflows/*.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 norecursedirs = [

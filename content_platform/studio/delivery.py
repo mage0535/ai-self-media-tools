@@ -112,6 +112,8 @@ def archive(config: StudioConfig, ledger: StudioLedger, *, job_id: str, platform
                        "draft_id": external_id, "created_at": datetime.now(CST).isoformat(timespec="seconds"), "draft_url": draft_link(platform, external_id),
                        "gates": gates, "qc": checks or {}, "paste_summary": summary or {}, "files": sorted(files),
                        "sha256": {k: _hash(folder / k) for k in files}}
+            from .gpu_worker import telemetry
+            receipt.update(telemetry(checks or {}))
             if platform == "wechat":
                 readback = (checks or {}).get("readback", {})
                 receipt["cross_promo_qr_embedded"] = all(

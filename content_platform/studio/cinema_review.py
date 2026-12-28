@@ -91,6 +91,57 @@ def _english_ocr_passed(report):
             and report["ocr_frames"] >= 5 and report["ocr_boxes"] > 0 and report["ocr_cjk_chars"] == 0)
 
 
+def _action_evidence(scene, index):
+    # Only portable filenames and reviewed measurements go to the handoff.
+    return [{**{k: v for k, v in proof.items() if k != "feedback"},
+             "strip": f"evidence/shot_{index+1:02d}_{j+1:02d}.triptych.png"}
+            for j, proof in enumerate(scene["motion_reviews"])]
+
+
+def _verify_action_clips(root, pack, record, draft):
+    """Bind accepted sources, their contact sheets, and the edited JianYing assets to the master."""
+    from .cinema_render import motion_seconds
+    from .motion_review import approved_clips, motion_indices
+
+    platform = pack["platform"]
+    scenes = pack["scenes"]
+    indices = motion_indices(platform, scenes)
+    shots = record["scene_manifest"]["scenes"]
+    materials = draft["materials"]["videos"]
+    segments = next(t["segments"] for t in draft["tracks"] if t["type"] == "video")
+    if ({i for i, shot in enumerate(shots) if shot["motion"].get("clips")} != indices
+            or {i for i, m in enumerate(materials) if m["type"] == "video"} != indices):
+        return False
+    if not indices:
+        return True
+    expected = len(scenes) + int(platform == "shipinhao")
+    if len(shots) != len(scenes) or len(segments) != expected or len(materials) != expected:
+        return False
+    used = set()
+    for i in indices:
+        scene, shot, media, segment = scenes[i], shots[i], materials[i], segments[i]
+        sources = approved_clips(root, scene, platform == "bilibili")
+        duration = motion_seconds(scenes, record["visual_recipe"], i)
+        if (len(sources) != math.ceil(duration / 5) or shot["narration"] != scene["narration"]
+                or shot["motion"]["clips"] != _action_evidence(scene, i)):
+            return False
+        for clip in shot["motion"]["clips"]:
+            if clip["sha256"] in used or record["files"].get(clip["strip"]) != clip["strip_sha256"]:
+                return False
+            used.add(clip["sha256"])
+        edit = root / "motion" / f"edit_{i+1:02d}.mp4"
+        ref = Path(media["path"])
+        if (edit != Path(scene["motion_edit"]) or edit.resolve() != edit
+                or digest(edit) != shot["asset"]["sha256"]
+                or ref != Path(f"assets/scene_{i+1:02d}.mp4")
+                or record["files"].get("jianying_draft/" + ref.as_posix()) != shot["asset"]["sha256"]
+                or segment["material_id"] != media["id"] or segment["speed"] != 1
+                or abs(segment["target_timerange"]["duration"] - scene["duration_s"] * 1e6) > 1
+                or abs(media["duration"] - duration * 1e6) > 1):
+            return False
+    return True
+
+
 def review(platform, spec, scenes, visuals, movie, bgm, title):
     from ..body_visual_gate import delivery_verdict, evaluate_body_visual
     from ..cinema_delivery import validate_cinema_delivery
@@ -98,6 +149,8 @@ def review(platform, spec, scenes, visuals, movie, bgm, title):
     from ..video_qc_prescreen import prescreen_video
 
     platform_name = "youtube" if platform == "youtube_shorts" else platform
+    visuals = [Path(s["motion_edit"]) if s.get("motion_edit") else p
+               for s, p in zip(scenes, visuals, strict=True)]
     shots = [dict(tts=s["narration"], txt=s["headline"], visual_asset=src.name) for src, s in zip(visuals, scenes)]
     visual_recipe = {"scene_asset_match": [dict(visual_source=p.name, match_reason=s["prompt"]) for p,s in zip(visuals, scenes)]}
     manifest = build_scene_manifest(shots, visual_recipe, {"platform": platform_name}, title)
@@ -106,6 +159,9 @@ def review(platform, spec, scenes, visuals, movie, bgm, title):
         row["motion"].update(background=shot["movement"], subject=shot["movement"],
                              transition=movie["transitions"][i-1] if i else "opening")
         row["asset"].update(sha256=digest(path), provider=shot["source"])
+        if shot.get("motion_edit"):
+            row["motion"].update(subject="wan22_action", clips=_action_evidence(shot, i))
+            row["asset"].update(provider="digital_24g_wan22", kind="video")
         row["audio"].update(start_seconds=shot["speech_start"], end_seconds=shot["speech_end"],
                             duration_seconds=shot["speech_end"] - shot["speech_start"])
     path = Path(movie["path"])
@@ -248,6 +304,13 @@ def final_video_check(config, pack):
         if evidence_path.is_symlink() or digest(evidence_path) != pack["evidence_sha256"]:
             raise ValueError("invalid_evidence")
         record = json.loads(evidence_path.read_text(encoding="utf-8"))
+        from . import director, gpu_worker
+        if gpu_worker.telemetry(record) != gpu_worker.telemetry(pack):
+            failures.append("render_metrics_mismatch")
+        if any(k in record or k in pack for k in ("bible", "director_digest")):
+            director.validate(pack, platform)
+            if record.get("director_digest") != pack["director_digest"] or record.get("bible") != pack["bible"]:
+                failures.append("director_evidence_mismatch")
         if not remotion_complete(record):
             failures.append("remotion_preview_only")
         if record["files"] != inventory(root, target):
@@ -301,6 +364,8 @@ def final_video_check(config, pack):
         if not record["cinema"]["subtitle_evidence"]["passed"]:
             failures.append("subtitle_unreadable")
         draft = json.loads((root/"jianying_draft/draft_content.json").read_text(encoding="utf-8"))
+        if not _verify_action_clips(root, pack, record, draft):
+            failures.append("motion_evidence_mismatch")
         canvas = draft["canvas_config"]
         if (canvas["width"], canvas["height"]) != (probe["width"], probe["height"]):
             failures.append("draft_canvas_mismatch")

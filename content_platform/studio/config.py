@@ -85,6 +85,14 @@ class StudioConfig:
     pixabay_env_file: Path | None = None
     dashscope_env_file: Path | None = None
     perf_snapshot_path: Path | None = None
+    gpu_mode: str = "off"
+    gpu_lease_dir: Path | None = None
+    gpu_activity_file: Path | None = None
+    gpu_control: Path | None = None
+    gpu_avatar_url: str = ""
+    studio_comfy_url: str = ""
+    gpu_poster_model: str = "z_image"
+    gpu_budget_seconds: int = 1800
     tts_engine: str = "auto"
     http_host: str = "127.0.0.1"
     http_port: int = 18862
@@ -185,6 +193,13 @@ def _opt_path(raw: str) -> Path | None:
     return Path(cleaned).expanduser() if cleaned else None
 
 
+def _gpu_budget(raw: str) -> int:
+    value = str(raw).strip()
+    if not value.isascii() or not value.isdigit() or len(value) > 5:
+        return 0
+    return min(14400, int(value))
+
+
 def load_studio_config(
     *,
     workspace_dir: str | Path | None = None,
@@ -249,6 +264,14 @@ def load_studio_config(
         pixabay_env_file=_opt_path(str(src.get("STUDIO_PIXABAY_ENV_FILE", ""))),
         dashscope_env_file=_opt_path(str(src.get("STUDIO_DASHSCOPE_ENV_FILE", ""))),
         perf_snapshot_path=_opt_path(str(src.get("STUDIO_PERF_SNAPSHOT_PATH", ""))),
+        gpu_mode="auto" if src.get("STUDIO_GPU_MODE") == "auto" else "off",
+        gpu_lease_dir=_opt_path(src.get("STUDIO_GPU_LEASE_DIR") or src.get("DIGITAL_24G_LEASES_DIR", "")),
+        gpu_activity_file=_opt_path(src.get("STUDIO_GPU_ACTIVITY_FILE") or src.get("DIGITAL_24G_ACTIVITY_FILE", "")),
+        gpu_control=_opt_path(src.get("STUDIO_GPU_CONTROL", "")),
+        gpu_avatar_url=str(src.get("STUDIO_GPU_AVATAR_URL", "")).strip().rstrip("/"),
+        studio_comfy_url=str(src.get("STUDIO_COMFY_URL", "")).strip().rstrip("/"),
+        gpu_poster_model="qwen_image" if src.get("STUDIO_GPU_POSTER") == "qwen_image" else "z_image",
+        gpu_budget_seconds=_gpu_budget(src.get("STUDIO_GPU_BUDGET_SECONDS", "1800")),
         tts_engine=str(src.get("STUDIO_TTS_ENGINE", "auto")).strip().casefold() or "auto",
         http_host=str(src.get("STUDIO_HTTP_HOST", "127.0.0.1")).strip() or "127.0.0.1",
         http_port=port,

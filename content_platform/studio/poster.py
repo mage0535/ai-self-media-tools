@@ -115,7 +115,16 @@ def background(config, platform, topic, prompt, output: Path, *, skip_stock=Fals
     terms = _stock_terms(prompt)
     # Video scenes supply their own medium and lighting. Keep the cover art direction separate.
     finish = "no words, letters, numbers, watermark, or logo" if storyboard else _LENS
+    from .gpu_worker import CURRENT
+
     routes = []
+    session = CURRENT.get()
+    if session and not storyboard:
+        def local_art(text, path, *, size):
+            session.keyframe(text, path, wide=book["width"] > book["height"],
+                             poster=output.name.startswith("cover."), seed=int(hashlib.sha256(text.encode()).hexdigest()[:12], 16))
+            return {"provider": "studio_t2i"}
+        routes.append(("studio_t2i", local_art, {}))
     if not skip_stock and terms and platform not in ("zhihu", "juejin"):
         routes.append(("stock", image_provider._stock_image, {"search_terms": terms}))
     routes += [("cloudflare", image_provider._cloudflare_image, {}),

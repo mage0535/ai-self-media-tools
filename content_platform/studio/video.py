@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import re
 import tempfile
+import time
+from . import director, gpu_worker, production
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -30,11 +32,11 @@ def _backgrounds(config, root, account, topic, scenes):
     from .poster import background, review_relevance
 
     folder = root / "frames"
-    folder.mkdir()
+    folder.mkdir(exist_ok=True)
 
     def produce(scene, redraw=False):
         target = folder / f"scene_{scene['scene']:02d}.png"
-        prompt = f"{scene['prompt']}. {ACCOUNTS[account][3]}. Place the main subject in the middle third. No text."
+        prompt = f"{scene.get('keyframe_prompt', scene['prompt'])}. {ACCOUNTS[account][3]}. Place the main subject in the middle third. No text."
         result = background(config, account, topic, prompt, target, storyboard=True,
                             skip_stock=redraw or account in ("douyin_pet", "douyin_ai"))
         if not result.get("path") or result.get("passed") is False or not result.get("source"):
@@ -69,6 +71,35 @@ def _backgrounds(config, root, account, topic, scenes):
                 raise ValueError("duplicate_backgrounds")
         seen.add(results[i][1])
     return [path for path, _ in results]
+
+
+def _keyframes(config, root, platform, topic, scenes, gpu):
+    """Keep one visual reference throughout, and check every generated frame."""
+    from PIL import Image, ImageStat
+    from .poster import review_relevance
+
+    folder = root / "keyframes"
+    folder.mkdir()
+    frames, hashes = [], set()
+    seed = int(uuid.uuid4().hex[:8], 16)
+    for i, scene in enumerate(scenes):
+        dst = folder / f"scene_{i + 1:02d}.png"
+        gpu.keyframe(scene["keyframe_prompt"], dst, wide=platform == "bilibili",
+                     reference=frames[0] if frames else None, seed=seed)
+        if dst.resolve() != dst or dst.is_symlink():
+            raise ValueError("keyframe_location")
+        with Image.open(dst) as image:
+            if min(image.size) < 720 or max(ImageStat.Stat(image.convert("RGB").resize((160,160))).stddev) < 12:
+                raise ValueError("empty_keyframe")
+        key = digest(dst)
+        review = review_relevance(config, dst, topic, scene["narration"])
+        # Semantic fit is a fraction. Poster and motion scores use a separate ten-point scale.
+        if key in hashes or not review["passed"] or not .85 <= review["score"] <= 1:
+            raise ValueError("unverified_keyframe")
+        hashes.add(key)
+        frames.append(dst)
+        scene.update(source="z_image_turbo", relevance=review["score"])
+    return frames
 
 
 def _music(config, account, spec, job_id, topic, script):
@@ -129,7 +160,12 @@ def _stop(pack, reason):
     return pack
 
 
-def build_video_pack(
+def build_video_pack(config, *, _defer=False, **kwargs):
+    """Preserve the single-video entry point while allowing one shared batch."""
+    return production.produce(config, _video_stages(config, **kwargs), _defer)
+
+
+def _video_stages(
     config: StudioConfig, *, topic: str, pet_profile_id: str = "tuanzi_orange_cat",
     render_video: bool = True, use_edge_tts: bool = True, fetch_stock: bool = False,
     export_jianying: bool = True, run_qc: bool = True, platform: str = "douyin_pet",
@@ -160,8 +196,10 @@ def build_video_pack(
         pack["visual_recipe"] = recipe
         stage = "storyboard"
         story = plan(config, platform, topic, spec, False if offline_only else use_llm, pack["finops"], guidance)
+        director.validate(story, platform)
+        pack.update(bible=story["bible"], director_digest=story["director_digest"])
         scenes = story["scenes"]
-        if not private.audit("\n".join(s["prompt"] for s in scenes)).passed:
+        if not private.audit("\n".join(s[k] for s in scenes for k in ("prompt", "keyframe_prompt", "motion_prompt"))).passed:
             return _stop(pack, "visual_prompt_rejected")
         if platform == "douyin_pet" and pet_profile_id == "doubao_corgi" and "猫" in topic:
             return _stop(pack, "pet_profile_mismatch")
@@ -206,6 +244,11 @@ def build_video_pack(
             pack["tts"] = {"engine": speech["engine"], "voice": spec["voice"], "rate": pace,
                            "seconds": [round(c["duration_s"], 3) for c in cues]}
             captions = timeline(spec, scenes, cues, platform, recipe=recipe)
+            gpu = yield
+            started, baseline = time.monotonic(), gpu.images
+            reason = gpu.reason
+            if not gpu.client:
+                yield
             stage = "poster"
             cover = root / "cover.png"
             if previous_cover:
@@ -220,7 +263,27 @@ def build_video_pack(
                     or cover.is_symlink() or Path(poster["path"]).resolve() != cover):
                 return _stop(pack, "poster_rejected")
             stage = "backgrounds"
-            visuals = _backgrounds(config, root, platform, topic, scenes)
+            shots, score, visuals = 0, None, None
+            if gpu.client:
+                from .shoot import directed_clips
+                try:
+                    director.validate(story, platform)
+                    visuals = _keyframes(config, root, platform, topic, scenes, gpu)
+                    shots, score = directed_clips(gpu, pack, visuals)
+                except Exception as exc:
+                    reason = gpu.reason or ("motion_rejected" if isinstance(exc, ValueError) and
+                                            str(exc) == "motion_rejected" else "motion_unavailable")
+                image_count = gpu.images - baseline
+                seconds = time.monotonic() - started
+                yield
+            else:
+                image_count = seconds = 0
+            if visuals is None:
+                visuals = _backgrounds(config, root, platform, topic, scenes)
+            # A video without approved motion remains a v4.2 edit even with GPU stills.
+            record = gpu_worker.metrics(seconds, shots=shots, score=score, reason=reason)
+            record["gpu_images_count"] = image_count
+            pack.update(record)
             pack["frame_paths"] = [str(p) for p in visuals]
             stage = "bgm"
             track_path, bgm = _music(config, platform, spec, uuid.uuid4().hex, topic, script)
@@ -263,7 +326,10 @@ def _finish_pack(pack, caption_count):
     pack.pop("error", None)
     durations = [s["duration_s"] for s in scenes]
     outro = capture_outro(movie) if platform == "shipinhao" else {}
-    editable = list(visuals)
+    if "director_digest" in pack:
+        director.validate(pack, platform)
+    editable = [Path(s["motion_edit"]) if s.get("motion_edit") else p
+                for s, p in zip(scenes, visuals, strict=True)]
     if outro:
         editable.append(root / outro["outro_evidence"])
         durations[-1] -= outro["outro_duration_s"]
@@ -282,6 +348,9 @@ def _finish_pack(pack, caption_count):
                                      "bgm", "cinema", "body_visual",
                                      "probe", "scene_manifest", "evidence", "qc")}
     evidence.update(outro)
+    evidence.update(gpu_worker.telemetry(pack))
+    if pack.get("bible"):
+        evidence.update(bible=pack["bible"], director_digest=pack["director_digest"])
     evidence["files"] = inventory(root, Path(movie["path"]))
     evidence.update(poster_score=poster["score"], audio=movie["audio"], fallback_reason=movie["fallback_reason"])
     pack["evidence_path"] = str(atomic_write_text(root/"cinema_evidence.json",
@@ -294,6 +363,7 @@ def _finish_pack(pack, caption_count):
                    gate_passed=True, ok=True, gate_score=report["overall_score"], qc=pack["qc"],
                    visual_recipe=pack["visual_recipe"], renderer=pack["renderer"], bgm=bgm,
                    files=[Path(movie["path"]).name, cover.name, card.name, srt.name, "script.md", "evidence/", "jianying_draft/", "cinema_evidence.json"])
+    receipt.update(gpu_worker.telemetry(pack))
     receipt.update(outro, bgm_match_reason=bgm["bgm_match_reason"])
     if "strategy_version" in pack:
         receipt["strategy_version"] = pack["strategy_version"]
