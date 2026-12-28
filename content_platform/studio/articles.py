@@ -27,25 +27,43 @@ _EDITOR = (
     "严禁捏造测试结果、统计、经历、商业信息、案例和链接。区分已验证、预期和未知。使用具体细节，"
     "不写广告承诺、导流、空泛套话、内部路径或隐私。"
 )
+_CARD_COUNTS = {"cover": 0, "steps": 3, "diagram": 2, "comparison": 4, "checklist": 3}
+_SLOT_LIMITS = {
+    "body": 650, "cover_subtitle": 22, "comparison_left_title": 16, "comparison_right_title": 16,
+    **{f"{key}_{i}": limit for key, limit in (("title", 20), ("tag", 30), ("node", 8)) for i in range(1, 4)},
+    **{f"{kind}_{key}": limit for kind in _CARD_COUNTS
+       for key, limit in (("headline", 16), ("kicker", 12), ("footer", 16))},
+    **{f"{kind}_bullet_{i}": 30 for kind, count in _CARD_COUNTS.items() for i in range(1, count+1)},
+}
 _XHS_FORMAT = (
-    '只输出 JSON 对象，包含 titles (3个20字内标题)、tags (3至6个话题)、body (150至260字正文，'
-    '有可照着做的编号步骤，开头点出痛点)、steps (3至5个中文短语形成可视流程)、cards。'
-    'cards 是严格五个对象，按 cover,steps,diagram,comparison,checklist 的顺序提供 kind。'
-    '每张有 kicker（不超过12字）、headline（不超过16字）、footer（不超过16字）。'
-    '封面需有有用且具体的短钩子和 subtitle（不超过22字）。'
-    '其余四页的 bullets 依次是3条实操动作、2条读图提示、4条对照项（先两个误区再两个修正）、3条核查项。'
-    '每条不超过30字，均围绕当前主题，避免重复。对照页还需要 left_title 与 right_title。'
-    '顶层 steps 是独立的流程节点列表，和卡片要点数无关。正文使用换行的 1. 2. 3. 编号步骤。'
-    '下列模板中的方括号长度固定，只替换示例文字，不增删要点。'
-    '{"titles":["题一","题二","题三"],"body":"笔记","tags":["标签一","标签二","标签三"],'
-    '"steps":["起点","中间","结果"],"cards":['
-    '{"kind":"cover","kicker":"栏","headline":"主标题","subtitle":"副标题","footer":"注"},'
-    '{"kind":"steps","kicker":"栏","headline":"操作","bullets":["动作一","动作二","动作三"],"footer":"注"},'
-    '{"kind":"diagram","kicker":"栏","headline":"流程","bullets":["提示一","提示二"],"footer":"注"},'
-    '{"kind":"comparison","kicker":"栏","headline":"对照","left_title":"误区","right_title":"修正",'
-    '"bullets":["误区一","误区二","修正一","修正二"],"footer":"注"},'
-    '{"kind":"checklist","kicker":"栏","headline":"复核","bullets":["检查一","检查二","检查三"],"footer":"注"}]}'
+    "只输出一层 JSON，每个键填一条非空字符串，禁止对象或数组。"
+    "title 为三个备选标题，tag 为话题。body 用150到260字，开头交代痛点，给出换行的 1. 2. 3. 编号步骤。"
+    "node 是三个用于画图的中文流程节点，每个动宾短语不超过8个字。"
+    "五页分别是 cover 封面、steps 操作、diagram 读图、comparison 对照、checklist 核查。"
+    "headline 写核心标题，kicker 写栏目，footer 写简短提示。封面的 subtitle 补充具体价值。"
+    "每个 bullet 是一条独立要点。comparison 的前两条列误区，后两条写对应修正，left_title 和 right_title 写栏名。"
+    "只用母稿中可支持的信息，不重复。下方键名后的数值是含标点及英文字符在内的长度上限。"
 )
+
+
+def _assemble_cards(slots):
+    def series(name, n):
+        return [slots[f"{name}_{i}"] for i in range(1, n + 1)]
+
+    cards = []
+    for kind, count in _CARD_COUNTS.items():
+        card = {key: slots[f"{kind}_{key}"] for key in ("headline", "kicker", "footer")}
+        card["kind"] = kind
+        if count:
+            card["bullets"] = series(f"{kind}_bullet", count)
+        else:
+            card["subtitle"] = slots["cover_subtitle"]
+        if kind == "comparison":
+            card.update(left_title=slots["comparison_left_title"], right_title=slots["comparison_right_title"])
+        cards.append(card)
+    return dict(titles=series("title", 3), body=slots["body"], tags=series("tag", 3),
+                steps=series("node", 3), cards=cards)
+
 
 
 def _digest(text: str) -> str:
@@ -194,12 +212,12 @@ def _check_xhs(data):
         return isinstance(seq, list) and low <= len(seq) <= high and all(valid(v, width) for v in seq)
     if not isinstance(data, dict) or not items(data.get("titles"), 3, 3, 20) or not valid(data.get("body"), 650):
         return False
-    if not items(data.get("tags"), 1, 8, 30) or not items(data.get("steps"), 3, 5, 16):
+    if not items(data.get("tags"), 1, 8, 30) or not items(data.get("steps"), 3, 5, 8):
         return False
     cards = data.get("cards")
     if not isinstance(cards, list) or len(cards) != 5:
         return False
-    for i, (kind, count) in enumerate(zip(("cover", "steps", "diagram", "comparison", "checklist"), (0, 3, 2, 4, 3))):
+    for i, (kind, count) in enumerate(_CARD_COUNTS.items()):
         card = cards[i]
         if not isinstance(card, dict) or card.get("kind") != kind or not valid(card.get("headline"), 20):
             return False
@@ -216,17 +234,34 @@ def _check_xhs(data):
 
 
 def _xhs(request, config, pillar, topic, master):
+    brief = f"围绕「{topic}」制作小红书图文。{get_playbook(XHS)['style']}。{_XHS_FORMAT}\n母稿：\n{master}"
     feedback = ""
+    slots = {}
     for _ in range(3):
-        raw = request(f"围绕「{topic}」制作小红书图文。{get_playbook(XHS)['style']}。{_XHS_FORMAT}\n{master}" + feedback, structured=True)
-        data = extract_json_object(raw)
-        if not _check_xhs(data):
-            feedback = "\n上次卡片字段、数量或文字长度不合规。确保有顶层 steps、卡片 kicker 和 footer。"
-            if isinstance(data, dict) and isinstance(data.get("cards"), list):
-                counts = [len(c["bullets"]) if isinstance(c, dict) and isinstance(c.get("bullets"), list)
-                          else 0 for c in data["cards"]]
-                feedback += f"上版五页的要点数为 {counts}，必须严格改成 [0,3,2,4,3]。合并同类步骤。"
-            continue
+        pending = {k: n for k, n in _SLOT_LIMITS.items() if k not in slots}
+        prompt = brief + feedback + "\n本轮只填写下列键：" + json.dumps(pending, ensure_ascii=False)
+        reply = extract_json_object(request(prompt, structured=True)) or {}
+        if _check_xhs(reply):
+            data = reply
+        else:
+            problems = {}
+            for key, limit in pending.items():
+                value = reply.get(key)
+                if not isinstance(value, str) or not value.strip():
+                    problems[key] = "缺失或不是字符串"
+                elif len(value.strip()) > limit:
+                    problems[key] = f"原文{len(value.strip())}字，请压缩至{limit}字内：{value[:90]}"
+                elif key != "body" and "\n" in value.strip():
+                    problems[key] = "请改成单行"
+                else:
+                    slots[key] = value.strip()
+            if problems:
+                feedback = ("\n上轮需修正：" + json.dumps(problems, ensure_ascii=False)
+                            + "\n以下已通过的文字只作衔接参考，不必重复：" + json.dumps(slots, ensure_ascii=False))
+                continue
+            data = _assemble_cards(slots)
+            if not _check_xhs(data):
+                raise ValueError("xhs_card_format_invalid")
         report = _review(config, XHS, pillar, data["body"], data["titles"])
         data["body"] = report["redacted_text"]
         visual = json.dumps(data, ensure_ascii=False)
@@ -235,6 +270,7 @@ def _xhs(request, config, pillar, topic, master):
         if report["passed"]:
             return data["titles"][0], data, report
         hints = [h for g in report["gates"].values() if not g["passed"] for h in g.get("hints", [])]
+        slots.clear()
         feedback = "\n重写全部卡片，修正问题：" + "；".join(hints)
     raise ValueError("xhs_editorial_rejected")
 

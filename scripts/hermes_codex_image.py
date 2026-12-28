@@ -7,6 +7,8 @@ from pathlib import Path
 import re
 import shutil
 import sys
+import ipaddress
+from urllib.parse import urlsplit
 
 
 def _sanitize_error_detail(message: str) -> str:
@@ -36,6 +38,29 @@ def shaped_prompt(prompt, size):
     return SHAPE_HINTS[aspect_for(size)] + prompt
 
 
+def _image_egress(home):
+    """Use the host-local Hermes egress in this dedicated image process only."""
+    proxy = os.environ.get("US_PROXY")
+    if not proxy:
+        file = Path(home) / ".env"
+        lines = file.read_text(encoding="utf-8").splitlines() if file.is_file() else []
+        candidate = next((line.partition("=")[2].strip().strip("'\\\"")
+                          for line in lines if line.strip().startswith("HTTPS_PROXY=")), "")
+        parsed = urlsplit(candidate)
+        try:
+            loopback = parsed.hostname == "localhost" or ipaddress.ip_address(parsed.hostname or "").is_loopback
+        except ValueError:
+            loopback = False
+        if (parsed.scheme in ("http", "https", "socks5", "socks5h") and loopback
+                and parsed.port and not parsed.username and not parsed.password and not parsed.query and not parsed.fragment):
+            proxy = candidate
+    if proxy:
+        for key in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"):
+            os.environ[key] = proxy
+    # SSH shells can inherit CIDRs or bracketed IPv6 entries that httpx treats as invalid ports.
+    os.environ["NO_PROXY"] = os.environ["no_proxy"] = "localhost,::1"
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--prompt', required=True)
@@ -48,11 +73,10 @@ def main():
     worker = Path('/srv/hermes-agent/source/root/.hermes/hermes-agent')
     code = worker if worker.is_dir() else Path('/root/.hermes/hermes-agent')
     os.environ['HERMES_HOME'] = '/srv/hermes-runtime' if worker.is_dir() else '/root/.hermes'
-    if os.environ.get('US_PROXY'):
-        os.environ['HTTP_PROXY'] = os.environ['HTTPS_PROXY'] = os.environ['US_PROXY']
     sys.path.insert(0, str(code))
     plugin = code / 'plugins/image_gen/openai-codex/__init__.py'
     try:
+        _image_egress(os.environ["HERMES_HOME"])
         spec = importlib.util.spec_from_file_location('dedicated_codex_image', plugin)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
@@ -69,7 +93,7 @@ def main():
             error = str(result.get('error', ''))
             print(json.dumps({'ok': False, 'error_code': result.get('error_code') or 'codex_image_failed',
                               'http_status': next((v for v in ['401','403','404','429','500','502','503','504'] if v in error), None),
-                              'detail': _sanitize_error_detail(error)}))
+                              'detail': 'provider_request_failed'}))
             return 2
         target = Path(args.output)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -80,7 +104,7 @@ def main():
         return 0
     except Exception as exc:
         print(json.dumps({'ok': False, 'error_code': type(exc).__name__,
-                          'detail': _sanitize_error_detail(str(exc))}))
+                          'detail': 'bridge_failed'}))
         return 2
 
 

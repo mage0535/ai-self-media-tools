@@ -36,6 +36,11 @@ def _sections(text):
     return sections
 
 
+def _valid_nodes(steps):
+    return (isinstance(steps, list) and 3 <= len(steps) <= 5
+            and all(isinstance(s, str) and 1 <= len(s.strip()) <= 8 for s in steps))
+
+
 def _direction(request, config, title, text):
     sections = _sections(text)
     if len(sections) < 3:
@@ -43,7 +48,7 @@ def _direction(request, config, title, text):
     analysis = article_illustrator.analyze_article(title, text)
     anchors = [(s["section"], s["structure_type"], s["purpose"]) for s in analysis["section_image_map"]]
     source = {i: (s["heading"], s["extracts"]) for i, s in sections.items() if len(s["extracts"]) >= 2}
-    prompt = (
+    brief = (
         "根据文章的关键段落选择三个不同小节。用 JSON 返回一幅架构图和两幅英文插图指令。"
         "architecture 是适合画流程的小节编号，steps 是4个中文短语，每个不超过8个汉字，禁用英文语句和代码。"
         "pictures 第一幅优先选择含代码或命令的技术小节，第二幅优先选择有对比表或前后差异的另一小节。"
@@ -52,22 +57,25 @@ def _direction(request, config, title, text):
         "背景主体放在画面右侧三分之一，左侧留空供排版。"
         "每个 prompt 用30至70个英文单词，清楚指定主体、位置关系、该小节独有的可视证据和光线。"
         "不要画文字、数字、标签、可读屏幕、水印或无关装饰。caption 为准确概括图意的中文短句。"
-        '结构 {"architecture":1,"steps":["...","...","..."],'
-        '"pictures":[{"section":2,"evidence":[1,2],"prompt":"...","caption":"..."},{"section":3,"evidence":[1,2,3],"prompt":"...","caption":"..."}]}。'
+        "JSON 顶层字段 architecture 为整数，steps 为短语数组，pictures 恰为两个对象。"
+        "每个对象包含 section 整数、evidence 整数数组、prompt 字符串、caption 字符串。"
+        "两个 section 不能相同，且都不能等于 architecture。"
         f"\n标题：{title}\n小节：{json.dumps(source, ensure_ascii=False)}\n认知锚点：{json.dumps(anchors, ensure_ascii=False)}"
     )
+    prompt = brief
+    preserved = {}
     for _ in range(2):
-        spec = extract_json_object(request(prompt, structured=True)) or {}
+        answer = extract_json_object(request(prompt, structured=True)) or {}
+        spec = {**answer, **preserved}
         idx, steps, pics = (spec.get(k) for k in ("architecture", "steps", "pictures"))
-        if type(idx) is not int or idx not in sections or not isinstance(steps, list) or not 3 <= len(steps) <= 5:
-            continue
-        if not all(isinstance(s, str) and 1 <= len(s.strip()) <= 18 for s in steps):
-            prompt += "\n上次的节点过长。每个节点只能用动词加名词，如“定位首行”，不能用 SQL 语句。"
-            continue
+        preserved = {}
         if not isinstance(pics, list) or len(pics) != 2 or not all(isinstance(p, dict) for p in pics):
+            prompt = brief + "\n上次 pictures 结构错误。请按给定结构重写，pictures 必须有两个不同小节的对象。"
             continue
-        ids = [idx, *[p.get("section") for p in pics]]
-        if not all(type(i) is int and i in source for i in ids[1:]) or len(set(ids)) < 3:
+        ids = [p.get("section") for p in pics]
+        if not all(type(i) is int and i in source for i in ids) or ids[0] == ids[1]:
+            prompt = (brief + f"\n上次两个 section 不是两个有效的不同编号。从 {list(source)} 中选择两个不同小节，"
+                      "再从剩余小节选 architecture。重新给出完整方案。")
             continue
         for pic in pics:
             if isinstance(pic.get("prompt"), str):
@@ -75,10 +83,23 @@ def _direction(request, config, title, text):
         if not all(isinstance(p.get("prompt"), str) and p["prompt"].isascii()
                    and 12 <= len(p["prompt"].split()) <= 120 and isinstance(p.get("caption"), str)
                    and re.fullmatch(r"[^\[\]\n<>]{3,70}", p["caption"]) for p in pics):
+            prompt = brief + "\n上次插图描述格式错误，prompt 必须全英文半角，caption 用中文短句，禁用尖括号和方括号。重写完整方案。"
+            continue
+        if type(idx) is not int or idx not in sections or idx in ids or not _valid_nodes(steps):
+            # Keep both coherent picture briefs. Only ask for a flow on an unoccupied section.
+            available = {k: [v["heading"], v["excerpt"]] for k, v in sections.items() if k not in ids}
+            preserved = {"pictures": pics}
+            prompt = (
+                f"为《{title}》纠正架构图小节冲突或节点过长。两幅已选插图占用小节 {ids}，严禁复用。"
+                "从下列剩余小节选择一个能解释流程的编号，重新提炼该节的原文。"
+                "只返回 JSON，architecture 为所选整数编号，steps 为4个中文动宾短语，每个最多8个字。"
+                "禁止长英文、SQL、额外字段。可选小节：" + json.dumps(available, ensure_ascii=False)
+            )
             continue
         visual = json.dumps(spec, ensure_ascii=False)
         if EnterprisePIIGate(config.pii_blocklist_file).audit(visual).passed and PlatformComplianceGate().audit(visual).passed:
             return sections, idx, steps, pics
+        prompt = brief + "\n上次方案含敏感内容或不合规承诺，请完全移除后重写完整方案。"
     raise ValueError("invalid_illustration_plan")
 
 
@@ -146,11 +167,10 @@ def _prepare_diagram(request, config, folder, topic, steps, section, seen):
             if attempt:
                 raise
             feedback = ("先前的流程图未通过语义审核。按指定小节重新提炼3至5个清晰的短节点，"
-                        "每个不超过16个汉字。仅返回 JSON，键名 steps，值为字符串数组。\n" + context)
+                        "每个不超过8个汉字。仅返回 JSON，键名 steps，值为字符串数组。\n" + context)
             spec = extract_json_object(request(feedback, structured=True)) or {}
             revised = spec.get("steps")
-            if (not isinstance(revised, list) or not 3 <= len(revised) <= 5 or revised == steps
-                    or not all(isinstance(s, str) and 1 <= len(s.strip()) <= 16 for s in revised)
+            if (not _valid_nodes(revised) or revised == steps
                     or not EnterprisePIIGate(config.pii_blocklist_file).audit(" ".join(revised)).passed
                     or not PlatformComplianceGate().audit(" ".join(revised)).passed):
                 raise ValueError("diagram_revision_unusable") from None
@@ -158,7 +178,7 @@ def _prepare_diagram(request, config, folder, topic, steps, section, seen):
     return dict(review, kind="architecture", section=section["heading"], source="diagram", caption="流程图 · " + steps[0] + "到" + steps[-1])
 
 
-def illustrate(request, config, root, platform, title, topic, body):
+def illustrate(request, config, root, platform, title, topic, body, *, previous=None):
     folder = assert_in_workspace(root / platform, config)
     folder.mkdir(exist_ok=False)
     book = get_playbook(platform)
@@ -173,7 +193,7 @@ def illustrate(request, config, root, platform, title, topic, body):
         headline = title
         subtitle = section["heading"][:24]
     cover = folder / "cover.png"
-    receipt = poster.create_poster(config, platform, headline, subtitle, topic, cover)
+    receipt = poster.create_poster(config, platform, headline, subtitle, topic, cover, **({"previous": previous} if previous else {}))
     proof = cover.with_suffix(".review.json")
     if (not proof.is_file() or proof.is_symlink() or receipt.get("sha256") != _DIGEST(cover.read_bytes())
             or json.loads(proof.read_bytes()).get("sha256") != receipt.get("sha256")

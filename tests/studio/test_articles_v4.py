@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 
-from content_platform.studio import article_panels, articles_visuals, cards, composer, diagrams, draft_media, gates, poster
+from content_platform.studio import article_panels, articles, articles_visuals, cards, composer, diagrams, draft_media, gates, poster
 from content_platform.studio.config import PolicyViolationError, load_studio_config
 from content_platform.studio.llm import LLMResponse
 from content_platform.studio.media import inject_png_text_metadata
@@ -224,6 +224,52 @@ class ArticleTests(TestCase):
         self.assertIn("<pre", rich)
         self.assertNotIn("<script>", rich)
         self.assertNotIn('href="javascript:', rich)
+
+    def test_xhs_slots_only_repair_missing_and_overlong_text(self):
+        slots = {key: f"核查{i}项" for i, key in enumerate(articles._SLOT_LIMITS)}
+        slots["body"] = _spec()["body"]
+        slots["comparison_bullet_4"] = "说明" * 18
+        del slots["diagram_footer"]
+        fix = {"comparison_bullet_4": "验证结果行数", "diagram_footer": "核对计划",
+               "cover_headline": "不要改动既有标题"}
+        result = self._compose("xiaohongshu", _article("母稿"), json.dumps(slots), json.dumps(fix))
+        self.assertTrue(result["gate_passed"])
+        spec = json.loads((Path(result["bundle_dir"]) / "xiaohongshu_spec.json").read_text())
+        self.assertEqual(spec["cards"][0]["headline"], slots["cover_headline"])
+        self.assertEqual(spec["cards"][2]["footer"], "核对计划")
+        self.assertEqual(spec["cards"][3]["bullets"][-1], "验证结果行数")
+        self.assertEqual([len(c.get("bullets", [])) for c in spec["cards"]], [0, 3, 2, 4, 3])
+        requested = self.complete.call_args.kwargs["user_prompt"].split("本轮只填写下列键：")[-1]
+        self.assertEqual(set(json.loads(requested)), {"comparison_bullet_4", "diagram_footer"})
+
+    def test_xhs_does_not_pad_or_truncate_invalid_nodes(self):
+        slots = {key: "核对样本" for key in articles._SLOT_LIMITS}
+        slots.update(node_1="逐个对照多个字段再核查", body=_spec()["body"])
+        result = self._compose("xiaohongshu", _article("母稿"), *([json.dumps(slots)] * 3))
+        self.assertFalse(result["gate_passed"])
+        self.poster.assert_not_called()
+
+    def test_conflict_replans_only_the_diagram_in_free_sections(self):
+        plan = _plan()
+        plan["pictures"][0]["section"] = 2
+        plan["pictures"][1]["section"] = 4
+        revisions = iter([plan, {"architecture": 3, "steps": ["检查输入", "核对结果", "还原数据"]}])
+        prompts = []
+
+        def request(prompt, **kw):
+            prompts.append(prompt)
+            return json.dumps(next(revisions))
+        _, idx, _, pics = articles_visuals._direction(request, self.cfg, "查询", _article("文章"))
+        self.assertEqual(idx, 3)
+        self.assertEqual(pics, plan["pictures"])
+        options = json.loads(prompts[-1].split("可选小节：")[-1])
+        self.assertEqual(set(options), {"1", "3", "5"})
+
+    def test_oversize_flow_node_aborts_image_generation(self):
+        plan = _plan()
+        plan["steps"][0] = "没有得到压缩的超长节点"
+        with self.assertRaises(ValueError):
+            articles_visuals._direction(lambda *a, **kw: json.dumps(plan), self.cfg, "测试", _article("模板"))
 
     def test_plan_cannot_use_one_section_twice(self):
         bad = _plan()

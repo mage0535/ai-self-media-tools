@@ -125,7 +125,7 @@ def build_video_pack(
     config: StudioConfig, *, topic: str, pet_profile_id: str = "tuanzi_orange_cat",
     render_video: bool = True, use_edge_tts: bool = True, fetch_stock: bool = False,
     export_jianying: bool = True, run_qc: bool = True, platform: str = "douyin_pet",
-    use_llm: bool | None = None, offline_only: bool = False, guidance: str = "",
+    use_llm: bool | None = None, offline_only: bool = False, guidance: str = "", previous_cover: Path | None = None,
 ) -> dict:
     """Build manual assets only. No network publishers. A preview cannot cross the delivery gate."""
     if platform not in VIDEO_PLATFORMS:
@@ -194,7 +194,13 @@ def build_video_pack(
             captions = timeline(spec, scenes, cues, platform)
             stage = "poster"
             cover = root / "cover.png"
-            poster = create_poster(config, platform, title, story["subtitle"], topic, cover)
+            if previous_cover:
+                old = assert_in_workspace(previous_cover, config)
+                if (old.parent.parent != root.parent or old.name != "cover.png"
+                        or (old.parent / "script.md").read_bytes() != script_path.read_bytes()):
+                    raise ValueError("different_video_brief")
+            poster = create_poster(config, platform, title, story["subtitle"], topic, cover,
+                                   **({"previous": previous_cover} if previous_cover else {}))
             pack.update(poster=poster, cover_path=str(cover))
             if (not poster.get("passed") or not float(poster["score"]) >= 8.5 or not cover.is_file()
                     or cover.is_symlink() or Path(poster["path"]).resolve() != cover):

@@ -102,7 +102,7 @@ def _director(config, image, brief):
 def _stock_terms(prompt):
     words = re.findall("[a-z]{3,}", prompt.lower().split(",")[0])
     skip = set("with and for the its are three two showing against photo view close shot camera angle through wide still cinematic".split())
-    return " ".join(w for w in words if w not in skip)[:72].strip()
+    return " ".join([w for w in words if w not in skip][:5])[:72].strip()
 
 
 def background(config, platform, topic, prompt, output: Path, *, skip_stock=False) -> dict:
@@ -246,13 +246,33 @@ def _compose(platform, art, headline, deck, output, attempt):
                 thumbnail=report["thumbnail_ocr"]["title_recall"])
 
 
-def create_poster(config, platform, title, subtitle, topic, output: Path) -> dict:
+def create_poster(config, platform, title, subtitle, topic, output: Path, *, previous=None) -> dict:
     output = assert_in_workspace(output, config)
     book = get_playbook(platform)
     if not EnterprisePIIGate(config.pii_blocklist_file).audit(" ".join((topic, title, subtitle))).passed:
         raise ValueError("unsafe_poster_brief")
+    advice, attempts = "", []
+    if previous:
+        prior = assert_in_workspace(previous, config)
+        proof = prior.with_suffix(".review.json")
+        if proof.is_symlink():
+            raise ValueError("linked_review")
+        data = json.loads(proof.read_bytes())
+        attempts = data["attempts"]
+        if (data["platform"] != platform or data["sha256"] != _sha(prior) or not 1 <= len(attempts) <= 3
+                or data["model"] != _MODEL or data["image_observed"] is not True):
+            raise ValueError("invalid_prior_review")
+        if data["passed"] is True:
+            from .gates import _cover
+            _cover(config, platform, prior)
+            atomic_write_bytes(output, prior.read_bytes())
+            atomic_write_bytes(output.with_suffix(".review.json"), proof.read_bytes())
+            return dict(data, path=str(output))
+        if len(attempts) >= 3:
+            raise ValueError("poster_review_rejected")
+        advice = attempts[-1]["advice"]
     obj = _brief(config, platform, topic, title, subtitle)
-    if "sqlite" in topic.casefold():
+    if "sqlite" in topic.casefold() and "索引" in topic:
         obj["scene"] = {
             "bilibili": "Precision CNC machined titanium index plates, one amber illuminated plate raised out of an array of plain blue glass plates, macro studio photograph, tactile edges, brilliant blue rim light on graphite",
             "juejin": "Index cards in an antique oak card catalogue drawer, single vivid orange divider protruding between pristine blank cream cards, selective focus, closeup, morning sidelight",
@@ -262,8 +282,7 @@ def create_poster(config, platform, title, subtitle, topic, output: Path) -> dic
         }.get(platform, obj["scene"])
     subject = obj["scene"] + (", tight hero subject in the lower middle, top third open and calm" if book["height"] > book["width"]
                               else ", tight hero subject far right, generous negative space left, detailed midtones")
-    advice, attempts = "", []
-    for attempt in range(3):
+    for attempt in range(len(attempts), 3):
         art = background(config, platform, topic, subject + ". " + advice + " Never print words, signs or lettering.", output.with_suffix(f".art{attempt}.png"),
                          skip_stock=bool(attempt))
         if "sqlite" in topic.casefold():
@@ -284,6 +303,8 @@ def create_poster(config, platform, title, subtitle, topic, output: Path) -> dic
         atomic_write_text(output.with_suffix(".review.json"), json.dumps({k: v for k, v in result.items() if k != "path"}, ensure_ascii=False))
         if passed:
             return result
+        if attempt < 2 and any("ocr" in f or "unreadable" in f for f in quality["failures"]):
+            obj = _brief(config, platform, topic, title, "Use a different shorter headline. " + subtitle)
         _LOG.warning("poster rejected account=%s attempt=%d score=%.2f gates=%s",
                      platform, attempt+1, critique["score"], quality["failures"])
     raise ValueError("poster_review_rejected")

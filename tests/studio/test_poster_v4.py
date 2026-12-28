@@ -36,6 +36,15 @@ class PosterTests(unittest.TestCase):
         return dict(image_observed=True, relevant=True, title_readable=True,
                     dimensions=dict(zip(poster._DIM, numbers)), advice="Move the mug right.")
 
+    def test_image_process_uses_clean_host_local_egress(self):
+        from scripts.hermes_codex_image import _image_egress
+        with mock.patch.dict(os.environ, {"no_proxy": "localhost,[::1]"}, clear=True):
+            (self.root / ".env").write_text("HTTPS_PROXY=socks5h://localhost:5555\n")
+            _image_egress(self.root)
+            self.assertEqual(os.environ["https_proxy"], "socks5h://localhost:5555")
+            self.assertEqual(os.environ["NO_PROXY"], os.environ["no_proxy"])
+            self.assertNotIn("[", os.environ["no_proxy"])
+
     def test_route_priority_and_no_flat_image(self):
         calls = []
         def source(name, flat=False):
