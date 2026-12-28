@@ -45,9 +45,11 @@ pre,.path,.work h3{overflow-wrap:anywhere;white-space:pre-wrap}pre{font:inherit;
 margin:16px 0 8px;background:var(--paper);padding:14px;border-radius:12px}
 .gpu-stats dt{color:var(--sub);font-size:13px}.gpu-stats dd{margin:0;font-weight:650;font-size:19px;
 overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#gpu-month .gpu-stats{grid-template-columns:2fr 1fr 1fr}
 #delivery-list .gpu-stats{grid-template-columns:repeat(2,minmax(0,1fr));margin:10px 0}
 #delivery-list .gpu-stats dd{font-size:16px}.gpu-stats div:last-child dd{color:var(--green)}
-@media(max-width:740px){.gpu-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:740px){.gpu-stats,#gpu-month .gpu-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+#gpu-month .gpu-stats div:first-child{grid-column:1/-1}}
 .delivery-filters h2,.summary-strip h2{margin:0}
 .delivery-filters .dates{padding-bottom:16px;margin:12px 0 16px;border-bottom:1px solid var(--line)}
 .dates label,.history-switch{display:flex;gap:7px;align-items:center;color:var(--sub);font-size:14px}
@@ -188,6 +190,9 @@ const gpuReason={off:'算力卡已停用',budget:'未分配算力预算',not_con
  startup_timeout:'算力卡启动超时',gpu_budget_or_lease:'预算用尽或租约中止',heartbeat_interrupted:'租约续期中断',
  control_preflight:'共享算力预检未通过',motion_review_failed:'动态镜头未通过审片',
  motion_rejected:'动态镜头未通过审片',motion_unavailable:'动态镜头生成未完成',
+ gpu_batch_timeout_capped:'达到单批算力时长上限',disk_low:'算力卡可用空间不足 5 GiB',
+ admission_busy:'数字人或其他批次正在使用显卡',admission_lost:'已失去显卡独占权限',
+ gpu_cleanup_failed:'算力卡临时文件清理失败',control_release:'算力卡释放状态待确认',
  t2i_unavailable:'GPU 生图不可用',comfy_cancel_unconfirmed:'尚未确认推理任务已取消'};
 const gpuNote='按分摊工作时长估算，每小时 ¥2.05，不含空闲关机等待。实际费用以云账单为准。';
 function gpuStats(data){
@@ -200,6 +205,27 @@ function gpuStats(data){
  }
  return amounts
 }
+function gpuMonth(data){
+ const panel=section('本月 GPU 算力');
+ panel.id='gpu-month';
+ if(!data){panel.append(dim('暂无开关机记录。'));return panel}
+ const hints={pending:'有开机记录尚未确认关机，暂未计入。',invalid:'开关机记录异常，费用待核对。',unavailable:'暂无可用的开关机记录。'};
+ const seconds=Math.round(data.uptime_s);
+ const clock=Number.isFinite(data.uptime_s)?
+  [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(v=>String(v).padStart(2,'0')).join(':'):'—';
+ const cost=Number.isFinite(data.gpu_cost_cny)?'¥'+num(data.gpu_cost_cny):'—';
+ const shots=Number.isFinite(data.i2v_shots_count)?num(data.i2v_shots_count)+' 个':'待核对';
+ const amounts=el('dl','gpu-stats');
+ for(const [key,label,value] of [['uptime_s','累计开机时长（时分秒）',clock],
+  ['i2v_shots_count','动态镜头总数',shots],['gpu_cost_cny','算力费用估算',cost]]){
+  const number=el('dd','',value);number.dataset.gpu=key;
+  amounts.append(el('div','',el('dt','',label),number))
+ }
+ if(hints[data.billing_status])panel.append(tag(hints[data.billing_status],'warn'));
+ panel.append(amounts,dim(data.month+' · 北京时间。按已确认的开关机记录估算，含空闲等待，每小时 ¥2.05。实际费用以云账单为准。镜头按本月核验交付统计，含已移出的作品。'));
+ return panel
+}
+
 function gpuOverview(data){
  const title=el('h2','','渲染与算力 · 近 24 小时'),panel=el('section');
  panel.id='gpu-overview';
@@ -218,6 +244,7 @@ function overview(data){
   el('div','stats',stat('近期任务通过率',data.success_rate==null?'—':data.success_rate+'%', '近 7 天 · '+data.completed_7d+' / '+data.total_7d),
    stat('已存草稿',num(data.drafts_24h),'近 24 小时 · 仅草稿箱'),stat('模型用量',num(data.tokens_24h),'近 24 小时 · Token'),
    stat('模型费用',data.cost_usd_24h==null?'未计价':'$'+num(data.cost_usd_24h),'近 24 小时 · 美元')),
+  gpuMonth(data.gpu_month),
   gpuOverview(data.gpu_24h),
   grid(box(el('h2','','三端最近访问'),...chips,dim('仅显示最近通过认证的请求时间，不代表持续在线。')),
        box(el('h2','','授权与到期提醒'),cell('公众号',tag(!w.checked?'未检查':w.ok?'正常 · '+w.expires_in+' 秒':
@@ -308,7 +335,10 @@ function deliveryCard(item){
  if(item.outro_qr_embedded)tags.append(tag('公众号尾帧','good'));
  if(item.cross_promo_qr_embedded)tags.append(tag('视频号卡片已回读','good'));
  card.append(heading,tags);
- if(Object.hasOwn(gpuBackends,item.render_backend)){
+ if(item.archive_status==='blocked'&&item.render_backend===null){
+  card.append(el('p','notice warn','动态视频已拦截 · '+(gpuReason[item.gpu_fallback_reason]||'未通过动态镜头验收')),
+              details('渲染与算力',gpuStats(item),dim(gpuNote)))
+ }else if(Object.hasOwn(gpuBackends,item.render_backend)){
   const backend=tag(gpuBackends[item.render_backend],item.render_backend==='v42_fallback'?'warn':'good');
   backend.dataset.backend=item.render_backend;tags.append(backend);
   const block=details('渲染与算力',gpuStats(item));

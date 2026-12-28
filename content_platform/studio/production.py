@@ -2,7 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 
-from .gpu_worker import batch_session
+from .gpu_worker import Session, batch_session
 
 
 class Production:
@@ -12,6 +12,7 @@ class Production:
         self.stages = stages
         self.result = None
         self.error = None
+        self.gpu_reason = ""
         self.ready = self._advance(None)
 
     def _advance(self, value):
@@ -23,13 +24,23 @@ class Production:
             return False
 
     def generate(self, session):
-        self.ready = self._advance(session)
+        if isinstance(session, Session) and session.stop.is_set():
+            # Further titles skip GPU submission and use their normal blocked/fallback stage.
+            session.client = None
+        try:
+            self.ready = self._advance(session)
+        finally:
+            reason = getattr(session, "reason", "")
+            if reason in ("gpu_batch_timeout_capped", "disk_low", "admission_lost"):
+                self.gpu_reason = reason
 
     def finish(self):
         if self.ready:
             self.ready = self._advance(None)
             if self.ready:
                 raise RuntimeError("unexpected_production_stage")
+        if self.gpu_reason and isinstance(self.result, dict):
+            self.result["gpu_fallback_reason"] = self.gpu_reason
         return self.result
 
     def close(self):
@@ -43,7 +54,7 @@ def _run_stage(task, method, *args):
         return method(task, *args)
     except Exception as exc:
         # Keep errors local to this title. Admission and release failures stay batch-wide.
-        task.error = type(exc).__name__
+        task.error = task.gpu_reason or type(exc).__name__
         return None
 
 

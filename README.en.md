@@ -1,10 +1,10 @@
 # AI Self-Media Tools
 
-[中文](README.md) | Current version: `5.0.0` | [Continuous Dev Guide (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) · [连续开发文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)
+[中文](README.md) | Current version `5.0.1` | [Continuous Dev Guide (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) · [连续开发文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)
 
-Studio v5.0.0 produces platform-specific articles, carousels and videos for 11 accounts. Use MCP and a private dashboard to inspect topics, run schedules, review work and reconcile deliveries. A SQLite ledger tracks strategy versions, jobs and receipts.
+Studio v5.0.1 produces platform-specific articles, carousels and videos for 11 accounts. Use MCP and a private dashboard to inspect topics, run schedules, review work and reconcile deliveries. A SQLite ledger tracks strategy versions, jobs and receipts.
 
-## Start with Studio v5.0.0
+## Start with Studio v5.0.1
 
 - Run the local tests below and consult the [operations guide](skills/studio-ops/SKILL.md) and [handover](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md). Offline examples exercise the workflow only and are ineligible for production delivery.
 - Read the plan with `python -m content_platform.studio.cli strategy`. Monday reviews use first-party performance, public trends and comparable work. Never use publishing account sessions to research other creators.
@@ -14,7 +14,11 @@ Studio v5.0.0 produces platform-specific articles, carousels and videos for 11 a
 
 ## Shared GPU and motion video
 
-v5.0 adds optional shared GPU batches while retaining the 16 MCP tools, seven account templates, WeChat cross-promotion and topic-based music from v4.2. The default is `STUDIO_GPU_MODE=off`. Enable `auto` only with a private controller that checks storage capacity and enforces mutual exclusion across every inference entry point. If `preflight` does not return `ready`, Studio keeps the v4.2 workflow without waking the GPU. A lease only protects running work against shutdown.
+Studio v5.0.1 retains the 16 MCP tools, seven account templates, WeChat cross-promotion and topic-based music. Shared compute defaults to off. Before enabling `STUDIO_GPU_MODE=auto`, require every GPU entry point to use the same `STUDIO_GPU_ADMISSION_LOCK` file. The shutdown watchdog still requires a separate lease.
+
+- The batch limit is 45 minutes from lock acquisition. A shorter budget wins. The controller must reject writes below 5 GiB of available space. On completion, error or timeout, clean the batch’s temporary artifacts, release admission and the lease, and check shutdown independently.
+- For motion acceptance, set `STUDIO_REQUIRE_WAN_MOTION=true` only for that workflow. Submit `scope=all` once via `studio_run_workflow` and follow the original job. Missing or unapproved action clips block video delivery. Normal operation still allows fallback edits subject to the existing gates.
+- Monthly GPU estimates combine confirmed power windows in Beijing time at CNY 2.05 per hour. Configure a private log using `STUDIO_GPU_BILLING_PATH`. Investigate missing, open or invalid records and check actual charges with the provider.
 
 - The director splits keyframes and motion instructions across five acts. Review the first, middle and last frames of every clip. Reject any clip with a dimension below 8.5.
 - Check the overview and delivery details for the actual backend, motion shot count, review score, fallback reason and estimated cost allocation. Only `digital_24g_wan22` identifies reviewed motion. Fallback edits must pass every existing gate.
@@ -90,7 +94,7 @@ python -m content_platform.studio.cli serve
 
 ## Legacy toolkit reference
 
-The following general utilities, channel tables, onboarding and overnight examples provide historical context. Some publishing modes are obsolete. Use the 11-account table and operations guide above for Studio v5.0.0. Never invoke legacy publishing or upload scripts from Studio.
+The following general utilities, channel tables, onboarding and overnight examples provide historical context. Some publishing modes are obsolete. Use the 11-account table and operations guide above for Studio v5.0.1. Never invoke legacy publishing or upload scripts from Studio.
 
 ## What It Solves
 

@@ -151,7 +151,9 @@ class ComfyClient:
     def _settle(self, job, finished):
         # A cancel acknowledgement is only a dispatch. An unknown ID can be a
         # late submission, so it must never be treated as proof of termination.
-        until = time.monotonic() + 3
+        # The host controller tears down the isolated worker at the hard deadline.
+        # Do not send a late cleanup call through a recycled tunnel.
+        until = min(self.deadline, time.monotonic() + 3)
         if not finished:
             sent = False
             for attempt in range(4):
@@ -172,6 +174,8 @@ class ComfyClient:
                 if attempt < 3:
                     time.sleep(max(0, min(.25, until - time.monotonic())))
         if finished:
+            if time.monotonic() >= until:
+                return
             with contextlib.suppress(OSError, RuntimeError):
                 self._request("/history", {"delete": [job]}, cleanup_until=until)
         else:

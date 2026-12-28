@@ -18,6 +18,7 @@ from PIL import Image
 from . import jobs
 from .config import StudioConfig
 from .delivery import CST
+from .gpu_billing import gpu_month
 from .gpu_worker import telemetry
 from .ledger import StudioLedger, collect_cookie_warnings, metric_score, metric_time
 from .publishers import check_wechat_token_health
@@ -128,7 +129,9 @@ _RENDERERS = ("digital_24g_wan22", "digital_24g_t2i", "v42_fallback")
 
 def _render_stats(row):
     """Do not label historical deliveries as fallbacks or expose private worker diagnostics."""
-    if row.get("render_backend") not in _RENDERERS:
+    refused = (row.get("archive_status") == row.get("status") == "blocked"
+               and "render_backend" in row and row["render_backend"] is None)
+    if not refused and row.get("render_backend") not in _RENDERERS:
         return {}
     data = telemetry(row)
     for key in ("gpu_images_count", "i2v_shots_count", "vlm_motion_score", "gpu_elapsed_s", "gpu_cost_cny"):
@@ -142,9 +145,13 @@ def _render_stats(row):
         "avatar_busy_or_unknown", "lock_busy", "foreign_lease", "budget_or_contention", "gpu_budget_or_lease",
         "heartbeat_interrupted", "control_preflight", "control_state", "control_reserve", "control_start",
         "control_ready", "control_check", "control_release", "gpu_unavailable", "motion_review_failed",
+        "gpu_batch_timeout_capped", "disk_low", "admission_busy", "admission_lost", "gpu_cleanup_failed",
         "motion_rejected", "motion_unavailable", "t2i_unavailable", "comfy_cancel_unconfirmed",
     }:
         data["gpu_fallback_reason"] = "gpu_unavailable" if reason else ""
+    if refused:
+        # A refusal has no film. Keep any measured work but never infer a backend or score.
+        data.update(i2v_shots_count=0, vlm_motion_score=None)
     return data
 
 
@@ -240,6 +247,7 @@ class Dashboard:
         with self.ledger._tx() as db:
             seen = dict(db.execute("SELECT client,last_seen FROM studio_clients"))
             gpu = _gpu_24h(db)
+            monthly = gpu_month(db, self.config.gpu_billing_path)
             success, total = db.execute("""SELECT count(CASE WHEN gate_passed=1 AND status NOT IN
                 ('blocked','failed','not_ready') THEN 1 END),count(*) FROM studio_jobs
                 WHERE datetime(created_at) >= datetime('now','-7 days')""").fetchone()
@@ -257,7 +265,8 @@ class Dashboard:
                 "wechat": self._wechat(), "completed_7d": success, "total_7d": total,
                 "success_rate": round(success * 100 / total, 1) if total else None,
                 "drafts_24h": counts["drafts_remote_total"], "tokens_24h": counts["finops_tokens"],
-                "gpu_24h": gpu, "cost_usd_24h": cost_24h, "finops": [dict(row) for row in costs]}
+                "gpu_month": monthly, "gpu_24h": gpu,
+                "cost_usd_24h": cost_24h, "finops": [dict(row) for row in costs]}
 
     def _deliveries(self, identity=None) -> list[dict[str, Any]]:
         from .operations import delivery_queue

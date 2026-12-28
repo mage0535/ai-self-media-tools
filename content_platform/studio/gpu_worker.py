@@ -9,6 +9,7 @@ import http.client
 import math
 import json
 import os
+import stat
 import subprocess
 import threading
 import time
@@ -46,7 +47,7 @@ def _local(url):
             and addr.port and not any((addr.path, addr.query, addr.fragment, addr.username, addr.password)))
 
 
-def _idle(config):
+def _idle(config, *, own_lock=False):
     try:
         addr = urlsplit(config.gpu_avatar_url)
         conn = http.client.HTTPConnection(addr.hostname, addr.port, timeout=3)
@@ -59,9 +60,13 @@ def _idle(config):
         finally:
             conn.close()
         if (isinstance(data, dict) and not data.get("error") and not data.get("errors")
-                and data.get("ok", True) is True and data.get("busy") is False
-                and type(data.get("active_jobs")) is int and data["active_jobs"] == 0):
-            return
+                and data.get("ok") is True and type(data.get("active_jobs")) is int):
+            if own_lock:
+                if (data.get("busy") is True and data["active_jobs"] == 1 and data.get("owner") == "studio"
+                        and type(data.get("owner_pid")) is int and data["owner_pid"] == os.getpid()):
+                    return
+            elif data.get("busy") is False and data["active_jobs"] == 0:
+                return
     except (OSError, TypeError, ValueError, http.client.HTTPException):
         pass
     raise Unavailable("avatar_busy_or_unknown")
@@ -112,16 +117,81 @@ class Session:
         self.stop = threading.Event()
         self.client = None
         self.images = 0
-        self.reserved = False
+        self.admission = None
+        self.command_lock = threading.Lock()
+        self.close_lock = threading.Lock()
+        self.cleanup_error = None
+        self.watch = None
 
-    def _control(self, action, expect, timeout=10):
-        result = subprocess.run([str(self.config.gpu_control), action, self.lease_id],
-                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL, timeout=timeout, check=False)
-        answer = result.stdout.strip()
-        if result.returncode or answer not in expect:
-            raise Unavailable("control_" + action)
-        return answer
+    def _admit(self, budget):
+        import fcntl
+        path = self.config.gpu_admission_lock
+        # Provisioned once by the host. Never create a second inode on a typo.
+        if path.suffix != ".lock" or path in (self.guard, self.config.gpu_control, self.config.gpu_activity_file):
+            raise Unavailable("unsafe_configuration")
+        stream = os.fdopen(os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK), "r+b")
+        try:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_mode & 0o022:
+                raise Unavailable("unsafe_configuration")
+            try:
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise Unavailable("admission_busy") from None
+            self.started = time.monotonic()
+            self.acquired = time.time()
+            self.deadline = self.started + budget
+            payload = dict(owner="studio", pid=os.getpid(), lease_id=self.lease_id,
+                           started_at=self.acquired, deadline=self.acquired + budget)
+            stream.truncate(0)
+            stream.write(json.dumps(payload).encode())
+            stream.flush()
+            self.admission = stream
+        except BaseException:
+            stream.close()
+            raise
+
+    def _live(self):
+        if self.stop.is_set():
+            raise Unavailable(self.reason or "gpu_budget_or_lease")
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            self.reason = "gpu_batch_timeout_capped"
+            self.stop.set()
+            raise Unavailable(self.reason)
+        try:
+            stat_fd = os.fstat(self.admission.fileno())
+            if stat_fd.st_nlink == 1 and os.path.samestat(stat_fd, self.config.gpu_admission_lock.lstat()):
+                return remaining
+        except (OSError, ValueError, AttributeError):
+            pass
+        self.reason = "admission_lost"
+        self.stop.set()
+        raise Unavailable(self.reason)
+
+    def _control(self, action, expect, timeout=15):
+        # Serialize controller mutations with the out-of-band deadline shutdown.
+        with self.command_lock:
+            if action not in ("preflight", "release"):
+                timeout = min(timeout, self._live())
+            try:
+                result = subprocess.run([str(self.config.gpu_control), action, self.lease_id],
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                        stderr=subprocess.DEVNULL, timeout=timeout, check=False)
+            except subprocess.TimeoutExpired:
+                if action not in ("preflight", "release"):
+                    self._live()
+                raise
+            if action not in ("preflight", "release"):
+                self._live()
+            answer = result.stdout.strip()
+            if answer in (b"disk_low", b"gpu_batch_timeout_capped", b"gpu_cleanup_failed"):
+                self.reason = answer.decode("ascii")
+                self.stop.set()
+                raise Unavailable(self.reason)
+            if result.returncode or answer not in expect:
+                raise Unavailable("control_" + action)
+            return answer
 
     def _refresh(self):
         now = time.time()
@@ -143,49 +213,61 @@ class Session:
         while not self.stop.wait(15):
             try:
                 with _locked(self.guard):
-                    if not self._owned() or time.monotonic() >= self.deadline or _foreign(self.path.parent, self.path):
+                    self._live()
+                    if not self._owned() or _foreign(self.path.parent, self.path):
                         raise Unavailable("budget_or_contention")
                     self._refresh()
                 if self.client is not None:
                     self.check()
             except Exception:
-                self.reason = "heartbeat_interrupted"
+                self.reason = self.reason or "heartbeat_interrupted"
                 self.stop.set()
                 return
 
     def _uncertain(self):
-        self.reason = "comfy_cancel_unconfirmed"
+        self.reason = self.reason or "comfy_cancel_unconfirmed"
         self.stop.set()
 
     def check(self):
-        if self.stop.is_set() or time.monotonic() >= self.deadline:
-            raise Unavailable("gpu_budget_or_lease")
+        self._live()
         if not self._owned() or _foreign(self.path.parent, self.path):
             raise Unavailable("foreign_lease")
-        _idle(self.config)
+        _idle(self.config, own_lock=True)
         self._control("check", {b"exclusive"})
 
     def keyframe(self, *args, **kwargs):
         self.check()
-        result = self.client.keyframe(*args, **kwargs)
+        result = self._render(self.client.keyframe, *args, **kwargs)
         self.images += 1
         return result
 
     def motion(self, *args, **kwargs):
         self.check()
-        return self.client.motion(*args, **kwargs)
+        return self._render(self.client.motion, *args, **kwargs)
 
+    def _render(self, render, *args, **kwargs):
+        try:
+            result = render(*args, **kwargs)
+        except Exception:
+            if time.monotonic() >= self.deadline:
+                self.reason = "gpu_batch_timeout_capped"
+                self.stop.set()
+                raise Unavailable(self.reason) from None
+            raise
+        self._live()
+        return result
 
     def open(self):
         cfg = self.config
         if cfg.gpu_mode != "auto":
             raise Unavailable("off")
-        if cfg.gpu_budget_seconds <= 0:
-            raise Unavailable("budget")
-        if not (cfg.gpu_lease_dir and cfg.gpu_activity_file and cfg.gpu_control
+        if not (cfg.gpu_lease_dir and cfg.gpu_admission_lock and cfg.gpu_activity_file and cfg.gpu_control
                 and _local(cfg.gpu_avatar_url) and _local(cfg.studio_comfy_url)):
             raise Unavailable("not_configured")
-        for path in (cfg.gpu_lease_dir, cfg.gpu_activity_file, cfg.gpu_control):
+        budget = min(2700, cfg.gpu_budget_seconds, cfg.gpu_max_batch_seconds)
+        if budget <= 0:
+            raise Unavailable("budget")
+        for path in (cfg.gpu_lease_dir, cfg.gpu_activity_file, cfg.gpu_control, cfg.gpu_admission_lock):
             if not path.is_absolute() or path.resolve() != path:
                 raise Unavailable("unsafe_configuration")
         if not cfg.gpu_control.is_file() or cfg.gpu_control.stat().st_mode & 0o022:
@@ -193,57 +275,86 @@ class Session:
         from .config import assert_not_in_kmm_dir
         assert_not_in_kmm_dir(cfg.gpu_activity_file, cfg)
         assert_not_in_kmm_dir(cfg.gpu_lease_dir, cfg)
+        assert_not_in_kmm_dir(cfg.gpu_admission_lock, cfg)
         self.guard = cfg.gpu_lease_dir / ".watchdog.lock"
         self.path = cfg.gpu_lease_dir / (self.lease_id + ".json")
         self._control("preflight", {b"ready"})
+        self._admit(budget)
         with _locked(self.guard):
             if _foreign(cfg.gpu_lease_dir, self.path):
                 raise Unavailable("foreign_lease")
             state = self._control("state", {b"Stopped", b"Running"})
             if state == b"Running":
-                _idle(cfg)
-            self.acquired = time.time()
-            self.started = time.monotonic()
-            self.deadline = self.started + cfg.gpu_budget_seconds
+                _idle(cfg, own_lock=True)
+            self._live()
             self._refresh()
+        # An unrelated VLM call can block the foreground thread past the deadline.
+        self.watch = threading.Thread(target=self._watch_deadline, name="studio-cutoff", daemon=True)
+        self.watch.start()
         self.thread = threading.Thread(target=self._beat, name="studio-lease", daemon=True)
         self.thread.start()
         if state == b"Stopped":
-            self._control("start", {b"starting", b"Running"}, timeout=min(20, cfg.gpu_budget_seconds))
-        until = min(self.deadline, self.started + 180)
+            self._control("start", {b"starting", b"Running"}, timeout=20)
+        until = min(self.deadline, self.started + 300)
         while time.monotonic() < until and not self.stop.is_set():
             if _foreign(cfg.gpu_lease_dir, self.path):
                 raise Unavailable("foreign_lease")
             if self._control("ready", {b"starting", b"ready"}) == b"ready":
-                _idle(cfg)
-                self.reserved = True
-                self._control("reserve", {b"exclusive"})
+                _idle(cfg, own_lock=True)
+                left = until - time.monotonic()
+                if left <= 0:
+                    break
+                self._control("reserve", {b"exclusive"}, timeout=min(left, 120))
                 self.check()
                 from .comfy_client import ComfyClient
                 self.client = ComfyClient(cfg, deadline=self.deadline, cancelled=self.stop.is_set,
                                           on_uncertain=self._uncertain)
                 return
             self.stop.wait(2)
+        self._live()
         raise Unavailable("startup_timeout")
 
-    def close(self):
-        if self.started is None or self.closed:
-            return
+    def _watch_deadline(self):
+        interrupted = self.stop.wait(max(0, self.deadline - time.monotonic()))
+        with self.close_lock:
+            if not self.closed:
+                if not interrupted:
+                    self.reason = "gpu_batch_timeout_capped"
+                try:
+                    self._release()
+                except Exception:
+                    # Surface asynchronous cleanup failure on exit from the batch.
+                    self.cleanup_error = "gpu_cleanup_failed"
+
+    def _release(self):
         self.closed = True
+        self.stop.set()
         try:
-            if self.reserved:
-                self._control("release", {b"released"}, timeout=30)
+            if self.watch is not None:
+                self._control("release", {b"released"}, timeout=45)
         finally:
-            self.stop.set()
-            if hasattr(self, "thread") and self.thread.is_alive():
-                self.thread.join(8)
             try:
-                with _locked(self.guard, wait=15):
-                    atomic_write_text(self.config.gpu_activity_file, str(time.time()))
+                if hasattr(self, "thread") and self.thread.is_alive():
+                    self.thread.join(8)
+                if self._owned(require_live=False):
+                    try:
+                        with _locked(self.guard, wait=15):
+                            atomic_write_text(self.config.gpu_activity_file, str(time.time()))
+                    finally:
+                        if self._owned(require_live=False):
+                            self.path.unlink(missing_ok=True)
             finally:
                 self.elapsed = time.monotonic() - self.started
-                if self._owned(require_live=False):
-                    self.path.unlink(missing_ok=True)
+                # Truncate only our locked inode, never unlink a shared flock.
+                with self.admission:
+                    self.admission.truncate(0)
+
+    def close(self):
+        with self.close_lock:
+            if self.cleanup_error:
+                raise Unavailable(self.cleanup_error)
+            if self.admission is not None and not self.closed:
+                self._release()
 
 
 @contextmanager
@@ -254,7 +365,7 @@ def batch_session(config):
         try:
             session.open()
         except (Unavailable, OSError, ValueError, subprocess.SubprocessError, ImportError) as exc:
-            session.reason = str(exc) if isinstance(exc, Unavailable) else "gpu_unavailable"
+            session.reason = session.reason or (str(exc) if isinstance(exc, Unavailable) else "gpu_unavailable")
             session.close()
             session.started = None
         token = CURRENT.set(session if session.client else None)

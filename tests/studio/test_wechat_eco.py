@@ -128,6 +128,32 @@ class WechatFollowTests(unittest.TestCase):
         self.assertEqual(draft_media.wechat_qr_tail(independent["content"]), self.base + "rewritten/" + self.card.name)
         self.assertEqual(self.calls[-2:], ["token", "draft/get"])
 
+    @patch.object(publishers.time, "sleep")
+    def test_transient_media_error_rechecks_same_draft_only(self, wait):
+        original = publishers.verify_remote
+        with patch.object(publishers, "verify_remote") as verify:
+            def check(*args, **kwargs):
+                if verify.call_count == 1:
+                    raise TimeoutError()
+                return original(*args, **kwargs)
+
+            verify.side_effect = check
+            result = self.send()
+        self.assertEqual(result["status"], "draft_saved")
+        self.assertTrue(result["readback"]["cross_promo_qr_at_end"])
+        self.assertEqual(self.calls, ["token", "draft/add", "draft/get", "draft/get"])
+        self.assertEqual(len(self.uploads), 5)
+        wait.assert_called_once()
+
+    @patch.object(publishers.time, "sleep")
+    def test_media_failure_retains_identity_without_resending(self, wait):
+        with patch.object(publishers, "verify_remote", side_effect=ConnectionError()):
+            result = self.send()
+        self.assertEqual(result["status"], "unconfirmed")
+        self.assertEqual(result["external_id"], "wechat:sample")
+        self.assertEqual(self.calls, ["token", "draft/add", "draft/get", "draft/get"])
+        wait.assert_called_once()
+
     def test_wide_card_upload_uses_a_private_display_copy_and_preserves_exact_comparison(self):
         fixture = Image.new("RGB", (1088, 1694), "white")
         ImageDraw.Draw(fixture).ellipse((160, 220, 980, 1400), fill="navy")

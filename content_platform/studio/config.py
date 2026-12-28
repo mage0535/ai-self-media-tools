@@ -92,7 +92,11 @@ class StudioConfig:
     gpu_avatar_url: str = ""
     studio_comfy_url: str = ""
     gpu_poster_model: str = "z_image"
-    gpu_budget_seconds: int = 1800
+    gpu_budget_seconds: int = 2700
+    gpu_max_batch_seconds: int = 2700
+    gpu_admission_lock: Path | None = None
+    gpu_billing_path: Path | None = None
+    require_wan_motion: bool = False
     tts_engine: str = "auto"
     http_host: str = "127.0.0.1"
     http_port: int = 18862
@@ -271,7 +275,11 @@ def load_studio_config(
         gpu_avatar_url=str(src.get("STUDIO_GPU_AVATAR_URL", "")).strip().rstrip("/"),
         studio_comfy_url=str(src.get("STUDIO_COMFY_URL", "")).strip().rstrip("/"),
         gpu_poster_model="qwen_image" if src.get("STUDIO_GPU_POSTER") == "qwen_image" else "z_image",
-        gpu_budget_seconds=_gpu_budget(src.get("STUDIO_GPU_BUDGET_SECONDS", "1800")),
+        gpu_budget_seconds=_gpu_budget(src.get("STUDIO_GPU_BUDGET_SECONDS", "2700")),
+        gpu_max_batch_seconds=min(2700, _gpu_budget(src.get("STUDIO_GPU_MAX_BATCH_SECONDS", "2700"))),
+        gpu_admission_lock=_opt_path(src.get("STUDIO_GPU_ADMISSION_LOCK", "")),
+        gpu_billing_path=_opt_path(src.get("STUDIO_GPU_BILLING_PATH", "")),
+        require_wan_motion=_env_bool(src, "STUDIO_REQUIRE_WAN_MOTION", False),
         tts_engine=str(src.get("STUDIO_TTS_ENGINE", "auto")).strip().casefold() or "auto",
         http_host=str(src.get("STUDIO_HTTP_HOST", "127.0.0.1")).strip() or "127.0.0.1",
         http_port=port,

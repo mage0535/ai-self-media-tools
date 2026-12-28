@@ -24,7 +24,9 @@ class LeaseTests(unittest.TestCase):
         self.root = Path(temp.name).resolve()
         self.leases = self.root / "leases"
         self.leases.mkdir()
-        self.avatar = {"ok": True, "busy": False, "active_jobs": 0}
+        self.avatar = dict(ok=True, busy=True, active_jobs=1, owner="studio", owner_pid=os.getpid())
+        self.admission = self.root / "admission.lock"
+        self.admission.touch(mode=0o600)
         self.probes = []
         self.actions = []
         self.responses = dict(preflight=b"ready", state=b"Stopped", start=b"starting", ready=b"ready",
@@ -55,6 +57,7 @@ class LeaseTests(unittest.TestCase):
         self.cfg = load_studio_config(workspace_dir=self.root / "workspace", env={
             "STUDIO_GPU_MODE": "auto", "STUDIO_GPU_LEASE_DIR": str(self.leases),
             "STUDIO_GPU_CONTROL": str(control), "STUDIO_GPU_ACTIVITY_FILE": str(self.root / "activity"),
+            "STUDIO_GPU_ADMISSION_LOCK": str(self.admission),
             "STUDIO_GPU_AVATAR_URL": f"http://localhost:{http.server_port}",
             "STUDIO_COMFY_URL": "http://localhost:12345", "STUDIO_GPU_BUDGET_SECONDS": "45",
         })
@@ -65,6 +68,15 @@ class LeaseTests(unittest.TestCase):
         self.assertEqual(executable, str(self.cfg.gpu_control))
         self.assertGreater(options["timeout"], 0)
         self.actions.append(action)
+        if action != "preflight":
+            lock = getattr(self, "current_lock", self.admission)
+            holder = json.loads(lock.read_bytes())
+            self.assertEqual(holder["lease_id"], key)
+            self.assertEqual(holder["owner"], "studio")
+            self.assertEqual(holder["pid"], os.getpid())
+            with self.assertRaisesRegex(gpu.Unavailable, "lock_busy"):
+                with gpu._locked(lock, wait=0):
+                    self.fail("controller must execute under the common lock")
         if action in ("start", "reserve", "check"):
             lease = json.loads((self.leases / f"{key}.json").read_bytes())
             self.assertEqual(lease["lease_id"], key)
@@ -155,7 +167,7 @@ class LeaseTests(unittest.TestCase):
             with gpu.batch_session(self.cfg) as second:
                 self.assertIsNone(gpu.CURRENT.get())
                 self.assertIsNone(second.client)
-                self.assertEqual(second.reason, "foreign_lease")
+                self.assertEqual(second.reason, "admission_busy")
                 self.assertTrue(session.path.is_file())
             self.assertIs(gpu.CURRENT.get(), session)
             with patch.object(session.client, "keyframe", return_value="frame") as keyframe, \
@@ -185,7 +197,7 @@ class LeaseTests(unittest.TestCase):
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = [pool.submit(run) for _ in range(2)]
-            self.assertCountEqual([f.result() for f in results], ["owner", "foreign_lease"])
+            self.assertCountEqual([f.result() for f in results], ["owner", "admission_busy"])
         self.assertEqual(self.actions.count("start"), 1)
         self.assertEqual(self.actions.count("reserve"), 1)
         self.assertEqual(self.actions.count("release"), 1)
@@ -212,19 +224,19 @@ class LeaseTests(unittest.TestCase):
                 self.actions.clear()
                 self.assert_fallback(self.cfg)
                 self.assertEqual(self.actions.count("start"), int(action not in ("preflight", "state")))
-                self.assertEqual(self.actions.count("release"), int(action in ("reserve", "check")))
+                self.assertEqual(self.actions.count("release"), int(action not in ("preflight", "state")))
 
     def test_after_wake_busy_health_rejects_reservation(self):
-        self.avatar["busy"] = True
+        self.avatar["owner"] = "avatar"
         self.assert_fallback(self.cfg, "avatar_busy_or_unknown")
         self.assertNotIn("reserve", self.actions)
 
     def test_budget_contention_and_avatar_activity_stop_work_before_next_frame(self):
         with gpu.batch_session(self.cfg) as session, patch.object(session.client, "motion") as render:
-            self.avatar["busy"] = True
+            self.avatar["owner"] = "avatar"
             with self.assertRaisesRegex(gpu.Unavailable, "avatar_busy_or_unknown"):
                 session.motion()
-            self.avatar["busy"] = False
+            self.avatar["owner"] = "studio"
             foreign = self.leases / "other.json"
             foreign.write_text(json.dumps({"expires_at": time.time() + 60}))
             with self.assertRaises(gpu.Unavailable):
@@ -258,7 +270,8 @@ class LeaseTests(unittest.TestCase):
             self.assertTrue(session.reason)
             with self.assertRaisesRegex(RuntimeError, "comfy_lease_interrupted"):
                 session.client._remaining()
-            self.assertEqual(json.loads(session.path.read_bytes()), refreshed)
+            session.watch.join(2)
+            self.assertFalse(session.path.exists())
         self.assertTrue(other.exists())
         self.assertFalse(session.path.exists())
 
@@ -283,7 +296,7 @@ class LeaseTests(unittest.TestCase):
             with gpu.batch_session(self.cfg) as session:
                 self.assertIsNone(gpu.CURRENT.get())
                 self.assertIsNone(session.client)
-                self.assertEqual(session.reason, "startup_timeout")
+                self.assertEqual(session.reason, "gpu_batch_timeout_capped")
                 self.assertGreaterEqual(session.elapsed, self.cfg.gpu_budget_seconds)
         self.assertFalse(session.path.exists())
         self.assertEqual(self.actions.count("start"), 1)
@@ -324,7 +337,8 @@ class LeaseTests(unittest.TestCase):
                     with self.assertRaises(gpu.Unavailable):
                         render()
                 self.assertEqual(http.call_count, initial)
-                self.assertTrue(session.path.exists())
+                session.watch.join(2)
+                self.assertFalse(session.path.exists())
         self.assertFalse(session.path.exists())
         self.assertTrue(other.exists())
         self.assertFalse(session.thread.is_alive())
@@ -339,6 +353,170 @@ class LeaseTests(unittest.TestCase):
         self.assertFalse(session.thread.is_alive())
         self.assertIsNone(gpu.CURRENT.get())
         session.close()
+        self.assertEqual(self.actions.count("release"), 1)
+
+    def test_admission_requires_explicit_file_and_private_bill_config(self):
+        default = load_studio_config(env={})
+        self.assertEqual(default.gpu_max_batch_seconds, 2700)
+        self.assertIsNone(default.gpu_billing_path)
+        self.assertFalse(default.require_wan_motion)
+        cfg = load_studio_config(env={"STUDIO_GPU_BILLING_PATH": str(self.root / "billing"),
+                                      "STUDIO_GPU_MAX_BATCH_SECONDS": "9999", "STUDIO_REQUIRE_WAN_MOTION": "true"})
+        self.assertEqual(cfg.gpu_max_batch_seconds, 2700)
+        self.assertEqual(cfg.gpu_billing_path, self.root / "billing")
+        self.assertTrue(cfg.require_wan_motion)
+        for raw in ("", "0", "-1", "NaN", "1.5"):
+            invalid = load_studio_config(env={"STUDIO_GPU_MAX_BATCH_SECONDS": raw})
+            self.assert_fallback(replace(self.cfg, gpu_max_batch_seconds=invalid.gpu_max_batch_seconds), "budget")
+        self.assert_fallback(replace(self.cfg, gpu_admission_lock=None), "not_configured")
+        missing = self.root / "absent.lock"
+        self.assert_fallback(replace(self.cfg, gpu_admission_lock=missing))
+        self.assertFalse(missing.exists())
+        link = self.root / "symlink.lock"
+        link.symlink_to(self.admission)
+        self.assert_fallback(replace(self.cfg, gpu_admission_lock=link))
+        link.unlink()
+        link.hardlink_to(self.admission)
+        self.assert_fallback(self.cfg, "unsafe_configuration")
+        self.assertNotIn("state", self.actions)
+        self.assertNotIn("start", self.actions)
+
+    def test_idle_and_own_lock_require_exact_health_types_and_matching_owner(self):
+        self.avatar = dict(ok=True, busy=False, active_jobs=0)
+        gpu._idle(self.cfg)
+        with self.assertRaises(gpu.Unavailable):
+            gpu._idle(self.cfg, own_lock=True)
+        self.avatar.pop("ok")
+        with self.assertRaises(gpu.Unavailable):
+            gpu._idle(self.cfg)
+        owner = dict(ok=True, busy=True, active_jobs=1, owner="studio", owner_pid=os.getpid())
+        for bad in (dict(active_jobs=True), dict(active_jobs=2), dict(busy=1), dict(owner="avatar"),
+                    dict(owner_pid=os.getpid() + 1), dict(owner_pid=float(os.getpid())), dict(ok=1)):
+            self.avatar = {**owner, **bad}
+            with self.assertRaises(gpu.Unavailable):
+                gpu._idle(self.cfg, own_lock=True)
+        self.avatar = owner
+        gpu._idle(self.cfg, own_lock=True)
+        with self.assertRaises(gpu.Unavailable):
+            gpu._idle(self.cfg)
+
+    def test_flock_is_cross_process_and_the_same_inode_survives_release(self):
+        import sys
+        child = """
+import fcntl, sys
+with open(sys.argv[1], 'r+') as f:
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit(3)
+    print('locked', flush=True)
+    sys.stdin.readline()
+"""
+        def second_process():
+            return subprocess.Popen([sys.executable, "-I", "-c", child, str(self.admission)],
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+
+        inode = self.admission.stat().st_ino
+        with second_process() as other:
+            self.assertEqual(other.stdout.readline().strip(), b"locked")
+            self.assert_fallback(self.cfg, "admission_busy")
+            self.assertNotIn("state", self.actions)
+            other.communicate(timeout=2)
+        with gpu.batch_session(self.cfg) as session:
+            with second_process() as other:
+                other.communicate(timeout=2)
+                self.assertEqual(other.returncode, 3)
+            self.assertIsNotNone(session.client)
+        with second_process() as other:
+            self.assertEqual(other.stdout.readline().strip(), b"locked")
+            other.communicate(timeout=2)
+        self.assertEqual(inode, self.admission.stat().st_ino)
+        self.assertEqual(self.admission.read_bytes(), b"")
+
+    def test_admission_replacement_prevents_further_gpu_calls(self):
+        locked = self.root / "locked"
+        with gpu.batch_session(self.cfg) as session, patch.object(session.client, "motion") as render:
+            self.current_lock = locked
+            self.admission.rename(locked)
+            self.admission.touch(mode=0o600)
+            try:
+                with self.assertRaisesRegex(gpu.Unavailable, "admission_lost"):
+                    session.motion()
+                render.assert_not_called()
+            finally:
+                session.watch.join(2)
+                locked.replace(self.admission)
+        self.assertFalse(session.path.exists())
+
+    def test_deadline_releases_during_a_blocked_foreground_call(self):
+        # The foreground can be waiting for an unrelated model with a longer timeout.
+        with gpu.batch_session(replace(self.cfg, gpu_max_batch_seconds=1)) as session:
+            self.assertIsNotNone(session.client)
+            self.assertAlmostEqual(session.deadline - session.started, 1)
+            session.watch.join(3)
+            self.assertTrue(session.closed)
+            self.assertEqual(self.actions.count("release"), 1)
+            self.assertFalse(session.path.exists())
+            self.assertFalse(session.thread.is_alive())
+            self.assertEqual(session.reason, "gpu_batch_timeout_capped")
+            with gpu._locked(self.admission, wait=0):
+                with self.assertRaisesRegex(gpu.Unavailable, "gpu_batch_timeout_capped"):
+                    session.motion()
+        self.assertEqual(self.actions.count("release"), 1)
+
+    def test_cap_applies_even_to_an_overridden_config_and_respects_a_lower_budget(self):
+        for budget, cap, limit in ((14400, 99999, 2700), (12, 60, 12), (60, 12, 12)):
+            with gpu.batch_session(replace(self.cfg, gpu_budget_seconds=budget,
+                                           gpu_max_batch_seconds=cap)) as session:
+                self.assertEqual(session.deadline - session.started, limit)
+                holder = json.loads(self.admission.read_bytes())
+                self.assertEqual(holder["deadline"] - holder["started_at"], limit)
+
+    def test_disk_low_blocks_bootstrap_or_next_render_and_is_never_silenced(self):
+        for action in ("ready", "reserve", "check"):
+            with patch.dict(self.responses, {action: b"disk_low"}):
+                self.actions.clear()
+                self.assert_fallback(self.cfg, "disk_low")
+                self.assertEqual(self.actions.count("release"), 1)
+                self.assertEqual(self.admission.read_bytes(), b"")
+        with gpu.batch_session(self.cfg) as session, patch.object(session.client, "motion") as render:
+            with patch.dict(self.responses, {"check": b"disk_low"}):
+                with self.assertRaisesRegex(gpu.Unavailable, "disk_low"):
+                    session.motion()
+            self.assertTrue(session.stop.is_set())
+            session.watch.join(2)
+            self.assertFalse(session.path.exists())
+            with self.assertRaisesRegex(gpu.Unavailable, "disk_low"):
+                session.motion()
+            render.assert_not_called()
+        self.assertFalse(session.path.exists())
+        self.assertEqual(session.reason, "disk_low")
+
+    def test_timeout_receipt_propagates_to_every_unfinished_title(self):
+        from content_platform.studio import production
+
+        def work():
+            gpu_session = yield
+            if gpu_session.client:
+                try:
+                    gpu_session.motion()
+                except gpu.Unavailable:
+                    pass
+            yield
+            return {"ok": False}
+
+        jobs = [production.Production(work()) for _ in range(3)]
+        original = self.control
+
+        def override(args, **options):
+            if args[1] == "check" and "check" in self.actions:
+                self.responses["check"] = b"gpu_batch_timeout_capped"
+            return original(args, **options)
+
+        with patch.object(gpu.subprocess, "run", side_effect=override):
+            results = production.run_batch(self.cfg, jobs)
+        self.assertEqual([r["gpu_fallback_reason"] for r in results], ["gpu_batch_timeout_capped"] * 3)
+        self.assertEqual(self.actions.count("check"), 2)
         self.assertEqual(self.actions.count("release"), 1)
 
     def test_metrics_show_real_backend_cost_and_only_public_fields(self):

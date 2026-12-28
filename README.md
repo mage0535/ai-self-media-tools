@@ -1,10 +1,10 @@
 # AI Self-Media Tools
 
-[English](README.en.md) | 当前版本：`5.0.0` | [连续开发与交接文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md) · [Continuous Dev (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md)
+[English](README.en.md) | 当前版本 `5.0.1` | [连续开发与交接文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md) · [Continuous Dev (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md)
 
-Studio v5.0.0 为 11 个账号分别生成图文或视频。通过 MCP 和私有管理台查看选题、执行排期、审核内容并核对交付。工作区使用 SQLite 记录策略版本、任务和回执。
+Studio v5.0.1 为 11 个账号分别生成图文或视频。通过 MCP 和私有管理台查看选题、执行排期、审核内容并核对交付。工作区使用 SQLite 记录策略版本、任务和回执。
 
-## Studio v5.0.0 快速入口
+## Studio v5.0.1 快速入口
 
 - 本地先运行下方测试，再阅读 [操作指南](skills/studio-ops/SKILL.md) 和 [双语交接说明](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)。离线样例只能用来验证流程，不能用于正式交付。
 - `python -m content_platform.studio.cli strategy` 查看当前排期。周一自动复盘结合自有表现、公开热度和同赛道样本。竞品采集禁止使用发布账号会话。
@@ -14,7 +14,11 @@ Studio v5.0.0 为 11 个账号分别生成图文或视频。通过 MCP 和私有
 
 ## 共享显卡与动态视频
 
-v5.0 增加按批调用共享显卡的选项，保留 v4.2 的 16 个 MCP 工具、七套账号模板、微信互导和题材选曲。默认 `STUDIO_GPU_MODE=off`。仅当私有控制器确认盘面容量充足、所有推理入口共用互斥机制后，才可启用 `auto`。若 `preflight` 未返回 `ready`，Studio 不唤醒显卡，沿用 v4.2 制作流程。租约只防止工作期间关机。
+v5.0.1 保留 16 个 MCP 工具、七套账号模板、微信互导和题材选曲。共享显卡默认关闭。启用 `STUDIO_GPU_MODE=auto` 前，所有使用同一卡的入口必须遵守同一个 `STUDIO_GPU_ADMISSION_LOCK` 文件锁。关机监控仍需独立租约。
+
+- 单批从取得锁开始最多 45 分钟，较短的预算优先。控制器在目标盘可用空间低于 5 GiB 时拒绝写入。结束、异常和超时均应清理本批临时制品，释放锁与租约，另行核实关机。
+- 真实动态验收只为该次工作流设置 `STUDIO_REQUIRE_WAN_MOTION=true`。用 `studio_run_workflow` 提交一次 `scope=all`，跟踪原编号。视频未取得经审片的真实动作镜头就阻断交付。常规模式仍允许按原门禁制作备用版本。
+- “本月 GPU 算力”按北京时间合并已确认的开关机区间，每小时按 2.05 元估算。使用 `STUDIO_GPU_BILLING_PATH` 接入私有记录。缺失、未闭合或无效记录须先核查，实际费用以供应方账单为准。
 
 - 导演按五幕拆分关键帧与动作指令。每个动态片段均需首、中、尾三帧审查。任一维度低于 8.5 分时不得采用该片段。
 - 在管理台总览和交付详情核对实际渲染后端、动态镜头数、审片分、降级原因和分摊费用估算。只有 `digital_24g_wan22` 标识经审片的动态制作。回退成片仍须通过原有全部门禁。
@@ -90,7 +94,7 @@ python -m content_platform.studio.cli serve
 
 ## 旧版工具箱参考
 
-以下通用工具、渠道表、绑定与夜间任务示例保留旧版开发背景，部分发布模式已过时。Studio v5.0.0 应按上方 11 账号表及操作指南执行，禁止调用旧版自动发布或上传脚本。
+以下通用工具、渠道表、绑定与夜间任务示例保留旧版开发背景，部分发布模式已过时。Studio v5.0.1 应按上方 11 账号表及操作指南执行，禁止调用旧版自动发布或上传脚本。
 
 ## 适合解决什么问题
 

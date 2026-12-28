@@ -160,6 +160,18 @@ def _stop(pack, reason):
     return pack
 
 
+def _missing_motion(pack, root, reason, seconds=0, images=0):
+    """Leave a local refusal receipt without presenting a fallback as a delivered film."""
+    _stop(pack, reason or "wan_motion_required")
+    pack.update(gpu_worker.metrics(seconds, reason=pack["error"]))
+    pack["render_backend"] = None  # No film was rendered, including on the fallback backend.
+    pack["gpu_images_count"] = images
+    receipt = {key: pack[key] for key in ("platform", "status", "ok", "gate_passed", "error")}
+    receipt.update(gpu_worker.telemetry(pack))
+    pack["receipt_path"] = str(atomic_write_text(root / "receipt.json", json.dumps(receipt, indent=2)))
+    return pack
+
+
 def build_video_pack(config, *, _defer=False, **kwargs):
     """Preserve the single-video entry point while allowing one shared batch."""
     return production.produce(config, _video_stages(config, **kwargs), _defer)
@@ -247,7 +259,10 @@ def _video_stages(
             gpu = yield
             started, baseline = time.monotonic(), gpu.images
             reason = gpu.reason
+            require_motion = getattr(config, "require_wan_motion", False)
             if not gpu.client:
+                if require_motion:
+                    return _missing_motion(pack, root, reason)
                 yield
             stage = "poster"
             cover = root / "cover.png"
@@ -275,6 +290,8 @@ def _video_stages(
                                             str(exc) == "motion_rejected" else "motion_unavailable")
                 image_count = gpu.images - baseline
                 seconds = time.monotonic() - started
+                if require_motion and not shots:
+                    return _missing_motion(pack, root, gpu.reason or reason, seconds, image_count)
                 yield
             else:
                 image_count = seconds = 0

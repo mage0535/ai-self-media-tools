@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import tempfile
+import time
 import urllib.parse
 import uuid
 from pathlib import Path
@@ -369,28 +371,36 @@ def _push_wechat_live_draft(config: StudioConfig, title: str, html_content: str,
         if not isinstance(mid, str) or not re.fullmatch(r"[\w-]+", mid):
             return _failure("wechat draft/add unconfirmed", sent=True)
         external_id = f"wechat:{mid}"
-        stage = "readback"
-        news = _wechat_post(config, query, "draft/get", {"media_id": mid}).get("news_item", [])
-        if len(news) != 1 or news[0].get("title") != article["title"] or news[0].get("thumb_media_id") != tid:
-            return _failure("wechat draft readback mismatch", sent=True, external_id=external_id)
-        content = news[0]["content"]
-        visible, actual = html_parts(content)
-        if re.sub(r"\s+", "", visible) != re.sub(r"\s+", "", html_parts(body)[0]):
-            return _failure("wechat draft changed", sent=True, external_id=external_id)
-        # The footer cannot count towards the article's minimum text or three illustrations.
-        card = {"cross_promo_qr_embedded": False}
-        if qr_hash:
-            stage = "follow_card"
-            card = verify_wechat_qr(content, qr_url, config.shipinhao_qr_file)
-            if _wechat_qr_hash(config) != qr_hash:
-                return _failure("follow card changed", sent=True, external_id=external_id)
-            actual = actual[:-1]
-        stage = "article_media"
-        cover_url = news[0].get("thumb_url") or material.get("url", "")
-        proof = verify_remote("wechat", visible=html_parts(rich)[0], actual=actual, expected=urls, images=images,
-                              cover=cover_img, cover_url=cover_url)
-        return _saved(external_id, {**proof, **card})
-    except (OSError, TypeError, ValueError, KeyError, AttributeError, Image.DecompressionBombError) as exc:
+        # Once saved, only repeat GET-by-ID and media reads. A network fault
+        # on the last image must never cause a second draft/add.
+        for attempt in range(2):
+            try:
+                stage = "readback"
+                news = _wechat_post(config, query, "draft/get", {"media_id": mid}).get("news_item", [])
+                if len(news) != 1 or news[0].get("title") != article["title"] or news[0].get("thumb_media_id") != tid:
+                    return _failure("wechat draft readback mismatch", sent=True, external_id=external_id)
+                content = news[0]["content"]
+                visible, actual = html_parts(content)
+                if re.sub(r"\s+", "", visible) != re.sub(r"\s+", "", html_parts(body)[0]):
+                    return _failure("wechat draft changed", sent=True, external_id=external_id)
+                # The footer cannot count towards the article's minimum text or three illustrations.
+                card = {"cross_promo_qr_embedded": False}
+                if qr_hash:
+                    stage = "follow_card"
+                    card = verify_wechat_qr(content, qr_url, config.shipinhao_qr_file)
+                    if _wechat_qr_hash(config) != qr_hash:
+                        return _failure("follow card changed", sent=True, external_id=external_id)
+                    actual = actual[:-1]
+                stage = "article_media"
+                cover_url = news[0].get("thumb_url") or material.get("url", "")
+                proof = verify_remote("wechat", visible=html_parts(rich)[0], actual=actual, expected=urls, images=images,
+                                      cover=cover_img, cover_url=cover_url)
+                return _saved(external_id, {**proof, **card})
+            except (OSError, http.client.HTTPException):
+                if attempt:
+                    raise
+                time.sleep(2)
+    except (OSError, http.client.HTTPException, TypeError, ValueError, KeyError, AttributeError, Image.DecompressionBombError) as exc:
         return _failure(f"wechat draft {stage}: {type(exc).__name__}", sent=sent, external_id=external_id)
 
 

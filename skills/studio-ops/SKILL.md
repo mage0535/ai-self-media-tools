@@ -1,11 +1,11 @@
 ---
 name: studio-ops
-description: Studio 5.0.0 大众科普选题、前置数据分析、共享显卡按批推理、三帧审片与费用核验、微信自有账号互导、七平台独立模板与题材选曲、草稿箱回读、OneDrive 手工交付、六类终审、周复盘与受控管理台操作。
+description: Studio 5.0.1 大众科普选题、前置数据分析、共享显卡排他准入、按批推理、三帧审片与月度核账、微信自有账号互导、七平台独立模板与题材选曲、草稿箱回读、OneDrive 手工交付、六类终审、周复盘与受控管理台操作。
 ---
 
-# Studio 5.0.0 操作指南
+# Studio 5.0.1 操作指南
 
-使用 `media-studio` 的 MCP 工具。用 `initialize` 核对运行时版本 `5.0.0`，`tools/list` 应返回下列 16 项。客户端和代理请求预算均为 300 秒。先用 `studio_health_digest` 看阻断、账号会话和交付统计。检查公众号授权时通过该工具按需启用 `check_wechat_token`。不要展示鉴权值、原始授权响应、私有配置或整篇草稿。
+使用 `media-studio` 的 MCP 工具。用 `initialize` 核对运行时版本 `5.0.1`，`tools/list` 应返回下列 16 项。客户端和代理请求预算均为 300 秒。先用 `studio_health_digest` 看阻断、账号会话和交付统计。检查公众号授权时通过该工具按需启用 `check_wechat_token`。不要展示鉴权值、原始授权响应、私有配置或整篇草稿。
 
 ## 接入预检
 
@@ -15,17 +15,19 @@ description: Studio 5.0.0 大众科普选题、前置数据分析、共享显卡
 
 ## 共享显卡与动态视频验收
 
-1. 按[部署与控制器协议](../../docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)检查 Linux 服务隔离、回环隧道、模型及插件授权、磁盘和预算。默认 `STUDIO_GPU_MODE=off`。仅在数字人和 ComfyUI 的全部入口统一互斥、盘面足够时允许 `auto`。私有控制器 `preflight` 未返回 `ready` 时禁止唤醒。租约只保护运行中不被关机，不能替代推理端互斥。忙碌或状态不明时禁止抢占。
-2. 在 `today` 或 `all` 跟踪原任务。确认开场三秒、痛点、解法、反转、平台引导五幕和角色设定，分开核对关键帧与动作指令。抖音萌宠、快手、YouTube Shorts、TikTok 全镜动态。抖音 AI、视频号、B 站核对开场、痛点、反转三镜。禁止循环或冻结补时长。
-3. 逐段对照 `evidence/*.triptych.png` 和 `cinema_evidence.json`。首、中、尾三帧须经 `gpt-6.2-sol` 确认见图、肢体自然、动作对应、角色连续，三个维度均需通过且各不低于 8.5。仅按合规反馈重绘，每段最多两次。缺证、畸变或未达标片段禁止进入成片。
-4. 在作品交付详情与 `receipt.json` 核对 `render_backend`，动态成片为 `digital_24g_wan22`，图文推理为 `digital_24g_t2i`，回退为 `v42_fallback`。核对 `gpu_images_count`、`i2v_shots_count`、`vlm_motion_score`、`gpu_fallback_reason`。回退必须重新核验全套门禁，不得报成动态成功。
-5. 总览 `gpu_24h` 统计近 24 小时有相应记录的已核验归档。`gpu_elapsed_s` 与 `gpu_cost_cny` 为分摊工作秒数和估算费用，不含等待关机。单独核查供应方开机时长、费用、峰值显存、租约期间监控判忙和空闲后停止状态。没有真实记录时写明待验，严禁把离线检查、回退成片当成真机验收。
+1. 按[部署与控制器协议](../../docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)检查独立环境、回环隧道和模型许可。默认 `STUDIO_GPU_MODE=off`。启用 `auto` 前，所有推理入口必须共用 `STUDIO_GPU_ADMISSION_LOCK`，先取排他锁，再取守护锁并登记租约。分别验证双方持锁时对方不能进入、释放后可获取。冷启动控制器不得接管正在运行的实例。
+2. 空闲时健康检查须返回 `ok=true`、`busy=false`、`active_jobs=0`。Studio 持锁时须显示忙碌、占用数 1、`owner=studio`，且 `owner_pid` 与本进程一致。状态不明、锁失效或 `preflight` 未通过时禁止推理。
+3. 在就绪后和每次渲染前检查目标盘，低于 5 GiB 时以 `disk_low` 拒绝写入。`STUDIO_GPU_MAX_BATCH_SECONDS` 与 `STUDIO_GPU_BUDGET_SECONDS` 中较短者生效，取锁后最多 2700 秒，超时记录 `gpu_batch_timeout_capped`。正常回传核验后或异常退出时，核实本批已停止且隔离的 ComfyUI `output/`、`temp/` 内本批文件已清理。不得触碰数字人目录与权重。检查本批锁和租约释放，空闲 300 秒后记录监控动作与独立确认的 `Stopped`。
+4. 在 `today` 或 `all` 跟踪原任务。确认开场三秒、痛点、解法、反转、平台引导五幕和角色设定，分开核对关键帧与动作指令。抖音萌宠、快手、YouTube Shorts、TikTok 全镜动态。抖音 AI、视频号、B 站核对开场、痛点、反转三镜。禁止循环或冻结补时长。
+5. 逐段对照 `evidence/*.triptych.png` 和 `cinema_evidence.json`。首、中、尾三帧须经 `gpt-6.2-sol` 确认见图、肢体自然、动作对应、角色连续，三个维度均需通过且各不低于 8.5。仅按合规反馈重绘，每段最多两次。缺证、畸变或未达标片段禁止进入成片。
+6. 在作品交付详情与 `receipt.json` 核对 `render_backend`，动态成片为 `digital_24g_wan22`，图文推理为 `digital_24g_t2i`，回退为 `v42_fallback`。核对 `gpu_images_count`、`i2v_shots_count`、`vlm_motion_score`、`gpu_fallback_reason`。回退必须重新核验全套门禁，不得报成动态成功。真实动态验收仅为当次进程设置 `STUDIO_REQUIRE_WAN_MOTION=true` 和 `STUDIO_GPU_MODE=auto`。仅调用一次 `studio_run_workflow`，传 `scope=all` 与 `use_llm=true`。视频缺少完整真实动作镜头或有效审片分时必须阻断。未渲染的本地回执后端可为空。
+7. `gpu_24h` 按作品分摊工作秒数，不含关机等待。“本月 GPU 算力”读取 `STUDIO_GPU_BILLING_PATH` 中已确认的开关机区间，按北京时间自然月合并重叠时段，按每小时 2.05 元估算。镜头统计含当月已核验和已退役的 Wan 作品。遇到未闭合、缺失或冲突记录须核账，禁止把缺测报为零。最终金额以供应方账单为准。
 
 ## 触发与状态
 
 - “开始今日自媒体”调用 `studio_run_workflow`，传 `scope=today`，按北京时间执行当日排期。时段供运营人员核对，任务在触发后开始。
 - “开始全平台自媒体”调用 `studio_run_workflow`，传 `scope=all`，覆盖全部 11 个账号。指定通用 `topic` 也不能把办公、工程或 AI 题材覆盖到萌宠专号。
-- 保存任务编号，用 `studio_job_status` 轮询，逐项核对状态、门禁、草稿与归档。断线或超时后先查原编号和 `studio_deliveries`。对可能已送达的请求，未核对平台结果前禁止重新写入。
+- 保存任务编号，用 `studio_job_status` 轮询，逐项核对状态、门禁、草稿与归档。断线或超时后先查原编号和 `studio_deliveries`。对可能已送达的请求，未核对平台结果前禁止重新写入。公众号保存返回编号后遇到网络读取错误，仅按原编号重读一次，不能重新创建。
 - `studio_deliveries` 的 `list` 查看队列。只有收到人工发布确认，才可用 `mark_published` 标记本地状态。管理台 `/dashboard` 也只记录人工确认。
 
 ## 作品交付面板

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -121,6 +122,13 @@ def video_delivery(config, ledger, *, topic, platform="douyin_pet", sync_onedriv
 
 
 def _deliver_video(config, ledger, pack, topic, platform, sync_onedrive):
+    if (pack.get("ok") and getattr(config, "require_wan_motion", False)
+            and (pack.get("render_backend") != "digital_24g_wan22"
+                 or type(pack.get("i2v_shots_count")) is not int or pack["i2v_shots_count"] <= 0
+                 or type(pack.get("vlm_motion_score")) not in (int, float)
+                 or not 8.5 <= pack["vlm_motion_score"] <= 10)):
+        pack.update(ok=False, gate_passed=False, gate_score=0, status="blocked", error="wan_motion_required",
+                    render_backend=None, i2v_shots_count=0, vlm_motion_score=None)
     if pack.get("ok"):
         verdict = gates.final_video_check(config, pack)
         if not verdict["passed"]:
@@ -135,8 +143,13 @@ def _deliver_video(config, ledger, pack, topic, platform, sync_onedrive):
     if pack.get("finops"):
         ledger.record_finops(job_id=jid, stage="video_script", **pack["finops"])
     if not pack["ok"]:
+        if (getattr(config, "require_wan_motion", False)
+                and (pack.get("error") == "wan_motion_required" or pack.get("gpu_fallback_reason"))):
+            score.append(dict(name="wan_motion_required", passed=False, score=0,
+                              findings=[pack.get("gpu_fallback_reason") or pack.get("error", "blocked")]))
         remember(ledger, {"job_id": jid, "platform": platform, "title": topic if pack["gate_passed"] else "内容拦截",
-                          "status": pack["status"], "archive_status": "blocked", "gates": score})
+                          "status": pack["status"], "archive_status": "blocked", "gates": score,
+                          **gpu_worker.telemetry(pack)})
         return pack
     src = Path(pack["pack_dir"])
     draft = src / "jianying_draft"
@@ -207,15 +220,14 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True) -> di
             idea = next(item for item in strategy["topic_pool"] if item["pillar"] == pillar)
             slots.append({**idea, **strategy["styles"][pillar], "platform": platform, "time": ""})
     deferred = config.gpu_mode == "auto"
-    bundles, jobs, items = {}, [], []
-    for slot in slots:
+
+    def prepare_slot(slot):
         platform = slot["platform"]
         override = bool(topic.strip()) and platform != "douyin_pet"
         subject = (topic if override else slot["topic"]).strip()
         prompt = "" if override else " ".join([slot.get("hook", ""), *slot.get("keywords", []),
                                                 *slot.get("tags", []), slot.get("cta", "")])
         item = {"platform": platform, "time": slot["time"], "ok": False}
-        items.append(item)
         try:
             if platform in VIDEO_PLATFORMS:
                 kwargs = dict(platform=platform, topic=subject, use_llm=use_llm,
@@ -223,19 +235,36 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True) -> di
                 work = (build_video_pack(config, **kwargs, _defer=True) if deferred
                         else video_delivery(config, ledger, **kwargs))
             else:
-                key = (subject, platform, "" if override else slot["angle"], slot["content_style"], slot["title_pattern"], prompt)
-                if key not in bundles:
-                    guidance = "。".join(key[2:]) + "。使用可以复现的编号步骤验证，明确示例与事实。"
-                    bundles[key] = compose_master_and_adaptations(config, topic=subject, pillar=slot["pillar"],
-                                                                  summary=guidance, use_llm=use_llm, ledger=ledger,
-                                                                  platforms=(platform,), _defer=deferred)
-                work = bundles[key]
-            jobs.append((item, slot, subject, work))
+                guidance = "。".join(("" if override else slot["angle"], slot["content_style"],
+                                     slot["title_pattern"], prompt))
+                guidance += ("。用可复现的编号步骤和脱敏的模拟例子演示，明确示例与事实。"
+                             "交代具体输入、核对方法和例外，禁止编造实测结果。")
+                work = compose_master_and_adaptations(config, topic=subject, pillar=slot["pillar"],
+                                                      summary=guidance, use_llm=use_llm, ledger=ledger,
+                                                      platforms=(platform,), _defer=deferred)
+            return item, slot, subject, work
         except Exception as exc:
             item.update(status="failed", error=type(exc).__name__)
+            return item, slot, subject, None
+
+    if deferred and scope == "all":
+        # scope=all selects exactly one slot per account. Only text and voice
+        # preparation may overlap, and no platform writes occur in these jobs.
+        with ThreadPoolExecutor(max_workers=min(4, max(1, config.max_concurrent))) as pool:
+            prepared = list(pool.map(prepare_slot, slots))
+    else:
+        prepared = list(map(prepare_slot, slots))
+    items = [entry[0] for entry in prepared]
+    jobs = [entry for entry in prepared if entry[-1] is not None]
     if deferred:
-        # Repeated editorial slots share one approved bundle, never a second generation.
-        production.run_batch(config, list(dict.fromkeys(job[-1] for job in jobs)))
+        # A strict motion batch should spend its limited window on video first.
+        # Preserve the calendar and reporting order, including on partial failure.
+        ordered = jobs
+        if scope == "all" and getattr(config, "require_wan_motion", False):
+            priority = {"douyin_ai": 0, "shipinhao": 1, "bilibili": 2}
+            ordered = sorted(jobs, key=lambda entry: priority.get(
+                entry[1]["platform"], 3 if entry[1]["platform"] in VIDEO_PLATFORMS else 4))
+        production.run_batch(config, list(dict.fromkeys(job[-1] for job in ordered)))
     for item, slot, subject, work in jobs:
         if deferred and work.error is not None:
             item.update(status="failed", error=work.error)
