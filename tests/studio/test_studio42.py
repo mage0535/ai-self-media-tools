@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from content_platform.studio import trends
+from content_platform.studio import music, trends
 from content_platform.studio.config import load_studio_config
 from content_platform.studio.dashboard import Dashboard
 from content_platform.studio.delivery import remember
@@ -28,6 +28,14 @@ class Studio42Tests(unittest.TestCase):
                       "总统旅行照片", "综艺里的年终总结", "食物中毒", "Chair karaoke"):
             with self.subTest(title=title):
                 self.assertFalse(any(trends._matches(title, k) for k in trends._QUERIES))
+
+    def test_specific_recipes_do_not_fall_back_to_dark_account_music(self):
+        dark = dict(category="tech_pulse", mood_tags=["dark_electronic"], avoid_topics=[], energy="medium")
+        for sample in ("十分钟做番茄炒蛋", "煮面条", "在家煎牛排", "AI picks a pasta sauce"):
+            context = music._context("tech_pulse", sample, "")
+            self.assertEqual(context[0], "food")
+            self.assertIsNone(music._rank(dark, context))
+        self.assertIsNone(music._rank(dark, music._context("tech_pulse", "随手演示", "")))
 
     def test_private_inputs_optional_and_delivery_only_exposes_public_metadata(self):
         with tempfile.TemporaryDirectory() as tmp:

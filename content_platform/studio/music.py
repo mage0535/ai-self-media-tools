@@ -40,7 +40,8 @@ _DEFAULTS = {
 _SCENES = {
     "pet": r"猫|狗|萌宠|宠物|幼犬|犬只|兔子|仓鼠|鹦鹉|\b(?:cats?|dogs?|pets?|kittens?|puppy|puppies)\b",
     "food": (r"美食|冰箱|[早中午晚夜剩吃做煮炒]饭|[早午晚三]餐|做菜|买菜|食材|剩菜|厨房|菜谱|厨具|烹饪|下厨|备菜|甜品|烘焙|火锅"
-             r"|\b(?:food|dinner|lunch|breakfast|cooking|cook|meals?|kitchen|recipes?|groceries|grocery|fridge|leftovers?)\b"),
+             r"|炒蛋|煮面|煎蛋|下锅|翻炒|凉拌|炖汤|焖肉|烧菜|切菜|油炸|煎牛排|番茄|鸡蛋|米饭|意面|面条|饺子|三明治|吐司|面包|蛋糕|咖啡"
+             r"|\b(?:eggs?|omelets?|pasta|noodles?|steaks?|salads?|stir.fry|skillet|baking|sandwich|coffee|food|dinner|lunch|breakfast|cooking|cook|meals?|kitchen|recipes?|groceries|grocery|fridge|leftovers?)\b"),
     "lifestyle": (r"生活|居家|家务|收纳|家里|通勤|旅行|打包|行李|购物|逛超市|买东西|省钱|洗衣|清洁|打扫|日常|穿搭"
                   r"|\b(?:home|lifestyle|daily|everyday|household|cleaning|packing|shopping|laundry|travel|errands)\b"),
     "office": r"办公|职场|开会|会议|改期|周报|月报|同事|报表|待办|日程|邮件|\b(?:office|workplace|meeting|email|spreadsheet)\b",
@@ -106,6 +107,8 @@ def _rank(track, context):
     if pool not in pools or set(track["avoid_topics"]) & (tags | {"all"}):
         return None
     moods = set(track["mood_tags"])
+    if moods & _DARK and scene != "tech":
+        return None
     if scene in ("food", "lifestyle"):
         if not moods & {"bright", "upbeat", "playful", "cheerful", "happy"} or track["energy"] == "low":
             return None
