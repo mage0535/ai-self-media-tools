@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shutil
 import sys
 import tempfile
 import unittest
@@ -15,29 +14,19 @@ from content_platform.video_qc_prescreen import detect_image_text_signal, prescr
 
 
 class VideoFactoryTests(unittest.TestCase):
-    def test_pet_video_pack_storyboard_safety_gates_and_optional_ffmpeg(self) -> None:
+    def test_pet_video_pack_storyboard_safety_gate_and_offline_isolation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            cfg = load_studio_config(workspace_dir=root / "ws")
-            has_ffmpeg = bool(shutil.which("ffmpeg"))
-            res = build_video_pack(
-                cfg,
-                topic="橘猫春季换毛梳毛与饮食水分管理",
-                pet_profile_id="tuanzi_orange_cat",
-                render_video=has_ffmpeg,
-                use_edge_tts=False,
-                use_llm=False,
-                run_qc=False,
-            )
-            self.assertEqual(res["aspect"], "9:16")
-            self.assertEqual(res["asset_policy"], "royalty_free_stock_and_ai_ip_anchor_no_selfie")
-            self.assertTrue(res["gates"]["passed"])
-            self.assertEqual(len(res["frame_paths"]), 3)
-            self.assertTrue(Path(res["captions_path"]).is_file())
-            self.assertTrue(Path(res["tts"]["path"]).is_file())
-            if has_ffmpeg:
-                self.assertTrue(res["video"]["rendered"])
-                self.assertTrue(res["metadata_preserved"]["ok"])
+            cfg = load_studio_config(workspace_dir=Path(tmp) / "ws", env={})
+            result = build_video_pack(cfg, topic="猫咪躲进纸箱时要不要抱出来", offline_only=True)
+            self.assertTrue(result["gates"]["passed"])
+            self.assertIn("执业兽医", result["script"])
+            self.assertTrue(Path(result["script_path"]).is_file())
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["error"], "preview_only")
+            self.assertEqual(result["files"], [])
+            blocked = build_video_pack(cfg, topic="AI 会议纪要", offline_only=True)
+            self.assertFalse(blocked["ok"])
+            self.assertNotIn("pack_dir", blocked)
 
     def test_video_qc_prescreen_fails_open_when_cv_deps_missing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

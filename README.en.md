@@ -1,50 +1,42 @@
 # AI Self-Media Tools
 
-[中文](README.md) | Current version: `3.1.0` | [Continuous Dev Guide (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) · [连续开发文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)
+[中文](README.md) | Current version: `4.0.0` | [Continuous Dev Guide (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) · [连续开发文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)
 
-Studio v3.1.0 brings editorial planning, review, draft delivery and performance analysis into one workspace. Hermes, OpenMausBot and other MCP clients share a SQLite ledger and 16 tools for schedules, jobs and receipts. An offline demo is available without platform accounts.
+Studio v4.0.0 produces platform-specific articles, carousels and videos for 11 accounts. Use MCP and a private dashboard to inspect topics, run schedules, review work and reconcile deliveries. A SQLite ledger tracks strategy versions, jobs and receipts.
 
-## Start with Studio v3.1
+## Start with Studio v4.0
 
-- **Try the offline demo** below, then read the [Studio operations guide](skills/studio-ops/SKILL.md). Older skills and overnight examples are historical references.
-- **Inspect the plan** with `python -m content_platform.studio.cli strategy`. The first local read creates a baseline without a model call. Each plan includes a staggered calendar, pillar mix, topics and angles, style and title patterns, and A/B experiments.
-- **开始今日自媒体** runs today’s slots immediately. **开始全平台自媒体** covers all 11 accounts. Both attempt real draft or cloud delivery. Configure the relevant accounts privately first and poll the returned job ID with `studio_job_status`.
-- **Check the results** at the loopback-only `/dashboard`. Sign in to inspect health, deliveries, trends, strategy and job audits. Marking a work as published only records a human confirmation.
+- Run the local tests below and consult the [operations guide](skills/studio-ops/SKILL.md) and [handover](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md). Offline examples exercise the workflow only and are ineligible for production delivery.
+- Read the plan with `python -m content_platform.studio.cli strategy`. Monday reviews use first-party performance, public trends and comparable work. Never use publishing account sessions to research other creators.
+- “开始今日自媒体” runs today’s scheduled accounts immediately. “开始全平台自媒体” covers all 11. Both can create real drafts and cloud files. Poll `studio_job_status` with the returned identifier and inspect each result before any retry.
+- Sign in at the loopback-only `/dashboard` for health, deliveries, trends, strategy and job audits. Marking an item as published only records human confirmation.
 
-| Delivery mode | Accounts | Evidence |
+**Delivery boundaries**　Juejin, Zhihu and WeChat accept drafts only. Xiaohongshu and all seven video accounts receive manual handoff packages. Cloud archives go under `OneDrive/自媒体工坊/<platform>/<YYYY-MM-DD-topic>/`. Knowledge notes remain read-only. Missing final evidence or a failed mandatory gate blocks delivery.
+
+| Account | Output | Editorial requirements |
 | --- | --- | --- |
-| Draft only | `wechat`, `zhihu`, `juejin` | Draft identifier or editor link, article and archive receipt |
-| Manual handoff | `xiaohongshu` | Five 1080 × 1440 PNG cards, paste-ready copy and receipt |
-| Manual handoff | `douyin_ai`, `douyin_pet`, `shipinhao`, `kuaishou`, `bilibili`, `youtube_shorts`, `tiktok` | Vertical video with branded intro, outro and burned-in captions, cover, SRT, copy, three-track JianYing draft and receipt |
+| `juejin` | 1280 × 720 cover, 1800–2800 body units | Executable code, commands and verification, at least three in-body figures |
+| `zhihu` | 1280 × 720 cover, 1800–2800 units | Conclusion first, comparison table and traceable citations, at least three figures |
+| `wechat` | 900 × 383 cover, 1800–2600 units | Safe center crop, magazine layout and a diagnostic checklist, at least three figures |
+| `xiaohongshu` | 1080 × 1440, 5–7 cards | Cinematic cover, steps, diagram, comparison and final checks |
+| `bilibili` | 1920 × 1080, 60–120 seconds | Chinese landscape explainer, `tech_pulse` |
+| `douyin_ai` | 1080 × 1920, 35–60 seconds | Chinese technical demonstration, `tech_pulse` |
+| `douyin_pet` | 1080 × 1920, 30–50 seconds | Pet-only content with veterinary disclaimer, `pet_warm` |
+| `shipinhao` | 1080 × 1920, 45–75 seconds | Chinese workplace story, `office_lofi` |
+| `kuaishou` | 1080 × 1920, 30–55 seconds | Hands-on Chinese demonstration, `tech_pulse` |
+| `youtube_shorts` | 1080 × 1920, 30–55 seconds | English voice and animated English captions, `global_upbeat` |
+| `tiktok` | 1080 × 1920, 25–45 seconds | Fast English narration and animated English captions, `global_upbeat` |
 
-Studio never publishes publicly. A failed gate blocks delivery. One-way copies go to `OneDrive/自媒体工坊/<platform>/<YYYY-MM-DD-topic>/` by default, with remote path and byte-size checks for every file. Knowledge notes remain read-only. Read the [v3.1 handover](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) for configuration, metric definitions, failure handling and the weekly schedule.
+Three independent rewrites start from a 2200–3000-unit master. Each Chinese character or contiguous alphanumeric word counts as one unit. Image markup and link destinations are excluded. Every article receives its own landscape cover, sketched architecture diagram and two section illustrations. A cover needs a score of at least 8.5 out of 10. Videos use multiple visual scenes, transitions, embedded captions and voice-triggered music ducking. International videos use English throughout. Bilingual notes stay in the handoff card.
 
 This public repository contains source code, rules, example configuration, and helper scripts only. It does not include cookies, browser profiles, API keys, proxy nodes, account data, generated works, screenshots, logs, or databases.
-
-## Features retained from Studio v3.0
-
-0. **Unified Runtime & High-Performance Media Layer (`runtime.py` + `media.py`)**:
-   - **Single-Thread Pooled Chromium Worker**: Reuses one headless Chromium daemon on a dedicated worker thread (`180s` idle auto-close + auto-recovery) for batch Xiaohongshu card & Excalidraw rendering—eliminating cross-thread Playwright hazards and repeated cold launches.
-   - **DAG Concurrency & Single-Pass Video Pipeline**: Concurrent trend fetching with 10-minute TTL cache; concurrent Stage-2 LLM + Excalidraw diagram rendering and parallel XHS/Garden/Podcast exports; 4-way concurrent `edge-tts` synthesis; single-pass `ffmpeg -filter_complex` + single-pass OpenCV/RapidOCR pre-screening.
-   - **Hardened State & Security**: Persistent WAL SQLite ledger with deduplicated `UPSERT` metrics, exact filename subset verification on `rclone lsjson`, workspace escape checks (`assert_in_workspace`), SSRF egress validation on external URLs, atomic temp-file writes, and zero-subprocess read-only cookie status checks.
-
-1. **Zero-Cookie 1-Minute Quickstart (`studio demo`)**: Generates a topic brief, Juejin/Zhihu/WeChat drafts (including GFM-alert inline-CSS HTML + `<figure>` embeds), Excalidraw `diagram.svg/png`, multi-theme `1080×1440` Xiaohongshu carousel PNGs, a GEO Digital Garden page (`index.md` + `TechArticle` JSON-LD + `checklist_kit.md`), a dual-host podcast audio overview, and a 9:16 video pack with native JianYing `draft_content.json` completely offline.
-2. **One Master Draft -> Four Native Adaptations + Owned GEO Assets**:
-   - **Multi-Model LLM + Clean Full KMM Ingestion + Critique-Refine**: Strips YAML frontmatter safely before prompting; supports `/chat/completions` and `/v1/responses` SSE fallback chains with 60s circuit breakers and automatic Critique-Refine repair when gates fail.
-   - **Last-Mile Draft Box Delivery (Strict Draft-Only)**: Supports Juejin draft API + ImageX uploads, Zhihu Playwright drafts, and WeChat Official Account `draft/add` over configured proxy; Xiaohongshu remains hard-locked to `manual-handoff` (`PolicyViolationError` if auto-publish is attempted).
-   - **Word-Boundary Titles & Multi-Layout 3:4 Visual Cards (`cards.py` + `diagrams.py`)**: Uses token-aware `smart_xhs_title()` to avoid mid-word truncation across 4 themes and 5 card layouts (`cover`, `steps`, `diagram`, `comparison`, `checklist`).
-   - **Owned Digital Garden & Dual-Host Audio Overview (`garden.py` + `podcast.py`)**: Exports Quartz/Astro markdown with Schema.org `TechArticle` JSON-LD, downloadable checklist kits, optional bilingual summaries, and dual-voice Chinese podcast audio (`edge-tts` + FFmpeg `loudnorm`).
-   - **Dynamic Video & Native JianYing Export (`video.py` + `jianying.py`)**: Applies FFmpeg `zoompan` Ken Burns motion, optional Pexels/Pixabay royalty-free stock B-roll, word-synced subtitles, and multi-track `draft_content.json` export.
-3. **Executable Safety, Survival & Compliance Gates (`content_platform/studio/gates.py`)**:
-   - `EnterprisePIIGate`, `AntiSlopGate` v2 (frontmatter leak, mid-word truncation, clichés, burstiness), `PlatformComplianceGate` (ad-law absolutes & hard-funnel triggers), `AIComplianceGate` (GB 45438-2025 text & PNG/MP4/MP3 metadata preservation), and `PetSafetyGate`.
-4. **Data-Driven Flywheel & Chinese Pain-Point Radar**: Combines read-only KMM notes, Chinese tech/V2EX hot boards, GitHub Issues pain points, RSS feeds, and 30-day engagement weights (`studio_sync_metrics`).
 
 ### Studio offline quickstart (Zero Cookies Required)
 
 ```bash
 git clone https://github.com/mage0535/ai-self-media-tools.git
 cd ai-self-media-tools
-python -m pip install Pillow requests
+python -m pip install -e .
 
 # 1. Run end-to-end offline demo
 python -m content_platform.studio.cli demo --output ./studio_demo_out --no-video
@@ -78,7 +70,7 @@ python -m content_platform.studio.cli serve
 
 ## Legacy toolkit reference
 
-The following general utilities, channel tables, onboarding and overnight examples provide historical context. Some publishing modes are obsolete. Use the 11-account table and operations guide above for Studio v3.1. Never invoke legacy publishing or upload scripts from Studio.
+The following general utilities, channel tables, onboarding and overnight examples provide historical context. Some publishing modes are obsolete. Use the 11-account table and operations guide above for Studio v4.0. Never invoke legacy publishing or upload scripts from Studio.
 
 ## What It Solves
 

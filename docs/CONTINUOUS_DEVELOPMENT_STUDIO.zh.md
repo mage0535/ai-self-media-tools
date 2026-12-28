@@ -1,6 +1,65 @@
-# AI Self-Media Tools · Studio v2 → v3.1.0 连续开发与架构交接文档（中文版）
+# AI Self-Media Tools · Studio v2 → v4.0.0 连续开发与架构交接文档（中文版）
 
 [English Version](CONTINUOUS_DEVELOPMENT_STUDIO.en.md) · [返回文档索引](index.md) · [历史开发记录（v1.x）](CONTINUOUS_DEVELOPMENT.md) · [项目主说明（中文）](../README.md)
+
+## Studio v4.0.0 交接
+
+本文描述运行契约和验收方法。每次部署都要以当批制品和回执重新验收。下方兼容说明保留 v3.1 的接入、账本和管理台细节，制作规范以本节为准。
+
+### 账号契约与边界
+
+生成器与终审共同读取 `playbooks.get_playbook(platform)`。图文三端只进草稿箱。小红书及全部视频平台只做手工包，禁止自动上传。知识库、Obsidian 树与生产素材目录分开。旧脚本不可代替 Studio 的终审。
+
+| 账号 | 成品规格 | 要点 |
+| --- | --- | --- |
+| `juejin` | 封面 1280 × 720，1800–2800 字 | 可执行代码、命令与结果核查，至少 3 幅正文图 |
+| `zhihu` | 封面 1280 × 720，1800–2800 字 | 结论先行、对比表和可核对引用，至少 3 幅正文图 |
+| `wechat` | 封面 900 × 383，1800–2600 字 | 居中裁切安全区、杂志式排版和排查清单，至少 3 幅正文图 |
+| `xiaohongshu` | 1080 × 1440，5–7 张 | 电影海报封面、步骤、流程图、对比和核查要点 |
+| `bilibili` | 1920 × 1080，60–120 秒 | 中文横屏拆解，`tech_pulse` |
+| `douyin_ai` | 1080 × 1920，35–60 秒 | 中文技术演示，`tech_pulse` |
+| `douyin_pet` | 1080 × 1920，30–50 秒 | 萌宠专属，含执业兽医免责，`pet_warm` |
+| `shipinhao` | 1080 × 1920，45–75 秒 | 中文职场场景，`office_lofi` |
+| `kuaishou` | 1080 × 1920，30–55 秒 | 中文动手示范，`tech_pulse` |
+| `youtube_shorts` | 1080 × 1920，30–55 秒 | 英文配音与动态英文字幕，`global_upbeat` |
+| `tiktok` | 1080 × 1920，25–45 秒 | 英文快节奏配音与动态英文字幕，`global_upbeat` |
+
+### 配置与预检
+
+- 使用 Python 3.11 或更高版本。安装项目及 `studio-media` 依赖、Playwright、Chromium、中文字体、rclone、yt-dlp、FFmpeg 8 系列和 ffprobe。视频增强层需要 Node.js，按 `remotion_studio/package.json` 安装依赖。可用 `STUDIO_REMOTION_DIR` 指定独立模板目录，`STUDIO_CHROMIUM` 指定浏览器。保持 FFmpeg 可用，并检查字幕、转场、压缩及响度滤镜。
+- 为文本路由配置私有模型服务。视觉审核要求本机回环的 `openai-responses` 路由、以 `/responses` 结尾的地址及 `gpt-6.2-sol`，需支持图像输入。只在受限配置中指定。严禁把凭据、私有服务地址、账号会话、内部文件路径或完整运行记录写进公开库。
+- 由 `STUDIO_LEGACY_CONFIG` 指向私有配置，`audio_plan_resolver` 提供本机源清单、授权记录和已校验的音质检查程序。用 `content_platform.studio.music.install_library(config)` 读取 16 首已授权的本地 CC0 录音，沿用 `audio_plan_resolver` 检查授权、频谱与指纹。安装器从现有文件构建 `instrumentals/library.json`，每类四首，每个曲目目录有 `bgm_source.json`。分类表示节奏与情绪。请按 `music.py` 中的曲目序位核对配置顺序，勿随意调换。授权或质量不满足时停止，禁止用静音占位。
+- 用单独工作区运行测试。显式 `offline_only=True` 仅供隔离测试。生产模式中模型不可用、缺图、视觉回执不完整或复核失败都要阻止交付。文本检查通过也需要继续过制品终审。
+
+### 选题、编排与追踪
+
+1. `trends.py` 读取公开热榜、DailyHot、RSSHub 和公开技术源，支持 `STUDIO_WECHAT_RSS_URLS`。按赛道关键词去重，记录新增、上升、稳定或降温状态。
+2. 公开同赛道视频研究使用不带发布账号会话的 yt-dlp，分析标题、标签和开场结构。禁止将主号 Cookie、登录态或私有浏览器配置用于竞品抓取。
+3. 可选 `viral-snapshot.json` 放在工作区根目录。顶层为 `source_statuses` 与 `samples`。只接受 `douyin`、`xiaohongshu` 样本，`published_at` 和 `observed_at` 均应带时区。发布时间不能晚于观测时间，观测应在最近七天内且不在未来。通过 `hot_viral_intelligence` 原生证据判定后才使用。缺失、过期、不足或异常的信号不得补造。
+4. 复盘综合近 30 日自有权重、同类样本结构和实时热度，在 `weekly_strategy.json` 的 `trend_intelligence.accounts` 保存各账号的选题、开场、长尾词、标签与互动引导。管理台按活动版本读取。人工复盘前可先调用 `studio_sync_metrics`。
+
+长任务调用 `studio_run_workflow` 后以 `studio_job_status` 轮询。测试单端时，给 `studio_generate_bundle` 的 `platforms` 传单元素数组，例如 `["juejin"]`，同时提供公开可查的 `evidence_urls` 和复现条件。只指定需要的账号，避免重复制作其余账号的图像。即使指定全平台主题，萌宠专号也只能采用宠物题材。
+
+### 六类硬门禁与检查证据
+
+1. **账号与语言**。检查赛道、成片尺寸和语言。海外成片脚本、可见文案、配音和字幕均使用英文，双语说明仅留在手工粘贴卡。B 站只接收横屏。萌宠内容保留执业兽医免责。
+2. **长文深度**。母稿 2200–3000 字。`gates.body_chars` 忽略图片标记和网址，每个汉字或连续英数字词计一单位。正文至少三个不同的二级小节，有可执行示例、对比表或排查清单。按平台规则另查代码或引用。首版失败后最多修订两轮。仅深度不足时按实测字数缺口补写独立分析小节，过滤重复段落，保留完整章节和原结尾。其他问题按失败项重写。每轮完整复审。未达标不得进入制作。
+3. **章节插图**。`articles_visuals.py` 利用 `article_illustrator` 提炼关键段落，生成一幅手绘流程图和两张用英文描述的章节图。`asset_cache` 按平台、主题、小节和提示组织缓存。缓存命中也重新核验，按文件摘要和解码像素防重。`asset_semantic_review` 校验真实观测、主体、关联理由及分值。低于 0.72 或观察缺失不得采用，重试不通过则拦截。
+4. **封面**。普通渠道依次尝试授权图库、Cloudflare 和 OpenAI Codex。掘金、知乎从 Cloudflare 开始。只生成无字底图，由 Chromium 排版文字。检查像素对比度、裁切安全区、OCR、构图、光影、可读性和畸变，视觉总分须达到 8.5/10。首版加最多两次重绘。`cover.review.json`、成品 SHA-256 和归档回执应一致。
+5. **视频与声音**。4–6 个镜头，检查背景审图、运镜、转场和字幕。Remotion 并发上限为 4。增强层不可用时记录原因，FFmpeg 继续完成动效并接受相同终审。检查 `sidechaincompress` 人声闪避、`loudnorm` 目标 −14 LUFS、44.1 kHz 立体声、配乐凭证及真实取帧。剪映三轨及画布随平台切换。桌面端打开和重新导出需要独立验收。
+6. **合规**。保留个人与企业信息脱敏、平台禁用语、AI 套话、GB 45438-2025 显隐式标识和宠物健康红线。任何适用硬门禁失败都要修正内容并重审。
+
+### 回读与故障处理
+
+- 图文目录内保存 `<platform>.md`、`<platform>/cover.png`、`diagram.png` 与章节图。公众号另用 `gzh_design` 排版 `wechat.html`。推送前比对标题、正文、图片与 HTML 摘要。推送后单独读回草稿，核对字数、至少三张有效远端插图、顺序和封面。缺少平台证据时保持未验收。
+- 小红书的 `01_封面.png` 和对应审图文件要与已审封面一致。视频需有成片、封面、SRT、粘贴卡和剪映三轨草稿。云端统一 `OneDrive/自媒体工坊/<platform>/<YYYY-MM-DD-主题>/`。独立比对预期文件、字节数、缺失项与归档状态，不能用云端存在代替平台回读。
+- 分别保留 `receipt.json`、每端质量证据、代表性封面与抽帧路径。对 `blocked`、`failed`、`interrupted` 或未知外部回执，先分清制作失败、远端已收和归档失败。确认外部结果前禁止再次写草稿。运维证据、外部链接和实测数据只记录在私有交接文档。
+
+---
+
+## v3.1 兼容接口与历史资料
+
+> 以下接入和账本说明保留供迁移查阅。旧制作流程、画幅、工具示例和过往测试记录不代表 v4.0 验收结果。
 
 ## Studio v3.1.0 交接
 

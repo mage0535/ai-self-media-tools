@@ -1,4 +1,4 @@
-"""Unified CLI entrypoint for Studio v3.1 (`content-platform studio ...` or `python -m content_platform.studio.cli`)."""
+"""Unified CLI entrypoint for Studio v4.0 (`content-platform studio ...` or `python -m content_platform.studio.cli`)."""
 
 from __future__ import annotations
 
@@ -49,13 +49,20 @@ def run_demo(output_dir: Path | str, *, render_video: bool = True) -> dict[str, 
         bundle = compose_master_and_adaptations(
             cfg, topic=chosen["topic"], pillar="enterprise_admin_ai", summary=chosen["summary"],
             evidence_urls=chosen["evidence_urls"], kmm_note_ref=chosen["kmm_rel_path"],
-            include_admin_template=True, use_llm=False, ledger=ledger,
+            include_admin_template=True, use_llm=False, ledger=ledger, offline_only=True,
         )
-        deliveries = {plat: push_platform_draft(plat, bundle, cfg, dry_run=True, sync_xhs=False, ledger=ledger) for plat in ("juejin", "zhihu", "wechat", "xiaohongshu")}
+        deliveries = {plat: push_platform_draft(plat, bundle, cfg, dry_run=True, sync_xhs=False, ledger=ledger, offline_only=True) for plat in ("juejin", "zhihu", "wechat", "xiaohongshu")}
         video = build_video_pack(
-            cfg, topic="猫咪不能碰的 3 种日常食物与观察红线", pet_profile_id="tuanzi_orange_cat",
-            render_video=render_video, use_edge_tts=False, fetch_stock=False, export_jianying=True, run_qc=False,
+            cfg, topic="猫咪躲进纸箱时要不要抱出来", pet_profile_id="tuanzi_orange_cat",
+            render_video=render_video, use_edge_tts=False, offline_only=True, fetch_stock=False, export_jianying=True, run_qc=False,
         )
+        # A script-timing preview only. No synthetic media may enter the live handoff.
+        if video.get("error") == "preview_only":
+            subtitles = Path(video["pack_dir"]) / "preview.srt"
+            subtitles.write_text("\n\n".join(
+                f"{i+1}\n00:00:{i*6:02d},000 --> 00:00:{i*6+6:02d},000\n{shot['narration']}"
+                for i, shot in enumerate(video["scenes"])), encoding="utf-8")
+            video["captions_path"] = str(subtitles)
         garden = export_garden_article(cfg, bundle, include_english=True, sync_onedrive=False)
         podcast = build_podcast_overview(cfg, bundle, use_edge_tts=False, use_llm=False)
         health = build_health_digest(cfg, ledger=ledger, cookie_warnings_override=[])

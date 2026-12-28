@@ -43,6 +43,7 @@ class SourcesAndComposerTests(unittest.TestCase):
             cfg = load_studio_config(workspace_dir=root / "ws", kmm_notes_dir=root / "kmm")
             bundle = compose_master_and_adaptations(
                 cfg,
+                offline_only=True,
                 topic="企业邮件周报分级与自动汇总",
                 pillar="enterprise_admin_ai",
                 summary="联系邮箱 ops@internal.example 通过 /srv/example-worker/run 运行每天省 30 分钟。",

@@ -1,25 +1,19 @@
-"""Portable manual handoffs, single-pass timing and offline OCR/voice compatibility tests."""
+"""Speech retry and offline OCR compatibility tests. The v4 video tests cover render and handoff."""
 
 from __future__ import annotations
 
 import asyncio
-import json
 import os
-import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
-import wave
-from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 from content_platform import video_qc_prescreen as qc
-from content_platform.studio import media, video
+from content_platform.studio import media
 from content_platform.studio.config import load_studio_config
-from content_platform.studio.jianying import parse_srt_cues
 
 
 class ManualVideoTests(unittest.TestCase):
@@ -27,162 +21,6 @@ class ManualVideoTests(unittest.TestCase):
         workspace = tempfile.TemporaryDirectory()
         self.addCleanup(workspace.cleanup)
         self.config = load_studio_config(workspace_dir=workspace.name, env={})
-
-    def test_seven_account_previews_and_relocatable_timeline(self):
-        brands = set()
-        accounts = {"douyin_ai", "douyin_pet", "shipinhao", "kuaishou", "bilibili", "youtube_shorts", "tiktok"}
-        self.assertEqual(set(video.VIDEO_PLATFORMS), accounts)
-        for name in accounts:
-            with self.subTest(name=name):
-                pack = video.build_video_pack(
-                    self.config, topic="观察记录", platform=name, render_video=False, use_edge_tts=False, use_llm=False,
-                )
-                self.assertEqual(pack["mode"], "manual-handoff")
-                self.assertTrue(pack["gate_passed"])
-                self.assertFalse(pack["ok"])
-                self.assertEqual(pack["files"], [])
-                brands.add(pack["brand"])
-                self.assertEqual(Path(pack["pack_dir"]).parent.name, name)
-                self.assertTrue(Path(pack["cover_path"]).is_file())
-                self.assertTrue(Path(pack["outro_path"]).is_file())
-                card = Path(pack["paste_card_path"]).read_text(encoding="utf-8")
-                self.assertIn(pack["paste_summary"]["title"], card)
-                if name in {"youtube_shorts", "tiktok"}:
-                    self.assertRegex(pack["paste_summary"]["title"], "[a-zA-Z]+")
-                    self.assertRegex(card, "#[A-Za-z]+")
-        self.assertEqual(len(brands), len(accounts))
-
-        root = Path(pack["jianying_draft"]["draft_dir"]).rename(Path(pack["pack_dir"]) / "moved")
-        raw = (root / "draft_content.json").read_text(encoding="utf-8")
-        self.assertNotIn(pack["pack_dir"], raw)
-        draft = json.loads(raw)
-        meta = json.loads((root / "draft_meta_info.json").read_text(encoding="utf-8"))
-        self.assertEqual(meta["draft_id"], draft["id"])
-        self.assertEqual(meta["tm_duration"], draft["duration"])
-        self.assertEqual(draft["canvas_config"], {"width": 1080, "height": 1920, "ratio": "9:16"})
-        self.assertEqual(draft["fps"], 24)
-        tracks = {t["type"]: t["segments"] for t in draft["tracks"]}
-        self.assertEqual({k: len(t) for k, t in tracks.items()}, {"video": 5, "audio": 1, "text": 3})
-        self.assertEqual(tracks["audio"][0]["target_timerange"], {"start": 0, "duration": draft["duration"]})
-        for kind, segments in tracks.items():
-            materials = {m["id"]: m for m in draft["materials"][kind + "s"]}
-            for seg in segments:
-                mat = materials[seg["material_id"]]
-                if kind == "text":
-                    data = json.loads(mat["content"])
-                    self.assertEqual(data["styles"][0]["range"], [0, len(data["text"])])
-                    self.assertLess(seg["clip"]["transform"]["y"], 0)
-                else:
-                    self.assertTrue(mat["path"].startswith("./assets/"))
-                    self.assertGreater((root / mat["path"]).stat().st_size, 0)
-        cues = parse_srt_cues(Path(pack["captions_path"]).read_text(encoding="utf-8"))
-        self.assertEqual(cues[0]["start_us"], round(pack["intro_s"] * 1e6))
-        self.assertAlmostEqual(draft["duration"] - sum((cues[-1]["start_us"], cues[-1]["duration_us"])),
-                               pack["outro_s"] * 1e6, delta=500)
-        for i, cue in enumerate(cues):
-            target = tracks["text"][i]["target_timerange"]
-            self.assertEqual(target["start"], cue["start_us"])
-            self.assertAlmostEqual(target["start"], tracks["video"][i + 1]["target_timerange"]["start"], delta=500)
-
-    def test_strategy_lessons_use_different_exercises(self):
-        topics = ("用合成数据整理会议纪要", "采购申请表的 AI 脱敏检查", "用公开样例验证 AI 输出的 JSON",
-                  "用开源工具定位慢查询", "用模拟工单验证分类规则", "设备巡检记录如何去重")
-        scripts = []
-        for topic in topics:
-            scenes, card = video._copy_for("youtube_shorts", topic, {})
-            self.assertIn(topic, card["title"])
-            for scene in scenes:
-                caption = video._wrap_caption(scene["narration"])
-                self.assertNotRegex(caption, r"\n[。？！：；，]")
-                self.assertEqual(caption.replace("\n", ""), scene["narration"])
-            scripts.append(tuple(s["narration"] for s in scenes))
-        self.assertEqual(len(set(scripts)), len(topics))
-        pet = video.DEFAULT_PET_IP_PROFILES["tuanzi_orange_cat"]
-        resting, _ = video._copy_for("douyin_pet", "为猫咪布置安静的休息区", pet)
-        logging, _ = video._copy_for("douyin_pet", "怎样记录猫咪的日常活动", pet)
-        self.assertNotEqual(resting, logging)
-
-    def test_llm_script_is_rechecked_and_unavailable_model_uses_offline_copy(self):
-        steps = [
-            {"headline": "造两条记录", "narration": "先填写两笔虚构的采购单据，把第一份表格的数量留空。"},
-            {"headline": "核对数量", "narration": "让工具检查两份表中的采购数量，看看空字段有没有被发现。"},
-            {"headline": "保留待核对项", "narration": "把缺少数量的记录转到复核表里，别让它混进已经确认的清单。"},
-        ]
-        options = dict(topic="采购表复核", platform="douyin_ai", use_llm=True, render_video=False, use_edge_tts=False)
-        with mock.patch.object(video, "StudioLLMClient") as cls:
-            llm = cls.return_value
-            llm.complete.return_value = SimpleNamespace(
-                text=json.dumps({"scenes": steps}), provider="unit", model="local",
-                input_tokens=10, output_tokens=12, latency_ms=13,
-            )
-            first = video.build_video_pack(self.config, **options)
-            self.assertEqual(first["generation_mode"], "llm")
-            self.assertEqual(first["scenes"][0]["narration"], steps[0]["narration"])
-            self.assertEqual(first["finops"]["latency_ms"], 13)
-            steps[0]["narration"] = "这套做法全网最强，保证每一笔采购清单都能正确处理。"
-            llm.complete.return_value.text = json.dumps({"scenes": steps})
-            rejected = video.build_video_pack(self.config, **options)
-            self.assertEqual(rejected["status"], "blocked")
-            self.assertNotIn("pack_dir", rejected)
-            llm.complete.return_value = None
-            offline = video.build_video_pack(self.config, **options)
-            self.assertEqual(offline["generation_mode"], "offline")
-            self.assertNotEqual(offline["pack_dir"], first["pack_dir"])
-            self.assertIn("造两条记录", Path(first["script_path"]).read_text(encoding="utf-8"))
-
-    def test_unsafe_script_never_reaches_files_or_voice(self):
-        topic = "全网最强，保证100%有效"
-        with mock.patch.object(video, "synthesize_tts_segments") as voice, mock.patch.object(video, "StudioLLMClient") as llm:
-            result = video.build_video_pack(self.config, topic=topic)
-        self.assertEqual(result["status"], "blocked")
-        self.assertFalse(result["gate_passed"])
-        self.assertNotIn(topic, json.dumps(result, ensure_ascii=False))
-        self.assertFalse(list(self.config.video_dir.rglob("*")))
-        voice.assert_not_called()
-        llm.assert_not_called()
-        with self.assertRaises(ValueError):
-            video.build_video_pack(self.config, topic="正常选题", platform="../bad")
-
-    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "ffmpeg and ffprobe required")
-    def test_single_pass_and_audio_duration(self):
-        try:
-            import cv2  # noqa: F401
-            import PIL  # noqa: F401
-        except ImportError:
-            self.skipTest("needs Pillow and OpenCV")
-        buf = BytesIO()
-        with wave.open(buf, "wb") as sound:
-            sound.setparams((1, 2, 16000, 0, "NONE", ""))
-            sound.writeframes((b"\x00\x10" * 19 + b"\x00\xf0" * 19) * 500)
-
-        class Speech:
-            def __init__(self, text, voice, *, max_retries):
-                self.retries = max_retries
-
-            async def stream(self):
-                if self.retries > 0:
-                    yield {"type": "audio", "data": buf.getvalue()}
-
-        def detect(image):
-            return SimpleNamespace(txts=["测试"], boxes=[[]], scores=[0.91])
-
-        with mock.patch.dict(sys.modules, {"edge_tts": SimpleNamespace(Communicate=Speech)}), \
-                mock.patch.object(qc, "_OCR_ENGINE", detect), \
-                mock.patch.object(subprocess, "run", wraps=subprocess.run) as proc:
-            pack = video.build_video_pack(self.config, topic="输入三条模拟记录", platform="douyin_ai", use_llm=False)
-            commands = [c.args[0] for c in proc.call_args_list if Path(c.args[0][0]).stem == "ffmpeg"]
-            self.assertEqual(len(commands), 1)
-            graph = commands[0][commands[0].index("-filter_complex") + 1]
-            self.assertIn("subtitles=captions.srt", graph)
-            self.assertIn("asetpts=N/SR/TB", graph)
-            self.assertTrue(pack["ok"], pack["qc"])
-            result = qc.prescreen_video(pack["video"]["path"], max_ocr_frames=1)
-            self.assertEqual(result["ocr_frames"], 1)
-            self.assertEqual(result["ocr_avg_conf"], 0.91)
-            self.assertEqual(result["ocr_engine"], "rapidocr")
-            with wave.open(pack["tts"]["path"]) as sound:
-                self.assertEqual(sound.getnframes(), round(pack["video"]["duration_s"] * 48000))
-                self.assertFalse(any(sound.readframes(48000)))
 
     def test_retry_only_partial_or_empty_audio(self):
         calls = []

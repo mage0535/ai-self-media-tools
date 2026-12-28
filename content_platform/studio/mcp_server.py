@@ -1,4 +1,4 @@
-"""Pure-stdlib JSON-RPC 2.0 MCP server exposing Studio v3.1 workflows."""
+"""Pure-stdlib JSON-RPC 2.0 MCP server exposing Studio v4.0 workflows."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from .publishers import check_wechat_token_health, push_platform_draft
 from .sources import fetch_public_trends, generate_topic_brief, scan_kmm_notes
 from .video import VIDEO_PLATFORMS
 
-SERVER_INFO = {"name": "ai-self-media-studio", "version": "3.1.0"}
+SERVER_INFO = {"name": "ai-self-media-studio", "version": "4.0.0"}
 PROTOCOL_VERSION = "2024-11-05"
 
 
@@ -55,6 +55,8 @@ def _tool_definitions() -> list[dict[str, Any]]:
                     "topic": {"type": "string"},
                     "pillar": {"type": "string", "default": "opensource_automation"},
                     "summary": {"type": "string", "default": ""},
+                    "platforms": {"type": "array", "minItems": 1, "uniqueItems": True,
+                                  "items": {"enum": ["juejin", "zhihu", "wechat", "xiaohongshu"]}},
                     "evidence_urls": {"type": "array", "items": {"type": "string"}},
                     "kmm_note_ref": {"type": "string", "default": ""},
                     "include_admin_template": {"type": "boolean"},
@@ -235,6 +237,7 @@ def call_tool(
             topic=_require_str(args, "topic"),
             pillar=str(args.get("pillar") or "opensource_automation"),
             summary=str(args.get("summary") or ""),
+            platforms=args.get("platforms"),
             evidence_urls=list(args.get("evidence_urls") or ()),
             kmm_note_ref=str(args.get("kmm_note_ref") or ""),
             include_admin_template=args.get("include_admin_template"),
@@ -243,7 +246,7 @@ def call_tool(
         )
         with ThreadPoolExecutor(max_workers=3) as ex:
             futures: dict[str, Any] = {}
-            if args.get("render_xhs_pack", True):
+            if args.get("render_xhs_pack", True) and "xiaohongshu" in bundle.get("platforms", ["xiaohongshu"]):
                 futures["xiaohongshu_delivery"] = ex.submit(
                     push_platform_draft, "xiaohongshu", bundle, cfg,
                     dry_run=not bool(args.get("sync_xhs", True)), sync_xhs=bool(args.get("sync_xhs", True)),

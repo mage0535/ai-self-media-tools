@@ -1,0 +1,238 @@
+"""Read evidence from the encoded master, never infer delivery success from the render command."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+import subprocess
+from pathlib import Path
+
+from .gates import AIComplianceGate
+from .runtime import atomic_write_bytes
+
+
+def digest(path):
+    with Path(path).open("rb") as fh:
+        return hashlib.file_digest(fh, "sha256").hexdigest()
+
+
+def probe_video(path):
+    probe = subprocess.run(["ffprobe", "-v", "error", "-show_streams", "-of", "json", str(path)],
+                           capture_output=True, timeout=20, check=True)
+    streams = json.loads(probe.stdout)["streams"]
+    audio = [s for s in streams if s["codec_type"] == "audio"]
+    video = [s for s in streams if s["codec_type"] == "video"]
+    if len(audio) != 1 or len(video) != 1:
+        raise ValueError("invalid_stream_count")
+    v, a = video[0], audio[0]
+    result = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-nostdin", "-threads", "1", "-i", str(path), "-vn",
+         "-af", "loudnorm=I=-14:TP=-1.5:LRA=9:print_format=json", "-f", "null", "-"],
+        capture_output=True, timeout=90, check=True,
+    )
+    match = re.search(rb'\{\s*"input_i".*?\}', result.stderr, re.S)
+    if not match:
+        raise ValueError("loudness_unavailable")
+    levels = json.loads(match[0])
+    loudness, peak = float(levels["input_i"]), float(levels["input_tp"])
+    if not all(math.isfinite(v) for v in (loudness, peak)):
+        raise ValueError("invalid_loudness")
+    return dict(width=v["width"], height=v["height"], duration_seconds=float(v["duration"]),
+                audio_duration=float(a["duration"]), audio_streams=len(audio),
+                sample_rate=int(a["sample_rate"]), channels=int(a["channels"]),
+                loudness_lufs=loudness, true_peak_dbtp=peak, sha256=digest(path))
+
+
+def _motion(path, scenes, transitions):
+    import cv2
+
+    folder = path.parent / "evidence"
+    folder.mkdir(exist_ok=True)
+    capture = cv2.VideoCapture(str(path))
+    differences, cuts, previous, samples = [], [], None, []
+    try:
+        for i, scene in enumerate(scenes):
+            crops = []
+            for fraction in (0.25, 0.72):
+                at = scene["start_s"] + scene["duration_s"] * fraction
+                capture.set(cv2.CAP_PROP_POS_MSEC, at*1000)
+                success, frame = capture.read()
+                if not success:
+                    raise ValueError("frame_decode_failed")
+                # Measure the subject, excluding the header and subtitles.
+                h, w = frame.shape[:2]
+                crop = frame[round(h*.36):round(h*.63), round(w*.1):round(w*.9)]
+                crops.append(cv2.resize(crop, (240, 120), interpolation=cv2.INTER_AREA))
+                if len(crops) == 1:
+                    target = folder / f"shot_{i+1:02d}.png"
+                    success, encoded = cv2.imencode(".png", frame)
+                    if not success:
+                        raise ValueError("frame_export_failed")
+                    atomic_write_bytes(target, encoded.tobytes())
+                    samples.append(str(target.relative_to(path.parent)))
+            differences.append(round(float(cv2.absdiff(*crops).mean()), 3))
+            if previous is not None:
+                cuts.append(round(float(cv2.absdiff(previous, crops[0]).mean()), 3))
+            previous = crops[-1]
+    finally:
+        capture.release()
+    passed = len(set(transitions)) >= 3 and min(differences) >= 1.2 and min(cuts) >= 4
+    return dict(passed=passed, frame_delta=differences, shot_delta=cuts, samples=samples,
+                transitions=transitions, camera=[s["movement"] for s in scenes])
+
+
+def review(platform, spec, scenes, visuals, movie, bgm, title):
+    from ..body_visual_gate import delivery_verdict, evaluate_body_visual
+    from ..cinema_delivery import validate_cinema_delivery
+    from ..scene_manifest import build_scene_manifest, update_audio_timing
+    from ..video_qc_prescreen import prescreen_video
+
+    platform_name = "youtube" if platform == "youtube_shorts" else platform
+    shots = [dict(tts=s["narration"], txt=s["headline"], visual_asset=src.name) for src, s in zip(visuals, scenes)]
+    visual_recipe = {"scene_asset_match": [dict(visual_source=p.name, match_reason=s["prompt"]) for p,s in zip(visuals, scenes)]}
+    manifest = build_scene_manifest(shots, visual_recipe, {"platform": platform_name}, title)
+    update_audio_timing(manifest, [s["duration_s"] for s in scenes])
+    for i, (row, shot, path) in enumerate(zip(manifest["scenes"], scenes, visuals)):
+        row["motion"].update(background=shot["movement"], subject=shot["movement"],
+                             transition=movie["transitions"][i-1] if i else "opening")
+        row["asset"].update(sha256=digest(path), provider=shot["source"])
+        row["audio"].update(start_seconds=shot["speech_start"], end_seconds=shot["speech_end"],
+                            duration_seconds=shot["speech_end"] - shot["speech_start"])
+    path = Path(movie["path"])
+    probe = probe_video(path)
+    motion = _motion(path, scenes, movie["transitions"])
+    body = evaluate_body_visual(path, platform=platform_name)
+    readability = body.get("subtitle_readability") or {}
+    prescreen = prescreen_video(path, max_ocr_frames=5, sample_fps=2)
+    subtitles = dict(passed=bool(readability.get("detected", 0) >= 3 and not readability.get("unreadable")
+                                 and prescreen.get("ocr_boxes") and prescreen.get("ocr_frames")),
+                     readability=readability)
+    cinema = validate_cinema_delivery(manifest, probe, bgm, motion, subtitles, video_path=path)
+    verdict = delivery_verdict(technical_passed=cinema.get("passed") is True, body_visual=body, manifest=manifest)
+    metadata = AIComplianceGate.verify_media_metadata_preserved(path)
+    checks = {
+        "dimensions": (probe["width"], probe["height"]) == (spec["width"], spec["height"]),
+        "audio_stream": probe["sample_rate"] == 44100 and probe["channels"] == 2,
+        "duration": spec["min_seconds"] <= probe["duration_seconds"] <= spec["max_seconds"]
+                    and abs(probe["duration_seconds"] - probe["audio_duration"]) <= .05
+                    and abs(probe["duration_seconds"] - movie["duration_s"]) <= .05,
+        "loudness": abs(probe["loudness_lufs"] + 14) <= 1.5 and probe["true_peak_dbtp"] <= 0,
+        "ducking": movie["audio"].get("sidechaincompress") is True,
+        "ai_metadata": bool(metadata.get("ok") and metadata.get("tags")),
+        "motion": motion["passed"], "subtitles": subtitles["passed"],
+        "prescreen": bool(prescreen.get("available") and not prescreen.get("warnings")),
+        "cinema": cinema["passed"], "body_visual": body["passed"], "verdict": verdict["passed"],
+    }
+    return dict(probe=probe, cinema=cinema, body_visual=body, scene_manifest=manifest,
+                qc_prescreen=prescreen, qc=checks, metadata_preserved=metadata, evidence=motion["samples"])
+
+
+def inventory(root: Path, movie: Path) -> dict[str, str]:
+    """Keep the digest table portable. Include every editable source, not the mutable receipt."""
+    files = [movie, *(root / name for name in ("cover.png", "script.md", "captions.srt", "发布粘贴卡.md"))]
+    for folder, pattern in (("evidence", "shot_*.png"), ("jianying_draft", "*")):
+        if (root/folder).is_symlink():
+            raise ValueError("unsafe_media_folder")
+        for item in sorted((root/folder).rglob(pattern)):
+            if item.is_symlink():
+                raise ValueError("unsafe_media_file")
+            if item.is_file():
+                files.append(item)
+    if any(p.is_symlink() or not p.is_file() or not p.stat().st_size for p in files):
+        raise ValueError("missing_media_file")
+    return {str(p.relative_to(root)): digest(p) for p in files}
+
+
+def final_video_check(config, pack):
+    """Re-open the exact files destined for manual archiving. Missing or changed proof blocks handoff."""
+    from .jianying import parse_srt_cues
+    from .playbooks import CJK, get_playbook, validate_script
+    from .runtime import assert_in_workspace
+
+    failures = []
+    try:
+        platform = pack["platform"]
+        spec = get_playbook(platform)
+        if pack.get("offline_only") or not pack.get("ok") or not pack.get("gate_passed"):
+            return {"passed": False, "failures": ["unqualified_pack"]}
+        root = assert_in_workspace(pack["pack_dir"], config)
+        if root.is_symlink() or root.parent != (config.video_dir / platform).resolve():
+            raise ValueError("invalid_pack_directory")
+        target = root / ("feature_16x9.mp4" if platform == "bilibili" else "short_9x16.mp4")
+        evidence_path = root/"cinema_evidence.json"
+        if evidence_path.is_symlink() or digest(evidence_path) != pack["evidence_sha256"]:
+            raise ValueError("invalid_evidence")
+        record = json.loads(evidence_path.read_text(encoding="utf-8"))
+        if record["files"] != inventory(root, target):
+            failures.append("media_digest_mismatch")
+        for key, expected in ((pack["video"]["path"], target), (pack["captions_path"], root/"captions.srt"),
+                              (pack["cover_path"], root/"cover.png"), (pack["script_path"], root/"script.md"),
+                              (pack["jianying_draft"]["draft_dir"], root/"jianying_draft"),
+                              (pack["paste_card_path"], root/"发布粘贴卡.md")):
+            if Path(key) != expected:
+                failures.append("media_path_mismatch")
+                break
+        for k in ("cinema", "body_visual", "transitions", "renderer", "voice", "bgm", "platform", "qc", "probe"):
+            if record[k] != pack[k]:
+                failures.append(k + "_mismatch")
+        if not record["qc"] or any(x is not True for x in record["qc"].values()):
+            failures.append("failed_video_qc")
+        if not all(record[k].get("passed") is True for k in ("cinema", "body_visual")):
+            failures.append("cinema_gate_failed")
+        probe = probe_video(target)
+        if probe != record["probe"] or record["cinema"]["video_probe"] != probe:
+            failures.append("video_changed")
+        if (probe["width"], probe["height"]) != (spec["width"], spec["height"]):
+            failures.append("invalid_dimensions")
+        if not spec["min_seconds"] <= probe["duration_seconds"] <= spec["max_seconds"]:
+            failures.append("invalid_duration")
+        if (probe["sample_rate"], probe["channels"]) != (44100, 2) or abs(probe["loudness_lufs"] + 14) > 1.5:
+            failures.append("audio_out_of_spec")
+        if (record["audio"].get("sidechaincompress") is not True or record["bgm"]["category"] != spec["bgm"]
+                or not all(record["bgm"].get(k) for k in ("license", "sha256", "source", "fit_reason", "id"))):
+            failures.append("invalid_music")
+        shots = record["scene_manifest"]["scenes"]
+        lines = [s["narration"] for s in shots]
+        if not validate_script(platform, pack["topic"], lines).get("passed"):
+            failures.append("script_contract")
+        if not all(len(record["audio"][k]) == len(lines) for k in ("voice_check", "music_check")):
+            failures.append("missing_audio_evidence")
+        if not record["cinema"]["motion_evidence"]["passed"] or len(set(record["transitions"])) < 3 or (
+            len(record["transitions"]) != len(shots)-1 or len(record["evidence"]) != len(shots)
+        ):
+            failures.append("missing_motion_evidence")
+        if not record["cinema"]["subtitle_evidence"]["passed"]:
+            failures.append("subtitle_unreadable")
+        draft = json.loads((root/"jianying_draft/draft_content.json").read_text(encoding="utf-8"))
+        canvas = draft["canvas_config"]
+        if (canvas["width"], canvas["height"]) != (probe["width"], probe["height"]):
+            failures.append("draft_canvas_mismatch")
+        if {t["type"] for t in draft["tracks"] if t["segments"]} != {"video", "audio", "text"}:
+            failures.append("draft_incomplete")
+        for group in ("videos", "audios"):
+            for media in draft["materials"][group]:
+                ref = Path(media["path"])
+                if ref.is_absolute() or ".." in ref.parts or "jianying_draft/" + ref.as_posix() not in record["files"]:
+                    failures.append("draft_asset_missing")
+        script = (root/"script.md").read_text(encoding="utf-8")
+        srt = (root/"captions.srt").read_text(encoding="utf-8")
+        cues = parse_srt_cues(srt)
+        if not cues or cues[-1]["start_us"] + cues[-1]["duration_us"] > probe["duration_seconds"] * 1e6:
+            failures.append("caption_timing")
+        spoken = "\n".join(lines)
+        if (spoken != pack["script"] or spoken not in script or
+                "".join(spoken.split()) != "".join("".join(c["text"] for c in cues).split())):
+            failures.append("script_caption_mismatch")
+        if record["voice"] != spec["voice"] or pack["tts"]["voice"] != spec["voice"]:
+            failures.append("voice_mismatch")
+        if spec["language"] == "en" and CJK.search(script + srt):
+            failures.append("non_english_media")
+        if platform == "bilibili" and not all(t in spoken for t in ("弹幕", "三连")):
+            failures.append("cta_missing")
+        if pack["mode"] != "manual-handoff" or not AIComplianceGate.verify_media_metadata_preserved(target).get("tags"):
+            failures.append("invalid_delivery")
+    except Exception as exc:
+        failures.append(f"media_evidence_invalid:{type(exc).__name__}")
+    return {"passed": not failures, "failures": failures}

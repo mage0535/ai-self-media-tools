@@ -7,10 +7,11 @@ import math
 import re
 from dataclasses import dataclass, field
 
+from content_platform import gzh_design
+
 from .config import StudioConfig
 
 _HEADING_RE = re.compile(r"^(#{1,3})\s+(.+?)$")
-_LIST_RE = re.compile(r"^(?:[-*]|\d+\.)\s+(.+?)$")
 _BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
 _CODE_SPAN_RE = re.compile(r"`([^`]+?)`")
 _LINK_RE = re.compile(r"\[([^\]]+?)\]\((https?://[^)\s]+)\)")
@@ -112,7 +113,19 @@ def _format_inline_html(text: str) -> str:
 
 def render_wechat_html(markdown_text: str, *, title: str = "", author: str = "工程笔记") -> str:
     """Render inline-styled rich HTML compatible with WeChat Official Account draft box."""
+    theme = "留白禅意风"
+    palette = gzh_design.THEME_COLORS[theme]
     clean_chars = len(re.sub(r"\s+", "", markdown_text))
+    chapter = 0
+
+    def magazine(markdown: str) -> str:
+        # Retain the shared formatter's typography and leaf spans. Its parser accepts
+        # raw HTML and arbitrary hrefs, so constrain links before passing any text.
+        safe = html.escape(markdown, quote=True)
+        safe = re.sub(r"\]\((?!https?://)", "]（", safe)
+        safe = safe.replace("![", "！[")
+        return gzh_design._md_to_html(safe, "", palette, theme)
+
     read_mins = max(1, math.ceil(clean_chars / 420))
     blocks: list[str] = []
     if title.strip():
@@ -143,15 +156,25 @@ def render_wechat_html(markdown_text: str, *, title: str = "", author: str = "�
             continue
         if img_m := _IMAGE_RE.match(stripped):
             alt, src = img_m.group(1), img_m.group(2)
+            if not re.fullmatch(r"(?:\./)?(?:[a-z]+/)?[\w-]+\.png|https://[^\s<>\"']+", src):
+                raise ValueError("invalid_wechat_image")
             cap = f"<figcaption style=\"font-size:12px;color:#6b7280;margin-top:6px;\">{html.escape(alt)}</figcaption>" if alt else ""
             blocks.append(f"<figure style=\"margin:16px 0;text-align:center;\"><img src=\"{html.escape(src, quote=True)}\" alt=\"{html.escape(alt, quote=True)}\" style=\"max-width:100%;border-radius:10px;border:1px solid #e5e7eb;\"/>{cap}</figure>")
             idx += 1
             continue
         if h_m := _HEADING_RE.match(stripped):
             lvl = len(h_m.group(1))
+            if lvl == 1 and h_m.group(2).strip() == title.strip():
+                idx += 1
+                continue
+            if lvl == 2:
+                chapter += 1
+                card = magazine("## " + h_m.group(2).strip())
+                blocks.append(card.replace('leaf="">01 ', f'leaf="">{chapter:02d} ', 1))
+                idx += 1
+                continue
             sz = "19px" if lvl <= 2 else "17px"
-            bdr = "border-left:4px solid #c2410c;padding-left:10px;" if lvl == 2 else ""
-            blocks.append(f"<h{lvl} style=\"font-size:{sz};line-height:1.45;color:#111827;margin:22px 0 10px 0;font-weight:700;{bdr}\">{_format_inline_html(h_m.group(2))}</h{lvl}>")
+            blocks.append(f"<h{lvl} style=\"font-size:{sz};line-height:1.45;color:#111827;margin:22px 0 10px 0;font-weight:700;\">{_format_inline_html(h_m.group(2))}</h{lvl}>")
             idx += 1
             continue
         if stripped.startswith(">"):
@@ -169,25 +192,13 @@ def render_wechat_html(markdown_text: str, *, title: str = "", author: str = "�
             blocks.append(f"<blockquote style=\"margin:14px 0;padding:12px 14px;background:{pal[0]};border-left:4px solid {pal[1]};color:{pal[2]};font-size:15px;line-height:1.7;border-radius:0 6px 6px 0;\">{q_html}</blockquote>")
             continue
         if stripped.startswith("|") and "|" in stripped[1:]:
-            rows = []
+            table = []
             while idx < len(lines) and lines[idx].strip().startswith("|"):
-                rows.append([c for c in lines[idx].strip().strip("|").split("|")])
+                table.append(lines[idx].strip())
                 idx += 1
-            if rows:
-                ths = "".join(f"<th style=\"background:#f9fafb;border:1px solid #e5e7eb;padding:8px 10px;text-align:left;font-size:14px;color:#111827;\">{_format_inline_html(c.strip())}</th>" for c in rows[0])
-                body = [r for r in rows[1:] if not all(set(c.strip()) <= {"-", ":"} for c in r)]
-                trs = "".join("<tr>" + "".join(f"<td style=\"border:1px solid #e5e7eb;padding:8px 10px;font-size:14px;color:#374151;vertical-align:top;\">{_format_inline_html(c.strip())}</td>" for c in r) + "</tr>" for r in body)
-                blocks.append(f"<table style=\"width:100%;border-collapse:collapse;margin:14px 0 18px 0;\"><thead><tr>{ths}</tr></thead><tbody>{trs}</tbody></table>")
+            blocks.append(magazine("\n".join(table)))
             continue
-        if _LIST_RE.match(stripped):
-            items = []
-            while idx < len(lines) and (lm := _LIST_RE.match(lines[idx].strip())):
-                items.append(lm.group(1))
-                idx += 1
-            lis = "".join(f"<li style=\"margin:6px 0;line-height:1.78;color:#1f2937;\">{_format_inline_html(it)}</li>" for it in items)
-            blocks.append(f"<ul style=\"margin:12px 0 16px 0;padding-left:20px;\">{lis}</ul>")
-            continue
-        blocks.append(f"<p style=\"font-size:16px;line-height:1.82;color:#1f2937;margin:10px 0;\">{_format_inline_html(stripped)}</p>")
+        blocks.append(magazine(stripped))
         idx += 1
 
     return "<section style=\"font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Noto Sans CJK SC','Microsoft YaHei',sans-serif;max-width:680px;margin:0 auto;padding:8px 4px;\">" + "".join(blocks) + "</section>"

@@ -61,15 +61,22 @@ def archive(config: StudioConfig, ledger: StudioLedger, *, job_id: str, platform
 
     if platform not in (*DRAFTS, XHS, *VIDEO_PLATFORMS) or not re.fullmatch(r"[\w-]+", job_id):
         raise ValueError("invalid delivery identity")
-    if not gates or not all(g["passed"] for g in gates):
+    if not files or not gates or not all(g["passed"] is True for g in gates):
         raise PolicyViolationError("failed gate")
-    if platform in DRAFTS and (status != "draft_saved" or not external_id):
+    if platform in DRAFTS and (status != "draft_saved" or not draft_link(platform, external_id)):
         raise PolicyViolationError("no remote draft receipt")
+    if platform not in DRAFTS and (status != "manual_pack_ready" or external_id):
+        raise PolicyViolationError("manual-only delivery")
+    if any(Path(k).is_absolute() or ".." in Path(k).parts or Path(k).as_posix() != k
+           or k == "receipt.json" or k.endswith("_draft_packet.json") for k in files):
+        raise PolicyViolationError("untrusted archive entry")
     day = datetime.strptime(date, "%Y-%m-%d").date() if date else datetime.now(CST).date()
     name = f"{day}-{slugify(topic)}"
     parent = assert_in_workspace(config.workspace_dir / "deliveries" / platform, config)
     folder = parent / name
     with dir_lock(folder):
+        if folder.is_symlink() or (folder / "receipt.json").is_symlink():
+            raise PolicyViolationError("linked delivery receipt")
         if folder.exists():
             rec = folder / "receipt.json"
             if not rec.is_file() or json.loads(rec.read_text(encoding="utf-8")).get("job_id") != job_id:
@@ -95,7 +102,8 @@ def archive(config: StudioConfig, ledger: StudioLedger, *, job_id: str, platform
                        "sha256": {k: _hash(folder / k) for k in files}}
             atomic_write_text(receipt_file, json.dumps(receipt, ensure_ascii=False, indent=2))
         receipt = json.loads(receipt_file.read_text(encoding="utf-8"))
-        if receipt["job_id"] != job_id or receipt["draft_id"] != external_id:
+        if (receipt["job_id"] != job_id or receipt["draft_id"] != external_id or receipt["platform"] != platform
+                or receipt["status"] != status or receipt["title"] != title):
             raise PolicyViolationError("archive identity mismatch")
         paths = {f.relative_to(folder).as_posix() for f in folder.rglob("*") if f.is_file()}
         if paths != set(files) | {"receipt.json"} or sorted(files) != receipt["files"]:
@@ -116,10 +124,30 @@ def archive(config: StudioConfig, ledger: StudioLedger, *, job_id: str, platform
                 "archive_status": detail["archive_status"], "paste_summary": paste}
 
 
+def _intent_key(platform: str, packet: dict) -> str:
+    # Preserve existing intent keys. New media must not cause an unresolved v3 draft to be replayed.
+    return hashlib.sha256(json.dumps([platform, packet["title"], packet["markdown"]],
+                                     ensure_ascii=False).encode()).hexdigest()
+
+
+def _proofs(db: Any) -> None:
+    db.execute("""CREATE TABLE IF NOT EXISTS studio_draft_proofs (
+        fingerprint TEXT PRIMARY KEY, external_id TEXT NOT NULL, assets TEXT NOT NULL, readback TEXT NOT NULL)""")
+
+
+def saved_proof(ledger: StudioLedger, platform: str, packet: dict, external_id: str) -> dict:
+    with ledger._tx() as db:
+        _proofs(db)
+        row = db.execute("SELECT assets,readback FROM studio_draft_proofs WHERE fingerprint=? AND external_id=?",
+                         (_intent_key(platform, packet), external_id)).fetchone()
+        if row and json.loads(row["assets"]) == packet.get("asset_hashes"):
+            return json.loads(row["readback"])
+    return {}
+
+
 def reserve_draft(ledger: StudioLedger, platform: str, packet: dict, job_id: str) -> tuple[str, str]:
     """Persist intent before the remote write. Ambiguous outcomes require reconciliation."""
-    key = hashlib.sha256(json.dumps([platform, packet["title"], packet["markdown"]],
-                                    ensure_ascii=False).encode()).hexdigest()
+    key = _intent_key(platform, packet)
     with ledger._tx() as db:
         db.execute("""CREATE TABLE IF NOT EXISTS studio_draft_intents (
                    fingerprint TEXT PRIMARY KEY, job_id TEXT, platform TEXT, external_id TEXT)""")
@@ -130,9 +158,16 @@ def reserve_draft(ledger: StudioLedger, platform: str, packet: dict, job_id: str
         return "", found[0] or ""
 
 
-def confirm_draft(ledger: StudioLedger, key: str, external_id: str) -> None:
+def confirm_draft(ledger: StudioLedger, key: str, external_id: str, *, packet: dict | None = None,
+                  readback: dict | None = None) -> None:
     with ledger._tx() as db:
-        db.execute("UPDATE studio_draft_intents SET external_id=? WHERE fingerprint=?", (external_id, key))
+        if not db.execute("UPDATE studio_draft_intents SET external_id=? WHERE fingerprint=? AND external_id IS NULL",
+                          (external_id, key)).rowcount:
+            raise PolicyViolationError("draft intent already resolved")
+        if packet and readback:
+            _proofs(db)
+            db.execute("INSERT INTO studio_draft_proofs VALUES (?,?,?,?)",
+                       (key, external_id, json.dumps(packet["asset_hashes"]), json.dumps(readback)))
 
 
 def release_unsent(ledger: StudioLedger, key: str) -> None:

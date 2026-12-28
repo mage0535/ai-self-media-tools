@@ -235,6 +235,29 @@ function metrics(data){
   section('内容维度',row(...filters),el('br'),result),grid(box(el('h2','','曝光趋势 · 当前筛选'),trend),
    box(el('h2','','近 30 天权重变化'),weights,history)),grid(rank('表现领先',data.top),rank('优先复盘',data.bottom))]
 }
+function trendPanel(t){
+ if(!t)return empty('这个历史版本尚未记录趋势采集。');
+ const wording={new:'新出现',rising:'升温',cooling:'降温',steady:'平稳',question:'设问',contrast:'对照',
+ steps:'步骤',demo:'演示',ok:'已采集',degraded:'异常',empty:'无样本',unavailable:'不可用',no_caption:'缺少字幕',
+ below_threshold:'未达到样本门槛',no_match:'无同赛道样本',offline:'未采集',missing:'暂无快照',invalid:'快照无效',
+ insufficient:'证据不足',ready:'已核验',douyin:'抖音',youtube:'YouTube',chinese_tech:'中文技术榜'};
+ const show=v=>wording[v]||lab(v)||'—';
+ const videos=Object.entries(t.videos||{}),samples=videos.filter(([,i])=>i.views>0);
+ const accounts=Object.entries(t.accounts||{}).map(([platform,x])=>[lab(platform),x.topic,
+     x.hook,x.keywords.join(' · '),x.tags.join(' '),x.cta,x.score,x.source?show(x.source):'无视频样本']);
+ const sources=(t.sources||[]).map(x=>[show(x.source),show(x.status),x.count]);
+ const heat=(t.heat||[]).slice(0,12).map(x=>[lab(x.lane),x.terms.join(' · '),x.score,show(x.stage),x.source_count]);
+ const works=videos.map(([k,x])=>{const [site,lane]=k.split('/');return [show(site),lab(lane),show(x.status),
+    x.views==null?'—':num(x.views),x.formula?show(x.formula):'—',x.opening?show(x.opening):'—',(x.tags||[]).join(' · ')]});
+ return section('选题依据与账号建议',
+   row(tag('热榜线索 '+(t.heat||[]).length),tag('公开视频样本 '+samples.length),
+       tag('抖音与小红书 · '+show(t.snapshot_status),t.snapshot_status==='ready'?'good':'warn')),
+   dim('选题分由本账号历史权重、同赛道作品结构和热榜匹配度共同计算。未采集的账号使用编辑建议。'),
+   table(['账号','候选主题','开场三秒','长尾关键词','标签','互动提问','选题分','结构参考'],accounts),
+   details('公开热度与来源',table(['来源','状态','条数'],sources),
+       table(['支柱','命中词','热度','与上次相比','来源数'],heat)),
+   details('公开视频与字幕分析',table(['平台','支柱','采集结果','播放量','标题结构','开场结构','标签'],works)))
+}
 function strategy(data){
  const s=data.current;
  if(!s?.calendar)return [empty('尚无生效策略'),button('立即周复盘',()=>trigger('review'))];
@@ -259,6 +282,7 @@ function strategy(data){
   body.replaceChildren(section('错峰排期 · 北京时间',table(['星期','时间','账号','支柱','选题','角度'],schedule)),
    grid(box(el('h2','','支柱占比'),...Object.entries(v.pillar_mix).map(([k,n])=>cell(lab(k),tag(n+'%','good')))),
     box(el('h2','','风格与标题'),...Object.entries(v.styles).map(([k,x])=>cell(lab(k),dim(x.content_style+' · '+x.title_pattern))))),
+   trendPanel(v.trend_intelligence),
    section('选题与切入角度',table(['支柱','选题','角度'],v.topic_pool.map(x=>[lab(x.pillar),x.topic,x.angle]))),
    section('A/B 实验',table(['假设','方案 A','方案 B','指标'],v.experiments.map(x=>[x.hypothesis,x.a,x.b,x.metric]))))
  };

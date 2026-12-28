@@ -115,6 +115,7 @@ def _run_ocr(
     *,
     scale: str = "full",
     expected_text: str = "",
+    page_mode: int = 11,
 ) -> dict[str, Any]:
     executable = shutil.which("tesseract")
     if not executable:
@@ -141,7 +142,7 @@ def _run_ocr(
             completed = subprocess.run(
                 [
                     executable, str(source), str(output), "-l", languages,
-                    "--psm", "11", "-c", "tessedit_create_tsv=1",
+                    "--psm", str(page_mode), "-c", "tessedit_create_tsv=1",
                 ],
                 check=False,
                 stdout=subprocess.DEVNULL,
@@ -298,6 +299,26 @@ def _base_result(path: Path, failures: list[str], *, status: str = "fail") -> di
     return {"passed": False, "status": status, "cover": str(path), "failures": failures, "review_reasons": []}
 
 
+def read_poster_title(image, expected_title, box, scale=1.0):
+    """Independently OCR a browser-measured headline at full size or thumbnail scale."""
+    from .wechat_cover_render import _normalized, _title_matches
+
+    bounds = tuple(round(v * scale) for v in box)
+    if not _safe_zone(*image.size, [bounds])["title_inside"]:
+        return False
+    crop = image.crop(bounds).convert("L")
+    factor = min(3.0, 96 / crop.height)
+    crop = crop.resize((max(1, round(crop.width * factor)), max(1, round(crop.height * factor))), Image.Resampling.LANCZOS)
+    for cutoff in (181, 145, 210):
+        binary = crop.point(lambda value: 0 if value >= cutoff else 255)
+        words = _run_ocr(binary, expected_text=expected_title, page_mode=6)["words"]
+        observed = "".join(word["text"] for word in words)
+        if (words and sum(word["confidence"] for word in words) / len(words) >= MIN_OCR_CONFIDENCE
+                and _title_matches(_normalized(expected_title), _normalized(observed))):
+            return True
+    return False
+
+
 def _rendered_title_reads(path: Path, image: Image.Image, expected_title: str, evidence: dict[str, Any],
                           thumb_size: tuple[int, int]) -> dict[str, Any] | None:
     """Line-level OCR at the renderer's own geometry, bound to this cover by the render proof.
@@ -305,6 +326,12 @@ def _rendered_title_reads(path: Path, image: Image.Image, expected_title: str, e
     11-03: whole-image sparse OCR (psm 11) misread clean 72-120px CJK titles even on a white canvas, so a
     readable rendered title failed. Without a valid proof the caller keeps the whole-image reading.
     """
+    box = evidence.get("browser_title_box")
+    if (isinstance(box, list) and len(box) == 4 and all(type(v) is int for v in box)
+            and box[0] < box[2] and box[1] < box[3] and evidence.get("cover_sha256") == _file_sha256(path)):
+        small = image.resize(thumb_size, Image.Resampling.LANCZOS)
+        return {"boxes": [box], "full": read_poster_title(image, expected_title, box),
+                "thumbnail": read_poster_title(small, expected_title, box, small.width / image.width)}
     ref = evidence.get("title_render_proof")
     if not isinstance(ref, dict):
         return None

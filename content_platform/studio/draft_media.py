@@ -1,0 +1,150 @@
+"""Bind reviewed local files to draft image slots and validate the independently fetched copies."""
+
+from __future__ import annotations
+
+import hashlib
+import html
+import io
+import re
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from .config import PolicyViolationError
+from .sources import http_fetch
+
+MARKDOWN_IMAGE = re.compile(r"!\[[^\]\n]*\]\(([^()\s]+)\)")
+_HTML_SRC = re.compile(r"""(<img\b[^>]*?\s(?:data-)?src\s*=\s*)(['"])([^'"]+)\2""", re.IGNORECASE)
+_CDN = {"juejin": ("juejin.cn", "byteimg.com"), "zhihu": ("zhimg.com",),
+        "wechat": ("mmbiz.qpic.cn", "mmbiz.qlogo.cn")}
+
+
+def digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def checked_file(root: Path, relative: str) -> Path:
+    path = root / relative
+    if path.resolve() != path or not path.is_relative_to(root) or not path.is_file() or not path.stat().st_size:
+        raise PolicyViolationError("missing or untrusted delivery artifact")
+    return path
+
+
+class _Article(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.images = []
+        self.text = []
+        self.hidden = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "img":
+            values = dict(attrs)
+            self.images.append(values.get("data-src") or values.get("src") or "")
+        elif tag in {"script", "style"}:
+            self.hidden += 1
+
+    def handle_endtag(self, tag):
+        if tag in {"script", "style"}:
+            self.hidden = max(0, self.hidden - 1)
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.text.append(data)
+
+
+def html_parts(body: str) -> tuple[str, list[str]]:
+    parsed = _Article()
+    parsed.feed(body)
+    parsed.close()
+    return "\n".join(parsed.text), parsed.images
+
+
+def article_files(root: Path, platform: str, title: str, body: str, assets: dict) -> tuple[Path, list[Path], str]:
+    refs = MARKDOWN_IMAGE.findall(body)
+    if (len(refs) < 3 or len(set(refs)) != len(refs)
+            or re.search(r"<img\b", body, re.IGNORECASE)
+            or any(not re.fullmatch(rf"\./{platform}/[\w-]+\.png", ref) for ref in refs)):
+        raise PolicyViolationError("article must reference unique reviewed illustrations")
+    cover = checked_file(root, f"{platform}/cover.png")
+    images = [checked_file(root, ref) for ref in refs]
+    reviews = assets.get("illustrations", [])
+    actual = [digest(p.read_bytes()) for p in [cover, *images]]
+    if (len(set(actual)) != len(actual) or actual[0] != assets["cover"]["sha256"]
+            or actual[1:] != [review.get("sha256") for review in reviews]
+            or not all(review.get("passed") is True for review in [assets["cover"], *reviews])
+            or assets["title_sha256"] != digest(title.encode()) or assets["body_sha256"] != digest(body.encode())):
+        raise PolicyViolationError("article or media changed after review")
+    rich = ""
+    if platform == "wechat":
+        raw = checked_file(root, "wechat.html").read_bytes()
+        rich = raw.decode()
+        if digest(raw) != assets["html_sha256"] or html_parts(rich)[1] != refs:
+            raise PolicyViolationError("wechat layout does not match the reviewed article")
+    return cover, images, rich
+
+
+def cdn_key(platform: str, url: str) -> str:
+    parsed = urlsplit(url)
+    host = parsed.hostname or ""
+    if (parsed.scheme not in ({"https", "http"} if platform == "wechat" else {"https"})
+            or parsed.username is not None or parsed.port is not None or parsed.path in {"", "/"}
+            or not any(host == domain or host.endswith("." + domain) for domain in _CDN[platform])):
+        raise ValueError("unexpected draft image origin")
+    # The same upload may be served by a different shard with fresh signed query parameters.
+    if platform == "zhihu":
+        return re.sub(r"_(?:r|b|hd|720w|1440w)(?=\.)|~resize:.*", "", parsed.path)
+    if platform == "wechat":
+        return parsed.path.rstrip("/").removesuffix("/0")
+    return host.split(".", 1)[-1] + parsed.path
+
+
+def replace_images(platform: str, body: str, paths: list[Path], urls: list[str]) -> str:
+    if len(paths) < 3 or len(urls) != len(paths) or len({cdn_key(platform, u) for u in urls}) != len(paths):
+        raise ValueError("incomplete or duplicate uploads")
+    mapping = {f"./{platform}/{path.name}": url for path, url in zip(paths, urls, strict=True)}
+    if platform == "wechat":
+        rewritten = _HTML_SRC.sub(lambda m: m[1] + m[2] + html.escape(mapping[m[3]], quote=True) + m[2], body)
+        result = html_parts(rewritten)[1]
+    else:
+        rewritten = MARKDOWN_IMAGE.sub(lambda m: m[0].replace("(" + m[1] + ")", "(" + mapping[m[1]] + ")"), body)
+        result = MARKDOWN_IMAGE.findall(rewritten)
+    if result != urls:
+        raise ValueError("image order mismatch")
+    return rewritten
+
+
+def _verify_image(platform: str, url: str, local: Path) -> str:
+    from PIL import Image, ImageChops, ImageStat
+
+    cdn_key(platform, url)
+    limit = 16 * 1024 * 1024
+    raw = http_fetch(re.sub(r"^http:", "https:", url), timeout=15, max_bytes=limit,
+                     headers={"Referer": {"juejin": "https://juejin.cn/", "zhihu": "https://zhuanlan.zhihu.com/",
+                                          "wechat": "https://mp.weixin.qq.com/"}[platform]})
+    with Image.open(io.BytesIO(raw)) as remote, Image.open(local) as original:
+        if (len(raw) >= limit or remote.width * remote.height > 32_000_000
+                or min(remote.size) < 128 or abs(original.width / original.height - remote.width / remote.height) > 0.04):
+            raise ValueError("invalid draft image geometry")
+        # Accommodate CDN re-encoding, while rejecting placeholder images or swapped assets.
+        before, after = (image.convert("RGB").resize((48, 48)) for image in (original, remote))
+        diff = ImageStat.Stat(ImageChops.difference(before, after))
+        if max(diff.mean) > 18:
+            raise ValueError("remote image differs from the reviewed original")
+        return digest(after.tobytes())
+
+
+def verify_remote(platform: str, *, visible: str, actual: list[str], expected: list[str],
+                  images: list[Path], cover: Path, cover_url: str) -> dict:
+    from .gates import body_chars
+
+    chars = body_chars(visible)
+    if len(images) < 3 or len(actual) != len(images) or len(expected) != len(images) or chars < 1800:
+        raise ValueError("incomplete draft readback")
+    refs = [cdn_key(platform, u) for u in actual]
+    if len(set(refs)) != len(images) or refs != [cdn_key(platform, u) for u in expected]:
+        raise ValueError("invalid image references in saved draft")
+    hashes = [_verify_image(platform, u, p) for u, p in zip([cover_url, *actual], [cover, *images], strict=True)]
+    if len(set(hashes)) != len(hashes):
+        raise ValueError("duplicate remote draft media")
+    return {"verified": True, "body_chars": chars, "remote_images": len(actual), "cover_verified": True}

@@ -14,6 +14,9 @@ from typing import Any
 from .config import StudioConfig
 from .gates import EnterprisePIIGate
 from .ledger import StudioLedger
+from .runtime import get_logger
+
+_LOG = get_logger("studio.jobs")
 
 _POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="studio-ops")
 _ACTIONS = {"today", "all", "review", "sync_metrics"}
@@ -131,7 +134,8 @@ def _run(config: StudioConfig, ledger: StudioLedger, job_id: str, action: str, p
         data = json.dumps(public_result(result), ensure_ascii=False, allow_nan=False)
         ok = result.get("ok", True)
         status, error = ("succeeded", None) if ok else ("failed", "任务未全部通过，请检查交付与门禁")
-    except Exception:  # noqa: BLE001 - isolate third-party errors; never persist exception text
+    except Exception as exc:
+        _LOG.warning("job failed action=%s job=%s error=%s", action, job_id, type(exc).__name__)
         status, error, data = "failed", "执行失败，请先核对交付状态", None
     with ledger._tx() as db:
         db.execute("""UPDATE studio_workflow_jobs SET status=?, updated_at=?, result=?, error=?

@@ -1,4 +1,4 @@
-"""Unit tests for Studio v3.1 security guards, concurrency, caching, UPSERT dedup, and single-pass QC."""
+"""Unit tests for Studio v4.0 security guards, concurrency, caching, UPSERT dedup, and single-pass QC."""
 
 from __future__ import annotations
 
@@ -27,8 +27,8 @@ from content_platform.video_qc_prescreen import prescreen_video
 
 class StudioV3SecurityAndPerfTests(unittest.TestCase):
     def test_version_and_ssrf_and_workspace_guards(self) -> None:
-        self.assertEqual(__version__, "3.1.0")
-        self.assertEqual(SERVER_INFO["version"], "3.1.0")
+        self.assertEqual(__version__, "4.0.0")
+        self.assertEqual(SERVER_INFO["version"], "4.0.0")
 
         for bad in (
             "http://127.0.0.1:8080/admin",

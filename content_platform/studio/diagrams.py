@@ -49,7 +49,10 @@ def render_excalidraw_diagram(
     *,
     png_path: Path | str | None = None,
     prefer_playwright: bool = True,
+    offline_only: bool = False,
 ) -> dict[str, Any]:
+    if not offline_only and isinstance(mermaid_or_steps, list) and not any(mermaid_or_steps):
+        raise ValueError("missing_diagram_steps")
     steps = parse_mermaid_or_steps(mermaid_or_steps)
     svg_out = Path(svg_path)
     cols = 2 if len(steps) >= 4 else len(steps)
@@ -65,8 +68,8 @@ def render_excalidraw_diagram(
         '<rect width="100%" height="100%" rx="20" fill="#FAF7F0"/>',
         '<defs><pattern id="dotgrid" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.2" fill="#D6D3D1"/></pattern></defs>',
         '<rect width="100%" height="100%" rx="20" fill="url(#dotgrid)" opacity="0.65"/>',
-        f'<text x="{pad_x}" y="58" font-size="28" font-weight="800" fill="#1E293B" font-family="Noto Sans CJK SC, WenQuanYi Zen Hei, sans-serif">{html.escape(title[:34])}</text>',
-        f'<text x="{pad_x}" y="86" font-size="14" fill="#64748B" font-family="sans-serif">Architecture Flow · Studio v3 Excalidraw Renderer</text>',
+        f'<text x="{pad_x}" y="58" font-size="28" font-weight="800" fill="#1E293B" font-family="Noto Sans CJK SC, WenQuanYi Zen Hei, sans-serif">{html.escape(title[:max(10, (w - 2 * pad_x) // 28)])}</text>',
+        f'<text x="{pad_x}" y="86" font-size="14" fill="#64748B" font-family="sans-serif">SYSTEM FLOW  /  依箭头阅读</text>',
     ]
     centers: list[tuple[float, float]] = []
     for idx, label in enumerate(steps):
@@ -80,7 +83,7 @@ def render_excalidraw_diagram(
             f'<path d="{_sketchy_rect_path(bx, by, box_w, box_h, idx)}" fill="{fl}" stroke="{st}" stroke-width="2.6"/>',
             f'<path d="{_sketchy_rect_path(bx+2, by+2, box_w-2, box_h-2, idx+1)}" fill="none" stroke="{st}" stroke-width="1.1" opacity="0.5"/>',
             f'<text x="{bx+20}" y="{by+36}" font-size="14" font-weight="700" fill="{st}" font-family="sans-serif">STEP {idx+1:02d}</text>',
-            f'<text x="{bx+20}" y="{by+74}" font-size="20" font-weight="700" fill="#0F172A" font-family="Noto Sans CJK SC, WenQuanYi Zen Hei, sans-serif">{html.escape(label.strip()[:22])}</text>',
+            f'<text x="{bx+20}" y="{by+74}" font-size="{min(21, (box_w-40)//max(1,len(label[:22])))}" font-weight="700" fill="#0F172A" font-family="Noto Sans CJK SC, WenQuanYi Zen Hei, sans-serif">{html.escape(label.strip()[:22])}</text>',
         ])
     for idx in range(len(centers) - 1):
         x1, y1 = centers[idx]
@@ -105,7 +108,7 @@ def render_excalidraw_diagram(
     png_backend, degraded_reason, png_written = "", "", False
     if png_path is not None:
         png_out = Path(png_path)
-        meta = {"AI-Assisted": "true", "Standard": "GB-45438-2025", "Generator": "studio-excalidraw-v3"}
+        meta = {"AI-Assisted": "true", "Standard": "GB-45438-2025", "Generator": "studio-excalidraw-v4"}
         if prefer_playwright:
             try:
                 raw = render_html_batch([(f'<html><body style="margin:0;padding:0;background:#FAF7F0;">{svg_text}</body></html>', w, h, 2)])[0]
@@ -113,7 +116,9 @@ def render_excalidraw_diagram(
                 png_backend, png_written = "playwright", True
             except Exception as exc:
                 degraded_reason = f"playwright_err:{type(exc).__name__}"
-                _LOG.warning("diagram Playwright fallback (%s): %s", degraded_reason, str(exc)[:120])
+                _LOG.warning("diagram rendering failed (%s)", degraded_reason)
+        if not png_written and not offline_only:
+            raise RuntimeError("diagram_render_unavailable")
         if not png_written:
             atomic_write_bytes(png_out, encode_solid_png(w, h, (250, 247, 240), meta))
             png_backend, png_written = "stdlib_fallback", True

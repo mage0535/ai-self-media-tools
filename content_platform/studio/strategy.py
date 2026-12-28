@@ -6,9 +6,10 @@ import re
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from . import trends
 from .config import PILLAR_LABELS, SUPPORTED_PILLARS, StudioConfig
 from .gates import EnterprisePIIGate
-from .ledger import StudioLedger, _CST, _now_iso
+from .ledger import _CST, StudioLedger, _now_iso
 from .llm import StudioLLMClient
 from .metrics import metrics_dashboard, sync_metrics
 from .runtime import assert_in_workspace, atomic_write_text, extract_json_object
@@ -74,11 +75,8 @@ def _calendar(plan: dict) -> dict:
     used = dict.fromkeys(SUPPORTED_PILLARS, 0)
     candidates = [p for p in SUPPORTED_PILLARS if p != "douyin_pet"]
     mix = plan["pillar_mix"]
-    # Reserve the pet channel, then allow additional pet topics only on general channels.
-    flexible = ("douyin_pet", "xiaohongshu", "kuaishou", "shipinhao", "tiktok", "youtube_shorts")
-    pets = flexible[:max(1, round(len(_SLOTS) * mix["douyin_pet"] / 100))]
     for day, slot, platform in _SLOTS:
-        if platform in pets:
+        if platform == "douyin_pet":
             pillar = "douyin_pet"
         else:
             index = 1 + sum(used[p] for p in candidates)
@@ -153,12 +151,22 @@ def _validate_editorial(plan: dict, gate: EnterprisePIIGate) -> None:
     if not isinstance(calendar, dict) or set(calendar) != set(DAYS):
         raise ValueError("invalid_weekdays")
     seen = set()
-    for day, slots in calendar.items():
+    for slots in calendar.values():
         if not isinstance(slots, list) or len(slots) > len(PLATFORMS):
             raise ValueError("invalid_slots")
         times, platforms = set(), set()
         for s in slots:
-            validate(s, ("platform", "time", "topic", "pillar", "angle", "content_style", "title_pattern"))
+            if not isinstance(s, dict):
+                raise TypeError("invalid_slot")
+            base = {k: v for k, v in s.items() if k not in {"hook", "keywords", "tags", "cta"}}
+            validate(base, ("platform", "time", "topic", "pillar", "angle", "content_style", "title_pattern"))
+            for field in ("hook", "cta"):
+                if field in s and not _safe_text(s[field], gate):
+                    raise ValueError("invalid_editorial_hook")
+            for field in ("keywords", "tags"):
+                if field in s and (not isinstance(s[field], list) or not 1 <= len(s[field]) <= 8
+                                   or not all(_safe_text(x, gate) for x in s[field])):
+                    raise ValueError("invalid_editorial_keywords")
             if s["platform"] not in PLATFORMS or s["pillar"] not in styles:
                 raise ValueError("invalid_platform_or_pillar")
             if not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", s["time"]):
@@ -267,8 +275,12 @@ def review_week(
     automatic: bool = False,
     week_start: str | None = None,
     refresh_metrics: bool | None = None,
+    offline_only: bool = False,
     _bootstrap: bool = False,
 ) -> dict[str, Any]:
+    if type(offline_only) is not bool:
+        raise ValueError("offline_only must be a boolean")
+    assert_in_workspace(config.workspace_dir / "weekly_strategy.json", config)
     week = _monday(week_start, automatic)
     with ledger._tx() as db:
         current = _latest(db)
@@ -276,16 +288,18 @@ def review_week(
                                    and current["source"] != "initial")):
         return current
     refresh = automatic if refresh_metrics is None else refresh_metrics
-    if refresh:
+    if refresh and not offline_only:
         sync_metrics(config, ledger)
     stats = metrics_dashboard(ledger)
     gate = EnterprisePIIGate(config.pii_blocklist_file)
     plan = _baseline(week, stats, gate)
-    if use_llm:
+    if use_llm and not offline_only:
         plan = _enrich(config, ledger, plan, gate)
     if _bootstrap:
         plan["source"] = "initial"
     plan["calendar"] = _calendar(plan)
+    radar = trends.collect(config, (current or {}).get("trend_intelligence"), offline_only=offline_only or _bootstrap)
+    trends.apply(plan, radar)
     return _store(config, ledger, plan, expected=(current or {}).get("version", 0), automatic=automatic)
 
 
@@ -301,4 +315,7 @@ def save_strategy(config: StudioConfig, ledger: StudioLedger, strategy: dict[str
     _validate_editorial(plan, EnterprisePIIGate(config.pii_blocklist_file))
     if plan["calendar"] == current["calendar"] and any(plan[k] != current[k] for k in ("pillar_mix", "styles", "topic_pool")):
         plan["calendar"] = _calendar(plan)
+    # Recompute hints when an operator changes a topic. Keep the selected schedule and version.
+    radar = current.get("trend_intelligence") or trends.collect(config, offline_only=True)
+    trends.apply(plan, radar, preserve_topics=True)
     return _store(config, ledger, plan, expected=current["version"], automatic=False)

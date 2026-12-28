@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from content_platform.studio import metrics, strategy
 from content_platform.studio.config import PolicyViolationError, load_studio_config
-from content_platform.studio.ledger import StudioLedger, _CST, collect_cookie_warnings
+from content_platform.studio.ledger import _CST, StudioLedger, collect_cookie_warnings
 from content_platform.studio.llm import LLMResponse
 
 
@@ -27,6 +27,8 @@ class FlywheelTests(unittest.TestCase):
         self.store = StudioLedger(self.cfg.db_path, persistent=True)
         self.addCleanup(self.store.close)
         self.today = datetime.now(_CST).date()
+        radar = strategy.trends.collect(self.cfg, offline_only=True)
+        self.enterContext(patch.object(strategy.trends, "collect", return_value=radar))
 
     def test_legacy_migration_and_history(self):
         path = self.dir / "v3.db"

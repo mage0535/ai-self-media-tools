@@ -1,0 +1,320 @@
+"""Frame-accurate timed subtitles, transparent Remotion overlays, FFmpeg motion and stereo ducking."""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+from .cinema_script import ACCOUNTS
+from .gates import AIComplianceGate
+from .runtime import atomic_write_text
+
+FPS = 24
+_MOVES = ("push_in", "pan_right", "pull_out", "pan_left", "drift_up", "push_in")
+_CUTS = {
+    "douyin_pet": ("fade", "smoothleft", "dissolve", "smoothright"),
+    "bilibili": ("fade", "wipeleft", "smoothleft", "dissolve", "fade"),
+    "tiktok": ("slideleft", "wipeup", "slideright", "dissolve"),
+    "kuaishou": ("wipeup", "slideleft", "smoothright", "fade"),
+}
+
+
+def split_caption(text: str, english: bool, wide: bool) -> list[str]:
+    """Caption changes follow phrases and whole words, with at most two lines per beat."""
+    units = text.split() if english else re.findall(r"[a-zA-Z0-9_]+|[^\s]", text)
+    limit = 20 if english else (21 if wide else 11)
+    lines, line = [], ""
+    for word in units:
+        phrase_end = bool(line and line[-1] in "。！？.?！!,，；;：:")
+        if line and word not in "。？！：；，、”）" and (
+            len(line) + len(word) + int(english) > limit or (phrase_end and len(line) >= limit / 2)
+        ):
+            lines.append(line)
+            line = ""
+        line += (" " if line and english else "") + word
+    if line:
+        lines.append(line)
+    captions = []
+    while lines:
+        chunk = lines.pop(0)
+        if lines and (english or not wide) and chunk[-1] not in "。！？.!?":
+            chunk += "\n" + lines.pop(0)
+        captions.append(chunk)
+    return captions
+
+
+def timeline(spec, scenes, voice_cues, platform):
+    if len(voice_cues) != len(scenes) or not all(c["duration_s"] > 0 for c in voice_cues):
+        raise ValueError("missing_voice_timing")
+    english = spec["language"] == "en"
+    raw = sum(c["duration_s"] for c in voice_cues)
+    lead = 0.45 if platform == "tiktok" else 0.70
+    gap = 0.25 if platform in {"tiktok", "kuaishou", "douyin_ai"} else 0.45
+    tail = 1.1
+    silence = lead + gap * (len(scenes) - 1) + tail
+    target = max(spec["min_seconds"] + 0.8, min(raw + silence, spec["max_seconds"] - 0.8))
+    speed = raw / (target - silence)
+    if not 0.82 <= speed <= 1.24:
+        raise ValueError("speech_duration_out_of_range")
+    captions, cursor = [], 0
+    for i, (scene, cue) in enumerate(zip(scenes, voice_cues)):
+        start = cursor + (lead if not i else 0)
+        length = cue["duration_s"] / speed
+        stop = start + length
+        end = math.ceil((stop + (tail if i == len(scenes)-1 else gap)) * FPS) / FPS
+        scene.update(start_s=cursor, end_s=end, duration_s=end - cursor, speech_start=start,
+                     speech_end=stop, movement=_MOVES[i], speed=speed)
+        phrases = split_caption(scene["narration"], english, spec["width"] > spec["height"])
+        weights = [max(1, len(re.sub(r"\W+", "", p))) for p in phrases]
+        words = [(float(t), re.sub(r"\W+", "", word)) for t, word in cue.get("words", [])]
+        # Match lexical offsets, otherwise apportion only within this measured utterance.
+        aligned = "".join(w for _, w in words).casefold() == re.sub(r"\W+", "", scene["narration"]).casefold()
+        offsets, n = {}, 0
+        for t, word in words:
+            if word:
+                offsets[n] = t / speed
+                n += len(word)
+        prev = start
+        for j, phrase in enumerate(phrases):
+            count = sum(weights[:j+1])
+            estimate = start + length * count / sum(weights)
+            until = start + offsets[count] if aligned and count in offsets else estimate
+            if j == len(phrases) - 1:
+                until = stop
+            if until <= prev or until > stop + 0.001:
+                raise ValueError("invalid_caption_boundaries")
+            captions.append({"text": phrase, "start": prev, "end": until})
+            prev = until
+        cursor = end
+    return captions
+
+
+def _stamp(t, srt=False):
+    scale = 1000 if srt else 100
+    seconds, sub = divmod(round(t * scale), scale)
+    h, rem = divmod(seconds, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h:02}:{m:02}:{s:02},{sub:03}" if srt else f"{h}:{m:02}:{s:02}.{sub:02}"
+
+
+def write_subtitles(root, data, enhanced):
+    width, height = data["width"], data["height"]
+    wide = width > height
+    english = data["english"]
+    font = "DejaVu Sans" if english else "Noto Sans CJK SC"
+    size = 80 if english else 78 if wide else 96
+    caption_y = round(height * (0.784 if wide else 0.74))
+    events = []
+    def add(a, b, text):
+        events.append(f"Dialogue: 0,{_stamp(a)},{_stamp(b)},Body,,0,0,0,,{text}\n")
+
+    srt = []
+    for i, cue in enumerate(data["cues"], 1):
+        start, end, text = cue["start"], cue["end"], cue["text"]
+        srt.append(f"{i}\n{_stamp(start, True)} --> {_stamp(end, True)}\n{text}\n")
+        # ASS stays on the direct FFmpeg path even when Remotion enhances the active phrase.
+        label = text.replace("\n", r"\N")
+        add(start, end, rf"{{\an5\pos({width//2},{caption_y})\fscx97\fscy97\t(0,120,\fscx100\fscy100)}}{label}")
+    last = data["scenes"][-1]["end_s"]
+    mark = "AI-assisted visuals & narration" if english else "AI 辅助画面与配音"
+    add(0, last, rf"{{\an7\pos({round(width * .08)},{round(height * .05)})\fs33\bord2}}{mark}   /   GB 45438-2025")
+    if not enhanced:
+        accent = data["accent"].lstrip("#")
+        color = f"&H{accent[4:]}{accent[2:4]}{accent[:2]}&"
+        x, y = round(width*.08), round(height*.13)
+        for s in data["scenes"]:
+            a, b = s["start_s"], s["end_s"]
+            header = f"{data['brand']}   /   {s['scene']:02}"
+            add(a, b, rf"{{\an7\move({x-24},{y},{x},{y},0,350)\fad(140,180)\fs42\c{color}}}{header}")
+            fs = min(84, int(width*.84 / max(1, sum(.61 if ord(c)<256 else 1 for c in s["headline"]))))
+            add(a, b, rf"{{\an7\move({x},{y+94},{x},{y+62},0,280)\fad(230,180)\fs{fs}}}" + s["headline"])
+            if s.get("detail"):
+                add(a, b, rf"{{\an7\pos({x},{y+176})\fs48\c{color}}}" + s["detail"])
+    script = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {width}
+PlayResY: {height}
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+[V4+ Styles]
+Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding
+Style: Body,{font},{size},&H00FFFFFF,&H00FFFFFF,&H000E0906,&H70030201,-1,0,0,0,100,100,0,0,1,5,1,5,0,0,0,1
+[Events]
+Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
+"""
+    atomic_write_text(root/"overlay.ass", script+"".join(events))
+    atomic_write_text(root/"captions.srt", "\n".join(srt))
+
+
+def _overlay(scratch, data):
+    package = Path(os.getenv("STUDIO_REMOTION_DIR") or Path(__file__).resolve().parents[2] / "remotion_studio")
+    cli = package / "node_modules/.bin/remotion"
+    browser = shutil.which("chromium") or shutil.which("google-chrome") or os.getenv("STUDIO_CHROMIUM")
+    if not cli.is_file() or not browser:
+        return None, "remotion_unavailable"
+    props = atomic_write_text(scratch / "props.json", json.dumps(data, ensure_ascii=False))
+    dest = scratch / "motion"
+    try:
+        proc = subprocess.run(
+            [str(cli), "render", "index.jsx", "Studio", str(dest), "--sequence", "--image-format=png",
+             "--concurrency=4", "--log=error", f"--browser-executable={browser}", f"--props={props}"],
+            cwd=package, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=210, check=False,
+        )
+        if proc.returncode or len(list(dest.glob("*.png"))) != data["frames"]:
+            return None, "remotion_incomplete"
+        from PIL import Image
+        with Image.open(sorted(dest.glob("*.png"))[data["frames"] // 3]) as check:
+            if check.size != (data["width"], data["height"]) or "A" not in check.getbands() or check.getextrema()[3] != (0, 255):
+                return None, "overlay_alpha_invalid"
+        return dest / "*.png", ""
+    except (OSError, subprocess.SubprocessError):
+        return None, "remotion_failed"
+
+
+def _mix(scenes, speech, music, scratch):
+    args = ["ffmpeg", "-nostdin", "-loglevel", "error", "-y"]
+    filters = []
+    for i, (s, path) in enumerate(zip(scenes, speech)):
+        args.extend(["-threads", "1", "-i", str(path)])
+        samples = round(s["end_s"] * 44100) - round(s["start_s"] * 44100)
+        delay = round((s["speech_start"] - s["start_s"]) * 44100)
+        filters.append(
+            f"[{i}:a]aresample=44100,aformat=channel_layouts=stereo,atempo={s['speed']:.8f},"
+            f"adelay={delay}S:all=1,apad,atrim=end_sample={samples},asetpts=N/SR/TB[voice{i}]"
+        )
+    n = len(scenes)
+    total = round(scenes[-1]["end_s"] * 44100)
+    args.extend(["-threads", "1", "-stream_loop", "-1", "-i", str(music)])
+    voices = "".join(f"[voice{i}]" for i in range(n))
+    filters += [
+        f"{voices}concat=n={n}:v=0:a=1,loudnorm=I=-16:TP=-2:LRA=9,aresample=44100,"
+        f"apad,atrim=end_sample={total},asetpts=N/SR/TB,asplit=3[voice][key][voice_check]",
+        f"[{n}:a]aresample=44100,aformat=channel_layouts=stereo,atrim=end_sample={total},asetpts=N/SR/TB,"
+        f"loudnorm=I=-23:TP=-4:LRA=8,aresample=44100,afade=t=in:d=0.35,"
+        f"afade=t=out:st={total/44100-.85:.4f}:d=0.85,asetpts=N/SR/TB[bed]",
+        "[bed][key]sidechaincompress=threshold=0.022:ratio=7:attack=10:release=350:link=maximum,"
+        "asplit=2[ducked][music_check]",
+        "[voice][ducked]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=9,"
+        f"aresample=44100,apad,atrim=end_sample={total},asetpts=N/SR/TB[mix]",
+    ]
+    args += ["-filter_complex_threads", "2", "-filter_complex", ";".join(filters)]
+    for channel in ("mix", "voice_check", "music_check"):
+        args += ["-map", f"[{channel}]", "-c:a", "pcm_s16le", "-ar", "44100", "-ac", "2", str(scratch/f"{channel}.wav")]
+    if subprocess.run(args, capture_output=True, timeout=120, check=False).returncode:
+        raise RuntimeError("audio_mix_failed")
+    # Measure the actual isolated outputs, not the requested filter settings.
+    import wave
+    import numpy as np
+    levels = {}
+    for stem in ("voice_check", "music_check"):
+        with wave.open(str(scratch/f"{stem}.wav"), "rb") as wav:
+            signal = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2").reshape(-1, 2)
+        values = []
+        for s in scenes:
+            samples = signal[round(s["speech_start"]*44100):round(s["speech_end"]*44100)].astype("float32")
+            if not samples.size:
+                raise ValueError("empty_stem")
+            values.append(round(20 * math.log10(max(1e-8, float(np.sqrt((samples**2).mean())) / 32768)), 2))
+        levels[stem] = values
+    if min(levels["voice_check"]) < -40 or min(levels["music_check"]) < -65:
+        raise ValueError("inaudible_stem")
+    levels["sidechaincompress"] = True
+    return levels
+
+
+def _shade(path, width, height):
+    """Smooth luminance falloff under lettering. Preserve the focal area between both overlays."""
+    from PIL import Image
+
+    stops = ((0, 160), (.19, 128), (.39, 0), (.55, 0), (.71, 148), (.81, 148), (1, 51))
+    alpha = []
+    for row in range(height):
+        position = row / height
+        for (a, start), (b, end) in zip(stops, stops[1:]):
+            if a <= position < b:
+                t = (position - a) / (b - a)
+                alpha.append(round(start + (end - start) * t * t * (3 - 2 * t)))
+                break
+    shade = Image.new("RGBA", (1, height), (4, 9, 15, 0))
+    shade.putalpha(Image.frombytes("L", (1, height), bytes(alpha)))
+    shade.resize((width, height)).save(path)
+
+
+def _picture(inputs, scenes, transitions, data, enhanced, root, scratch, target):
+    width, height = data["width"], data["height"]
+    args = ["ffmpeg", "-v", "error", "-nostdin", "-y"]
+    filters = []
+    fade = 0.25 if data["account"] in {"tiktok", "kuaishou"} else 0.5
+    for i, (scene, src) in enumerate(zip(scenes, inputs)):
+        args += ["-threads", "1", "-i", str(src)]
+        frames = round((scene["duration_s"] + (fade if i+1 < len(inputs) else 0)) * FPS)
+        p = f"on/{frames}"
+        z, x, y = {
+            "push_in": (f"1+0.16*{p}", "0.5", "0.5"),
+            "pull_out": (f"1.17-0.16*{p}", "0.5", "0.5"),
+            "pan_right": ("1.21", p, "0.5"),
+            "pan_left": ("1.22", f"1-{p}", "0.5"),
+            "drift_up": ("1.18", "0.5", f"1-{p}"),
+        }[scene["movement"]]
+        filters.append(
+            f"[{i}:v]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},"
+            f"format=yuv444p,zoompan=z='{z}':x='(iw-iw/zoom)*({x})':y='(ih-ih/zoom)*({y})':"
+            f"d={frames}:s={width}x{height}:fps={FPS},setsar=1,settb=AVTB,setpts=PTS-STARTPTS[v{i}]"
+        )
+    prev = "v0"
+    for i, transition in enumerate(transitions, 1):
+        filters.append(f"[{prev}][v{i}]xfade=transition={transition}:duration={fade}:offset={scenes[i]['start_s']:.6f}[m{i}]")
+        prev = f"m{i}"
+    n = len(inputs)
+    args += ["-i", str(scratch / "mix.wav")]
+    tint = "rs=.04:bs=-.045" if data["account"] in ("douyin_pet","tiktok","kuaishou") else "bs=.032:rs=-.025"
+    _shade(scratch / "shading.png", width, height)
+    args += ["-threads", "1", "-i", str(scratch / "shading.png")]
+    filters.append(f"[{prev}]eq=contrast=1.06:saturation=1.12,colorbalance={tint},vignette=PI/5[grade]")
+    filters.append(f"[grade][{n+1}:v]overlay=eof_action=repeat[base]")
+    prev = "base"
+    if enhanced:
+        args.extend(["-threads", "1", "-framerate", "12", "-pattern_type", "glob", "-i", str(enhanced)])
+        filters.append(f"[base][{n+2}:v]overlay=eof_action=pass[enhanced]")
+        prev = "enhanced"
+    filters.append(f"[{prev}]ass=overlay.ass,format=yuv420p[final]")
+    args += ["-filter_complex_threads", "3", "-filter_complex", ";".join(filters),
+             "-map", "[final]", "-map", f"{n}:a", "-c:v", "libx264", "-threads:v", "4",
+             "-preset", "veryfast", "-crf", "18", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
+             *AIComplianceGate.preserve_metadata_ffmpeg_args(ai_tag="AI-Assisted visuals and narration (GB 45438-2025)"),
+             str(target)]
+    return subprocess.run(args, cwd=root, capture_output=True, timeout=480, check=False).returncode == 0
+
+
+def render(root, spec, account, scenes, inputs, speech, music, cues):
+    wide = spec["width"] > spec["height"]
+    dest = root / ("feature_16x9.mp4" if wide else "short_9x16.mp4")
+    frames = math.ceil(scenes[-1]["end_s"] * 12)
+    english = spec["language"] == "en"
+    transitions = _CUTS.get(account, ("fade", "smoothleft", "wipeup", "dissolve"))
+    transitions = [transitions[i % len(transitions)] for i in range(len(scenes)-1)]
+    data = {"width": spec["width"], "height": spec["height"], "english": english, "frames": frames,
+            "brand": ACCOUNTS[account][int(english)], "accent": ACCOUNTS[account][2], "account": account,
+            "scenes": scenes, "cues": cues}
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        scratch = Path(tmp)
+        audio = _mix(scenes, speech, music, scratch)
+        overlay, reason = _overlay(scratch, data)
+        write_subtitles(root, data, bool(overlay))
+        rendered = _picture(inputs, scenes, transitions, data, overlay, root, scratch, dest)
+        if not rendered and overlay:
+            overlay, reason = None, "overlay_composition_failed"
+            write_subtitles(root, data, False)
+            rendered = _picture(inputs, scenes, transitions, data, None, root, scratch, dest)
+        if not rendered:
+            raise RuntimeError("video_encode_failed")
+        shutil.copyfile(scratch / "mix.wav", root / "mix.wav")
+    return {"path": str(dest), "width": spec["width"], "height": spec["height"], "duration_s": scenes[-1]["end_s"],
+            "rendered": True, "burned_subtitles": True, "fps": FPS, "transitions": transitions, "audio": audio,
+            "renderer": "remotion+ffmpeg" if overlay else "ffmpeg_enhanced", "fallback_reason": reason}

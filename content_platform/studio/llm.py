@@ -132,7 +132,7 @@ class StudioLLMClient:
                         "disable_thinking": bool(row.get("disable_thinking", False)),
                         "json_mode": bool(row.get("json_mode", False)),
                     })
-        return routes
+        return [r for r in routes if not r["model"].casefold().startswith(("sensenova", "sense_nova", "gpt-6.1-sol"))]
 
     @property
     def available(self) -> bool:

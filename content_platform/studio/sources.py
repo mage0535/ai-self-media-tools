@@ -8,14 +8,15 @@ import threading
 import time
 import urllib.error
 import urllib.parse
+import urllib.request
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from .config import PILLAR_LABELS, StudioConfig, assert_not_in_kmm_dir
-from .runtime import assert_public_http_url, atomic_write_text, get_logger, http_fetch
+from .runtime import assert_public_http_url, atomic_write_text, get_logger
 
 _LOG = get_logger("studio.sources")
 _URL_RE = re.compile(r"https?://[^\s)>\]\"']+")
@@ -38,6 +39,31 @@ _DEFAULT_MOCK_TRENDS: list[dict[str, Any]] = [
     {"title": "AI 辅助企业行政办公实战：周报自动汇总与邮件日程分级的零泄密 SOP", "url": "https://github.com/trending", "source": "offline:enterprise_admin", "score": 89, "summary": "拆解如何用规则预分类 + LLM 结构化摘要 + 前置脱敏网关，稳定处理企业日常收件箱与周报整理流程。", "tags": ["企业办公", "SOP", "效率工具"]},
     {"title": "制造业视觉质检落地真相：为什么先上 CPU 规则预筛比盲目微调大模型更省钱", "url": "https://github.com/Breakthrough/PySceneDetect", "source": "offline:industry_case", "score": 86, "summary": "结合黑屏率、静帧率、OCR 文字检测等确定性前置过滤，减少无效多模态推理调用并提升召回稳定性。", "tags": ["视觉质检", "工程实践", "降本增效"]},
 ]
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def http_fetch(url: str, *, timeout: float, allow_loopback: bool = False,
+               max_bytes: int = 2_000_000, headers: dict | None = None) -> bytes:
+    """Only public GETs, without shared browser state, environment proxies or unchecked redirects."""
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("authenticated feed rejected")
+    safe = assert_public_http_url(url, allow_loopback=allow_loopback)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+    request = urllib.request.Request(safe, headers={"User-Agent": "StudioPublicReader/4", **(headers or {})})
+    try:
+        with opener.open(request, timeout=timeout) as result:
+            payload = result.read(max_bytes + 1)
+    except urllib.error.HTTPError as error:
+        error.close()
+        raise OSError("public source unavailable") from None
+    if len(payload) > max_bytes:
+        raise ValueError("public response too large")
+    return payload
 
 
 def clear_trend_cache() -> None:
@@ -97,7 +123,7 @@ def scan_kmm_notes(kmm_dir: Path | str | None, *, limit: int = 25, query: str = 
             "urls": urls,
             "snippet": snippet,
             "chars": len(text),
-            "updated_at": datetime.fromtimestamp(mtime, tz=timezone.utc).isoformat(timespec="seconds"),
+            "updated_at": datetime.fromtimestamp(mtime, tz=UTC).isoformat(timespec="seconds"),
             "read_only_source": True,
         })
         if len(notes) >= max(1, limit):
@@ -182,7 +208,7 @@ def fetch_github_pain_points(*, timeout: float = 15.0, limit: int = 5, query: st
             "url": str(issue.get("html_url") or ""),
             "source": "pain_radar:github_issues",
             "score": min(96, 65 + min(30, int(issue.get("comments") or 0))),
-            "summary": f"GitHub Issue 热议（{int(issue.get('comments') or 0)} 条评论）：{re.sub(r'\s+', ' ', str(issue.get('body') or '')).strip()[:160] or '一线工程高频问题排查'}",
+            "summary": f"GitHub Issue 热议（{int(issue.get('comments') or 0)} 条评论）：{' '.join(str(issue.get('body') or '').split())[:160] or '一线工程高频问题排查'}",
             "tags": ["痛点挖掘", "GitHubIssues"],
         }
         for issue in (payload.get("items") or [])
@@ -196,13 +222,13 @@ def fetch_dailyhot_chinese(*, timeout: float = 15.0, limit: int = 5, dailyhot_ba
         for slug, label in (("zhihu", "知乎热榜"), ("juejin", "掘金热榜"), ("36kr", "36氪")):
             try:
                 data = json.loads(http_fetch(f"{dailyhot_base_url.rstrip('/')}/{slug}", timeout=timeout, allow_loopback=True).decode("utf-8"))
-                for row in (data.get("data") or [])[:limit]:
+                for rank, row in enumerate((data.get("data") or [])[:limit], 1):
                     if isinstance(row, dict) and row.get("title"):
-                        items.append({"title": str(row["title"]).strip()[:120], "url": str(row.get("url") or row.get("mobileUrl") or ""), "source": f"dailyhot:{slug}", "score": 82, "summary": f"{label} 实时热点：{str(row.get('desc') or row['title'])[:160]}", "tags": [label, "中文热点"]})
+                        items.append({"title": str(row["title"]).strip()[:120], "url": str(row.get("url") or row.get("mobileUrl") or ""), "source": f"dailyhot:{slug}", "score": max(35, 100 - (rank - 1) * 5), "summary": f"{label} 实时热点：{str(row.get('desc') or row['title'])[:160]}", "tags": [label, "中文热点"]})
             except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
                 _LOG.debug("dailyhot %s skipped: %s", slug, type(exc).__name__)
         if items:
-            return items[:limit]
+            return sorted(items, key=lambda row: -row["score"])[:limit]
     rows = json.loads(http_fetch("https://www.v2ex.com/api/topics/hot.json", timeout=timeout).decode("utf-8"))
     return [
         {"title": str(row["title"]).strip()[:120], "url": str(row.get("url") or ""), "source": "public:v2ex_hot", "score": min(92, 68 + min(24, int(row.get("replies") or 0) // 3)), "summary": re.sub(r"\s+", " ", str(row.get("content") or row["title"]))[:180], "tags": ["V2EX", "中文社区"]}
@@ -268,7 +294,8 @@ def fetch_public_trends(
 
     raw_results: list[tuple[str, list[dict[str, Any]] | None, str]] = []
     tasks: list[tuple[str, Any]] = [(str(s).strip().casefold(), fetchers[str(s).strip().casefold()]) for s in sources if str(s).strip().casefold() in fetchers]
-    tasks.extend((u, (lambda u=u: _fetch_rss_feed(u, timeout=timeout, limit=limit_per_source))) for u in validated_rss)
+    tasks.extend((f"rss_{i}", (lambda u=u: _fetch_rss_feed(u, timeout=timeout, limit=limit_per_source)))
+                 for i, u in enumerate(validated_rss, start=1))
 
     with ThreadPoolExecutor(max_workers=max(1, min(8, len(tasks)))) as pool:
         fut_map = {pool.submit(fn): name for name, fn in tasks}
@@ -277,9 +304,9 @@ def fetch_public_trends(
             try:
                 rows = fut.result()
                 raw_results.append((name, rows, ""))
-            except (urllib.error.URLError, TimeoutError, OSError, ValueError, ET.ParseError) as exc:
+            except (OSError, ValueError, TypeError, KeyError, AttributeError, ET.ParseError) as exc:
                 _LOG.warning("trend source %s degraded: %s", name, type(exc).__name__)
-                raw_results.append((name, None, f"{type(exc).__name__}: {str(exc)[:140]}"))
+                raw_results.append((name, None, type(exc).__name__))
 
     items: list[dict[str, Any]] = []
     seen_urls: set[str] = set()
@@ -295,6 +322,10 @@ def fetch_public_trends(
                 seen_urls.add(key)
                 items.append(row)
                 added += 1
+        if name == "chinese_tech":
+            if dailyhot_base_url and not any(item.get("source", "").startswith("dailyhot:") for item in rows):
+                statuses.append({"source": "dailyhot", "status": "degraded", "count": 0})
+            name = "dailyhot" if any(item.get("source", "").startswith("dailyhot:") for item in rows) else "v2ex"
         statuses.append({"source": name, "status": "ok" if rows else "empty", "count": added})
 
     out = {"items": items, "source_status": statuses, "cache_hit": False}
@@ -362,7 +393,7 @@ def generate_topic_brief(
             "target_platforms": ["juejin", "zhihu", "wechat", "xiaohongshu(手工包)", "garden(GEO)"],
         })
 
-    for item in trends or _DEFAULT_MOCK_TRENDS:
+    for item in trends:
         title = str(item.get("title") or "").strip()
         if not title or title.casefold() in seen_titles:
             continue

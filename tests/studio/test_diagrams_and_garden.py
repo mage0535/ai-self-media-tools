@@ -33,6 +33,7 @@ class DiagramsAndGardenTests(unittest.TestCase):
                 "A[KMM只读知识库] --> B[规则与PII脱敏] --> C[LLM结构化改写] --> D[草稿箱与数字花园]",
                 "Studio 工作流架构",
                 svg_path,
+                offline_only=True,
                 png_path=png_path,
                 prefer_playwright=False,
             )
@@ -51,13 +52,14 @@ class DiagramsAndGardenTests(unittest.TestCase):
             cfg = load_studio_config(workspace_dir=root / "ws")
             bundle = compose_master_and_adaptations(
                 cfg,
+                offline_only=True,
                 topic="企业周报自动分级与脱敏归档实践",
                 pillar="enterprise_admin_ai",
                 evidence_urls=["https://modelcontextprotocol.io/docs/concepts/architecture"],
                 use_llm=False,
             )
             for theme in ("tech_blueprint", "morandi_sage"):
-                pack = render_xhs_carousel(cfg, bundle, prefer_playwright=False, theme_name=theme)
+                pack = render_xhs_carousel(cfg, bundle, offline_only=True, prefer_playwright=False, theme_name=theme)
                 self.assertEqual(pack["theme"], theme)
                 self.assertGreaterEqual(pack["card_count"], 5)
                 for c in pack["cards"]:
@@ -122,6 +124,7 @@ class DiagramsAndGardenTests(unittest.TestCase):
 
             bundle = compose_master_and_adaptations(
                 cfg,
+                offline_only=True,
                 topic="开源MCP网关健康自检方法",
                 pillar="opensource_automation",
                 evidence_urls=["https://modelcontextprotocol.io/docs/concepts/architecture"],

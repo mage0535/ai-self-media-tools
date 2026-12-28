@@ -56,6 +56,7 @@ class LLMAndCritiqueTests(unittest.TestCase):
             cfg = load_studio_config(workspace_dir=root / "ws", kmm_notes_dir=kmm_dir)
             bundle = compose_master_and_adaptations(
                 cfg,
+                offline_only=True,
                 topic="从ESP32到RK3576硬件选型",
                 pillar="opensource_automation",
                 kmm_note_ref="专业技术/ESP32音箱/ESP32音箱.md",
@@ -179,6 +180,7 @@ class LLMAndCritiqueTests(unittest.TestCase):
 
                 bundle = compose_master_and_adaptations(
                     cfg,
+                    offline_only=True,
                     topic="ESP32与RK3576硬件分阶选型",
                     pillar="opensource_automation",
                     evidence_urls=["https://github.com/espressif/esp-idf"],
@@ -282,6 +284,7 @@ class LLMAndCritiqueTests(unittest.TestCase):
                 )
                 bundle = compose_master_and_adaptations(
                     cfg,
+                    offline_only=True,
                     topic="ESP32与RK3576分层架构",
                     pillar="opensource_automation",
                     evidence_urls=["https://github.com/espressif/esp-idf"],

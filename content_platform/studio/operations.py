@@ -17,6 +17,10 @@ from .delivery import (
     remember,
 )
 from .metrics import import_metrics
+from . import gates
+from .runtime import get_logger
+
+_LOG = get_logger("studio.operations")
 from .publishers import push_platform_draft
 from .strategy import DAYS, current_strategy
 from .video import VIDEO_PLATFORMS, build_video_pack
@@ -66,6 +70,11 @@ def mark_published(config, ledger, job_id, platform, metrics=None) -> dict:
 
 def video_delivery(config, ledger, *, topic, platform="douyin_pet", sync_onedrive=True, **kwargs) -> dict:
     pack = build_video_pack(config, topic=topic, platform=platform, **kwargs)
+    if pack.get("ok"):
+        verdict = gates.final_video_check(config, pack)
+        if not verdict["passed"]:
+            _LOG.warning("final video review failed platform=%s", platform)
+            pack.update(ok=False, gate_passed=False, status="blocked", error="video_final_review", final=verdict)
     score = gate_summary(pack.get("gates", {}))
     jid = ledger.record_job(topic=topic if pack.get("gate_passed") else "内容拦截",
                             pillar="douyin_pet" if platform == "douyin_pet" else "opensource_automation",
@@ -80,10 +89,9 @@ def video_delivery(config, ledger, *, topic, platform="douyin_pet", sync_onedriv
         return pack
     src = Path(pack["pack_dir"])
     draft = src / "jianying_draft"
-    files = {k: src / k for k in ("cover.png", "short_9x16.mp4", "captions.srt", "发布粘贴卡.md")}
-    for path in draft.rglob("*"):
-        if path.is_file() and path.suffix.lower() in {".png", ".mp4", ".wav", ".json"}:
-            files[path.relative_to(src).as_posix()] = path
+    record = json.loads((src / "cinema_evidence.json").read_bytes())
+    files = {k: src / k for k in [*record["files"], "cinema_evidence.json", "cover.review.json"]}
+    score.append(dict(name="cinema_final", passed=True, score=100, findings=[]))
     content = json.loads((draft / "draft_content.json").read_text(encoding="utf-8"))
     for group in ("videos", "audios"):
         for media in content["materials"][group]:
@@ -93,7 +101,14 @@ def video_delivery(config, ledger, *, topic, platform="douyin_pet", sync_onedriv
     pack.update(archive(config, ledger, job_id=jid, platform=platform, topic=topic,
                         title=pack["paste_summary"]["title"], date=pack["date"], status=pack["status"],
                         gates=score, summary=pack["paste_summary"], files=files, sync=sync_onedrive,
-                        checks=pack["qc"]))
+                        checks={**pack["qc"], "cover_score": pack["poster"]["score"],
+                                "renderer": pack["renderer"], "voice": pack["voice"], "bgm": pack["bgm"],
+                                "transitions": pack["transitions"], "probe": pack["probe"]}))
+    if sync_onedrive:
+        pack["acceptance"] = gates.acceptance(platform, files, score, video=pack,
+                                              proof=pack["archive_status"] == "verified")
+        if not pack["acceptance"]["passed"]:
+            pack.update(ok=False, status="pending", error="handoff_unverified")
     ledger.record_delivery(job_id=jid, platform=platform, mode=pack["mode"], status=pack["status"],
                            artifact_path=pack["paste_card_path"], remote_path=pack["onedrive_sync"].get("remote_path", ""))
     return pack
@@ -138,18 +153,22 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True) -> di
     bundles, items = {}, []
     for slot in slots:
         platform = slot["platform"]
-        subject = (topic or slot["topic"]).strip()
+        override = bool(topic.strip()) and platform != "douyin_pet"
+        subject = (topic if override else slot["topic"]).strip()
+        prompt = "" if override else " ".join([slot.get("hook", ""), *slot.get("keywords", []),
+                                                *slot.get("tags", []), slot.get("cta", "")])
         item = {"platform": platform, "time": slot["time"], "ok": False}
         try:
             if platform in VIDEO_PLATFORMS:
-                result = video_delivery(config, ledger, platform=platform, topic=subject, use_llm=use_llm)
+                result = video_delivery(config, ledger, platform=platform, topic=subject, use_llm=use_llm, guidance=prompt)
                 jid = result["job_id"]
             else:
-                key = (subject, slot["pillar"], slot["angle"], slot["content_style"], slot["title_pattern"])
+                key = (subject, platform, "" if override else slot["angle"], slot["content_style"], slot["title_pattern"], prompt)
                 if key not in bundles:
                     guidance = "。".join(key[2:]) + "。使用可以复现的编号步骤验证，明确示例与事实。"
                     bundles[key] = compose_master_and_adaptations(config, topic=subject, pillar=slot["pillar"],
-                                                                  summary=guidance, use_llm=use_llm, ledger=ledger)
+                                                                  summary=guidance, use_llm=use_llm, ledger=ledger,
+                                                                  platforms=(platform,))
                 bundle = bundles[key]
                 jid = bundle["job_id"]
                 if not bundle["gate_passed"]:
@@ -163,6 +182,7 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True) -> di
             item.update({k: result[k] for k in ("status", "draft_url", "paste_summary", "archive_status", "error") if k in result})
             item["ok"] = bool(result.get("ok") and result.get("archive_status") == "verified")
         except Exception as exc:
+            _LOG.warning("workflow failed account=%s error=%s", platform, type(exc).__name__)
             item.update(status="failed", error=type(exc).__name__)
         items.append(item)
     return {"ok": all(i["ok"] for i in items), "scope": scope, "strategy_version": strategy["version"],

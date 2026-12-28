@@ -869,11 +869,12 @@ def _stock_image(
     output: Path,
     size: str = "1024x1024",
     input_image: str | Path | None = None,
+    *, search_terms: str = "",
 ) -> dict:
     errors: list[str] = []
     for provider in (_pexels_image, _pixabay_image):
         try:
-            return provider(prompt, output, size=size, input_image=input_image)
+            return provider(prompt, output, size=size, input_image=input_image, **({"search_terms": search_terms} if search_terms else {}))
         except Exception as exc:
             errors.append(f"{provider.__name__}: {type(exc).__name__}: {str(exc)[:160]}")
     raise ImageProviderError("all stock image providers failed; " + " | ".join(errors))
@@ -884,6 +885,7 @@ def _pexels_image(
     output: Path,
     size: str = "1024x1024",
     input_image: str | Path | None = None,
+    *, search_terms: str = "",
 ) -> dict:
     if input_image:
         raise ImageProviderError("Pexels search does not support image editing")
@@ -892,7 +894,7 @@ def _pexels_image(
         raise ImageProviderError("PEXELS_API_KEY is not configured")
     width, height = _parse_size(size)
     orientation = _stock_orientation(width, height)
-    query = _english_stock_query(prompt)
+    query = search_terms or _english_stock_query(prompt)
     url = "https://api.pexels.com/v1/search?" + urllib.parse.urlencode(
         {"query": query, "per_page": "15", "orientation": orientation}
     )
@@ -938,6 +940,7 @@ def _pixabay_image(
     output: Path,
     size: str = "1024x1024",
     input_image: str | Path | None = None,
+    *, search_terms: str = "",
 ) -> dict:
     if input_image:
         raise ImageProviderError("Pixabay search does not support image editing")
@@ -946,7 +949,7 @@ def _pixabay_image(
         raise ImageProviderError("PIXABAY_API_KEY is not configured")
     width, height = _parse_size(size)
     orientation = _stock_orientation(width, height)
-    query = _english_stock_query(prompt)
+    query = search_terms or _english_stock_query(prompt)
     url = "https://pixabay.com/api/?" + urllib.parse.urlencode(
         {
             "key": key,

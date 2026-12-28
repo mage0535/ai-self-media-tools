@@ -193,7 +193,7 @@ def _call_llm_two_stage(
     diag_res: dict[str, Any] | None = None
     with ThreadPoolExecutor(max_workers=2) as pool:
         f_llm = pool.submit(llm.complete, system_prompt=sys_p, user_prompt=p2, expect_json=True, temperature=0.35)
-        f_diag = pool.submit(render_excalidraw_diagram, mermaid_src, smart_xhs_title(topic, max_len=24), diagram_out_dir / "diagram.svg", png_path=diagram_out_dir / "diagram.png", prefer_playwright=True)
+        f_diag = pool.submit(render_excalidraw_diagram, mermaid_src, smart_xhs_title(topic, max_len=24), diagram_out_dir / "diagram.svg", png_path=diagram_out_dir / "diagram.png", prefer_playwright=True, offline_only=True)
         r2 = f_llm.result()
         diag_res = f_diag.result()
     if r2 is not None:
@@ -217,7 +217,11 @@ def compose_master_and_adaptations(
     use_llm: bool | None = None,
     llm_callable: Callable[[StudioConfig, str], tuple[str, dict[str, Any]] | None] | None = None,
     ledger: StudioLedger | None = None,
+    platforms: tuple[str, ...] | list[str] | None = None,
+    offline_only: bool = False,
 ) -> dict[str, Any]:
+    if type(offline_only) is not bool:
+        raise ValueError("offline_only must be a boolean")
     if not str(topic).strip():
         raise ValueError("topic is required")
     config.ensure_workspace()
@@ -241,6 +245,16 @@ def compose_master_and_adaptations(
         bundle_dir = assert_in_workspace(config.drafts_dir / f"{date_str}-{slug}", config)
         bundle_dir.mkdir()
 
+    if not offline_only:
+        from .articles import produce_articles
+        return produce_articles(
+            config, store, bundle_dir, topic=topic, pillar=pillar, summary=summary, platforms=platforms,
+            note_text=note_text, evidence_urls=merged_urls, kmm_note_ref=kmm_note_ref,
+            include_admin_template=include_admin_template, voice=voice, date_str=date_str, slug=slug,
+            client=StudioLLMClient(config) if use_llm is not False else None,
+        )
+
+    # Local fixtures are isolated from the production pipeline and cannot be delivered.
     llm_client = StudioLLMClient(config)
     should_llm = (llm_client.available or llm_callable is not None) if use_llm is None else bool(use_llm)
     finops_calls: list[dict[str, Any]] = []
@@ -313,12 +327,12 @@ def compose_master_and_adaptations(
     with dir_lock(bundle_dir):
         bundle_dir.mkdir(parents=True, exist_ok=True)
         if diag_res is None:
-            diag_res = render_excalidraw_diagram(bundle_data.get("mermaid_diagram") or ["资料收集", "多视角分析", "合规门禁", "分端发布"], smart_xhs_title(topic, max_len=24), bundle_dir / "diagram.svg", png_path=bundle_dir / "diagram.png", prefer_playwright=True)
+            diag_res = render_excalidraw_diagram(bundle_data.get("mermaid_diagram") or ["资料收集", "多视角分析", "合规门禁", "分端发布"], smart_xhs_title(topic, max_len=24), bundle_dir / "diagram.svg", png_path=bundle_dir / "diagram.png", prefer_playwright=True, offline_only=True)
         for fname, txt in (("master_draft.md", gated["master_draft"]), ("juejin.md", gated["juejin"]), ("zhihu.md", gated["zhihu"]), ("wechat.md", gated["wechat_md"]), ("wechat.html", wechat_html), ("xiaohongshu_spec.json", json.dumps(xhs_spec, ensure_ascii=False, indent=2))):
             atomic_write_text(bundle_dir / fname, txt)
 
         manifest: dict[str, Any] = {
-            "topic": topic, "pillar": pillar, "slug": slug, "date": date_str, "generation_mode": generation_mode,
+            "offline_only": True, "assets": {}, "topic": topic, "pillar": pillar, "slug": slug, "date": date_str, "generation_mode": generation_mode,
             "titles": final_titles, "juejin_title": final_titles[0], "zhihu_title": final_titles[1] if len(final_titles) > 1 else final_titles[0],
             "wechat_title": wechat_title, "cover_concepts": covers, "diagram_svg": diag_res["svg_path"], "diagram_png": diag_res["png_path"],
             "evidence_urls": merged_urls, "kmm_note_ref": kmm_note_ref, "gate_passed": all_passed, "gate_score": avg_score, "gates": gate_reports, "bundle_dir": str(bundle_dir),

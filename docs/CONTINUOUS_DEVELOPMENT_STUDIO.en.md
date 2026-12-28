@@ -1,6 +1,65 @@
-# AI Self-Media Tools · Studio v2 → v3.1.0 Continuous Development & Handover Guide (English)
+# AI Self-Media Tools · Studio v2 → v4.0.0 Continuous Development & Handover Guide (English)
 
 [中文版本](CONTINUOUS_DEVELOPMENT_STUDIO.zh.md) · [Documentation Index](index.md) · [Legacy Dev Log (v1.x)](CONTINUOUS_DEVELOPMENT.md) · [Main README](../README.en.md)
+
+## Studio v4.0.0 handover
+
+This guide defines the production contract and verification procedure. Validate every deployment against its own artifacts and receipts. The compatibility notes below preserve v3.1 connection, ledger and dashboard details. Use this section for current production rules.
+
+### Account contracts and boundaries
+
+Generation and acceptance both use `playbooks.get_playbook(platform)`. Juejin, Zhihu and WeChat accept drafts only. Xiaohongshu and all video accounts are manual handoffs, with no automatic uploads. Keep working files outside the read-only knowledge and Obsidian trees. Legacy scripts cannot replace final Studio checks.
+
+| Account | Output | Editorial requirements |
+| --- | --- | --- |
+| `juejin` | 1280 × 720 cover, 1800–2800 body units | Executable code, commands and verification, at least three in-body figures |
+| `zhihu` | 1280 × 720 cover, 1800–2800 units | Conclusion first, comparison table and traceable citations, at least three figures |
+| `wechat` | 900 × 383 cover, 1800–2600 units | Safe center crop, magazine layout and a diagnostic checklist, at least three figures |
+| `xiaohongshu` | 1080 × 1440, 5–7 cards | Cinematic cover, steps, diagram, comparison and final checks |
+| `bilibili` | 1920 × 1080, 60–120 seconds | Chinese landscape explainer, `tech_pulse` |
+| `douyin_ai` | 1080 × 1920, 35–60 seconds | Chinese technical demonstration, `tech_pulse` |
+| `douyin_pet` | 1080 × 1920, 30–50 seconds | Pet-only content with veterinary disclaimer, `pet_warm` |
+| `shipinhao` | 1080 × 1920, 45–75 seconds | Chinese workplace story, `office_lofi` |
+| `kuaishou` | 1080 × 1920, 30–55 seconds | Hands-on Chinese demonstration, `tech_pulse` |
+| `youtube_shorts` | 1080 × 1920, 30–55 seconds | English voice and animated English captions, `global_upbeat` |
+| `tiktok` | 1080 × 1920, 25–45 seconds | Fast English narration and animated English captions, `global_upbeat` |
+
+### Configuration and preflight
+
+- Use Python 3.11 or later. Install the project with `studio-media`, Playwright, Chromium, Chinese fonts, rclone, yt-dlp, FFmpeg 8 and ffprobe. The video enhancement layer needs Node.js and the dependencies listed in `remotion_studio/package.json`. Use `STUDIO_REMOTION_DIR` for a separate template directory and `STUDIO_CHROMIUM` for the browser. Verify that FFmpeg supports subtitles, transitions, compression and loudness filters.
+- Configure the text model privately. Visual review requires an image-capable `gpt-6.2-sol` model on a loopback `openai-responses` route whose base URL ends with `/responses`. Keep credentials, private service addresses, sessions, internal paths and raw runtime evidence out of the public repository.
+- Point `STUDIO_LEGACY_CONFIG` at a private configuration. Its `audio_plan_resolver` section identifies local sources, license grants and a verified audio quality checker. Run `content_platform.studio.music.install_library(config)` against 16 authorized local CC0 recordings. The existing resolver checks licensing, spectral quality and fingerprints. The installer builds `instrumentals/library.json` from existing files, with four tracks per category and a `bgm_source.json` record for each track. Categories describe rhythm and mood. Check the configured order against the track positions in `music.py`. Missing rights or insufficient quality stop delivery. Silence cannot stand in for licensed music.
+- Test in a separate workspace. Use explicit `offline_only=True` only for isolated testing. Unavailable production models, missing images, incomplete visual evidence or failed reviews block delivery. Passing text checks still requires final artifact review.
+
+### Topic selection, orchestration and tracking
+
+1. `trends.py` reads public rankings, DailyHot, RSSHub and public technical sources, including feeds from `STUDIO_WECHAT_RSS_URLS`. It filters and deduplicates by lane and records new, rising, steady or cooling signals.
+2. Public video research uses yt-dlp without publishing account sessions to analyze title patterns, tags and opening structures. Never attach publisher cookies, sign-in state or private browser profiles to competitor research.
+3. Optional `viral-snapshot.json` belongs in the workspace root. It contains `source_statuses` and `samples`. Eligible `douyin` and `xiaohongshu` samples have timezone-aware `published_at` and `observed_at` timestamps. Publication cannot follow observation. Observations must be less than seven days old and cannot be in the future. Only native evidence accepted by `hot_viral_intelligence` contributes to ranking. Leave missing, stale, insufficient or failed sources unmeasured.
+4. The weekly review combines 30-day first-party weights, comparable content structures and current heat. `trend_intelligence.accounts` in `weekly_strategy.json` holds each account’s topic, hook, long-tail terms, tags and engagement prompt. The dashboard reads the active version. Refresh counters with `studio_sync_metrics` before a manual review when needed.
+
+For long jobs, start `studio_run_workflow` and poll `studio_job_status`. To prepare just one platform, pass a single-item `platforms` array such as `["juejin"]` to `studio_generate_bundle`. Include traceable public `evidence_urls` and reproduction details. Select only the required accounts to avoid unnecessary rendering. A global topic must never override the pet-only lane.
+
+### Six mandatory checks and their evidence
+
+1. **Account and language**. Inspect lane, dimensions and language. International video scripts, visible copy, narration and subtitles are English only. Keep bilingual notes in the handoff card. Bilibili requires landscape. Pet content must retain a veterinary disclaimer.
+2. **Article depth**. The master requires 2200–3000 units. `gates.body_chars` counts each Chinese character or contiguous alphanumeric word and excludes image markup and URLs. Require three distinct level-two sections and a runnable example, comparison table or diagnostic checklist. Additional rules apply to code and citations. Allow two revisions. For a short article that passes the other checks, request independent analysis sections to fill the measured gap. Drop repeated passages and preserve complete sections and the original ending. Rewrite other rejections using specific feedback. Repeat the full review each time. Reject unresolved failures before generating illustrations.
+3. **In-body illustrations**. `articles_visuals.py` uses `article_illustrator` to identify key passages and generates one sketched flow diagram plus two targeted section images from English visual briefs. `asset_cache` keys include platform, topic, section and prompt. Cache hits undergo review again. Compare file digests and decoded pixels for duplication. `asset_semantic_review` validates observations, subjects, relevance explanations and scores. Missing observations or scores below 0.72 require regeneration. Reject after a failed retry.
+4. **Cover**. Standard channels try licensed stock, Cloudflare and OpenAI Codex in order. Juejin and Zhihu start with Cloudflare. Generate a text-free background and use Chromium for typography. Check contrast, crop safety, OCR, composition, lighting, legibility and distortions. Require at least 8.5/10, allowing up to two redraws. Match `cover.review.json`, the final SHA-256 and the archive receipt.
+5. **Video and sound**. Check 4–6 scenes, background reviews, camera movement, transitions and captions. Remotion concurrency is capped at four. Record any overlay failure and apply the same acceptance criteria to enhanced FFmpeg rendering. Verify voice ducking with `sidechaincompress`, a `loudnorm` target of −14 LUFS, 44.1 kHz stereo, music provenance and sampled frames. The three-track JianYing draft follows each platform's canvas. Desktop opening and re-export require independent verification.
+6. **Compliance**. Retain privacy redaction, platform restrictions, anti-slop checks, visible and embedded AI disclosures under GB 45438-2025, and pet health safeguards. Fix content and repeat review after any mandatory rejection.
+
+### Readback and incident handling
+
+- Article bundles contain `<platform>.md`, `<platform>/cover.png`, the platform's `diagram.png` and section illustrations. WeChat also uses `gzh_design` to format `wechat.html`. Verify title, article, image and HTML digests before pushing. Independently fetch saved drafts to check body length, at least three valid remote illustrations in order, and the cover. Missing platform evidence leaves acceptance pending.
+- Require `01_封面.png` and its review file to match the approved Xiaohongshu cover. Video packages include the final render, cover, SRT, handoff copy and three-track JianYing draft. Use `OneDrive/自媒体工坊/<platform>/<YYYY-MM-DD-topic>/`. Check expected files, byte sizes, omissions and archive status separately from platform readback.
+- Preserve `receipt.json`, per-account quality evidence, representative covers and sampled frame paths. For `blocked`, `failed`, `interrupted` or uncertain receipts, distinguish production failures, remote acceptance and archive failures. Reconcile the external outcome before attempting a new draft. Store runtime evidence, external links and measurements in private operations records.
+
+---
+
+## v3.1 compatibility notes and history
+
+> The connection and ledger reference below is retained for migration. Earlier workflows, aspect ratios, tool examples and measurements do not establish v4.0 acceptance.
 
 ## Studio v3.1.0 handover
 

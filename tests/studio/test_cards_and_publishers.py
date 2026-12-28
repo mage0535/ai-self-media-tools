@@ -33,7 +33,7 @@ class CardsAndPublishersTests(unittest.TestCase):
                 topic="开源MCP网关排查",
                 pillar="opensource_automation",
                 evidence_urls=["https://github.com/modelcontextprotocol/servers"],
-                use_llm=False,
+                use_llm=False, offline_only=True,
             )
 
             # Auto-publish MUST always be rejected across XHS and all HITL platforms.
@@ -41,7 +41,7 @@ class CardsAndPublishersTests(unittest.TestCase):
                 push_platform_draft("xiaohongshu", bundle, cfg, auto_publish=True)
 
             # Render XHS pack without Playwright to test Pillow/stdlib deterministic PNG output cleanly.
-            pack = render_xhs_carousel(cfg, bundle, prefer_playwright=False)
+            pack = render_xhs_carousel(cfg, bundle, prefer_playwright=False, offline_only=True)
             self.assertEqual(pack["dimensions"], "1080x1440")
             self.assertGreaterEqual(pack["card_count"], 5)
             for card_str in pack["cards"]:
@@ -54,13 +54,13 @@ class CardsAndPublishersTests(unittest.TestCase):
             self.assertIn("AI 辅助创作", paste_card)
 
             # XHS push records manual-handoff pack only.
-            xhs_res = push_platform_draft("xiaohongshu", bundle, cfg, dry_run=True, sync_xhs=False)
+            xhs_res = push_platform_draft("xiaohongshu", bundle, cfg, offline_only=True, dry_run=True, sync_xhs=False)
             self.assertEqual(xhs_res["mode"], "manual-handoff")
             self.assertEqual(xhs_res["status"], "manual_pack_ready")
 
             # Juejin, Zhihu, WeChat produce draft packets safely in dry_run mode.
             for plat in ("juejin", "zhihu", "wechat"):
-                res = push_platform_draft(plat, bundle, cfg, dry_run=True)
+                res = push_platform_draft(plat, bundle, cfg, offline_only=True, dry_run=True)
                 self.assertTrue(res["ok"])
                 pkt = json.loads(Path(res["packet_path"]).read_text(encoding="utf-8"))
                 self.assertTrue(pkt["draft_only"])

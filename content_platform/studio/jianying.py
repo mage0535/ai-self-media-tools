@@ -145,7 +145,7 @@ def export_jianying_draft(
     draft = {
         "id": draft_id, "name": draft_name, "version": 360000, "new_version": "110.0.0",
         "fps": fps, "duration": cursor_us, "config": {"maintrack_adsorb": True, "video_mute": False},
-        "canvas_config": {"width": width, "height": height, "ratio": "9:16"},
+        "canvas_config": {"width": width, "height": height, "ratio": "16:9" if width > height else "9:16"},
         "keyframes": {k: [] for k in ("videos", "audios", "texts", "adjusts", "effects", "filters", "handwrites", "stickers")},
         "keyframe_graph_list": [], "relationships": [], "render_index_track_mode_on": True,
         "materials": materials, "tracks": [video, audio, text],

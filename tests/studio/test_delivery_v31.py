@@ -35,7 +35,7 @@ class DeliveryTests(unittest.TestCase):
         with patch.object(composer, "render_excalidraw_diagram", return_value={"png_path": "", "svg_path": ""}):
             self.bundle = composer.compose_master_and_adaptations(
                 self.config, topic="开源网关的本地验证", pillar="opensource_automation", ledger=self.ledger,
-                use_llm=False, evidence_urls=["https://docs.python.org/3/"],
+                use_llm=False, offline_only=True, evidence_urls=["https://docs.python.org/3/"],
             )
         self.assertTrue(self.bundle["gate_passed"])
         self.source = Path(self.bundle["bundle_dir"])
@@ -43,7 +43,8 @@ class DeliveryTests(unittest.TestCase):
         self.gates = delivery.gate_summary(self.bundle["gates"]["xiaohongshu"])
 
     def _push(self, platform, **options):
-        return publishers.push_platform_draft(platform, self.bundle, self.config, ledger=self.ledger, **options)
+        return publishers.push_platform_draft(platform, self.bundle, self.config, ledger=self.ledger,
+                                              offline_only=True, **options)
 
     def test_xhs_failed_body_prior_gate_and_wrong_card_count_never_render_or_upload(self):
         with (patch.object(publishers, "render_xhs_carousel") as render,
@@ -81,7 +82,8 @@ class DeliveryTests(unittest.TestCase):
     def test_xhs_blank_fallback_and_live_publish_are_blocked(self):
         with (patch.object(publishers, "render_xhs_carousel", return_value={"renderer": "stdlib_png_fallback"}),
               patch.object(delivery, "sync_to_onedrive") as upload):
-            self.assertEqual(self._push("xiaohongshu")["status"], "blocked")
+            self.assertEqual(publishers.push_platform_draft("xiaohongshu", self.bundle, self.config,
+                                                            ledger=self.ledger)["status"], "blocked")
             for platform in (*delivery.DRAFTS, delivery.XHS):
                 with self.assertRaises(PolicyViolationError):
                     self._push(platform, auto_publish=True)
@@ -197,17 +199,28 @@ class DeliveryTests(unittest.TestCase):
         self.assertTrue(delivery.reserve_draft(reopened, "zhihu", packet, "other")[0])
         self.assertTrue(delivery.reserve_draft(reopened, "juejin", {**packet, "markdown": "修订版"}, "new")[0])
 
+    def _dispatch_test_packet(self):
+        source = self.source / "wechat.md"
+        files = {"wechat.md": source, "cover.png": source, **{f"wechat/{i}.png": source for i in range(3)}}
+        packet = {"title": self.bundle["wechat_title"], "markdown": source.read_text(encoding="utf-8"),
+                  "html": "", "inline_image_paths": [source] * 3,
+                  "asset_hashes": {name: publishers.digest(path.read_bytes()) for name, path in files.items()}}
+        return publishers._push_reviewed(
+            self.config, self.ledger, platform="wechat", packet=packet, pkt_path=self.source / "packet.json",
+            files=files, bundle=self.bundle, checks={}, scores=self.gates)
+
     def test_unsent_can_retry_and_confirmed_draft_is_reused_after_archive_failure(self):
-        replies = [{"ok": False, "status": "failed", "error": "wechat token failed"},
-                   {"ok": True, "status": "draft_saved", "external_id": "wechat:sample"}]
+        replies = [{"ok": False, "status": "failed", "error": "wechat token failed", "unsent": True},
+                   {"ok": True, "status": "draft_saved", "external_id": "wechat:sample",
+                    "readback": {"verified": True, "body_chars": 1900, "cover_verified": True, "remote_images": 3}}]
         with (patch.object(publishers, "_push_wechat_live_draft", side_effect=replies) as push,
               patch.object(delivery, "sync_to_onedrive", side_effect=[{"synced": False}, {"synced": True}]) as upload):
             self.assertEqual(self._push("wechat", dry_run=True)["status"], "draft_packet_ready")
             push.assert_not_called()
-            self.assertEqual(self._push("wechat")["status"], "failed")
+            self.assertEqual(self._dispatch_test_packet()["status"], "failed")
             upload.assert_not_called()
-            self.assertEqual(self._push("wechat")["archive_status"], "pending")
-            result = self._push("wechat")
+            self.assertEqual(self._dispatch_test_packet()["archive_status"], "pending")
+            result = self._dispatch_test_packet()
             self.assertEqual(result["archive_status"], "verified")
             self.assertEqual(result["external_id"], "wechat:sample")
             self.assertEqual(push.call_count, 2)
@@ -218,7 +231,7 @@ class DeliveryTests(unittest.TestCase):
         with (patch.object(publishers, "_push_wechat_live_draft", return_value=unknown) as push,
               patch.object(delivery, "sync_to_onedrive") as upload):
             for _ in range(2):
-                self.assertEqual(self._push("wechat")["status"], "unconfirmed")
+                self.assertEqual(self._dispatch_test_packet()["status"], "unconfirmed")
             push.assert_called_once()
             upload.assert_not_called()
 
@@ -240,7 +253,9 @@ class DeliveryTests(unittest.TestCase):
                 card.write_bytes(b"ready")
             result = self._push("xiaohongshu")
             self.assertEqual(result["mode"], "manual-handoff")
-            self.assertEqual(result["archive_status"], "verified")
+            upload.assert_not_called()
+            archive = self._archive("xiaohongshu", {p.name: p for p in [*cards, paste]})
+            self.assertEqual(archive["archive_status"], "verified")
             upload.assert_called_once()
             archived = Path(upload.call_args.args[0])
             for card in cards:

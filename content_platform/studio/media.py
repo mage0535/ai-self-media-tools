@@ -247,6 +247,7 @@ def synthesize_tts_segments(
     loudnorm: bool = False,
     ai_tag: str = "",
     keep_segments: bool = False,
+    rate: str = "+0%",
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Synthesize `(text, voice, default_dur_s)` segments concurrently via edge-tts or fallback to WAV."""
     out_audio.parent.mkdir(parents=True, exist_ok=True)
@@ -258,6 +259,8 @@ def synthesize_tts_segments(
         try:
             import edge_tts  # type: ignore[import-not-found]
 
+            marks: list[list[tuple[float, str]]] = [[] for _ in segments]
+
             async def _gen_all() -> list[float]:
                 sem = asyncio.Semaphore(4)
 
@@ -266,9 +269,15 @@ def synthesize_tts_segments(
                 options = {k: v for k, v in {"max_retries": 1, "connect_timeout": 8, "receive_timeout": 12}.items()
                            if k in supported}
 
+                if "rate" in supported:
+                    options["rate"] = rate
+                if "boundary" in supported and keep_segments:
+                    options["boundary"] = "WordBoundary"
+
                 async def _attempt(idx: int, txt: str, voice: str, default_dur: float) -> float:
                     seg_mp3 = seg_files[idx]
                     comm = edge_tts.Communicate(txt, voice=voice, **options)
+                    marks[idx].clear()
                     est_dur = default_dur
                     with seg_mp3.open("wb") as fh:
                         async for chunk in comm.stream():
@@ -277,6 +286,7 @@ def synthesize_tts_segments(
                             elif chunk["type"] == "WordBoundary":
                                 off = float(chunk.get("offset") or 0) / 10_000_000.0
                                 dur = float(chunk.get("duration") or 0) / 10_000_000.0
+                                marks[idx].append((off, str(chunk.get("text") or "")))
                                 est_dur = max(est_dur, off + dur + 0.18)
                     if not seg_mp3.stat().st_size:
                         raise ValueError("empty speech segment")
@@ -311,6 +321,8 @@ def synthesize_tts_segments(
                 cues.append({"start": cursor, "end": cursor + dur, "text": txt, "duration_s": dur})
                 cursor += dur
             if keep_segments:
+                for cue, words in zip(cues, marks):
+                    cue["words"] = words
                 # The video graph joins these inputs and exports its editable audio in the same run.
                 keep_files = True
                 return {"ok": True, "engine": "edge-tts-concurrent", "segments": [str(f) for f in seg_files]}, cues

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import html
 import json
 import re
@@ -10,7 +11,7 @@ import textwrap
 from pathlib import Path
 from typing import Any
 
-from .config import StudioConfig
+from .config import PolicyViolationError, StudioConfig
 from .media import encode_solid_png, inject_png_text_metadata, load_cjk_font, render_html_batch
 from .runtime import assert_in_workspace, atomic_write_bytes, atomic_write_text, dir_lock, get_logger, load_bundle_manifest
 
@@ -46,7 +47,7 @@ display:flex;flex-direction:column;justify-content:space-between}
 .step{display:flex;gap:22px;align-items:flex-start;background:var(--card);border:1px solid var(--bdr);border-radius:20px;box-shadow:0 8px 22px rgba(15,23,42,.05)}
 .badge{min-width:64px;height:64px;border-radius:16px;background:var(--acc);color:#fff;display:flex;align-items:center;justify-content:center;font-size:30px;font-weight:800}
 .diag-wrap{background:#fff;border:2px solid var(--bdr);border-radius:22px;padding:22px;text-align:center;box-shadow:0 10px 28px rgba(15,23,42,.07)}
-.diag-wrap img{width:100%;max-height:560px;object-fit:contain;border-radius:12px}
+.diag-wrap img{width:100%;max-height:420px;object-fit:contain;border-radius:12px}
 .note{background:var(--card);border-left:8px solid var(--sec);border-radius:14px;padding:22px 28px;font-size:30px;line-height:1.45}
 .tip{background:#FFF7ED;border:2px dashed var(--acc);border-radius:16px;padding:22px 28px;margin-top:10px;font-size:29px;color:#9A3412;font-weight:600}
 .foot{display:flex;justify-content:space-between;align-items:center;border-top:2px solid var(--bdr);padding-top:26px;margin-top:24px;font-size:25px;opacity:.82}
@@ -97,7 +98,7 @@ def _body_html(card: dict[str, Any], diagram_data_uri: str = "") -> str:
     return blocks + (f'<div class="tip">💬 {_format_inline(sub)}</div>' if sub else "")
 
 
-def _card_html(card: dict[str, Any], total_cards: int, *, theme_name: str = "editorial_warm", diagram_data_uri: str = "") -> str:
+def _card_html(card: dict[str, Any], total_cards: int, *, theme_name: str = "editorial_warm", diagram_data_uri: str = "", art_data_uri: str = "") -> str:
     pal = CARD_THEMES.get(theme_name, CARD_THEMES["editorial_warm"])
     idx, kind = int(card.get("index") or 1), str(card.get("kind") or "content").casefold()
     is_cov = kind == "cover"
@@ -105,12 +106,19 @@ def _card_html(card: dict[str, Any], total_cards: int, *, theme_name: str = "edi
     acc = pal["accent"] if is_cov else (pal["secondary"] if kind == "checklist" else pal["accent"])
     hl = html.escape(str(card.get("headline") or ""))
     hsz = "70px" if (is_cov and len(hl) <= 14) else ("60px" if is_cov else "52px")
+    ribbon = ""
+    if art_data_uri:
+        # Crop the lower photo zone. The poster headline occupies the top half.
+        pos = {"steps": 66, "diagram": 74, "comparison": 82, "checklist": 90}.get(kind, 70)
+        height = 124 if kind == "diagram" else 184
+        ribbon = (f'<div style="height:{height}px;border-radius:20px;margin-bottom:22px;background-image:url({art_data_uri});'
+                  f'background-size:cover;background-position:50% {pos}%"></div>')
     css_vars = f":root{{--bg:{bg};--fg:{fg};--card:{pal['body_card']};--ccard:{pal['cover_card']};--acc:{acc};--sec:{pal['secondary']};--bdr:{pal['border']};}}"
     return (
         f'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/><style>{css_vars}{_CARD_CSS}</style></head><body>'
         f'<div class="top"><div class="meta"><span class="pill">{html.escape(str(card.get("kicker") or f"Card {idx}"))}</span>'
         f'<span class="num">{idx:02d} / {total_cards:02d}</span></div><h1 class="hl" style="font-size:{hsz};">{hl}</h1>'
-        f'<div class="body">{_body_html(card, diagram_data_uri)}</div></div>'
+        f'{ribbon}<div class="body">{_body_html(card, diagram_data_uri)}</div></div>'
         f'<div class="foot"><span>{html.escape(str(card.get("footer") or "AI 辅助排版制图 · 人工核验"))}</span><span>GB 45438-2025 · AI 辅助排版</span></div>'
         "</body></html>"
     )
@@ -161,36 +169,80 @@ def render_xhs_carousel(
     bundle: dict[str, Any],
     *,
     prefer_playwright: bool = True,
+    cover_path: Path | str | None = None,
+    offline_only: bool = False,
     theme_name: str = "editorial_warm",
 ) -> dict[str, Any]:
     """Render 1080x1440 Xiaohongshu PNG cards in one pooled Playwright batch + paste card."""
+    if type(offline_only) is not bool:
+        raise TypeError("offline_only must be a boolean")
     config.ensure_workspace()
     bundle_dir = assert_in_workspace(str(bundle.get("bundle_dir") or config.drafts_dir), config)
+    spec = bundle_dir / "xiaohongshu_spec.json"
+    if spec.is_symlink():
+        raise PolicyViolationError("unsafe_carousel_spec")
     xhs_spec = bundle.get("xiaohongshu")
-    if not xhs_spec and (bundle_dir / "xiaohongshu_spec.json").is_file():
-        xhs_spec = json.loads((bundle_dir / "xiaohongshu_spec.json").read_text(encoding="utf-8"))
+    if not xhs_spec and spec.is_file():
+        xhs_spec = json.loads(spec.read_text(encoding="utf-8"))
     if not isinstance(xhs_spec, dict):
         raise ValueError("xiaohongshu_spec missing from bundle")
 
     pack_dir = assert_in_workspace(config.xhs_handoff_dir / f"{bundle.get('date', '2026-01-01')}-{bundle.get('slug', 'topic')}", config)
-    diag_png = Path(str(bundle.get("diagram_png") or (bundle_dir / "diagram.png")))
+    diag_png = assert_in_workspace(bundle.get("diagram_png") or (bundle_dir / "diagram.png"), config)
+    art_uri = ""
+    if not offline_only:
+        from .playbooks import get_playbook
+        from PIL import Image
+        book = get_playbook("xiaohongshu")
+        if bundle.get("offline_only") is not False or bundle.get("gate_passed") is not True:
+            raise PolicyViolationError("unapproved_carousel")
+        assets = bundle["assets"]["xiaohongshu"]
+        cover = assert_in_workspace(cover_path or bundle_dir / "xiaohongshu/cover.png", config)
+        approval = assets["cover"]
+        if (cover != bundle_dir / "xiaohongshu/cover.png" or diag_png != bundle_dir / "xiaohongshu/diagram.png"
+                or approval.get("passed") is not True or not 8.5 <= float(approval.get("score", 0)) <= 10
+                or cover.with_suffix(".review.json").is_symlink() or not cover.with_suffix(".review.json").is_file()
+                or hashlib.sha256(cover.read_bytes()).hexdigest() != approval.get("sha256")
+                or hashlib.sha256(diag_png.read_bytes()).hexdigest() != assets["illustrations"][0]["sha256"]
+                or hashlib.sha256(spec.read_bytes()).hexdigest() != assets["body_sha256"]
+                or json.loads(spec.read_bytes()) != xhs_spec
+                or not book["min_images"] <= len(xhs_spec["cards"]) <= book["max_images"]):
+            raise PolicyViolationError("unverified_carousel")
+        art_uri = "data:image/png;base64," + base64.b64encode(cover.read_bytes()).decode("ascii")
+        with Image.open(cover) as image:
+            if image.size != (book["width"], book["height"]) or image.format != "PNG":
+                raise PolicyViolationError("invalid_carousel_cover")
+
     diag_uri = ("data:image/png;base64," + base64.b64encode(diag_png.read_bytes()).decode("ascii")) if diag_png.is_file() else ""
     cards = list(xhs_spec.get("cards") or [])
     out_paths = [pack_dir / ("01_封面.png" if i == 1 else f"{i:02d}_内容卡.png") for i in range(1, len(cards) + 1)]
-    meta = {"AI-Assisted": "true", "Standard": "GB-45438-2025", "Generator": "ai-self-media-studio-v3", "Platform": "xiaohongshu-manual-handoff"}
+    meta = {"AI-Assisted": "true", "Standard": "GB-45438-2025", "Generator": "ai-self-media-studio-v4", "Platform": "xiaohongshu-manual-handoff"}
 
     with dir_lock(pack_dir):
         pack_dir.mkdir(parents=True, exist_ok=True)
         backend, degraded_reason, rendered = "playwright", "", False
+        offset = 0 if offline_only else 1
         if prefer_playwright:
             try:
-                html_specs = [(_card_html(c, len(cards), theme_name=theme_name, diagram_data_uri=diag_uri), _CARD_WIDTH, _CARD_HEIGHT, 1) for c in cards]
-                for png_raw, op in zip(render_html_batch(html_specs), out_paths):
+                html_specs = [(_card_html(c, len(cards), theme_name=theme_name, diagram_data_uri=diag_uri, art_data_uri=art_uri), _CARD_WIDTH, _CARD_HEIGHT, 1) for c in cards[offset:]]
+                for png_raw, op in zip(render_html_batch(html_specs), out_paths[offset:], strict=True):
                     atomic_write_bytes(op, inject_png_text_metadata(png_raw, meta))
                 rendered = True
             except Exception as exc:
                 degraded_reason = f"playwright_err:{type(exc).__name__}"
-                _LOG.warning("XHS Playwright fallback (%s): %s", degraded_reason, str(exc)[:120])
+                _LOG.warning("XHS rendering failed (%s)", degraded_reason)
+        if not offline_only:
+            if not rendered:
+                raise PolicyViolationError("carousel_render_unavailable")
+            # Preserve the exact reviewed bytes when assigning the handoff filename.
+            atomic_write_bytes(out_paths[0], cover.read_bytes())
+            atomic_write_bytes(out_paths[0].with_suffix(".review.json"), cover.with_suffix(".review.json").read_bytes())
+            if len({hashlib.sha256(p.read_bytes()).digest() for p in out_paths}) != len(out_paths):
+                raise PolicyViolationError("duplicate_carousel_cards")
+            for image_path in out_paths:
+                with Image.open(image_path) as image:
+                    if image.size != (_CARD_WIDTH, _CARD_HEIGHT) or image.format != "PNG":
+                        raise PolicyViolationError("invalid_carousel_card")
         if not rendered:
             backend = "pillow"
             rendered = _render_cards_pillow(cards, out_paths, meta)
@@ -220,7 +272,7 @@ def render_xhs_carousel(
             *[f"- [ ] `{p.name}` (`{_CARD_WIDTH}x{_CARD_HEIGHT}`)" for p in out_paths],
             "",
             f"- 视觉主题：`{theme_name}` · 渲染引擎：`{backend}`",
-            "- 合规说明：本包已通过企业脱敏、平台防限流及 GB 45438-2025 合规门禁。",
+            "- 仅供离线测试，不得交付。" if offline_only else "- 发布前请复核图片、引用及 AI 辅助标识。",
         ]).rstrip() + "\n"
         paste_path = pack_dir / "发布粘贴卡.md"
         atomic_write_text(paste_path, paste_md)

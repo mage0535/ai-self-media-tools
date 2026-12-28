@@ -48,6 +48,7 @@ class JianYingAndPodcastTests(unittest.TestCase):
 
             bundle = compose_master_and_adaptations(
                 cfg,
+                offline_only=True,
                 topic="本地守护进程日志轮转实战",
                 pillar="opensource_automation",
                 evidence_urls=["https://docs.python.org/3/library/logging.handlers.html"],

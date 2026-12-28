@@ -1,0 +1,215 @@
+"""Isolated editorial contract tests. No external image, model or publishing calls."""
+import hashlib
+import json
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+from PIL import Image, ImageDraw
+
+from content_platform.studio import articles_visuals, cards, composer, diagrams, draft_media, gates, poster
+from content_platform.studio.config import PolicyViolationError, load_studio_config
+from content_platform.studio.llm import LLMResponse
+from content_platform.studio.media import inject_png_text_metadata
+from content_platform.studio.playbooks import get_playbook
+from content_platform.studio.templates import render_wechat_html
+
+
+def _png(number, width=960, height=540):
+    image = Image.new("RGB", (width, height), "ivory")
+    ImageDraw.Draw(image).rectangle((10, 10, width // 2 + number * 4, height - 10), fill="teal")
+    buf = BytesIO()
+    image.save(buf, "PNG")
+    return inject_png_text_metadata(buf.getvalue(), {"AI-Assisted": "true", "Standard": "GB-45438-2025"})
+
+
+def _article(name):
+    intro = f"# {name}的查询计划核查\n\n"
+    sections = []
+    for i in range(5):
+        section = f"## 对照第{i + 1}组输出\n\n"
+        for j in range(7 if name == "母稿" else 6):
+            section += (
+                f"观察{name}第{i + 1}组第{j + 1}次查询的返回顺序，记录筛选条件和输入规模。"
+                "检查样例。" + "只比较相同环境下的排序和覆盖索引，不能从计划估算实际执行时间。"
+                "重新核对列名。\n\n"
+            )
+        sections.append(section)
+    return intro + "".join(sections) + "```sql\nSELECT 1;\n```\n\n| 维度 | 实例 |\n| --- | --- |\n| 排序 | 倒序 |\n| 数量 | 五行 |\n\nhttps://www.sqlite.org/eqp.html"
+
+
+def _plan():
+    return dict(architecture=2, steps=["筛选样本", "读取索引", "核对结果"], pictures=[
+        {"section": 4, "prompt": "Arrange two trays of sampled invoice slips in a brass filing cabinet with one row withdrawn.",
+         "caption": "在筛选结果里定位订单"},
+        {"section": 1, "prompt": "Split view showing an unsorted stack of records on the left and indexed compartments on the right.",
+         "caption": "无序样本与建立索引后的查找路径对比"},
+    ])
+
+
+def _spec():
+    return {
+        "titles": ["怎样看查询计划", "检查排序步骤", "从索引定位订单"],
+        "body": "1. 检查输入在两个方案中是否一致。\n2. 对照排序字段核对两遍结果。\n3. 确认所选索引确实生效。",
+        "steps": ["筛选订单", "建立索引", "比对返回值"], "tags": ["#索引"],
+        "cards": [dict(kind=kind, index=i + 1, headline="如何看查询计划", kicker="技术笔记", footer="对照样本",
+                       subtitle="检查索引命中", bullets=[f"核对第{n}个样本" for n in range(ct)],
+                       left_title="索引前", right_title="索引后")
+                  for i, (kind, ct) in enumerate(zip(("cover", "steps", "diagram", "comparison", "checklist"),
+                                                     (0, 3, 2, 4, 3)))],
+    }
+
+
+def _judgment(passed=True):
+    return dict(model="gpt-6.2-sol", passed=passed, image_observed=True, reason="观察到样例对照", score=0.94 if passed else 0.35,
+                observed_subject="索引与记录", topic_relation="说明索引和原始记录间的关系")
+
+
+class ArticleTests(TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.cfg = load_studio_config(workspace_dir=tmp.name, env={})
+        self.poster = self.enterContext(patch.object(poster, "create_poster", side_effect=self._cover))
+        self.images = self.enterContext(patch.object(poster, "background", side_effect=self._photo))
+        self.review = self.enterContext(patch.object(poster, "review_relevance", return_value=_judgment()))
+        self.enterContext(patch.object(diagrams, "render_html_batch", return_value=[_png(1)]))
+        client = self.enterContext(patch.object(composer, "StudioLLMClient"))
+        self.complete = client.return_value.complete
+
+    def _cover(self, config, platform, headline, subtitle, topic, output):
+        book = get_playbook(platform)
+        output.write_bytes(_png(0, book["width"], book["height"]))
+        receipt = dict(path=str(output), passed=True, score=9.0, width=book["width"], height=book["height"],
+                       platform=platform, model="gpt-6.2-sol", attempts=[{"score": 9.0}], image_observed=True,
+                       quality={"passed": True, "failures": []},
+                       dimensions=dict.fromkeys(("composition", "lighting", "typography", "integrity"), 9.0),
+                       sha256=hashlib.sha256(output.read_bytes()).hexdigest())
+        output.with_suffix(".review.json").write_text(json.dumps(receipt))
+        return receipt
+
+    def _photo(self, config, platform, topic, prompt, output, *, skip_stock=False):
+        output.write_bytes(_png(self.images.call_count + 1))
+        return dict(source="cloudflare", path=str(output))
+
+    def _compose(self, platform, *raw):
+        self.complete.side_effect = [LLMResponse(r, "test", "fixture") for r in raw]
+        return composer.compose_master_and_adaptations(self.cfg, topic="查询计划对比", platforms=[platform], use_llm=True)
+
+    def test_rewrite_single_account_and_all_assets_are_bound(self):
+        result = self._compose("wechat", "内容不足", _article("母稿"), _article("读者"), json.dumps(_plan()))
+        self.assertTrue(result["gate_passed"])
+        self.assertFalse(result["offline_only"])
+        self.assertIn("质检", self.complete.call_args_list[1].kwargs["user_prompt"])
+        self.assertEqual(set(result["assets"]), {"wechat"})
+        self.poster.assert_called_once()
+        self.assertEqual(self.images.call_count, 2)
+        self.assertEqual(self.review.call_count, 3)
+        assets = result["assets"]["wechat"]
+        root = Path(result["bundle_dir"])
+        body = (root / "wechat.md").read_text()
+        cover, images, rich = draft_media.article_files(root, "wechat", result["wechat_title"], body, assets)
+        self.assertEqual(cover, root / "wechat/cover.png")
+        arguments = dict(platform="wechat", title=result["wechat_title"], body=body, cover=cover,
+                         images=images, bundle=result)
+        review = gates.audit_article_delivery(self.cfg, **arguments)
+        self.assertTrue(review.passed, review.gates["art_and_cover"]["findings"])
+        images[1].write_bytes(_png(7))
+        self.assertFalse(gates.audit_article_delivery(self.cfg, **arguments).passed)
+        self.assertEqual([p.name for p in images], ["section-02.png", "diagram.png", "section-01.png"])
+        self.assertIn('leaf="">01 ', rich)
+        self.assertIn('leaf="">02 ', rich)
+        self.assertEqual(assets["word_count"], gates.body_chars(body))
+        self.assertGreaterEqual(assets["word_count"], 1800)
+        self.assertFalse((root / "zhihu.md").exists())
+        with self.assertRaises(PolicyViolationError):
+            draft_media.article_files(root, "wechat", result["wechat_title"], body + "篡改", assets)
+
+    def test_short_master_and_zhihu_keep_only_complete_new_sections(self):
+        def split(name):
+            chunks = _article(name).split("## ")
+            initial = "## ".join([*chunks[:3], chunks[-1]])
+            additions = ["## " + chunk for chunk in chunks[3:5]]
+            return initial, additions
+        master, sections = split("母稿")
+        zhihu, more = split("知乎")
+        result = self._compose("zhihu", master, sections[0], "".join(sections),
+                               zhihu, "".join(more), json.dumps(_plan()))
+        self.assertTrue(result["gate_passed"])
+        for name, low, high in [("master_draft", 2200, 3000), ("zhihu", 1800, 2800)]:
+            text = (Path(result["bundle_dir"]) / (name + ".md")).read_text()
+            self.assertLessEqual(low, gates.body_chars(text))
+            self.assertLessEqual(gates.body_chars(text), high)
+            self.assertEqual(text.count("## 对照第3组输出"), 1)
+            self.assertIn("## 对照第4组输出", text)
+            self.assertIn("SELECT 1;", text)
+            self.assertLess(text.index("## 对照第4组输出"), text.index("## 对照第5组输出"))
+
+    def test_invalid_or_unavailable_copy_cannot_trigger_artwork(self):
+        result = self._compose("juejin", *(["# 无法交付\n不足"] * 3))
+        self.assertFalse(result["gate_passed"])
+        self.assertFalse(result["gates"]["master_draft"]["gates"]["depth"]["passed"])
+        self.poster.assert_not_called()
+        self.images.assert_not_called()
+        blocked = composer.compose_master_and_adaptations(self.cfg, topic="实操", use_llm=False)
+        self.assertFalse(blocked["gate_passed"])
+        self.assertFalse(blocked["offline_only"])
+
+    def test_mismatch_regenerates_and_missing_observation_blocks(self):
+        self.review.side_effect = [_judgment(), _judgment(False), _judgment(), _judgment()]
+        first = self._compose("juejin", _article("母稿"), _article("技术"), json.dumps(_plan()))
+        self.assertTrue(first["gate_passed"])
+        self.assertEqual(self.images.call_count, 3)
+        self.review.side_effect = [_judgment(), {"passed": True, "score": 1.0}, {"passed": True, "score": 1.0}]
+        second = self._compose("zhihu", _article("母稿"), _article("观点"), json.dumps(_plan()))
+        self.assertFalse(second["gate_passed"])
+        self.assertNotIn("zhihu", second["assets"])
+        self.assertEqual(self.review.call_count, 7)
+
+    def test_diagram_is_replanned_if_semantic_review_fails(self):
+        self.review.side_effect = [_judgment(False), _judgment(), _judgment(), _judgment()]
+        update = {"steps": ["汇总订单", "定位商户", "检查排序"]}
+        result = self._compose("juejin", _article("母稿"), _article("实验"),
+                               json.dumps(_plan()), json.dumps(update))
+        self.assertTrue(result["gate_passed"])
+        self.assertIn("定位商户", Path(result["diagram_svg"]).read_text())
+        self.assertEqual(self.review.call_count, 4)
+
+    def test_identical_pixels_are_rejected_despite_different_metadata(self):
+        def duplicate(config, platform, topic, prompt, output, *, skip_stock=False):
+            output.write_bytes(inject_png_text_metadata(_png(6), {"attempt": str(self.images.call_count)}))
+            return {"source": "cloudflare", "path": str(output)}
+        self.images.side_effect = duplicate
+        result = self._compose("zhihu", _article("母稿"), _article("观点"), json.dumps(_plan()))
+        self.assertFalse(result["gate_passed"])
+        self.assertEqual(self.images.call_count, 3)
+
+    def test_reviewed_carousel_cover_is_identical_and_no_production_fallback(self):
+        result = self._compose("xiaohongshu", _article("母稿"), json.dumps(_spec()))
+        self.assertTrue(result["gate_passed"])
+        cover = Path(result["bundle_dir"]) / "xiaohongshu/cover.png"
+        with patch.object(cards, "render_html_batch", return_value=[_png(i, 1080, 1440) for i in range(1, 5)]):
+            pack = cards.render_xhs_carousel(self.cfg, result, cover_path=cover)
+        self.assertEqual(len(pack["cards"]), 5)
+        copied = Path(pack["cards"][0])
+        self.assertEqual(copied.read_bytes(), cover.read_bytes())
+        self.assertEqual(copied.with_suffix(".review.json").read_bytes(), cover.with_suffix(".review.json").read_bytes())
+        with self.assertRaises(PolicyViolationError):
+            cards.render_xhs_carousel(self.cfg, result, cover_path=cover, prefer_playwright=False)
+        with self.assertRaises(RuntimeError):
+            diagrams.render_excalidraw_diagram(["第一", "第二"], "流程", cover.parent / "x.svg",
+                                              png_path=cover.parent / "x.png", prefer_playwright=False)
+
+    def test_wechat_markup_does_not_inject_tags_or_unsafe_links(self):
+        rich = render_wechat_html('## 标题<script>坏</script>\n\n[链接](javascript:alert)\n\n```sql\nSELECT 1;\n```')
+        self.assertIn("<pre", rich)
+        self.assertNotIn("<script>", rich)
+        self.assertNotIn('href="javascript:', rich)
+
+    def test_plan_cannot_use_one_section_twice(self):
+        bad = _plan()
+        bad["pictures"][0]["section"] = 2
+        with self.assertRaises(ValueError):
+            articles_visuals._direction(lambda *a, **kw: json.dumps(bad), self.cfg, "测试", _article("模板"))

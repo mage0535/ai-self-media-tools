@@ -405,3 +405,177 @@ def run_all_gates(
         gates={k: asdict(v) for k, v in results.items()},
         redacted_text=working,
     )
+
+
+def body_chars(text: str) -> int:
+    text = re.sub(r"!?\[([^\]]*)\]\([^)]+\)", lambda m: "" if m[0].startswith("!") else m[1], text)
+    text = re.sub(r"https?://[^\s\u3000-\u9fff]+", "", text)
+    return len(re.findall(r"[\u3400-\u9fff]|[A-Za-z0-9]+", text))
+
+
+def check_depth(text: str, platform: str) -> dict:
+    from ..content_depth import build_content_depth_plan, validate_content_depth_plan
+    from .playbooks import get_playbook
+
+    book = get_playbook(platform)
+    prose = re.sub(r"```[\s\S]*?```", "", text)
+    sections = re.findall(r"^##[ \t]+(\S.*)", prose, re.M)
+    code = re.findall(r"^```[^\n]*\n([\s\S]+?)^```", text, re.M)
+    examples = [x for x in code if re.search(r"\b(?:SELECT|WITH|CREATE|INSERT|EXPLAIN|curl|git|python3?|print|import|def|function|const|docker|npm|pip|echo|cd|go|cargo|systemctl)\b|\w+\s*\(", x, re.I)]
+    table = re.findall(r"^\s*\|?[^|\n]+\|[^\n]+\n[ |:-]*---[ |:-]*\n(?:[^\n]*\|[^\n]+(?:\n|$)){2,}", prose, re.M)
+    checks = re.findall(r"^[ \t]*(?:[-*] +\[.\]|\d+[.、)]|[-*])\s*(.{6,})$", prose, re.M)
+    evidence = examples + table + (checks if len(checks) >= 3 else [])
+    plan = build_content_depth_plan(sections[0] if sections else "", text, evidence=evidence, platform=platform)
+    failures = validate_content_depth_plan(plan)["failures"]
+    chars = body_chars(text)
+    if not max(1500, book["min_chars"]) <= chars <= book["max_chars"]:
+        failures.append("word_count")
+    if len(set(sections)) < 3:
+        failures.append("sections")
+    if not evidence:
+        failures.append("missing_code_table_or_checklist")
+    if platform == "zhihu" and (not table or not re.search(r"https?://", text)):
+        failures.append("comparison_or_citation_missing")
+    if platform == "juejin" and not examples:
+        failures.append("missing_executable_example")
+    if not AntiSlopGate().audit(text, min_chars=1500).passed:
+        failures.append("anti_slop")
+    return dict(passed=not failures, failures=failures, chars=chars, sections=len(sections))
+
+
+def _merge(report: GateReport, name, failures, **details):
+    passed = not failures
+    report.gates[name] = {**asdict(GateResult(name, passed, 100 if passed else 0,
+                                             [{"kind": issue} for issue in failures])), **details}
+    report.passed = report.passed and passed
+    if not passed:
+        report.overall_score = 0
+
+
+def _pixels(config, path, size=None):
+    import hashlib
+    from PIL import Image
+    from .runtime import assert_in_workspace
+
+    if path.is_symlink() or not assert_in_workspace(path, config).is_file():
+        raise ValueError("unsafe_image")
+    if not AIComplianceGate.verify_media_metadata_preserved(path)["ok"]:
+        raise ValueError("art_metadata")
+    with Image.open(path) as im:
+        if im.format != "PNG" or (size and im.size != size):
+            raise ValueError("art_geometry")
+        return hashlib.sha256(im.convert("RGB").tobytes()).hexdigest()
+
+
+def _cover(config, platform, path):
+    import hashlib
+    from .playbooks import get_playbook
+
+    book = get_playbook(platform)
+    pixels = _pixels(config, path, (book["width"], book["height"]))
+    proof = path.with_suffix(".review.json")
+    if proof.is_symlink() or not proof.is_file():
+        raise ValueError("missing_cover_evidence")
+    data = json.loads(proof.read_bytes())
+    dims = data["dimensions"]
+    scores = [dims[k] for k in ("composition", "lighting", "typography", "integrity")]
+    if (data.get("platform") != platform or data.get("passed") is not True or data["model"] != "gpt-6.2-sol"
+            or data["image_observed"] is not True or not 1 <= len(data["attempts"]) <= 3
+            or not all(type(s) in (float, int) and 0 <= s <= 10 for s in scores)
+            or not 8.5 <= data["score"] == sum(scores) / 4 or data["quality"]["passed"] is not True
+            or data["quality"]["failures"] or data["sha256"] != hashlib.sha256(path.read_bytes()).hexdigest()
+            or (data["width"], data["height"]) != (book["width"], book["height"])):
+        raise ValueError("cover_review_invalid")
+    return pixels
+
+
+def audit_article_delivery(config, *, platform, title, body, cover, images, bundle, offline_only=False):
+    import hashlib
+    from ..asset_semantic_review import validate
+    from .playbooks import ARTICLES, CJK, get_playbook
+
+    if platform not in ARTICLES:
+        raise ValueError("invalid_article_account")
+    report = run_all_gates(body, platform=platform, titles=[title], auto_fix_disclosures=False,
+                           blocklist_file=config.pii_blocklist_file)
+    depth = check_depth(body, platform)
+    _merge(report, "depth", depth["failures"], chars=depth["chars"], sections=depth["sections"])
+    _merge(report, "language", [] if CJK.search(body) else ["chinese_required"])
+    errors = []
+    try:
+        seen = {_cover(config, platform, cover)}
+        rows = bundle["assets"][platform]["illustrations"]
+        if len(images) < get_playbook(platform)["min_images"] or len(images) != len(rows):
+            errors.append("illustration_count")
+        if not {"architecture", "section", "comparison"} <= {r["kind"] for r in rows}:
+            errors.append("illustration_mix")
+        for path, row in zip(images, rows, strict=True):
+            pixel = _pixels(config, path)
+            if pixel in seen or hashlib.sha256(path.read_bytes()).hexdigest() != row["sha256"]:
+                errors.append("duplicate_or_changed_image")
+            seen.add(pixel)
+            if (row["passed"] is not True or row.get("model") != "gpt-6.2-sol"
+                    or validate(row)["score"] < .72 or row["section"] not in body
+                    or body.count(f"](./{platform}/{path.name})") != 1):
+                errors.append("image_semantics")
+    except (ValueError, TypeError, KeyError, OSError):
+        errors.append("art_evidence_invalid")
+    _merge(report, "art_and_cover", errors)
+    return report
+
+
+def audit_xhs_delivery(config, *, bundle, spec, cards, offline_only=False):
+    from .playbooks import get_playbook
+    from ..cover_quality import _pixel_metrics, MIN_GRAY_STD, MIN_ENTROPY
+    from PIL import Image
+
+    platform = "xiaohongshu"
+    book = get_playbook(platform)
+    report = run_all_gates(spec["body"], platform=platform, min_chars=30, auto_fix_disclosures=False,
+                           blocklist_file=config.pii_blocklist_file, titles=spec["titles"])
+    errors = []
+    if not book["min_images"] <= len(cards) == len(spec["cards"]) <= book["max_images"]:
+        errors.append("card_count")
+    try:
+        seen = {_cover(config, platform, cards[0])}
+        for card in cards[1:]:
+            seen.add(_pixels(config, card, (book["width"], book["height"])))
+            with Image.open(card) as im:
+                metrics = _pixel_metrics(im)
+            if metrics["gray_std"] < MIN_GRAY_STD or metrics["entropy"] < MIN_ENTROPY:
+                errors.append("empty_card")
+        if len(seen) != len(cards):
+            errors.append("duplicate_card")
+    except (ValueError, KeyError, TypeError, OSError, IndexError):
+        errors.append("card_evidence_invalid")
+    _merge(report, "art_and_cover", errors)
+    return report
+
+
+def final_video_check(config, pack):
+    from .cinema_review import final_video_check as review
+
+    result = review(config, pack)
+    try:
+        _cover(config, pack["platform"], Path(pack["cover_path"]))
+    except (KeyError, TypeError, OSError, ValueError):
+        result["failures"].append("poster_revalidation")
+        result["passed"] = False
+    return result
+
+
+def acceptance(platform, files, gates, *, proof=None, video=None):
+    """Require a real draft readback or verified manual handoff, never a public publish receipt."""
+    from ..final_acceptance_matrix import validate_platform_acceptance
+    from .playbooks import get_playbook
+    book = get_playbook(platform)
+    packet = dict(platform=platform, lane=platform.removeprefix("douyin_"), artifact_manifest=sorted(files),
+                  quality_gate=bool(gates) and all(g["passed"] for g in gates),
+                  renderer="chromium", cover=next((f for f in files if f in ("cover.png", "01_封面.png")), ""),
+                  inline_images=[k for k in files if k.endswith(".png") and k.startswith(platform + "/")])
+    if video:
+        packet.update(renderer=video["renderer"], video=dict(
+            aspect_ratio="16:9" if book["width"] > book["height"] else "9:16",
+            duration=video["probe"]["duration_seconds"], audio_track=video["probe"]["channels"],
+            subtitle="captions.srt" in files, cover=packet["cover"]))
+    return validate_platform_acceptance(platform, packet, receipt={"postcheck_verified": proof is True})
