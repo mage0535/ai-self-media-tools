@@ -302,7 +302,7 @@ def _push_wechat_live_draft(config: StudioConfig, title: str, html_content: str,
 
 _ZH_TITLE = 'textarea[placeholder*="标题"]'
 _ZH_BODY = ".public-DraftEditor-content"
-_ZH_COVER = ':is(.TitleImage, .WriteIndex-titleImage, .ArticleCover, [class*="TitleImage"], [class*="ArticleCover"])'
+_ZH_COVER = ':is(.UploadPicture-wrapper, .TitleImage, .WriteIndex-titleImage, .ArticleCover, [class*="TitleImage"], [class*="ArticleCover"])'
 
 
 def _zhihu_readback(browser, storage: dict, editor_url: str, title: str, markdown: str,
@@ -399,7 +399,11 @@ def _push_zhihu_live_draft(title: str, markdown: str, storage: dict, cover_img: 
                 path = Path(tmp) / "article.md"
                 path.write_text(md, encoding="utf-8")
                 pub._import_markdown(page, path)
+            editor.locator("img").nth(len(images) - 1).wait_for(state="attached", timeout=15000)
             page.locator(_ZH_TITLE).fill(title[:100])
+            candidate = page.url.split("?")[0]
+            if re.fullmatch(r"https://zhuanlan\.zhihu\.com/p/\d+/edit", candidate):
+                editor_url = candidate
             area = page.locator(_ZH_COVER).first
             field = area.locator('input[type="file"]').first
             if field.count():
@@ -420,6 +424,10 @@ def _push_zhihu_live_draft(title: str, markdown: str, storage: dict, cover_img: 
                 return _failure("zhihu draft identity unavailable", sent=True)
             editor_url = url
         finally:
+            if not editor_url and "page" in locals():
+                candidate = page.url.split("?")[0]
+                if re.fullmatch(r"https://zhuanlan\.zhihu\.com/p/\d+/edit", candidate):
+                    editor_url = candidate
             ctx.close()
         proof = _zhihu_readback(browser, storage, editor_url, title, markdown, urls, images, cover_img)
         return _saved(editor_url, proof)
