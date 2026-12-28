@@ -1,10 +1,16 @@
 # AI Self-Media Tools
 
-[中文](README.md) | Current version `5.0.6` | [Continuous Dev Guide (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) · [连续开发文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)
+[中文](README.md) | Current version `5.0.7` | [Continuous Dev Guide (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) · [连续开发文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)
 
-Studio v5.0.6 produces platform-specific articles, carousels and videos for 11 accounts. Use MCP and a private dashboard to inspect topics, run schedules, review work and reconcile deliveries. A SQLite ledger tracks strategy versions, jobs and receipts.
+Studio v5.0.7 produces platform-specific articles, carousels and videos for 11 accounts. Use MCP and a private dashboard to inspect topics, run schedules, review work and reconcile deliveries. A SQLite ledger tracks strategy versions, jobs and receipts.
 
-## Release checks for 5.0.6
+## Narration checks for 5.0.7
+
+Use the same per-scene character or word targets for drafting and revision. Compare observed counts with their ranges and recheck the full script. Allow a third round only when all remaining errors after the first revision concern narration. Edit just the affected lines and preserve accepted scenes and visual fields. Measure speech with Edge-TTS and check final film duration separately.
+
+The targeted preparation run uses fresh model responses for Bilibili, Douyin AI and Kuaishou. Record first-round `pace_the_story` issues, revision counts and measured speech duration per account. Stop before GPU use, draft creation or cloud writes. Report this three-account check separately from full preparation acceptance.
+
+## Full preparation acceptance
 
 The same candidate and weekly plan must pass two consecutive preparation runs in separate workspaces, **11/11 accounts in each run**. Require fresh model responses and verify every preparation checkpoint. Check the master and platform copy for four editorial accounts. Check storyboards, measured narration timing and music category for seven video accounts. Stop on any failure and restart the two-run count after a fix.
 
@@ -12,15 +18,16 @@ Article leads must have 4–28 editorial units and at most 30 normalized charact
 
 ## Production control and recovery
 
-- Full acceptance uses `scope=all` and `mode=acceptance` by default. Prepare all eleven accounts before compute admission and finish every local review before the first external write. External systems cannot commit atomically. Count only `single_11` as a single-run acceptance. Report `resumed_11` separately.
-- Use `scope=today` for scheduled daily work or `scope=all` with `mode=daily` for independent delivery across accounts. Report partial results explicitly. Zero eligible films means no compute lease.
+- “开始全平台自媒体” and “开始全平台日常制作” both send `scope=all` and `mode=daily` for all eleven accounts. “开始今日自媒体” sends `scope=today` and `mode=daily` for today's Beijing schedule.
+- Daily production keeps the same quality checks and rendering process. Isolate account-specific content failures and continue with eligible accounts. Report `daily_complete` for full delivery or `partial` with the missing accounts. Shared preflight, authorization, admission and cost limits apply to the batch. Request no GPU lease without eligible videos.
+- Of these four commands, only “开始全平台验收” sends `scope=all` and `mode=acceptance`. Prepare all eleven accounts before compute admission and finish every local review before the first external write. External systems cannot commit atomically. Count only `single_11` as a single-run acceptance. Report `resumed_11` separately.
 - Only an explicit owner command in the private host can request cancellation. Disconnects do not cancel work. The sixteen MCP tools remain unchanged in number. Preserve existing drafts and cloud files. Reconcile ambiguous receipts read-only. Never resubmit while cancellation or reconciliation is pending.
-- A new request needs a new originating message ID. Authorized preparation recovery uses `resume_from` with the `scope=all`, the same mode and sources. Daily recovery also requires an explicit list of affected `accounts`. Revalidate the strategy, approvals, asset digests and gates. Recreate temporary narration without restoring in-flight inference.
+- A new request needs a new originating message ID. The four chat commands take no recovery parameters. Authorized Studio MCP recovery uses `resume_from` with `scope=all`, the original mode and the same sources. For daily recovery, list only undelivered `accounts` with no external writes started. Never resume a strict run in daily mode. Revalidate the strategy, approvals, asset digests and gates. Recreate temporary narration without restoring in-flight inference.
 - Distinguish lease release from shutdown, shared reuse and unconfirmed cleanup. Attribute shared usage only to the observed lease interval. Correct only failed script fields and recheck the complete script. Unsupported first-person experiences remain blocked.
 
-## Studio 5.0.6 production entry and receipts
+## Studio 5.0.7 production entry and receipts
 
-1. Route an authorized direct request to one `studio_run_workflow` call with `scope=all` for all eleven accounts or `scope=today` for the Beijing daily schedule and `use_llm=true`. Omit topic overrides. Research and internal previews do not authorize production. Limit delivery to three draft inboxes with readback and eight manual packages. Never auto-publish.
+1. For an authorized direct command, call `studio_run_workflow` once with the explicit `scope` and `mode` above and `use_llm=true`. Omit topic overrides. A direct MCP call with `scope=all` still defaults to strict acceptance when `mode` is omitted. Research and internal previews do not authorize production. Limit delivery to three draft inboxes with readback and eight manual packages. Never auto-publish.
 2. Persist the original `client_request_id` and use the returned 32-character `workflow_id` for `studio_job_status`. Recover a lost receipt by request ID. Use `active=true` or `recent=true` for read-only discovery. Never guess the newest job or resubmit on timeout. Stable IDs survive the ten-minute equivalence window. A 12-character `content_id` identifies a work, and `external_id` identifies a platform draft. Legacy `job_id` depends on context. Check `ok` and `error` for business errors such as `code=-32004`.
 3. Only an explicit topic override supplies `topic`, `topic_version` (e.g. `topic-8-v2`) and `evidence_urls`. Configure `STUDIO_APPROVED_TOPICS_DIR` and, in production, `STUDIO_APPROVED_TOPICS_DB`. A trusted approval service verifies official HTTPS articles and records separate production consent. Title, version, approval age and sources must match. Allow additional exact domains via private `STUDIO_TRUSTED_SOURCE_HOSTS`. Missing evidence stops work with `zhihu_evidence_required`. Keep the pet account on its own schedule.
 4. Report only recorded `progress.events` by sequence and timestamp. Rendering, review, draft readback, manifest verification, lease release and power-off are distinct. Every 5 seconds the server checks closed metering windows for shutdown evidence. A busy ledger may skip an event so GPU teardown can proceed. Reconcile unknown receipts by their original identifiers.
@@ -34,7 +41,7 @@ Accept only current, account-specific Studio receipts and gate evidence. Never s
 - Use the scheduled workflow for daily production. An external topic for `studio_generate_bundle` requires `topic_version` and `evidence_urls`. The `generate` command accepts `--topic-version` and repeated `--url` arguments. Compare current sources and review evidence before reusing any archive.
 - Require four inference steps and two motion shots per account for production. Six-step experiments are offline only. Check music before mixing, review the actual handoff text and media, and bind each upload to its final review evidence.
 
-## Start with Studio v5.0.6
+## Start with Studio v5.0.7
 
 - Run the local tests below and consult the [operations guide](skills/studio-ops/SKILL.md) and [handover](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md). Offline examples exercise the workflow only and are ineligible for production delivery.
 - Check Zhihu evidence before writing. Retry review on the original clip and track inference, transfer and review separately. The owner initiates live acceptance.
@@ -45,7 +52,7 @@ Accept only current, account-specific Studio receipts and gate evidence. Never s
 
 ## Shared GPU and motion video
 
-Studio v5.0.6 retains the 16 MCP tools, seven account templates, WeChat cross-promotion and topic-based music. Shared compute defaults to off. Before enabling `STUDIO_GPU_MODE=auto`, require every GPU entry point to use the same `STUDIO_GPU_ADMISSION_LOCK` file. The shutdown watchdog still requires a separate lease.
+Studio v5.0.7 retains the 16 MCP tools, seven account templates, WeChat cross-promotion and topic-based music. Shared compute defaults to off. Before enabling `STUDIO_GPU_MODE=auto`, require every GPU entry point to use the same `STUDIO_GPU_ADMISSION_LOCK` file. The shutdown watchdog still requires a separate lease.
 
 - The batch limit is 45 minutes from lock acquisition. A shorter budget wins. The controller must reject writes below 5 GiB of available space. On completion, error or timeout, clean the batch’s temporary artifacts, release admission and the lease, and check shutdown independently.
 - Decode the official account QR in the source, resized copy and three positions in the encoded outro. Register the Channels card, owner, version and code region privately. Check the dots and sharpness. Keep `qr_destination_verified=false` without independent confirmation.
@@ -126,7 +133,7 @@ python -m content_platform.studio.cli serve
 
 ## Legacy toolkit reference
 
-The following general utilities, channel tables, onboarding and overnight examples provide historical context. Some publishing modes are obsolete. Use the 11-account table and operations guide above for Studio v5.0.6. Never invoke legacy publishing or upload scripts from Studio.
+The following general utilities, channel tables, onboarding and overnight examples provide historical context. Some publishing modes are obsolete. Use the 11-account table and operations guide above for Studio v5.0.7. Never invoke legacy publishing or upload scripts from Studio.
 
 ## What It Solves
 

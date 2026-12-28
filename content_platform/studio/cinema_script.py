@@ -257,6 +257,11 @@ def _bounds(target):
     return (4 * target + 4) // 5, 5 * target // 4
 
 
+def _line_window(low, high, size):
+    """Equal-share guidance only. The acceptance gate is always the joined total."""
+    return (low + size - 1) // size, high // size
+
+
 def _pace_issues(budget):
     if not budget or budget["minimum"] <= budget["actual"] <= budget["maximum"]:
         return []
@@ -264,12 +269,18 @@ def _pace_issues(budget):
     short = budget["actual"] < budget["minimum"]
     counts = budget["counts"]
 
+    floor, ceiling = _line_window(budget["minimum"], budget["maximum"], len(counts))
+
     def outlier(count):
-        share = count * len(counts)
-        return share < budget["minimum"] if short else share > budget["maximum"]
+        return count < floor if short else count > ceiling
 
     return [director.StoryboardError("narration_length", f"scenes[{i}].narration", "pace_the_story")
             for i, count in enumerate(counts) if outlier(count)]
+
+
+def _editable_lines(counts, errors):
+    return [i for i in range(len(counts)) if any(
+        e.field == f"scenes[{i}].narration" or e.field.startswith(f"scenes[{i}].narration[") for e in errors)]
 
 
 def _supplements(data, budget, errors):
@@ -284,6 +295,12 @@ def _supplements(data, budget, errors):
         if (faults == ["narration_length"] and isinstance(voice, list) and len(voice) == 3
                 and re.search(r"[。！？!?]$", "".join(voice).strip())):
             extra[i] = max(8, round(budget["target"] / len(budget["counts"])) - budget["counts"][i])
+    editable = _editable_lines(budget["counts"], errors)
+    if extra:
+        fixed = budget["actual"] - sum(budget["counts"][i] for i in editable)
+        ceiling = (budget["maximum"] - fixed) // len(editable)
+        # If a useful extra sentence cannot fit, request a full rewrite of that line.
+        extra = {i: length for i, length in extra.items() if ceiling - budget["counts"][i] >= length}
     return extra
 
 
@@ -291,8 +308,7 @@ def _speech_feedback(budget, errors, supplements=None):
     if not budget or any(e.field in ("root", "scenes") for e in errors):
         return ""
     counts = budget["counts"]
-    editable = [i for i in range(len(counts)) if any(
-        e.field == f"scenes[{i}].narration" or e.field.startswith(f"scenes[{i}].narration[") for e in errors)]
+    editable = _editable_lines(counts, errors)
     text = (f" Last draft had {budget['actual']} spoken {budget['unit']}. "
             f"Required total {budget['minimum']}-{budget['maximum']}, aim for {budget['target']}. "
             f"Actual counts by zero-based scene: {counts}. ")
@@ -301,23 +317,33 @@ def _speech_feedback(budget, errors, supplements=None):
     fixed = budget["actual"] - sum(counts[i] for i in editable)
     low, high = max(1, budget["minimum"] - fixed), budget["maximum"] - fixed
     goal = min(high, max(low, round(budget["target"] * len(editable) / len(counts))))
+    # Allow for the exact contribution of frozen lines, even on a second repair.
+    floor, ceiling = _line_window(low, high, len(editable))
+    goal = min(ceiling * len(editable), max(floor * len(editable), goal))
+    per_line = min(ceiling, max(floor, round(goal / len(editable))))
     text += (f"Only revise narration in scenes {editable}. Frozen speech contributes {fixed}. "
+             "Use these updated line budgets in place of the initial per-scene suggestions. "
              f"For these editable lines together use {low}-{high}, aim for {goal} "
-             f"(about {round(goal / len(editable))} each). Keep required cues and questions.")
+             f"(about {per_line} each). Keep required cues and questions.")
     if budget["unit"] == "English words" and high > 0:
-        text += (f" Replace each selected spoken line in full with about {round(goal / len(editable))} words. "
+        text += (f" Replace each selected spoken line in full with about {per_line} words. "
                  f"Hard combined limit {high} words. Replace rather than append. "
                  "If editing the last line, use one concise question only, ending in ?")
+        for i in editable:
+            text += f" scenes[{i}] has {counts[i]} words, target {floor}-{ceiling} words."
     if budget["unit"] == "Chinese characters":
         gap = budget["minimum"] - budget["actual"]
         if gap > 0:
             text += f" 全篇现有{budget['actual']}个汉字，比最低要求少{gap}字。请补充具体可操作的细节，不能重复或凑字。"
+        elif budget["actual"] > budget["maximum"]:
+            text += f" 全篇超出上限{budget['actual'] - budget['maximum']}字。精简冗词，保留具体操作与核对依据。"
         for i in editable:
-            text += f" scenes[{i}]已有{counts[i]}字，"
+            text += f" scenes[{i}]已有{counts[i]}字，三段合计建议{floor}-{ceiling}个汉字，"
             if supplements and i in supplements:
-                text += f"仅写 supplemental_sentence 字段，新增约{supplements[i]}个汉字，完整句以句号结束。"
+                text += (f"仅写 supplemental_sentence 字段，新增约{supplements[i]}个汉字，"
+                         f"新增不超过{min(ceiling - counts[i], supplements[i] + 2)}个汉字，完整句以句号结束。")
             else:
-                text += f"重写后三段合计约{round(goal / len(editable))}个汉字，保留本场必含项。"
+                text += f"重写后三段合计约{per_line}个汉字，保留本场必含项。"
         if supplements:
             text += (" supplemental_sentence 是单独的字符串，只写新增的实操步骤或核查办法。"
                      "既有旁白保持原样，不要复述或返回该场 narration。末场补句置于原问题前，其他场置于原文后。")
@@ -690,6 +716,16 @@ def _speech_target(spec, english, strict):
     return round(seconds * (2.4 if english else 4.4))
 
 
+def _speech_only(errors):
+    # No additional calls for malformed JSON, visual, safety or metadata failures.
+    return bool(errors) and all(
+        e.code in {"narration_length", "opening_must_fit_hook", "plain_language_required",
+                   "platform_cta_mismatch", "specific_invitation_required", "ai_solution_required"}
+        and re.fullmatch(r"scenes\[\d+\]\.narration", e.field)
+        for e in errors
+    )
+
+
 def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, finops: dict, guidance: str = "") -> dict:
     english = spec["language"] == "en"
     brief = _BRIEFS.get(topic)
@@ -741,6 +777,7 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
     )
     if strict:
         low, high = _bounds(target)
+        floor, ceiling = _line_window(low, high, 5)
         counting = ("Count contractions and hyphenated words as one word." if english
                     else "Count Han characters only, excluding Latin letters, digits and punctuation.")
         solution = ("Keep all narration free of AI promotion and include 执业兽医 in the safety disclaimer. "
@@ -757,6 +794,8 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
             rhythm, sample = _ZH_CADENCE[platform]
             goals = [round(target * (i + 1) / 5) - round(target * i / 5) for i in range(5)]
             cadence = (f"{rhythm}。五场依次以{goals}个汉字为目标，每场三段拼在一起计数，只算汉字。"
+                       f"每场建议{floor}-{ceiling}个汉字，尽量写到{round(target/5)}字，全篇必须{low}-{high}个汉字。"
+                       "每场先说怎么做，再用一个短句说清判断依据。不要把标题、AI、标点和数字算进去。"
                        "首场短问后继续展开例子，第三场说明解法，末场必须保留与本例相关的问句和问号。"
                        "逐场数完再输出。示范只用于参考篇幅与结构，内容请根据本次选题另写。")
         pose = "Side view, hands poised above the bare tabletop, soft daylight."
@@ -773,7 +812,7 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
             "and the rest of the spoken line. They are joined verbatim, so include spaces and punctuation. "
             "The middle string is the anchor, a concrete phrase of 2 to 40 characters in the spoken language. "
             "Do not give a separate anchor field or translate the cue. "
-            f"Aim for {round(target / 5)} {units} per scene ({(low + 4) // 5}-{high // 5} suggested). "
+            f"Aim for {round(target / 5)} {units} per scene ({floor}-{ceiling} suggested). "
             f"This is the whole line across all three pieces, not per piece. {cadence} "
             "Spread the example, check and exception across the story. "
             "Each prompt is ONE concise positive English still composition of 8-15 words (10-360 characters). "
@@ -792,7 +831,8 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
     request = json.dumps(dict(platform=platform, topic=topic, guidance=guidance, audience=spec.get("audience"),
                               bible=director.bible_for(platform, topic)), ensure_ascii=False)
     issues, errors, data, supplements = [], [], {}, {}
-    for attempt in range(2):
+    brief_prompt, brief_request = instructions, request
+    for attempt in range(3):
         control.check()
         result = llm.complete(system_prompt=instructions, user_prompt=request, expect_json=True, temperature=0.35)
         if not result:
@@ -816,13 +856,14 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
                     story["storyboard_issues"] = issues
                 return story
         issues.extend(_diagnose(err, attempt + 1, platform, budget, data) for err in errors)
-        if not strict or attempt:
+        if not strict or attempt == 2 or (attempt == 1 and not _speech_only(errors)):
             errors[0].storyboard_issues = issues
             raise errors[0]
         # No failed model text is echoed back to the system prompt.
         supplements = _supplements(data, budget, errors)
-        request = _correction_input(config, request, data, errors, supplements)
-        instructions += _speech_feedback(budget, errors, supplements)
+        # Rebuild both messages. Never carry a stale budget, reply shape or unlocked visual into round 3.
+        request = _correction_input(config, brief_request, data, errors, supplements)
+        instructions = brief_prompt + _speech_feedback(budget, errors, supplements)
         instructions += (" Correct only these zero-based paths. Preserve array positions, using null for "
                          "unchanged scenes. In edited scenes return only corrected fields. When assigned "
                          "supplemental_sentence, supply only that extra sentence for speech. Other corrected "

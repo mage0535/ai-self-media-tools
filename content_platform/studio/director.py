@@ -457,7 +457,7 @@ def validate(story: dict, platform: str) -> None:
 
 
 def speech_issues(platform, title, lines):
-    """Index all speech errors before spending the one repair call."""
+    """Index all speech errors before each targeted repair."""
     errors = []
 
     def issue(code, index, reason):

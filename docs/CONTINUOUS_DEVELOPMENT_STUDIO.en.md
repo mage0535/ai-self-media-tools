@@ -1,10 +1,16 @@
-# AI Self-Media Tools · Studio v2 → v5.0.6 Continuous Development & Handover Guide (English)
+# AI Self-Media Tools · Studio v2 → v5.0.7 Continuous Development & Handover Guide (English)
 
 [中文版本](CONTINUOUS_DEVELOPMENT_STUDIO.zh.md) · [Documentation Index](index.md) · [Legacy Dev Log (v1.x)](CONTINUOUS_DEVELOPMENT.md) · [Main README](../README.en.md)
 
-## Real preparation checks for 5.0.6
+## Narration checks for 5.0.7
 
-Release requires **11/11 accounts in each of two consecutive runs** on the same candidate and weekly plan. Use a fresh workspace and ledger for each run. Invoke the production preparation function `_prepare_account` with `deferred=True` and `use_llm=True`. Require fresh responses. Do not combine successes from separate runs, replay checkpoints or substitute offline fixtures. Stop on any failure. After a fix, start again with run one.
+Use the same per-scene character or word targets for drafting and revision. Compare observed counts with their ranges and recheck the full script. Allow a third round only when all remaining errors after the first revision concern narration. Edit just the affected lines and preserve accepted scenes and visual fields. Measure speech with Edge-TTS and check final film duration separately.
+
+The targeted preparation run uses fresh model responses for Bilibili, Douyin AI and Kuaishou. Record first-round `pace_the_story` issues, revision counts and measured speech duration per account. Stop before GPU use, draft creation or cloud writes. Report this three-account check separately from full preparation acceptance.
+
+## Full preparation acceptance
+
+Full preparation acceptance requires **11/11 accounts in each of two consecutive runs** on the same candidate and weekly plan. Use a fresh workspace and ledger for each run. Invoke the production preparation function `_prepare_account` with `deferred=True` and `use_llm=True`. Require fresh responses. Do not combine successes from separate runs, replay checkpoints or substitute offline fixtures. Stop on any failure. After a fix, start again with run one.
 
 | Scope | Evidence required per run |
 | --- | --- |
@@ -24,15 +30,16 @@ Record the two runs separately. Neither counts as `single_11` or `resumed_11`. I
 
 ## Production control and recovery
 
-- Full acceptance uses `scope=all` and `mode=acceptance` by default. Prepare all eleven accounts before compute admission and finish every local review before the first external write. External systems cannot commit atomically. Count only `single_11` as a single-run acceptance. Report `resumed_11` separately.
-- Use `scope=today` for scheduled daily work or `scope=all` with `mode=daily` for independent delivery across accounts. Report partial results explicitly. Zero eligible films means no compute lease.
+- “开始全平台自媒体” and “开始全平台日常制作” both send `scope=all` and `mode=daily` for all eleven accounts. “开始今日自媒体” sends `scope=today` and `mode=daily` for today's Beijing schedule.
+- Daily production keeps the same quality checks and rendering process. Isolate account-specific content failures and continue with eligible accounts. Report `daily_complete` for full delivery or `partial` with the missing accounts. Shared preflight, authorization, admission and cost limits apply to the batch. Request no GPU lease without eligible videos.
+- Of these four commands, only “开始全平台验收” sends `scope=all` and `mode=acceptance`. Prepare all eleven accounts before compute admission and finish every local review before the first external write. External systems cannot commit atomically. Count only `single_11` as a single-run acceptance. Report `resumed_11` separately.
 - Only an explicit owner command in the private host can request cancellation. Disconnects do not cancel work. The sixteen MCP tools remain unchanged in number. Preserve existing drafts and cloud files. Reconcile ambiguous receipts read-only. Never resubmit while cancellation or reconciliation is pending.
-- A new request needs a new originating message ID. Authorized preparation recovery uses `resume_from` with the `scope=all`, the same mode and sources. Daily recovery also requires an explicit list of affected `accounts`. Revalidate the strategy, approvals, asset digests and gates. Recreate temporary narration without restoring in-flight inference.
+- A new request needs a new originating message ID. The four chat commands take no recovery parameters. Authorized Studio MCP recovery uses `resume_from` with `scope=all`, the original mode and the same sources. For daily recovery, list only undelivered `accounts` with no external writes started. Never resume a strict run in daily mode. Revalidate the strategy, approvals, asset digests and gates. Recreate temporary narration without restoring in-flight inference.
 - Distinguish lease release from shutdown, shared reuse and unconfirmed cleanup. Attribute shared usage only to the observed lease interval. Correct only failed script fields and recheck the complete script. Unsupported first-person experiences remain blocked.
 
-## Studio 5.0.6 production entry and receipts
+## Studio 5.0.7 production entry and receipts
 
-1. Route an authorized direct request to one `studio_run_workflow` call with `scope=all` for all eleven accounts or `scope=today` for the Beijing daily schedule and `use_llm=true`. Omit topic overrides. Research and internal previews do not authorize production. Limit delivery to three draft inboxes with readback and eight manual packages. Never auto-publish.
+1. For an authorized direct command, call `studio_run_workflow` once with the explicit `scope` and `mode` above and `use_llm=true`. Omit topic overrides. A direct MCP call with `scope=all` still defaults to strict acceptance when `mode` is omitted. Research and internal previews do not authorize production. Limit delivery to three draft inboxes with readback and eight manual packages. Never auto-publish.
 2. Persist the original `client_request_id` and use the returned 32-character `workflow_id` for `studio_job_status`. Recover a lost receipt by request ID. Use `active=true` or `recent=true` for read-only discovery. Never guess the newest job or resubmit on timeout. Stable IDs survive the ten-minute equivalence window. A 12-character `content_id` identifies a work, and `external_id` identifies a platform draft. Legacy `job_id` depends on context. Check `ok` and `error` for business errors such as `code=-32004`.
 3. Only an explicit topic override supplies `topic`, `topic_version` (e.g. `topic-8-v2`) and `evidence_urls`. Configure `STUDIO_APPROVED_TOPICS_DIR` and, in production, `STUDIO_APPROVED_TOPICS_DB`. A trusted approval service verifies official HTTPS articles and records separate production consent. Title, version, approval age and sources must match. Allow additional exact domains via private `STUDIO_TRUSTED_SOURCE_HOSTS`. Missing evidence stops work with `zhihu_evidence_required`. Keep the pet account on its own schedule.
 4. Report only recorded `progress.events` by sequence and timestamp. Rendering, review, draft readback, manifest verification, lease release and power-off are distinct. Every 5 seconds the server checks closed metering windows for shutdown evidence. A busy ledger may skip an event so GPU teardown can proceed. Reconcile unknown receipts by their original identifiers.
@@ -85,7 +92,7 @@ Verify both codes, draft permissions, topics and prior exclusions. Submit `studi
 
 ---
 
-## Studio v5.0.1 handover
+## Studio v5.0.1 historical handover
 
 Studio v5.0.1 adds exclusive GPU admission, a batch deadline, storage checks and monthly metering. It retains seven templates, owned WeChat links, topic-based music, final checks and the 16 MCP tools. The instructions below describe deployment and acceptance. Offline tests and older receipts cannot establish live motion generation or automatic shutdown.
 

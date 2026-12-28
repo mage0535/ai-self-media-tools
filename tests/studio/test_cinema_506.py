@@ -111,13 +111,13 @@ class Cinema506(TestCase):
 
         for repeated in [details[0], details[0] + details[1], "".join(lines[1])]:
             with self.assertRaisesRegex(director.StoryboardError, "narration_length"):
-                self.run_plan(account, story, {"scenes": [{"supplemental_sentence": repeated}] * 5})
+                self.run_plan(account, story, {"scenes": [{"supplemental_sentence": repeated}] * 5}, {})
         correction["scenes"][0]["supplemental_sentence"] = "坏的句子{格式}。"
         with self.assertRaisesRegex(director.StoryboardError, "invalid_storyboard_text"):
             self.run_plan(account, story, correction)
         with self.assertRaisesRegex(director.StoryboardError, "narration_length"):
-            self.run_plan(account, story, {"scenes": [dict(narration=lines[0])] * 5})
-        self.assertEqual(self.complete.call_count, 2)
+            self.run_plan(account, story, {"scenes": [dict(narration=lines[0])] * 5}, {})
+        self.assertEqual(self.complete.call_count, 3)
 
     def test_one_character_deficit_only_opens_one_narration(self):
         budget = dict(actual=119, minimum=120, target=150, maximum=187,
@@ -181,17 +181,17 @@ class Cinema506(TestCase):
         self.assertNotIn("scenes[2].narration", data["fixed_fields"])
         self.assertNotIn("Look over the grocery", str(second))
         with self.assertRaisesRegex(director.StoryboardError, "ai_solution_required"):
-            self.run_plan(account, broken, broken)
-        self.assertEqual(self.complete.call_count, 2)
+            self.run_plan(account, broken, broken, broken)
+        self.assertEqual(self.complete.call_count, 3)
 
-    def test_still_over_budget_after_repair_blocks_before_a_third_call(self):
+    def test_still_over_budget_after_repair_blocks_before_a_fourth_call(self):
         broken = draft("kuaishou")
         broken["scenes"][2]["narration"][2] += "再看看食材。" * 12
         with self.assertRaisesRegex(director.StoryboardError, "narration_length") as exc:
-            self.run_plan("kuaishou", broken, broken)
-        self.assertEqual(self.complete.call_count, 2)
+            self.run_plan("kuaishou", broken, broken, broken)
+        self.assertEqual(self.complete.call_count, 3)
         last = exc.exception.storyboard_issues[-1]
-        self.assertEqual(last["attempt"], 2)
+        self.assertEqual(last["attempt"], 3)
         self.assertEqual(last["speech"]["unit"], "Chinese characters")
         self.assertGreater(last["speech"]["actual"], last["speech"]["maximum"])
 
@@ -289,7 +289,7 @@ class Cinema506(TestCase):
                     with self.assertRaises(director.StoryboardError):
                         script.plan(SimpleNamespace(require_wan_motion=True), account, "other",
                                     get_playbook(account), True, {})
-                    self.assertEqual(call.call_count, 2)
+                    self.assertEqual(call.call_count, 3 if account == "kuaishou" else 2)
                     self.assertIn("reply_shape", json.loads(call.call_args.kwargs["user_prompt"]))
         for value in ("replacement", "beforespoken cueafter", "桌面上。另写本场独有的实操细节。"):
             with self.assertRaisesRegex(director.StoryboardError, "placeholder"):
@@ -308,3 +308,76 @@ class Cinema506(TestCase):
         with self.assertRaises(director.StoryboardError) as denied:
             self.run_plan("tiktok", broken, broken)
         self.assertTrue(any("repeated_shot" in e["error"] and e["attempt"] == 2 for e in denied.exception.storyboard_issues))
+
+    def test_pacing_diagnosis_uses_shared_total_and_equal_shares(self):
+        for account, counts, interval, opened in [
+            ("bilibili", [44, 44, 42, 45, 38], (46, 70), [0, 1, 2, 3, 4]),
+            ("douyin_ai", [19, 28, 26, 33, 24], (28, 43), [0, 2, 4]),
+            ("kuaishou", [23, 23, 23, 20, 23], (24, 37), [0, 1, 2, 3, 4]),
+            ("kuaishou", [38, 39, 40, 37, 39], (24, 37), [0, 1, 2, 4]),
+        ]:
+            with self.subTest(account=account, total=sum(counts)):
+                target = script._speech_target(get_playbook(account), False, True)
+                data = {"scenes": [dict(narration=["测" * (count-2), "示例", " AI。"]) for count in counts]}
+                budget = script._speech_budget(data, False, target)
+                self.assertEqual(script._line_window(*script._bounds(target), 5), interval)
+                self.assertEqual(budget["counts"], counts)
+                errors = script._pace_issues(budget)
+                self.assertEqual([e.field for e in errors], [f"scenes[{i}].narration" for i in opened])
+                prompt = script._speech_feedback(budget, errors, script._supplements(data, budget, errors))
+                for i in opened:
+                    self.assertIn(f"scenes[{i}]已有{counts[i]}字，三段合计建议", prompt)
+                for boundary in script._bounds(target):
+                    self.assertEqual(script._pace_issues(dict(budget, actual=boundary)), [])
+
+    def test_short_then_long_rebuilds_only_outstanding_speech(self):
+        initial = draft("kuaishou")
+        for i, (row, count) in enumerate(zip(initial["scenes"], [23, 23, 23, 20, 23], strict=True)):
+            lead = ["晚餐怎么搭？", "查看", "问 AI", "搭配", "还缺什么？"][i]
+            spoken = [lead, "食材", "。"]
+            current = script._speech_budget({"scenes": [dict(narration=spoken)] * 5}, False, 150)
+            spoken[-1] = "菜" * (count - current["counts"][0]) + "。"
+            row["narration"] = spoken
+        extra = {"scenes": [dict(supplemental_sentence=ch * size + "。")
+                            for ch, size in zip("甲乙丙丁戊", [15, 16, 17, 17, 16], strict=True)]}
+        final = draft("kuaishou")
+        final["scenes"][3]["narration"] = ["错误", "替换", "已合格场次。"]
+        for row in final["scenes"]:
+            row.update(prompt="UNWANTED", motion={}, headline="UNWANTED")
+        result = self.run_plan("kuaishou", initial, extra, final)
+        self.assertEqual(self.complete.call_count, 3)
+        calls = [c.kwargs for c in self.complete.call_args_list]
+        self.assertIn("每场建议24-37个汉字", calls[0]["system_prompt"])
+        self.assertIn("Last draft had 112", calls[1]["system_prompt"])
+        self.assertIn("Last draft had 193", calls[2]["system_prompt"])
+        self.assertNotIn("Last draft had 112", calls[2]["system_prompt"])
+        self.assertNotIn("supplemental_sentence", calls[2]["user_prompt"])
+        shape = json.loads(calls[2]["user_prompt"])["reply_shape"]["scenes"]
+        self.assertIsNone(shape[3])
+        self.assertEqual([list(v) for v in shape if v], [["narration"]] * 4)
+        self.assertEqual(result["scenes"][3]["narration"], "".join(initial["scenes"][3]["narration"]) + "丁" * 17 + "。")
+        for earlier, later in zip(initial["scenes"], result["scenes"], strict=True):
+            for key in ("prompt", "headline", "action"):
+                self.assertEqual(earlier[key], later[key])
+        director.validate(result, "kuaishou")
+
+    def test_mixed_visual_and_speech_failure_has_no_third_call(self):
+        bad = draft("kuaishou")
+        bad["scenes"][3]["prompt"] = bad["scenes"][1]["prompt"]
+        bad["scenes"][2]["narration"][2] += "核对食材。" * 18
+        with self.assertRaises(director.StoryboardError) as failure:
+            self.run_plan("kuaishou", bad, bad)
+        self.assertEqual(self.complete.call_count, 2)
+        for reason in ("narration_length", "repeated_shot"):
+            self.assertTrue(any(reason in e["error"] for e in failure.exception.storyboard_issues))
+
+    def test_uneven_frozen_voice_never_requests_an_impossible_supplement(self):
+        budget = dict(actual=119, minimum=120, target=150, maximum=187,
+                      counts=[68, 23, 8, 9, 11], unit="Chinese characters")
+        errors = script._pace_issues(budget)
+        extra = script._supplements(draft("kuaishou"), budget, errors)
+        self.assertNotIn(1, extra)
+        note = script._speech_feedback(budget, errors, extra)
+        self.assertIn("about 29 each", note)
+        self.assertIn("合计约29个汉字", note)
+        self.assertNotIn("新增不超过6个汉字", note)

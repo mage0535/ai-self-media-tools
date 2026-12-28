@@ -272,6 +272,54 @@ class Reliability(unittest.TestCase):
                 last = operations.run_workflow(self.config, self.ledger, "all")
             self.assertEqual(last["error"], "batch_local_gate_failed")
 
+    def test_29_kuaishou_not_ready_isolated_and_repaired_once(self):
+        sent = []
+        blocked = {"kuaishou"}
+
+        def prepare(*args, **kwargs):
+            name = kwargs.get("platform") or kwargs["platforms"][0]
+            ready = name not in blocked
+            result = dict(gate_passed=ready, job_id="a" * 12)
+            if not ready:
+                result.update(ok=False, status="blocked", error="storyboard:narration_length")
+            return Mock(ready=ready, result=result, error=None)
+
+        def deliver(name, bundle, *args, **kwargs):
+            if not bundle["gate_passed"]:
+                return bundle
+            sent.append(name)
+            ids = {"juejin": "juejin:42", "wechat": "wechat:sample", "zhihu": "https://zhuanlan.zhihu.com/p/42/edit"}
+            return dict(ok=True, job_id=bundle["job_id"], archive_status="verified",
+                        status="draft_saved" if name in ids else "manual_pack_ready",
+                        external_id=ids.get(name), readback={"verified": True})
+
+        def run(key, mode="daily", **params):
+            wid = self.queue(key, mode=mode, **params)["workflow_id"]
+            jobs._run(self.config, self.ledger, wid, "all", dict(mode=mode, **params))
+            return self.status(wid)
+
+        with (patch.object(operations, "_preflight", return_value=""),
+              patch.object(operations, "compose_master_and_adaptations", side_effect=prepare),
+              patch.object(operations, "build_video_pack", side_effect=prepare),
+              patch.object(production, "run_batch") as batch,
+              patch.object(operations, "push_platform_draft", side_effect=deliver),
+              patch.object(operations, "_deliver_video", side_effect=lambda *a, **kw: deliver(a[4], a[2]))):
+            strict = run("strict", "acceptance")
+            self.assertEqual(strict["result"]["error"], "batch_preflight_failed")
+            self.assertEqual(strict["result"]["succeeded"], 0)
+            batch.assert_not_called()
+            self.assertFalse(sent)
+            daily = run("daily")
+            self.assertEqual((daily["status"], daily["result"]["succeeded"]), ("partial", 10))
+            self.assertCountEqual(sent, set((*operations.DRAFTS, operations.XHS, *operations.VIDEO_PLATFORMS)) - blocked)
+            blocked.clear()
+            duplicate = run("duplicate", resume_from=daily["workflow_id"], accounts=["bilibili"])
+            self.assertEqual(duplicate["status"], "failed")
+            batch.assert_called_once()
+            repaired = run("repair", resume_from=daily["workflow_id"], accounts=["kuaishou"])
+            self.assertEqual((repaired["status"], repaired["result"]["total"]), ("succeeded", 1))
+            self.assertEqual(sent[10:], ["kuaishou"])
+
     def test_30_checkpoint_digest_and_version(self):
         slot = {"platform": "wechat", "topic": "article"}
         def plan(parent, version=1):
