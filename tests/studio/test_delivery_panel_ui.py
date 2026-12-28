@@ -163,6 +163,38 @@ class DeliveryPanelTests(unittest.TestCase):
         tab.locator('button[data-platform="all"]').click()
         self.assert_cards("today", "retired")
 
+    def test_cover_grid_limits_parallel_requests_and_reuses_loaded_images(self):
+        tab = self.tab
+        pending = []
+        seen = []
+        self.items = [dict(_work(f"grid{i}", "2026-01-02"), has_cover=True) for i in range(6)]
+        tab.set_viewport_size({"width": 1560, "height": 1800})
+
+        def hold_pair(route):
+            seen.append(route.request.url)
+            pending.append(route)
+            if len(pending) == 2:
+                while pending:
+                    pending.pop().fulfill(content_type="image/svg+xml",
+                                          body='<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>')
+
+        tab.route("**/thumbnail/grid*/zhihu", hold_pair)
+        tab.evaluate("""() => {
+          window.peak = 0;
+          const proto = HTMLImageElement.prototype, src = Object.getOwnPropertyDescriptor(proto, 'src');
+          Object.defineProperty(proto, 'src', {...src, set(url) {
+            src.set.call(this, url);
+            window.peak = Math.max(window.peak, document.querySelectorAll('img[src]:not(.loaded)').length);
+          }});
+        }""")
+        tab.locator("#refresh").click()
+        tab.wait_for_function("document.querySelectorAll('#delivery-list img.loaded').length===6")
+        self.assertEqual(tab.evaluate("window.peak"), 2)
+        tab.locator('button[data-platform="zhihu"]').click()
+        tab.locator('button[data-platform="all"]').click()
+        self.assertEqual(tab.locator("#delivery-list img.loaded").count(), 6)
+        self.assertEqual(len(seen), 6)
+
     def test_mobile_missing_covers_do_not_request_thumbnails(self):
         tab = self.tab
         tab.set_viewport_size({"width": 390, "height": 844})

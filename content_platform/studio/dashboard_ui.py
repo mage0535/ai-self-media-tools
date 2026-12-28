@@ -213,19 +213,47 @@ function metricsForm(item){
   }))
 }
 const deliveryState={range:'all',start:'',end:'',history:false,platform:'all'};
+// A burst of full-grid requests can starve the shared dashboard and MCP server.
+const covers=new WeakMap(),pendingCovers=new Set();
+let loadingCovers=0;
+function pumpCovers(){
+ for(const img of pendingCovers){
+  if(loadingCovers>=2)return;
+  pendingCovers.delete(img);
+  if(!img.isConnected||img.hasAttribute('src'))continue;
+  coverObserver.unobserve(img);loadingCovers++;
+  img.src=img.dataset.preview
+ }
+}
+const coverObserver=new IntersectionObserver(entries=>{
+ for(const {target,isIntersecting} of entries){
+  if(isIntersecting)pendingCovers.add(target);else pendingCovers.delete(target)
+ }
+ pumpCovers()
+},{rootMargin:'400px'});
+function resetCovers(){coverObserver.disconnect();pendingCovers.clear()}
+function coverImage(item,placeholder){
+ if(!covers.has(item)){
+  const img=el('img','cover');img.alt='作品封面';
+  img.dataset.preview='/api/dashboard/thumbnail/'+encodeURIComponent(item.job_id)+'/'+encodeURIComponent(item.platform);
+  img.onload=img.onerror=event=>{
+   if(event.type==='load')img.classList.add('loaded');
+   else{item.has_cover=false;img.replaceWith(placeholder)}
+   loadingCovers--;pumpCovers()
+  };
+  covers.set(item,img)
+ }
+ const img=covers.get(item);
+ if(!img.hasAttribute('src'))coverObserver.observe(img);
+ return img
+}
 function deliveryCard(item){
  const card=box();card.dataset.jobId=item.job_id;
  const title=el('div','',dim(lab(item.platform)+' · '+(item.created_day||'日期未知')),el('h3','',item.title||'未命名作品'));
  const heading=row(title);heading.classList.add('work');
  const placeholder=el('span','cover cover-placeholder',lab(item.platform));
  placeholder.dataset.account=item.platform;placeholder.setAttribute('aria-hidden','true');
- if(item.has_cover&&item.job_id&&item.platform){
-  const img=el('img','cover');img.alt='作品封面';img.loading='lazy';
-  img.onload=()=>img.classList.add('loaded');
-  img.onerror=()=>{item.has_cover=false;img.replaceWith(placeholder)};
-  heading.prepend(img);
-  img.src='/api/dashboard/thumbnail/'+encodeURIComponent(item.job_id)+'/'+encodeURIComponent(item.platform)
- }else heading.prepend(placeholder);
+ heading.prepend(item.has_cover&&item.job_id&&item.platform?coverImage(item,placeholder):placeholder);
  const tags=row(tag(item.published?'已标记发布':lab(item.status)),tag('归档 · '+lab(item.archive_status),['verified','synced','archived'].includes(item.archive_status)?'good':''));
  if(!item.is_current)tags.append(tag(item.history_reason||'历史记录','warn'));
  if(item.jianying_ready)tags.append(tag('剪映就绪','good'));
@@ -313,7 +341,7 @@ function deliveries(data){
   const all=state.platform==='all',visible=all?rows:rows.filter(x=>x.platform===state.platform);
   summary.hidden=all||invalid;summary.replaceChildren(...(summary.hidden?[]:deliverySummary(state.platform,visible)));
   count.textContent=invalid?'':'共 '+visible.length+' 份作品';
-  list.replaceChildren(...visible.map(deliveryCard));
+  resetCovers();list.replaceChildren(...visible.map(deliveryCard));
   if(!invalid&&!visible.length)list.append(empty('当前筛选没有作品，试试其他日期、平台或包含历史记录。'))
  }
  applyRange();draw();
@@ -488,7 +516,7 @@ function audit(data){
 }
 const views={overview,deliveries,metrics,strategy,audit},nav={};
 async function load(name){
- clearTimeout(poll);const id=++generation;current=name;
+ resetCovers();clearTimeout(poll);const id=++generation;current=name;
  for(const [k,b] of Object.entries(nav))b.setAttribute('aria-current',String(k===name));
  $('h1').textContent=panels[name];root.replaceChildren(empty('正在读取工作台…'));
  try{const data=await api(name);if(id===generation)root.replaceChildren(...views[name](data))}

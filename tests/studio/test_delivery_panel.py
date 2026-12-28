@@ -1,5 +1,6 @@
 """Delivery projections against a real temporary ledger and local handoffs."""
 import hashlib
+from io import BytesIO
 import json
 import os
 import tempfile
@@ -123,6 +124,16 @@ class DeliveryPanelTests(unittest.TestCase):
         items = Dashboard(cfg, self.ledger).read("deliveries")["items"]
         self.assertTrue(all(i["metrics"]["views"] is None for i in items))
         self.assertEqual([i["metrics"]["likes"] for i in items if i["is_current"]], [2])
+
+    def test_large_preview_is_bounded_and_preserves_the_original(self):
+        file = self.ws / "cover.png"
+        Image.new("RGB", (1080, 1440), "orange").save(file)
+        original = file.read_bytes()
+        self.archive("large", cover_path=str(file))
+        mime, data = self.panel.thumbnail("large", "zhihu")
+        self.assertEqual(mime, "image/jpeg")
+        self.assertEqual(Image.open(BytesIO(data)).size, (192, 256))
+        self.assertEqual(file.read_bytes(), original)
 
     def test_cover_validation_and_invalidation(self):
         file = self.ws / "test.jpg"

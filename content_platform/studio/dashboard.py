@@ -39,20 +39,25 @@ def _safe_link(link: Any) -> str:
     return ""
 
 
-@lru_cache(maxsize=512)
-def _image_type(file: Path, fingerprint: tuple, checksum: str) -> str:
-    """Cache only validation results for the same inode, size and change times."""
+@lru_cache(maxsize=256)
+def _preview(file: Path, fingerprint: tuple, checksum: str) -> tuple[str, bytes] | None:
+    """Cache bounded previews only while the source identity and change times match."""
     data = file.read_bytes()
     if len(data) != fingerprint[2] or (checksum and hashlib.sha256(data).hexdigest() != checksum):
-        return ""
+        return None
     with Image.open(BytesIO(data), formats=("PNG", "JPEG", "WEBP")) as image:
         if image.width * image.height > 16_000_000:
-            return ""
+            return None
         image.load()
-        return Image.MIME[image.format]
+        if image.width <= 192 and image.height <= 256 and len(data) <= 64_000:
+            return Image.MIME[image.format], data
+        image.thumbnail((192, 256), Image.Resampling.LANCZOS)
+        buffer = BytesIO()
+        image.convert("RGB").save(buffer, format="JPEG", quality=86)
+        return "image/jpeg", buffer.getvalue()
 
 
-def _cover(config: StudioConfig, item: dict[str, Any]) -> tuple[Path, str] | None:
+def _cover(config: StudioConfig, item: dict[str, Any]) -> tuple[str, bytes] | None:
     from .operations import archive_folder, archive_problem
 
     if not item.get("job_id") or not item.get("platform"):
@@ -78,9 +83,7 @@ def _cover(config: StudioConfig, item: dict[str, Any]) -> tuple[Path, str] | Non
         if not file.is_file() or not 0 < stat.st_size <= 8_000_000 or (hashes and file.name not in hashes):
             return None
         fingerprint = stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
-        mime = _image_type(file, fingerprint, hashes.get(file.name, ""))
-        if mime:
-            return file, mime
+        return _preview(file, fingerprint, hashes.get(file.name, ""))
     except (OSError, ValueError, RuntimeError, TypeError, AttributeError, SyntaxError, Image.DecompressionBombError):
         pass
     return None
@@ -212,10 +215,7 @@ class Dashboard:
                 continue
             cover = _cover(self.config, item)
             if cover:
-                try:
-                    return cover[1], cover[0].read_bytes()
-                except OSError:
-                    break
+                return cover
         raise KeyError("thumbnail")
 
     def read(self, path: str) -> dict[str, Any]:
