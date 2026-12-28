@@ -289,6 +289,10 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True) -> di
                                              else bundle.get("assets", {}).get(platform, {})))
             item.update({k: result[k] for k in ("status", "draft_url", "paste_summary", "archive_status", "error",
                                                   "visual_recipe") if k in result})
+            if platform in VIDEO_PLATFORMS and result.get("error") == "narration:speech_duration_out_of_range":
+                timing = result.get("tts", {})
+                if timing.get("seconds"):
+                    item.update(narration_seconds=round(sum(timing["seconds"]), 3), narration_rate=timing["rate"])
             item["ok"] = bool(result.get("ok") and result.get("archive_status") == "verified")
         except Exception as exc:
             _LOG.warning("workflow failed account=%s error=%s", platform, type(exc).__name__)

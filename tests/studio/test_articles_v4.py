@@ -25,6 +25,9 @@ def _png(number, width=960, height=540):
     return inject_png_text_metadata(buf.getvalue(), {"AI-Assisted": "true", "Standard": "GB-45438-2025"})
 
 
+_SQLITE_SOURCE = "https://www.sqlite.org/eqp.html"
+
+
 def _article(name):
     intro = f"# {name}的订单复核\n\n订了两次，怎么找出多出来的那一笔？\n\n"
     sections = []
@@ -37,7 +40,7 @@ def _article(name):
                 "先核对再删除。\n\n"
             )
         sections.append(section)
-    return intro + "".join(sections) + "```sql\nSELECT 1;\n```\n\n| 维度 | 实例 |\n| --- | --- |\n| 排序 | 倒序 |\n| 数量 | 五行 |\n\nhttps://www.sqlite.org/eqp.html"
+    return intro + "".join(sections) + "```sql\nSELECT 1;\n```\n\n| 维度 | 实例 |\n| --- | --- |\n| 排序 | 倒序 |\n| 数量 | 五行 |\n\n" + _SQLITE_SOURCE
 
 
 def _plan():
@@ -98,7 +101,46 @@ class ArticleTests(TestCase):
 
     def _compose(self, platform, *raw):
         self.complete.side_effect = [LLMResponse(r, "test", "fixture") for r in raw]
-        return composer.compose_master_and_adaptations(self.cfg, topic="怎么核对重复订单", platforms=[platform], use_llm=True)
+        return composer.compose_master_and_adaptations(
+            self.cfg, topic="怎么核对重复订单", platforms=[platform], use_llm=True,
+            evidence_urls=[_SQLITE_SOURCE] if platform == "zhihu" else ())
+
+    def test_zhihu_calendar_slot_gets_scoped_source_and_rejects_unsupported_links(self):
+        topic = "周报里待确认的事怎样用 AI 查错？"
+        source = articles._ACCURACY_SOURCE
+        raw = _article("观点")
+        good = raw.replace(_SQLITE_SOURCE, f"重要信息应回到可靠来源核实。[帮助中心]({source})。")
+        self.complete.side_effect = [LLMResponse(r, "test", "fixture") for r in (
+            _article("母稿").replace(_SQLITE_SOURCE, ""), raw, good.replace("| 数量 | 五行 |", ""),
+            good, json.dumps(_plan()))]
+        result = composer.compose_master_and_adaptations(self.cfg, topic=topic, platforms=["zhihu"], use_llm=True)
+        self.assertTrue(result["gate_passed"], result["gates"]["zhihu"]["gates"]["native_editorial"])
+        self.assertEqual(result["evidence_urls"], [source])
+        prompts = [call.kwargs["user_prompt"] for call in self.complete.call_args_list]
+        self.assertIn(source, prompts[1])
+        self.assertIn("不可作为模拟案例", prompts[1])
+        self.assertIn("删除资料中没有的链接", prompts[2])
+        self.assertIn("至少两行数据的 Markdown 对比表", prompts[3])
+        self.assertIn(source, (Path(result["bundle_dir"]) / "zhihu.md").read_text())
+
+    def test_zhihu_requires_relevant_evidence_even_if_model_supplies_url(self):
+        privacy = gates.EnterprisePIIGate(None)
+        self.assertEqual(articles._zhihu_material("AI 误判", [_SQLITE_SOURCE], privacy), ([_SQLITE_SOURCE], ""))
+        for topic in ("纸袋如何收纳", "AI 绘制风景", "怎样核对收据"):
+            self.assertEqual(articles._zhihu_material(topic, [], privacy), ([], ""))
+        self.complete.side_effect = [LLMResponse(_article("母稿"), "test", "fixture")]
+        result = composer.compose_master_and_adaptations(self.cfg, topic="纸袋如何收纳", platforms=["zhihu"], use_llm=True)
+        self.assertFalse(result["gate_passed"])
+        self.assertIn("zhihu_evidence_required", result["gates"]["zhihu"]["gates"]["article_generation"]["hints"])
+        self.poster.assert_not_called()
+
+    def test_zhihu_rejects_invented_address_or_missing_citation_despite_valid_table(self):
+        for invalid in ("", _SQLITE_SOURCE + "/unexpected", "[外部](" + articles._ACCURACY_SOURCE + ")"):
+            raw = _article("观点").replace(_SQLITE_SOURCE, invalid)
+            result = self._compose("zhihu", _article("母稿"), raw, raw, raw)
+            self.assertFalse(result["gate_passed"])
+            self.assertFalse(result["gates"]["zhihu"]["gates"]["native_editorial"]["passed"])
+        self.poster.assert_not_called()
 
     def test_rewrite_single_account_and_all_assets_are_bound(self):
         result = self._compose("wechat", "内容不足", _article("母稿"), _article("读者"), json.dumps(_plan()))

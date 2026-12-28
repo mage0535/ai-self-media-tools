@@ -18,6 +18,7 @@ Studio v5.0.1 retains the 16 MCP tools, seven account templates, WeChat cross-pr
 
 - The batch limit is 45 minutes from lock acquisition. A shorter budget wins. The controller must reject writes below 5 GiB of available space. On completion, error or timeout, clean the batch’s temporary artifacts, release admission and the lease, and check shutdown independently.
 - For motion acceptance, set `STUDIO_REQUIRE_WAN_MOTION=true` only for that workflow. Submit `scope=all` once via `studio_run_workflow` and follow the original job. Missing or unapproved action clips block video delivery. Normal operation still allows fallback edits subject to the existing gates.
+- For a separately authorized rerun, select new article topics. Set `STUDIO_EXCLUDE_DRAFT_JOBS` in that process only to a comma-separated list of saved or unresolved article job IDs. Before upload, Studio checks the original packets and intents. It blocks unverifiable evidence, normalized title duplicates and five-character overlap covering at least 80% of the shorter body. Keep and account for each run separately.
 - Monthly GPU estimates combine confirmed power windows in Beijing time at CNY 2.05 per hour. Configure a private log using `STUDIO_GPU_BILLING_PATH`. Investigate missing, open or invalid records and check actual charges with the provider.
 
 - The director splits keyframes and motion instructions across five acts. Review the first, middle and last frames of every clip. Reject any clip with a dimension below 8.5.

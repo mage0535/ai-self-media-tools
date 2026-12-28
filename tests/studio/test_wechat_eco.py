@@ -146,6 +146,15 @@ class WechatFollowTests(unittest.TestCase):
         wait.assert_called_once()
 
     @patch.object(publishers.time, "sleep")
+    def test_changed_cdn_pixels_must_still_pass_full_comparison(self, wait):
+        with patch.object(publishers, "verify_remote", side_effect=ValueError("rewritten image pixels differ")):
+            result = self.send()
+        self.assertIn("article_media_rewrite", result["error"])
+        self.assertEqual(result["status"], "unconfirmed")
+        self.assertEqual(self.calls, ["token", "draft/add", "draft/get", "draft/get"])
+        wait.assert_called_once()
+
+    @patch.object(publishers.time, "sleep")
     def test_media_failure_retains_identity_without_resending(self, wait):
         with patch.object(publishers, "verify_remote", side_effect=ConnectionError()):
             result = self.send()

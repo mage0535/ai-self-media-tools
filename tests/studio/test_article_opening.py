@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from content_platform.studio import articles, gates
-from tests.studio.test_articles_v4 import _article, _spec
+from tests.studio.test_articles_v4 import _SQLITE_SOURCE, _article, _spec
 
 
 class ArticleOpeningTests(unittest.TestCase):
@@ -16,7 +16,7 @@ class ArticleOpeningTests(unittest.TestCase):
     def draft(self, platform, *replies):
         request = Mock(side_effect=replies)
         _, body, report = articles._rewrite(request, self.cfg, platform, "enterprise_admin_ai",
-                                           "怎么找重复订单", "对照两张小票", [])
+                                           "怎么找重复订单", "对照两张小票", [], evidence_urls=[_SQLITE_SOURCE])
         prompts = [call.args[0] for call in request.call_args_list]
         self.assertTrue(all("15字以内" in p and "问号" in p for p in prompts))
         return prompts, body, report

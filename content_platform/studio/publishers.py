@@ -20,6 +20,7 @@ from .config import PolicyViolationError, StudioConfig, load_env_key_values
 from .delivery import (
     archive,
     confirm_draft,
+    draft_exclusion_reason,
     gate_summary,
     release_unsent,
     remember,
@@ -396,8 +397,19 @@ def _push_wechat_live_draft(config: StudioConfig, title: str, html_content: str,
                 proof = verify_remote("wechat", visible=html_parts(rich)[0], actual=actual, expected=urls, images=images,
                                       cover=cover_img, cover_url=cover_url)
                 return _saved(external_id, {**proof, **card})
-            except (OSError, http.client.HTTPException):
+            except (OSError, http.client.HTTPException, ValueError) as exc:
+                # Only re-read a saved article. Some CDN replicas lag behind
+                # draft storage. Require the *entire* comparison again.
+                if isinstance(exc, ValueError) and stage != "article_media":
+                    raise
                 if attempt:
+                    if isinstance(exc, ValueError):
+                        code = {"rewritten image pixels differ": "rewrite",
+                                "remote image differs from the reviewed original": "pixels",
+                                "invalid draft image geometry": "geometry",
+                                "incomplete draft readback": "incomplete",
+                                "duplicate remote draft media": "duplicate"}.get(str(exc), "invalid")
+                        stage += "_" + code
                     raise
                 time.sleep(2)
     except (OSError, http.client.HTTPException, TypeError, ValueError, KeyError, AttributeError, Image.DecompressionBombError) as exc:
@@ -590,6 +602,8 @@ def _push_zhihu_live_draft(title: str, markdown: str, storage: dict, cover_img: 
 def _push_reviewed(config, store, *, platform, packet, pkt_path, files, bundle, checks, scores) -> dict:
     """Send only the reviewed packet. Reuse an ID only with evidence for these exact assets."""
     job_id, title = bundle["job_id"], packet["title"]
+    if reason := draft_exclusion_reason(config, store, platform, packet):
+        return {"ok": False, "platform": platform, "status": "blocked", "error": reason}
     if platform in {"juejin", "zhihu"}:
         cstr, storage = _resolve_cookie_storage(config, platform)
         ready = bool(cstr and storage)
@@ -808,6 +822,8 @@ def push_platform_draft(
         except (OSError, ValueError, RuntimeError, Image.DecompressionBombError):
             return blocked("invalid_wechat_follow_card")
     pkt_path = assert_in_workspace(root / f"{plat}_draft_packet.json", config)
+    if config.exclude_draft_jobs and pkt_path.exists():
+        return {"ok": False, "platform": plat, "status": "blocked", "error": "draft_packet_exists"}
     atomic_write_text(pkt_path, json.dumps(packet, ensure_ascii=False, indent=2))
     if preview:
         return {"ok": True, "platform": plat, "mode": "draft-packet", "status": "draft_packet_ready",

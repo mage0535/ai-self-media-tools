@@ -80,7 +80,9 @@ def bible_for(platform: str, topic: str) -> dict:
                 camera="35mm lens with shallow depth of field", style=style)
 
 
-def instructions(platform: str) -> str:
+def instructions(platform: str, *, embedded_anchor: bool = False) -> str:
+    anchor = ("Use the middle narration fragment as the exact physical cue. " if embedded_anchor
+              else "For each scene add anchor (a short exact phrase from that narration identifying the physical cue). ")
     limit = "six English words" if platform in ENGLISH else "ten Chinese characters"
     solution = ("a safe, repeatable pet care demonstration without mentioning AI"
                 if platform == "douyin_pet" else "an AI demonstration with AI named in the third narration")
@@ -89,8 +91,8 @@ def instructions(platform: str) -> str:
         f"Begin narration with a direct question of at most {limit} ending in a question mark. "
         f"Act out the practical problem, show {solution}, then compare the result and show relief. "
         "Close with a question specific to this account and example. "
-        "For each scene add anchor (a short exact phrase from that narration identifying the physical cue) "
-        "and action (three short English sentences, one successive visible physical action per sentence, "
+        f"{anchor}For each scene add action (three short English sentences, one successive visible physical "
+        "action per sentence, "
         "each in simple present tense illustrating the phrase. Describe the same continuous event). "
         "In prompt describe the initial still pose and its concrete prop in English. "
         "Repeat the prop noun verbatim in action with a visible verb such as taps, lifts, turns, opens or points. "

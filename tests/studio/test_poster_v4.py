@@ -125,6 +125,36 @@ class PosterTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "poster_review_rejected"):
                 create()
 
+    def test_xhs_low_integrity_replans_subject_and_rechecks_every_candidate(self):
+        self._photo_fixture()
+        first = dict(scene="Ceramic mug", headline="拍好杯子", deck="看清杯沿细节")
+        second = dict(scene="Matte teacup", headline="茶杯取景", deck="侧光看清轮廓")
+        low = self._scores((8.5, 9, 8.5, 7))
+
+        def compose(platform, art, title, subtitle, output, attempt):
+            shutil.copyfile(art["path"], output)
+            self.assertEqual((title, subtitle), (first["headline"], (second if attempt else first)["deck"]))
+            return dict(passed=attempt != 1, failures=["pixel_gate"] if attempt == 1 else [])
+
+        with mock.patch.object(poster, "StudioLLMClient") as client, \
+                mock.patch.object(poster, "background", return_value={"path": str(self.art), "source": "fixture"}) as bg, \
+                mock.patch.object(poster, "_compose", side_effect=compose) as compositor, \
+                mock.patch.object(poster, "_visual", side_effect=[low, self._scores(), self._scores()]) as visual:
+            client.return_value.complete.side_effect = [mock.Mock(text=json.dumps(x)) for x in (first, second)]
+            result = poster.create_poster(self.cfg, "xiaohongshu", "茶杯", "光线", "窗边摄影", self.output)
+            self.assertTrue(result["passed"])
+            self.assertEqual([row["score"] for row in result["attempts"]], [8.25, 8.5, 8.5])
+            self.assertEqual(result["attempts"][1]["failures"], ["pixel_gate"])
+            self.assertEqual((bg.call_count, compositor.call_count, visual.call_count), (3, 3, 3))
+            self.assertIn(first["scene"], client.return_value.complete.call_args.kwargs["user_prompt"])
+            self.assertIn("original spelling", client.return_value.complete.call_args.kwargs["system_prompt"])
+            prompts = [call.args[3] for call in bg.call_args_list]
+            self.assertEqual(len(set(prompts)), 3)
+            self.assertTrue(all("46 to 78 percent" in p for p in prompts))
+            self.assertIn(first["scene"], prompts[0])
+            self.assertIn(second["scene"], prompts[1])
+            self.assertNotIn(low["advice"], prompts[1])
+
     def test_real_chromium_composition_and_implicit_label(self):
         try:
             from playwright.sync_api import sync_playwright
@@ -138,7 +168,20 @@ class PosterTests(unittest.TestCase):
             browser = playwright.chromium.launch(headless=True, executable_path=binary)
             try:
                 with mock.patch.object(poster, "run_in_browser", side_effect=lambda fn: fn(browser)):
-                    for account, size in (("bilibili", (1920,1080)), ("wechat", (900,383))):
+                    page = browser.new_page(viewport={"width": 1080, "height": 1440})
+                    try:
+                        for attempt in range(3):
+                            page.set_content(poster._html("xiaohongshu", self.art, "拍清杯子边", "窗边侧光让杯子轮廓更清晰", attempt))
+                            page.evaluate("document.fonts.ready")
+                            box = page.locator("main").bounding_box()
+                            self.assertGreaterEqual(box["y"], 1440 * .05)
+                            self.assertLess(box["y"] + box["height"], 1440 * .4)
+                            self.assertTrue(page.locator("main > *").evaluate_all(
+                                "els => els.every(el => el.scrollWidth <= el.clientWidth)"))
+                    finally:
+                        page.close()
+                    for account, size in (("bilibili", (1920,1080)), ("wechat", (900,383)),
+                                          ("xiaohongshu", (1080,1440))):
                         result = poster._compose(account, {"path":str(self.art)}, "窗边摄影", "杯沿细节", self.output, 0)
                         with Image.open(self.output) as im:
                             self.assertEqual(im.size, size)

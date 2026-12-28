@@ -21,6 +21,7 @@ description: Studio 5.0.1 大众科普选题、前置数据分析、共享显卡
 4. 在 `today` 或 `all` 跟踪原任务。确认开场三秒、痛点、解法、反转、平台引导五幕和角色设定，分开核对关键帧与动作指令。抖音萌宠、快手、YouTube Shorts、TikTok 全镜动态。抖音 AI、视频号、B 站核对开场、痛点、反转三镜。禁止循环或冻结补时长。
 5. 逐段对照 `evidence/*.triptych.png` 和 `cinema_evidence.json`。首、中、尾三帧须经 `gpt-6.2-sol` 确认见图、肢体自然、动作对应、角色连续，三个维度均需通过且各不低于 8.5。仅按合规反馈重绘，每段最多两次。缺证、畸变或未达标片段禁止进入成片。
 6. 在作品交付详情与 `receipt.json` 核对 `render_backend`，动态成片为 `digital_24g_wan22`，图文推理为 `digital_24g_t2i`，回退为 `v42_fallback`。核对 `gpu_images_count`、`i2v_shots_count`、`vlm_motion_score`、`gpu_fallback_reason`。回退必须重新核验全套门禁，不得报成动态成功。真实动态验收仅为当次进程设置 `STUDIO_REQUIRE_WAN_MOTION=true` 和 `STUDIO_GPU_MODE=auto`。仅调用一次 `studio_run_workflow`，传 `scope=all` 与 `use_llm=true`。视频缺少完整真实动作镜头或有效审片分时必须阻断。未渲染的本地回执后端可为空。
+   如另获整批重试授权，先为草稿平台换题。仅在新进程用 `STUDIO_EXCLUDE_DRAFT_JOBS` 指定上一批已有草稿或回执不明的图文任务号，多个编号用逗号分开。上传前核对原件、意图、标题和正文。旧稿无法验证、标题相同或正文五字符片段重合达到较短稿的 80% 时停止该平台写入。保留两次记录，分别核账。
 7. `gpu_24h` 按作品分摊工作秒数，不含关机等待。“本月 GPU 算力”读取 `STUDIO_GPU_BILLING_PATH` 中已确认的开关机区间，按北京时间自然月合并重叠时段，按每小时 2.05 元估算。镜头统计含当月已核验和已退役的 Wan 作品。遇到未闭合、缺失或冲突记录须核账，禁止把缺测报为零。最终金额以供应方账单为准。
 
 ## 触发与状态

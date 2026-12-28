@@ -17,6 +17,7 @@ from .templates import render_wechat_html
 _LOG = get_logger("studio.articles")
 CHANNELS = ("juejin", "zhihu", "wechat", "xiaohongshu")
 XHS = "xiaohongshu"
+_ACCURACY_SOURCE = "https://help.openai.com/en/articles/8313428-does-chatgpt-tell-the-truth"
 _STYLE = {
     "master": "以生活或办公里的一个小麻烦开头，用可跟做的例子讲清步骤、理由、预期结果、代价、例外和出处。独立成篇。",
     "juejin": "面向工具使用初学者，选一个日常小任务，用可直接运行的简短代码块演示。给出脱敏输入、运行方法、预期输出、出错时怎样撤销和检查清单。",
@@ -179,15 +180,35 @@ def _extend(request, platform, title, text, material, count, *, need_opening=Fal
     return "\n\n".join([question, text[:at].rstrip(), *additions, text[at:].lstrip()]).strip()
 
 
-def _rewrite(request, config, platform, pillar, topic, material, previous_bodies):
+def _zhihu_material(topic, urls, privacy):
+    # Calendar slots carry editorial guidance, not verified references. Never use
+    # the model's own outline as the authority for a link in the final article.
+    note = ""
+    if (not urls and re.search(r"(?<![a-z])(?:ai|chatgpt)(?![a-z])|人工智能|大模型", topic, re.I)
+            and re.search(r"错|核对|核实|核验|复核|误判|漏掉|编造|幻觉|周报|待确认|准确|可靠|靠谱", topic)
+            and privacy.audit(_ACCURACY_SOURCE).passed):
+        urls = [_ACCURACY_SOURCE]
+        note = ("OpenAI 帮助中心仅说明 ChatGPT 可能很有把握地答错，重要信息应回到可靠来源核实。"
+                "仅用于说明复核的必要性，不可作为模拟案例、具体操作效果或其他产品的证据。\n")
+    return urls, note
+
+
+def _rewrite(request, config, platform, pillar, topic, material, previous_bodies, evidence_urls=()):
     book = get_playbook(platform)
     minimum, maximum = book["min_chars"], book["max_chars"]
+    comparison = "至少一组对比表或逐项排查清单。"
+    if platform == "zhihu":
+        if not evidence_urls:
+            raise ValueError("zhihu_evidence_required")
+        comparison = ("必须给出有分析意义的 Markdown 对比表，每行以竖线开头和结尾，表头后用 | --- | --- | "
+                      "分隔各列，至少两行数据。正文中至少一处用 [出处名称](资料原网址) 紧跟所支持的事实，"
+                      "不可改写网址或添加未列出的链接。")
     prompt = (
         f"围绕「{topic}」为 {platform} 独立创作。{book['style']}。{_STYLE[platform]}"
         f"正文必须 {minimum} 到 {maximum} 字，目标约 {(minimum + maximum) // 2} 个汉字。"
         f"标点、空白、网址不计字数。首行用 # 标题，空一行后先写正文问句。{_OPENING}"
         "再写七个内容完整的 ## 小节，每节三段，每段约110汉字，"
-        "至少一组对比表或逐项排查清单。只给掘金写代码。小节标题简短，切勿复用原文段落。"
+        f"{comparison}只给掘金写代码。小节标题简短，切勿复用原文段落。"
         "直接返回 Markdown，不加外层围栏、HTML、图片或图片占位符。"
         f"\n参考资料：\n{material}"
     )
@@ -216,8 +237,13 @@ def _rewrite(request, config, platform, pillar, topic, material, previous_bodies
             failures.append("叙事结构过度重复，请独立重写")
         if platform == "juejin" and not re.search(r"(?ms)^```[\w+.-]*\n.+?^```", body):
             failures.append("必须写出可执行的代码或命令块")
-        if platform == "zhihu" and not re.search(r"(?m)^\s*\|[ :|\-]+\|\s*$", body):
-            failures.append("补充有分析意义的 Markdown 对比表")
+        if platform == "zhihu":
+            cited = re.findall(r"https?://[^\s<>\])）。，；、》]+", re.sub(r"~~~[\s\S]*?~~~|```[\s\S]*?```", "", body))
+            if not cited or set(cited).difference(evidence_urls):
+                failures.append("请在相关论据旁原样引用所给网址，删除资料中没有的链接")
+            if (not re.search(r"(?m)^\s*\|[ :|\-]+\|\s*$", body)
+                    or (cited and "comparison_or_citation_missing" in report["gates"]["depth"]["hints"])):
+                failures.append("补充有表头、每列三条横线的分隔行、至少两行数据的 Markdown 对比表")
         _check(report, "native_editorial", failures)
         if report["passed"]:
             return title, body, report
@@ -329,6 +355,9 @@ def _article_stages(config, store, bundle_dir: Path, *, topic, pillar, summary, 
     evidence = "\n".join([privacy.redact(summary), *urls, privacy.redact(note_text[:6500])])
     if include_admin_template:
         evidence += "\n包含可复制的脱敏 Prompt 模板与人工审批边界。"
+    zhihu_note = ""
+    if "zhihu" in selected:
+        urls, zhihu_note = _zhihu_material(clean_topic, urls, privacy)
     editor = _EDITOR + "\n风格指引：" + privacy.redact(voice.raw_guide[:1000])
     reports, assets, calls, titles = {}, {}, [], {}
     manifest = {
@@ -372,6 +401,10 @@ def _article_stages(config, store, bundle_dir: Path, *, topic, pillar, summary, 
         def draft(platform):
             if platform == XHS:
                 return _xhs(request, config, pillar, clean_topic, material)
+            if platform == "zhihu":
+                sources = "知乎可引用资料（仅限下列网址）\n" + zhihu_note + "\n".join(urls)
+                return _rewrite(request, config, platform, pillar, clean_topic, sources + "\n" + material,
+                                [master], urls)
             return _rewrite(request, config, platform, pillar, clean_topic, material, [master])
 
         approved = {}

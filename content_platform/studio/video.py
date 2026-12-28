@@ -246,16 +246,28 @@ def _video_stages(
         stage = "narration"
         pace = {"tiktok": "+9%", "douyin_ai": "+4%", "shipinhao": "-3%", "douyin_pet": "-2%"}.get(platform, "+0%")
         with tempfile.TemporaryDirectory(dir=root) as temp:
-            speech, cues = synthesize_tts_segments(
-                [(s["narration"], spec["voice"], 0.0) for s in scenes],
-                Path(temp)/"voice.mp3", use_edge_tts=True, keep_segments=True, rate=pace,
-            )
-            pieces = [Path(p) for p in speech.get("segments", [])]
-            if len(pieces) != len(scenes) or speech.get("engine") != "edge-tts-concurrent":
-                return _stop(pack, "speech_failed")
-            pack["tts"] = {"engine": speech["engine"], "voice": spec["voice"], "rate": pace,
-                           "seconds": [round(c["duration_s"], 3) for c in cues]}
-            captions = timeline(spec, scenes, cues, platform, recipe=recipe)
+            for take in range(2):
+                speech, cues = synthesize_tts_segments(
+                    [(s["narration"], spec["voice"], 0.0) for s in scenes],
+                    Path(temp) / ("voice-retake.mp3" if take else "voice.mp3"),
+                    use_edge_tts=True, keep_segments=True, rate=pace,
+                )
+                pieces = [Path(p) for p in speech.get("segments", [])]
+                if len(pieces) != len(scenes) or speech.get("engine") != "edge-tts-concurrent":
+                    return _stop(pack, "speech_failed")
+                pack["tts"] = {"engine": speech["engine"], "voice": spec["voice"], "rate": pace,
+                               "seconds": [round(c["duration_s"], 3) for c in cues]}
+                try:
+                    captions = timeline(spec, scenes, cues, platform, recipe=recipe)
+                    break
+                except ValueError as exc:
+                    if (take or not getattr(config, "require_wan_motion", False)
+                            or str(exc) != "speech_duration_out_of_range"):
+                        raise
+                    # Re-synthesize once at a natural speaking rate. Use only this
+                    # take's measured timings and word boundaries for the final mix.
+                    raw = sum(c["duration_s"] for c in cues)
+                    pace = "-12%" if raw < spec["min_seconds"] else "+12%"
             gpu = yield
             started, baseline = time.monotonic(), gpu.images
             reason = gpu.reason
@@ -290,7 +302,8 @@ def _video_stages(
                                             str(exc) == "motion_rejected" else "motion_unavailable")
                 image_count = gpu.images - baseline
                 seconds = time.monotonic() - started
-                if require_motion and not shots:
+                if require_motion and (not shots or gpu.reason in (
+                        "gpu_batch_timeout_capped", "disk_low", "admission_lost")):
                     return _missing_motion(pack, root, gpu.reason or reason, seconds, image_count)
                 yield
             else:

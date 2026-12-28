@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -106,6 +107,7 @@ class StudioConfig:
     draft_only: bool = True
     xiaohongshu_publish_mode: str = XIAOHONGSHU_PUBLISH_MODE
     extra_env: dict[str, str] = field(default_factory=dict)
+    exclude_draft_jobs: tuple[str, ...] = ()
 
     @property
     def topics_dir(self) -> Path:
@@ -229,6 +231,10 @@ def load_studio_config(
     raw_rclone_cfg = str(src.get("STUDIO_RCLONE_CONFIG", "") or src.get("RCLONE_CONFIG", "")).strip()
     raw_rss = str(src.get("STUDIO_WECHAT_RSS_URLS", "")).strip()
     rss_urls = tuple(u.strip() for u in raw_rss.split(",") if u.strip())
+    raw_jobs = src.get("STUDIO_EXCLUDE_DRAFT_JOBS", "")
+    excluded = tuple(item.strip() for item in raw_jobs.split(",")) if raw_jobs else ()
+    if (len(excluded) != len(set(excluded)) or any(not re.fullmatch(r"[0-9a-f]{12}", job) for job in excluded)):
+        raise ValueError("invalid_draft_exclusions")
 
     try:
         port = int(str(src.get("STUDIO_HTTP_PORT", "18862") or "18862"))
@@ -280,6 +286,7 @@ def load_studio_config(
         gpu_admission_lock=_opt_path(src.get("STUDIO_GPU_ADMISSION_LOCK", "")),
         gpu_billing_path=_opt_path(src.get("STUDIO_GPU_BILLING_PATH", "")),
         require_wan_motion=_env_bool(src, "STUDIO_REQUIRE_WAN_MOTION", False),
+        exclude_draft_jobs=excluded,
         tts_engine=str(src.get("STUDIO_TTS_ENGINE", "auto")).strip().casefold() or "auto",
         http_host=str(src.get("STUDIO_HTTP_HOST", "127.0.0.1")).strip() or "127.0.0.1",
         http_port=port,

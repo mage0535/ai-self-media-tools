@@ -3,13 +3,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
+import sqlite3
+import stat
+import unicodedata
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from .config import PolicyViolationError, StudioConfig
+from .draft_media import MARKDOWN_IMAGE
 from .ledger import StudioLedger
 from .runtime import assert_in_workspace, atomic_write_text, dir_lock, slugify
 from .sync import sync_to_onedrive
@@ -166,6 +172,97 @@ def _intent_key(platform: str, packet: dict) -> str:
     # Preserve existing intent keys. New media must not cause an unresolved v3 draft to be replayed.
     return hashlib.sha256(json.dumps([platform, packet["title"], packet["markdown"]],
                                      ensure_ascii=False).encode()).hexdigest()
+
+
+def _copy_key(text: str) -> str:
+    if not isinstance(text, str) or len(text) > 100_000:
+        raise ValueError("invalid draft copy")
+    text = MARKDOWN_IMAGE.sub("", text)
+    text = re.sub(r"<img\b[^>]*>", "", text, flags=re.I)
+    key = "".join(c for c in unicodedata.normalize("NFKC", text).casefold() if c.isalnum())
+    if not key:
+        raise ValueError("missing draft copy")
+    return key
+
+
+def _overlaps(first: str, second: str) -> bool:
+    # Compare five-character runs with multiplicity. Adding a new section or
+    # moving paragraphs cannot hide a copy of most of the shorter draft.
+    if first == second:
+        return True
+    span = min(len(first), len(second)) - 4
+    if span <= 0:
+        return False
+
+    def runs(text):
+        return Counter(text[i:i + 5] for i in range(len(text) - 4))
+
+    return (runs(first) & runs(second)).total() * 5 >= span * 4
+
+
+def _unique_fields(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("ambiguous draft packet")
+    return obj
+
+
+def _prior_packet(config, row, platform):
+    path = Path(row["artifact_path"])
+    if (path != assert_in_workspace(path, config) or path.parent != Path(row["bundle_dir"])
+            or path.name != f"{platform}_draft_packet.json"):
+        raise ValueError("untrusted draft packet")
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise ValueError("untrusted draft file")
+    with path.open("rb") as stream:
+        if not os.path.samestat(info, os.fstat(stream.fileno())):
+            raise ValueError("draft file changed")
+        raw = stream.read(2_000_001)
+    if len(raw) > 2_000_000:
+        raise ValueError("oversized draft packet")
+    data = json.loads(raw, object_pairs_hook=_unique_fields)
+    if not isinstance(data, dict) or data.get("platform") != platform or data.get("draft_only") is not True:
+        raise ValueError("incorrect draft identity")
+    return data
+
+
+def draft_exclusion_reason(config: StudioConfig, ledger: StudioLedger, platform: str, packet: dict) -> str:
+    """Read only the requested history. Never create, change or resolve old intents."""
+    jobs = config.exclude_draft_jobs
+    if not jobs:
+        return ""
+    unknown = "prior_draft_unverifiable"
+    try:
+        with ledger._tx() as db:
+            for job in jobs:
+                rows = db.execute("""SELECT DISTINCT d.platform,d.status,d.artifact_path,d.external_id,j.bundle_dir
+                    FROM studio_deliveries d JOIN studio_jobs j ON j.id=d.job_id
+                    WHERE d.job_id=? AND d.status IN ('draft_saved','unconfirmed')""", (job,)).fetchall()
+                if not rows or any(row["platform"] not in DRAFTS for row in rows):
+                    return unknown
+                relevant = [row for row in rows if row["platform"] == platform]
+                if not relevant:
+                    continue
+                if len(relevant) != 1:
+                    return unknown
+                row = relevant[0]
+                prior = _prior_packet(config, row, platform)
+                intent = db.execute("""SELECT job_id,external_id FROM studio_draft_intents
+                    WHERE fingerprint=? AND platform=?""", (_intent_key(platform, prior), platform)).fetchone()
+                if not intent or intent["job_id"] != job:
+                    return unknown
+                if row["status"] == "draft_saved":
+                    if not row["external_id"] or row["external_id"] != intent["external_id"]:
+                        return unknown
+                elif intent["external_id"] is not None:
+                    return unknown
+                for field in ("title", "markdown"):
+                    if _overlaps(_copy_key(prior[field]), _copy_key(packet[field])):
+                        return "duplicate_draft"
+    except (OSError, sqlite3.Error, KeyError, ValueError, TypeError, RuntimeError):
+        return unknown
+    return ""
 
 
 def _proofs(db: Any) -> None:

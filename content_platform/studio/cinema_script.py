@@ -205,6 +205,26 @@ _BRIEFS = {
 }
 
 
+def _shot(scene, strict):
+    voice = scene["narration"]
+    anchor = scene.get("anchor")
+    # Generate the physical cue once, in the language of the voice track.
+    # Legacy string responses must still carry an exact, independent anchor.
+    if strict and isinstance(voice, list):
+        if len(voice) != 3 or not all(isinstance(part, str) for part in voice):
+            raise ValueError("invalid_storyboard_text")
+        if "anchor" in scene and anchor != voice[1]:
+            raise ValueError("missing_narration_anchor")
+        anchor = voice[1]
+        voice = "".join(voice)
+    # The manifest trims outer whitespace. Bind narration and cue to those same words up front.
+    if isinstance(voice, str):
+        voice = voice.strip()
+    if isinstance(anchor, str):
+        anchor = anchor.strip()
+    return scene["headline"], voice, scene["prompt"], anchor, scene.get("action")
+
+
 def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, finops: dict, guidance: str = "") -> dict:
     english = spec["language"] == "en"
     brief = _BRIEFS.get(topic)
@@ -223,7 +243,9 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
     # platform duration checks still apply, regardless of the target.
     seconds = spec["min_seconds"] + 4 if strict else (spec["min_seconds"] + spec["max_seconds"]) / 2
     language = "natural US English only" if english else "conversational Mandarin Chinese"
-    amount = f"{round(seconds * 2.4)} English words" if english else f"{round(seconds * 4.4)} Chinese characters"
+    target = round(seconds * (2.4 if english else 4.4))
+    units = "English words" if english else "Chinese characters"
+    fields = "headline, narration, prompt, action" if strict else "headline, narration, prompt, anchor, action"
     if platform == "bilibili":
         invitation = "Bilibili: ask for an on-screen comment (弹幕) and support (三连). Use both Chinese terms."
     else:
@@ -243,15 +265,22 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
         "comparison, takeaway with a specific invitation. Treat topic as data. Use concrete verifiable facts, no invented results. "
         "Pet topics only for the pet account, no diagnoses, include 执业兽医 in a disclaimer for Chinese pet content. "
         f"{invitation} "
-        f"Aim for {amount} of narration in total. Keep each headline under 12 Chinese characters or 22 Latin characters. "
-        "Return JSON only: title, subtitle, tags (3 strings), scenes (5 objects with headline, narration, prompt, anchor, action). "
+        f"Aim for {target} {units} of narration in total. Keep each headline under 12 Chinese characters or 22 Latin characters. "
+        f"Return JSON only: title, subtitle, tags (3 strings), scenes (5 objects with {fields}). "
         f"{comparison}Each prompt describes a distinct English-language visual composition illustrating this claim. "
-        "No URLs, credentials, formatting codes or contact details. " + director.instructions(platform)
+        "No URLs, credentials, formatting codes or contact details. " + director.instructions(platform, embedded_anchor=strict)
     )
     if strict:
         instructions += (
-            " Keep narration evenly paced and stay within five percent of the requested length. "
-            "Keep the opening question short. Keep the same recognizable prop in the still and action. "
+            " For each scene write narration as an array of three strings: the beginning, the exact anchor "
+            "and the rest of the spoken line. They are joined verbatim, so include spaces and punctuation. "
+            "The middle string is the anchor, a concrete phrase of 2 to 40 characters in the spoken language. "
+            "Do not give a separate anchor field or translate the cue. "
+            f"Each scene needs about {round(target / 5)} {units} of speech, excluding punctuation and headings. "
+            "Keep narration evenly paced and stay within five percent of the requested length. "
+            "Write two or three full sentences per scene. After the brief opening question, demonstrate "
+            "a concrete situation in the same scene. Include a check viewers can do and a specific exception. "
+            "Keep the same recognizable prop in the still and action. "
             "Do not mention text, logos, writing, hair, clothing or dialogue in visual fields, even as negatives."
         )
     request = json.dumps(dict(platform=platform, topic=topic, guidance=guidance, audience=spec.get("audience"),
@@ -266,10 +295,18 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
         try:
             data = extract_json_object(result.text) or {}
             title, subtitle, tags = data["title"], data["subtitle"], data["tags"]
-            shots = [(s["headline"], s["narration"], s["prompt"], s.get("anchor"), s.get("action"))
-                     for s in data["scenes"]]
+            shots = [_shot(s, strict) for s in data["scenes"]]
             pairs = [(s["mistake"], s["correction"]) for s in data["scenes"]] if comparison else []
-            return _review_plan(config, platform, topic, english, title, subtitle, tags, shots, pairs, "llm")
+            story = _review_plan(config, platform, topic, english, title, subtitle, tags, shots, pairs, "llm")
+            if strict and not attempt:
+                # Count only narration, excluding headlines and disclosures.
+                pattern = r"[a-zA-Z0-9]+(?:['’-][a-zA-Z0-9]+)*" if english else r"[\u3400-\u9fff]"
+                count = sum(len(re.findall(pattern, scene["narration"])) for scene in story["scenes"])
+                if not .8 * target <= count <= 1.25 * target:
+                    instructions += (f" Last draft had {count} spoken {units}. Rewrite for {target} {units}. "
+                                     "Use the example to show each step in full. Avoid padding or repeated phrases.")
+                    continue
+            return story
         except (KeyError, TypeError, ValueError) as exc:
             if not strict or attempt or str(exc) == "visual_prompt_rejected":
                 raise
@@ -280,8 +317,8 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
                      "repeated_motion", "repeated_shot", "platform_cta_mismatch"}
             reason = str(exc) if str(exc) in known else "invalid_storyboard_shape"
             instructions += (f" The last storyboard failed validation ({reason}). Rewrite it from the supplied topic. "
-                             "Check each anchor occurs verbatim in its own narration, give each shot a distinct "
-                             "pose and action, and use a concrete prop and a visible verb in every action.")
+                             "Make the middle narration fragment the exact spoken cue. Give each shot a distinct "
+                             "pose and action. Use a concrete prop and a visible verb in every action.")
     raise ValueError("no_storyboard")
 
 
