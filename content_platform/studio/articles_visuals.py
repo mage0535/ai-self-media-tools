@@ -45,7 +45,7 @@ def _direction(request, config, title, text):
     source = {i: (s["heading"], s["extracts"]) for i, s in sections.items() if len(s["extracts"]) >= 2}
     prompt = (
         "根据文章的关键段落选择三个不同小节。用 JSON 返回一幅架构图和两幅英文插图指令。"
-        "architecture 是适合画流程的小节编号，steps 是3至5个有具体技术含义的中文节点。"
+        "architecture 是适合画流程的小节编号，steps 是4个中文短语，每个不超过8个汉字，禁用英文语句和代码。"
         "pictures 第一幅优先选择含代码或命令的技术小节，第二幅优先选择有对比表或前后差异的另一小节。"
         "各小节附原文片段索引，选能解释机制的2至3条原文编号放在 evidence 数组。"
         "有 SQL 时选能显示索引列顺序与查询条件的关键语句，有对比表时选表头和两行数据。"
@@ -62,6 +62,7 @@ def _direction(request, config, title, text):
         if type(idx) is not int or idx not in sections or not isinstance(steps, list) or not 3 <= len(steps) <= 5:
             continue
         if not all(isinstance(s, str) and 1 <= len(s.strip()) <= 18 for s in steps):
+            prompt += "\n上次的节点过长。每个节点只能用动词加名词，如“定位首行”，不能用 SQL 语句。"
             continue
         if not isinstance(pics, list) or len(pics) != 2 or not all(isinstance(p, dict) for p in pics):
             continue

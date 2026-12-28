@@ -9,6 +9,8 @@ import json
 import math
 import re
 import tempfile
+import time
+import urllib.error
 from pathlib import Path
 from threading import BoundedSemaphore
 from urllib.parse import urlsplit
@@ -50,10 +52,18 @@ def _visual(config, image, instruction, context):
                    input=[dict(role="user", content=[dict(type="input_text", text=context[:1800]),
                                                      dict(type="input_image", image_url=pic)])])
     with _LIMIT:
-        raw = http_fetch(route["base_url"], data=json.dumps(payload).encode(), method="POST",
-                         headers={"Authorization": "Bearer " + route["api_key"],
-                                  "Content-Type": "application/json", "Accept": "text/event-stream"},
-                         allow_loopback=True, timeout=150).decode()
+        for attempt in range(3):
+            try:
+                raw = http_fetch(route["base_url"], data=json.dumps(payload).encode(), method="POST",
+                                 headers={"Authorization": "Bearer " + route["api_key"],
+                                          "Content-Type": "application/json", "Accept": "text/event-stream"},
+                                 allow_loopback=True, timeout=150).decode()
+                break
+            except urllib.error.HTTPError as exc:
+                _LOG.warning("vision transport status=%d attempt=%d", exc.code, attempt+1)
+                if exc.code not in (408, 429, 500, 502, 503, 504) or attempt == 2:
+                    raise ValueError("vision_transport_rejected") from None
+                time.sleep(3 * (attempt + 1))
     if raw.lstrip().startswith(("data:", "event:")) and "response.completed" not in raw:
         raise ValueError("vision_stream_incomplete")
     reply = extract_json_object(_parse_responses_body(raw)[0])
