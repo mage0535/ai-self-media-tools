@@ -311,16 +311,39 @@ def _zhihu_readback(browser, storage: dict, editor_url: str, title: str, markdow
     fresh = browser.new_context(storage_state=storage, locale="zh-CN", service_workers="block")
     try:
         page = fresh.new_page()
+        hits, snapshots = {}, []
+        article_id = editor_url.split("/")[-2]
+
+        def capture(response):
+            parsed = urllib.parse.urlsplit(response.url)
+            if response.request.method != "GET" or response.status != 200:
+                return
+            if response.request.resource_type == "image":
+                try:
+                    hits[cdn_key("zhihu", response.url)] = response
+                except ValueError:
+                    return
+            elif (parsed.hostname or "").endswith(".zhihu.com") and "draft" in parsed.path:
+                snapshots.append(response)
+
+        page.on("response", capture)
         page.goto(editor_url, wait_until="domcontentloaded", timeout=45000)
         body = page.locator(_ZH_BODY)
         body.wait_for(timeout=18000)
         body.locator("img").nth(len(urls) - 1).wait_for(state="attached", timeout=18000)
         if page.url.split("?")[0] != editor_url or page.locator(_ZH_TITLE).input_value() != title[:100]:
             raise ValueError("zhihu editor identity mismatch")
+        for image in body.locator("img").all():
+            image.scroll_into_view_if_needed(timeout=5000)
+            page.wait_for_timeout(400)
         visible = body.inner_text()
+        # The editor interleaves its own caption prompts between text blocks.
+        for caption in body.locator("figcaption").all_inner_texts():
+            if caption.strip():
+                visible = visible.replace(caption, "", 1)
         plain = re.sub(r"[^\u4e00-\u9fff]", "", MARKDOWN_IMAGE.sub("", markdown))
         rendered = re.sub(r"[^\u4e00-\u9fff]", "", visible)
-        if not plain or not all(plain[i:i + 48] in rendered for i in range(0, len(plain), 48)):
+        if not plain or plain != rendered:
             raise ValueError("zhihu content readback mismatch")
         actual = body.locator("img").evaluate_all(
             "imgs => imgs.map(i => i.dataset.original || i.dataset.actualsrc || i.currentSrc || i.src)")
@@ -333,8 +356,30 @@ def _zhihu_readback(browser, storage: dict, editor_url: str, title: str, markdow
             }
             return '';
         }""")
-        return verify_remote("zhihu", visible=visible, actual=actual, expected=urls, images=images,
-                             cover=cover, cover_url=cover_url)
+        options = dict(visible=visible, actual=actual, expected=urls, images=images, cover=cover)
+        private = any(urllib.parse.urlsplit(u).hostname == "pic-private.zhihu.com" for u in actual)
+        if private:
+            # In the private editor, the picture wrapper owns only a file input.
+            # Obtain the cover identity from the independently loaded draft response.
+            cover_url = ""
+            for response in snapshots:
+                try:
+                    snapshot = response.json()
+                except (ValueError, TypeError):
+                    continue
+                if (isinstance(snapshot, dict) and str(snapshot.get("id")) == article_id
+                        and snapshot.get("title") == title[:100] and not snapshot.get("is_published")):
+                    cover_url = snapshot.get("image_url") or ""
+                    break
+            refs = {cdn_key("zhihu", value) for value in [cover_url, *actual]}
+            for _ in range(16):
+                if refs.issubset(hits):
+                    break
+                page.wait_for_timeout(500)
+            if not refs.issubset(hits):
+                raise ValueError("unobserved private draft images")
+            options["downloaded"] = {key: hits[key].body() for key in refs}
+        return verify_remote("zhihu", **options, cover_url=cover_url)
     finally:
         fresh.close()
 

@@ -89,7 +89,8 @@ def cdn_key(platform: str, url: str) -> str:
     host = parsed.hostname or ""
     if (parsed.scheme not in ({"https", "http"} if platform == "wechat" else {"https"})
             or parsed.username is not None or parsed.port is not None or parsed.path in {"", "/"}
-            or not any(host == domain or host.endswith("." + domain) for domain in _CDN[platform])):
+            or not (platform == "zhihu" and host == "pic-private.zhihu.com"
+                    or any(host == domain or host.endswith("." + domain) for domain in _CDN[platform]))):
         raise ValueError("unexpected draft image origin")
     # The same upload may be served by a different shard with fresh signed query parameters.
     if platform == "zhihu":

@@ -203,3 +203,10 @@ class ArticleMediaTests(unittest.TestCase):
         publishers._zhihu_media_only(route)
         route.abort.assert_called_once()
         route.continue_.assert_not_called()
+
+    def test_private_image_identity_is_limited_to_the_editor_cdn(self):
+        canonical = draft_media.cdn_key("zhihu", "https://pic1.zhimg.com/sample")
+        ref = draft_media.cdn_key("zhihu", "https://pic-private.zhihu.com/sample~resize:size")
+        self.assertEqual(canonical, ref)
+        with self.assertRaises(ValueError):
+            draft_media.cdn_key("zhihu", "https://pic-private.zhihu.com.example.org/sample")
