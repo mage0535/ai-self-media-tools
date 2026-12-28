@@ -384,6 +384,9 @@ def collect(config, previous=None, *, offline_only=False) -> dict:
                     label = (f"DataXAPI 昨日归档 {status['as_of']} · 访问 {status['accessed']} · "
                              f"{status['attribution']}")
                     status = {**status, "provider": label, "freshness": "previous_day"}
+                elif status.get("provider") == "uapi":
+                    label = f"UAPI · 更新 {status['as_of']} · 观测 {status['observed_at']}"
+                    status = {**status, "provider": label, "freshness": "within_two_hours"}
                 radar["sources"].append({**status, "matched": related})
         except (OSError, ValueError, TypeError, AttributeError, KeyError):
             radar["sources"] = [{"source": "public", "status": "unavailable", "count": 0}]

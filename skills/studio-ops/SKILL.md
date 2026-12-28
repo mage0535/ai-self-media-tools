@@ -21,7 +21,7 @@ description: Studio 4.1.0 大众科普选题、前置数据分析、分平台图
 
 ## 制作前先看周策略
 
-1. 通过 `studio_strategy` 的 `current` 核对活动版本。若需新一轮复盘，先调用 `studio_sync_metrics`，再用 `studio_review_week` 提交，跟踪原任务至完成。查看“每周策略”里的 `pre_analysis_report`，检查来源状态与时间、样本量、匹配数、热点词、同类开场和本号近 30 天表现。缺测留空，遇到限流保留原因。不要把初始排期或离线复盘当成实时采集。知乎和微博没有可用的 DailyHot 时，检查 DataXAPI 昨日榜的归属、数据日和访问日，勿计作实时信号。按字段核对观测日期，批量生产沿用同版策略。降级视频只许本地预览。
+1. 通过 `studio_strategy` 的 `current` 核对活动版本。若需新一轮复盘，先调用 `studio_sync_metrics`，再用 `studio_review_week` 提交，跟踪原任务至完成。查看“每周策略”里的 `pre_analysis_report`，检查来源状态与时间、样本量、匹配数、热点词、同类开场和本号近 30 天表现。缺测留空，遇到限流保留原因。不要把初始排期或离线复盘当成实时采集。知乎和微博没有可用的 DailyHot 时，先查 UAPI 署名、平台和两小时内的更新时间。两者均失败再检查 DataXAPI 昨日榜的归属、数据日和访问日，勿计作实时信号。按字段核对观测日期，批量生产沿用同版策略。降级视频只许本地预览。
 2. 按账号核对选题、`topic_reason`、关键词和开场。掘金演示可运行的小工具。其他十个账号围绕新手常见问题，萌宠只讲养宠。正文或旁白前 30 个字符点明困扰、问题或收获。若 `PlainLanguageGate` 拦截标题黑话、难懂开场或密集术语，改用日常说法并补上生活类比和步骤，重新完整审核。
 3. 视频检查 `visual_recipe`。抖音 AI、快手可用 `kinetic_pop` 弹跳字幕或 `bold_headline` 步骤徽章，视频号用步骤徽章。萌宠用 `warm_journal` 暖色手账，B 站用 `bili_explainer` 横屏分章。YouTube Shorts 用 `global_shorts` 英文逐词高亮，TikTok 可切换到快切弹跳模板。非视频账号不要求视频配方。
 

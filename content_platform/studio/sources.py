@@ -293,11 +293,49 @@ def _archived_board(name, timeout, reason=""):
     return sorted(records, key=lambda r: -r["score"])
 
 
+_UAPI_BOARDS = {"zhihu", "weibo"}
+
+
+def _uapi_fresh(stamp, now):
+    try:
+        observed = datetime.fromisoformat(stamp)
+        return observed.tzinfo is not None and timedelta(0) <= now - observed <= timedelta(hours=2)
+    except (ValueError, TypeError, OverflowError):
+        return False
+
+
+def _uapi_or_archive(name, timeout, reason=""):
+    """Read a named public aggregate only. Never propagate free-form upstream diagnostics."""
+    if name not in _UAPI_BOARDS:
+        raise ValueError("unsupported_uapi_board")
+    try:
+        raw = http_fetch("https://uapis.cn/api/v1/misc/hotboard?type=" + name, timeout=timeout)
+        data = json.loads(raw)
+        now = datetime.now(UTC)
+        if data["type"] != name or not isinstance(data["list"], list):
+            issue = "uapi_invalid_board"
+        elif not _uapi_fresh(data.get("update_time"), now):
+            issue = "uapi_invalid_time"
+        else:
+            rows = []
+            for rank, entry in enumerate(data["list"][:100], 1):
+                title = entry.get("title") if isinstance(entry, dict) else None
+                if isinstance(title, str) and title.strip():
+                    rows.append({"title": title.strip()[:150], "score": 101 - rank,
+                                 "source": f"uapi:{name}", "board": name, "fallback_reason": reason,
+                                 "as_of": data["update_time"], "observed_at": now.isoformat(timespec="seconds")})
+            if rows:
+                return rows
+            issue = "uapi_empty"
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        issue = "uapi_unavailable"
+    return _archived_board(name, timeout, ", ".join(filter(None, (reason, issue))))
+
+
 def _board(name, timeout, dailyhot_base_url):
     """Use configured DailyHot or approved public feeds. Never request login-restricted pages."""
-    archive = name in {"zhihu", "weibo"}
-    if archive and not dailyhot_base_url:
-        return _archived_board(name, timeout)
+    if name in _UAPI_BOARDS and not dailyhot_base_url:
+        return _uapi_or_archive(name, timeout)
     if dailyhot_base_url and name != "bilibili":
         try:
             data = json.loads(http_fetch(dailyhot_base_url.rstrip("/") + "/" + name,
@@ -306,8 +344,8 @@ def _board(name, timeout, dailyhot_base_url):
             if not isinstance(rows, list) or not rows:
                 raise ValueError("dailyhot_empty")
         except (OSError, ValueError, KeyError, TypeError):
-            if archive:
-                return _archived_board(name, timeout, "dailyhot_unavailable")
+            if name in _UAPI_BOARDS:
+                return _uapi_or_archive(name, timeout, "dailyhot_unavailable")
             raise
         provider = "dailyhot"
     elif name == "ithome":
@@ -340,6 +378,8 @@ def _board(name, timeout, dailyhot_base_url):
             item.update(id=entry.get("bvid"), view_count=stat.get("view") if isinstance(stat, dict) else None,
                         duration=entry.get("duration"))
         results.append(item)
+    if not results and name in _UAPI_BOARDS:
+        return _uapi_or_archive(name, timeout, "dailyhot_unavailable")
     return results
 
 
@@ -365,8 +405,11 @@ def fetch_public_trends(
         with _TREND_CACHE_LOCK:
             hit = _TREND_CACHE.get(cache_key)
             if hit and (now - hit[0]) < _TREND_TTL_S:
-                today = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
-                if all(item.get("accessed", today) == today for item in hit[1]["source_status"]):
+                observed = datetime.now(UTC)
+                today = observed.astimezone(timezone(timedelta(hours=8))).date().isoformat()
+                if all(item.get("accessed", today) == today
+                       and (item.get("provider") != "uapi" or _uapi_fresh(item["as_of"], observed))
+                       for item in hit[1]["source_status"]):
                     return {**hit[1], "cache_hit": True}
 
     # Validate RSS URLs upfront so SSRF attempts fail explicitly instead of silently degrading
@@ -425,8 +468,11 @@ def fetch_public_trends(
         if rows and status["provider"] == "dataxapi":
             status.update(as_of=rows[0]["as_of"], accessed=rows[0]["accessed"],
                           attribution="https://github.com/data-x-api/hot-search-archive")
-            if rows[0]["fallback_reason"]:
-                status["error"] = rows[0]["fallback_reason"]
+        elif rows and status["provider"] == "uapi":
+            status.update(as_of=rows[0]["as_of"], observed_at=rows[0]["observed_at"],
+                          attribution="https://uapis.cn/docs/api-reference/get-misc-hotboard")
+        if rows and rows[0].get("fallback_reason"):
+            status["error"] = rows[0]["fallback_reason"]
         statuses.append(status)
 
     out = {"items": items, "source_status": sorted(statuses, key=lambda row: row["source"]), "cache_hit": False}

@@ -24,6 +24,8 @@ class PreAnalysisTests(unittest.TestCase):
     def test_public_boards_and_partial_failure(self):
         def read(url, **kwargs):
             self.assertEqual(set(kwargs) & {"headers", "allow_loopback"}, set())
+            if url.startswith("https://uapis.cn/"):
+                raise OSError(429, "ignored")
             if "/data/weibo/" in url:
                 raise OSError(403, "ignored")
             if "/data/zhihu/" in url:
@@ -67,11 +69,11 @@ class PreAnalysisTests(unittest.TestCase):
             self.assertTrue(fetch.call_args.args[0].endswith("/weibo/2026-02.csv"))
             fetch.return_value = b'{"data":[{"title":"AI"},{"title":"Office"}]}'
             self.assertEqual(sources._board("zhihu", 3, "https://example.org")[0]["source"], "dailyhot:zhihu")
-            fetch.side_effect = [OSError(403, "unavailable"),
+            fetch.side_effect = [OSError(403, "unavailable"), TimeoutError(),
                                  b"date,topic,best_rank\n2026-02-28,AI,3\n2026-02-28,Office,1\n"]
             rows = sources._board("weibo", 3, "https://example.org")
             self.assertEqual([r["title"] for r in rows], ["Office", "AI"])
-            self.assertEqual(rows[0]["fallback_reason"], "dailyhot_unavailable")
+            self.assertEqual(rows[0]["fallback_reason"], "dailyhot_unavailable, uapi_unavailable")
             self.assertEqual(rows[0]["as_of"], "2026-02-28")
 
     def test_previous_day_archive_cache_expires_at_beijing_midnight(self):
@@ -88,6 +90,68 @@ class PreAnalysisTests(unittest.TestCase):
             second = sources.fetch_public_trends(sources=["hotboards"])
             self.assertFalse(second["cache_hit"])
             self.assertEqual(second["items"][0]["as_of"], "2026-02-28")
+            self.assertEqual(fetch.call_count, 4)
+
+    def test_fresh_uapi_only_for_two_boards_after_configured_aggregate(self):
+        now = datetime.now(UTC)
+        stamp = (now - timedelta(minutes=22)).isoformat().replace("+00:00", "Z")
+        body = {"type": "zhihu", "update_time": stamp, "list": [{"title": "AI 处理照片"}]}
+        with patch.object(sources, "http_fetch", side_effect=[TimeoutError(), json.dumps(body).encode()]) as fetch:
+            rows = sources._board("zhihu", 5, "https://example.org")
+            self.assertEqual(rows[0]["source"], "uapi:zhihu")
+            self.assertEqual(rows[0]["fallback_reason"], "dailyhot_unavailable")
+            fetch.assert_called_with("https://uapis.cn/api/v1/misc/hotboard?type=zhihu", timeout=5)
+            with self.assertRaises(ValueError):
+                sources._uapi_or_archive("bilibili", 5)
+            self.assertEqual(fetch.call_count, 2)
+
+    def test_invalid_uapi_uses_archive_without_contaminating_other_platform(self):
+        now = datetime.now(UTC)
+        valid = dict(type="zhihu", list=[{"title": "AI 辅助办公"}], update_time=now.isoformat())
+        for changes in (dict(type="weibo"), dict(list=[{}]), dict(update_time="wrong"),
+                        dict(update_time=now.replace(tzinfo=None).isoformat()),
+                        dict(update_time=(now + timedelta(minutes=2)).isoformat()),
+                        dict(update_time=(now - timedelta(hours=2, minutes=1)).isoformat())):
+            with (self.subTest(fields=changes), patch.object(sources, "_archived_board", return_value=[]) as archived,
+                  patch.object(sources, "http_fetch", return_value=json.dumps({**valid, **changes}).encode())):
+                self.assertFalse(sources._board("zhihu", 5, ""))
+                archived.assert_called_once()
+                self.assertEqual(archived.call_args.args[0], "zhihu")
+
+        def read(url, **kwargs):
+            if url.endswith("type=zhihu"):
+                return json.dumps(valid).encode()
+            raise TimeoutError()
+
+        selected = {k: sources._BOARDS[k] for k in ("zhihu", "weibo")}
+        with patch.object(sources, "_BOARDS", selected), patch.object(sources, "http_fetch", side_effect=read):
+            data = sources.fetch_public_trends(sources=["hotboards"], use_cache=False)
+        with (patch.object(sources, "fetch_public_trends", return_value=data), patch.object(trends, "_video",
+              return_value={"status": "unavailable"}), patch.object(trends.time, "sleep")):
+            radar = trends.collect(self.config)
+        statuses = {x["source"]: x for x in radar["sources"]}
+        self.assertEqual(statuses["weibo"]["status"], "degraded")
+        self.assertEqual(statuses["zhihu"]["freshness"], "within_two_hours")
+        self.assertEqual(statuses["zhihu"]["as_of"], valid["update_time"])
+        self.assertIn("UAPI", statuses["zhihu"]["provider"])
+        self.assertIn("uapis.cn", statuses["zhihu"]["attribution"])
+        self.assertEqual(statuses["zhihu"]["matched"], 1)
+
+    def test_uapi_cache_rechecks_two_hour_boundary(self):
+        sources.clear_trend_cache()
+        self.addCleanup(sources.clear_trend_cache)
+        now = datetime.now(UTC)
+        body = {"type": "weibo", "update_time": (now - timedelta(hours=2)).isoformat(),
+                "list": [{"title": "学习 AI"}]}
+        with (patch.object(sources, "datetime", wraps=datetime) as clock, patch.object(sources, "_BOARDS", {"weibo": ""}),
+              patch.object(sources, "http_fetch", return_value=json.dumps(body).encode()) as fetch,
+              patch.object(sources, "_archived_board", return_value=[]) as archived):
+            clock.now.return_value = now
+            self.assertEqual(sources.fetch_public_trends(sources=["hotboards"])["items"][0]["source"], "uapi:weibo")
+            self.assertTrue(sources.fetch_public_trends(sources=["hotboards"])["cache_hit"])
+            clock.now.return_value += timedelta(seconds=1)
+            self.assertFalse(sources.fetch_public_trends(sources=["hotboards"])["items"])
+            archived.assert_called_once()
             self.assertEqual(fetch.call_count, 2)
 
     def test_bilibili_rejection_limits_all_lanes_and_reuses_ranking(self):

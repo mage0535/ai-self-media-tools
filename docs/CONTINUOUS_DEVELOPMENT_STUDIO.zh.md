@@ -55,7 +55,7 @@
 
 ### 选题、编排与追踪
 
-1. `trends.py` 读取公开热榜、DailyHot、RSSHub 和公开技术源，支持 `STUDIO_DAILYHOT_BASE_URL` 和 `STUDIO_WECHAT_RSS_URLS`。按赛道关键词去重，记录新增、上升、稳定或降温状态。知乎和微博优先使用已配置的 DailyHot，缺失或不可用时只读 [DataXAPI 热榜历史归档](https://github.com/data-x-api/hot-search-archive) 的北京时间昨日数据。报告标明归属、数据日和访问日，不能当作实时榜。批量生产锁定策略版本，按字段统计本号近 30 日可证实的观测。缺少 Remotion 的预览不得归档为成片。
+1. `trends.py` 读取公开热榜、DailyHot、RSSHub 和公开技术源，支持 `STUDIO_DAILYHOT_BASE_URL` 和 `STUDIO_WECHAT_RSS_URLS`。按赛道关键词去重，记录新增、上升、稳定或降温状态。知乎和微博优先使用已配置的 DailyHot，缺失或不可用时读取 [UAPI](https://uapis.cn/docs/api-reference/get-misc-hotboard) 两小时以内的同平台热榜，注明更新时间与观测时间。逐榜失败后只读 [DataXAPI 热榜历史归档](https://github.com/data-x-api/hot-search-archive) 的北京时间昨日数据。报告标明归属、数据日和访问日，不能当作实时榜。批量生产锁定策略版本，按字段统计本号近 30 日可证实的观测。缺少 Remotion 的预览不得归档为成片。
 2. 公开同赛道视频研究使用不带发布账号会话的 yt-dlp，分析标题、标签和开场结构。B 站串行请求，遇到拒绝、限流或登录要求便停止本轮主动探测，尝试使用公开排行证据。禁止将主号 Cookie、登录态或私有浏览器配置用于竞品抓取。
 3. 可选 `viral-snapshot.json` 放在工作区根目录。顶层为 `source_statuses` 与 `samples`。只接受 `douyin`、`xiaohongshu` 样本，`published_at` 和 `observed_at` 均应带时区。发布时间不能晚于观测时间，观测应在最近七天内且不在未来。通过 `hot_viral_intelligence` 原生证据判定后才使用。缺失、过期、不足或异常的信号不得补造。
 4. 复盘综合近 30 日自有权重、同类样本结构和实时热度，在 `weekly_strategy.json` 的 `trend_intelligence.accounts` 保存各账号的选题、开场、长尾词、标签与互动引导。管理台按活动版本读取。人工复盘前可先调用 `studio_sync_metrics`。

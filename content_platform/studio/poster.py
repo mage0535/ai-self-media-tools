@@ -145,9 +145,9 @@ def _brief(config, platform, topic, title, subtitle):
     book = get_playbook(platform)
     result = StudioLLMClient(config).complete(
         system_prompt="Art-direct one premium editorial photograph. Return JSON with scene (English, concrete "
-        "subject first, vibrant midtones, bright directional light, no inscriptions, 40 words, striking physical props for abstract topics, no text), headline and deck. "
+        "subject first, vibrant midtones, bright directional light, no inscriptions, 40 words, one dominant physical subject filling the frame, no collages or competing props, no text), headline and deck. "
         "Give beginners one concrete problem or benefit in familiar words. Keep the headline precise. No hype, quotes or invented claims. "
-        "Use at most 7 Chinese characters or 3 idiomatic English words for headline, 16 characters or 6 words for deck. "
+        "Use 4 to 6 common Chinese characters without mixed scripts or at most 3 idiomatic English words for headline, 16 characters or 6 words for deck. "
         "Use the supplied language. No terminal punctuation.",
         user_prompt=json.dumps([book["language"], platform, topic, title, subtitle], ensure_ascii=False), expect_json=True)
     obj = extract_json_object(result.text) if result else None
@@ -270,9 +270,9 @@ def create_poster(config, platform, title, subtitle, topic, output: Path, *, pre
             raise ValueError("poster_review_rejected")
         advice = attempts[-1]["advice"]
     obj = _brief(config, platform, topic, title, subtitle)
-    subject = obj["scene"] + (", tight hero subject in the lower middle, top third open and calm" if book["height"] > book["width"]
-                              else ", tight hero subject far right, generous negative space left, detailed midtones")
     for attempt in range(len(attempts), 3):
+        subject = obj["scene"] + (", tight hero subject in the lower middle, top third open and calm" if book["height"] > book["width"]
+                                  else ", tight hero subject far right, generous negative space left, detailed midtones")
         art = background(config, platform, topic, subject + ". " + advice + " Never print words, signs or lettering.", output.with_suffix(f".art{attempt}.png"),
                          skip_stock=bool(attempt))
         headline, deck = obj["headline"], obj["deck"]
@@ -292,7 +292,7 @@ def create_poster(config, platform, title, subtitle, topic, output: Path, *, pre
         if passed:
             return result
         if attempt < 2 and any("ocr" in f or "unreadable" in f for f in quality["failures"]):
-            obj = _brief(config, platform, topic, title, "Use a different shorter headline. " + subtitle)
+            obj = _brief(config, platform, topic, title, f"Replace {headline!r} with a shorter, distinct everyday phrase. " + subtitle)
         _LOG.warning("poster rejected account=%s attempt=%d score=%.2f gates=%s",
                      platform, attempt+1, critique["score"], quality["failures"])
     raise ValueError("poster_review_rejected")
