@@ -30,25 +30,56 @@ def checked_file(root: Path, relative: str) -> Path:
     return path
 
 
+_VOID_TAGS = set("area base br col embed hr img input link meta param source track wbr".split())
+_HIDDEN_STYLE = re.compile(
+    r"(?:^|;)\s*(?:(?:display|content-visibility)\s*:\s*(?:none|hidden)|visibility\s*:\s*(?:hidden|collapse)"
+    r"|(?:opacity|(?:max-)?(?:width|height)|font-size)\s*:\s*0+(?:\.0+)?(?:px|%|em|rem)?)\s*(?:!\s*important\s*)?(?:;|$)",
+    re.IGNORECASE,
+)
+
+
+def _hidden_element(tag, attrs):
+    if tag in {"template", "head", "noscript"}:
+        return True
+    for key, value in attrs:
+        value = (value or "").strip().lower()
+        if key == "hidden" or (key == "aria-hidden" and value == "true"):
+            return True
+        if key == "style" and _HIDDEN_STYLE.search(value):
+            return True
+        if tag == "img" and key in {"width", "height"} and re.fullmatch(r"0+(?:px|%)?", value):
+            return True
+    return False
+
+
 class _Article(HTMLParser):
-    def __init__(self):
+    def __init__(self, *, check_visibility=False):
         super().__init__()
         self.images = []
         self.text = []
-        self.hidden = 0
+        self.check_visibility = check_visibility
+        self.stack = []
         self.last_image_at = -1
 
+    @property
+    def hidden(self):
+        return bool(self.stack and self.stack[-1][1])
+
     def handle_starttag(self, tag, attrs):
+        hidden = self.hidden or tag in {"script", "style"} or (self.check_visibility and _hidden_element(tag, attrs))
         if tag == "img":
             values = dict(attrs)
-            self.last_image_at = -1 if self.hidden else len(self.text)
+            self.last_image_at = -1 if hidden else len(self.text)
             self.images.append(values.get("data-src") or values.get("src") or "")
-        elif tag in {"script", "style"}:
-            self.hidden += 1
+        elif tag not in _VOID_TAGS:
+            self.stack.append((tag, hidden))
 
     def handle_endtag(self, tag):
-        if tag in {"script", "style"}:
-            self.hidden = max(0, self.hidden - 1)
+        if tag not in _VOID_TAGS:
+            for index in range(len(self.stack) - 1, -1, -1):
+                if self.stack[index][0] == tag:
+                    del self.stack[index:]
+                    break
 
     def handle_data(self, data):
         if not self.hidden:
@@ -66,7 +97,7 @@ def wechat_qr_tail(content: str) -> str:
     """Check visible placement, since WeChat can drop comments and change CDN paths."""
     from .gates import WECHAT_ECOSYSTEM_CTA
 
-    parsed = _Article()
+    parsed = _Article(check_visibility=True)
     parsed.feed(content)
     parsed.close()
     split = parsed.last_image_at

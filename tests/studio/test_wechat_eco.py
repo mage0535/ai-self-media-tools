@@ -85,6 +85,33 @@ class WechatFollowTests(unittest.TestCase):
             self.assertFalse(gate.audit(term, platform="wechat").passed)
             self.assertFalse(gate.audit(term, platform="wechat", ecosystem_cta=True).passed)
 
+    def test_reverse_funnels_are_rejected_in_normal_body(self):
+        gate = gates.PlatformComplianceGate()
+        for term in ("去知乎关注我", "来小红书搜我领模板", "到掘金关注我领取完整版", "微信加我领模板",
+                     "加一下我微信", "加 个 我的 微信", "公众号私信我", "视频号领取资料"):
+            for platform in ("wechat", "shipinhao", "zhihu", "juejin", "xiaohongshu"):
+                with self.subTest(term=term, platform=platform):
+                    self.assertFalse(gate.audit(term, platform=platform).passed)
+        for text in ("在知乎阅读回答", "用微信给同事发会议通知", "掘金有一篇技术文章"):
+            self.assertTrue(gate.audit(text, platform="wechat").passed)
+
+    def test_readback_requires_visible_card_image_and_prompt(self):
+        url = self.base + self.card.name
+        card = templates.wechat_follow_card(qr_url=url)
+        visible = '<div hidden><div>略</div></div><div style="opacity:0.95">' + card + '</div>'
+        self.assertEqual(draft_media.wechat_qr_tail(visible), url)
+        for bad in (card.replace("<img ", "<img hidden "), card.replace("display:block", "display:none"),
+                    card.replace("<img ", '<img height="0" '), '<div hidden><div></div>' + card + '</div>',
+                    '<div style="VISIBILITY: Hidden !important;">' + card + '</div>',
+                    card.replace("<section ", '<section aria-hidden="true" '),
+                    card.replace("<p ", "<p hidden "), card.replace("font-size:16px", "opacity:0"),
+                    card.replace("font-size:16px", "font-size:0px")):
+            with self.subTest(case=bad):
+                with self.assertRaises(ValueError):
+                    draft_media.wechat_qr_tail(bad)
+                self.edit = lambda s: s.replace(card, bad)
+                self.assertEqual(self.send()["status"], "unconfirmed")
+
     def test_real_slot_is_the_last_image_and_get_is_independent(self):
         self.edit = lambda s: s.replace(templates.WECHAT_CTA_MARKER, "").replace(
             self.base + self.card.name, self.base + "rewritten/" + self.card.name)
