@@ -418,7 +418,7 @@ class StudioLedger:
     def summary_counts(self, *, hours: int = 24) -> dict[str, Any]:
         cutoff = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(timespec="seconds")
         with self._tx() as conn:
-            remote_rows = conn.execute("SELECT platform, COUNT(*) AS cnt FROM studio_deliveries WHERE status IN ('draft_saved', 'drafted') AND created_at >= ? GROUP BY platform", (cutoff,)).fetchall()
+            remote_rows = conn.execute("SELECT platform, COUNT(DISTINCT COALESCE(NULLIF(external_id,''), id)) AS cnt FROM studio_deliveries WHERE status IN ('draft_saved', 'drafted') AND created_at >= ? GROUP BY platform", (cutoff,)).fetchall()
             local_rows = conn.execute("SELECT platform, COUNT(*) AS cnt FROM studio_deliveries WHERE status IN ('draft_packet_ready', 'ready') AND created_at >= ? GROUP BY platform", (cutoff,)).fetchall()
             xhs_count = conn.execute("SELECT COUNT(*) FROM studio_deliveries WHERE platform = 'xiaohongshu' AND status IN ('manual_pack_ready', 'ready') AND created_at >= ?", (cutoff,)).fetchone()[0]
             blockers = conn.execute(
@@ -426,7 +426,13 @@ class StudioLedger:
                 SELECT topic, platform_or_stage, detail, ts FROM (
                     SELECT topic, pillar AS platform_or_stage, blocker AS detail, created_at AS ts FROM studio_jobs WHERE status IN ('blocked', 'failed') AND blocker != ''
                     UNION ALL
-                    SELECT j.topic, d.platform AS platform_or_stage, d.error AS detail, d.created_at AS ts FROM studio_deliveries d LEFT JOIN studio_jobs j ON d.job_id = j.id WHERE d.status IN ('blocked', 'failed') AND d.error != ''
+                    SELECT j.topic, d.platform AS platform_or_stage, d.error AS detail, d.created_at AS ts FROM studio_deliveries d LEFT JOIN studio_jobs j ON d.job_id = j.id WHERE d.status IN ('blocked', 'failed', 'unconfirmed') AND d.error != ''
+                    AND NOT EXISTS (
+                        SELECT 1 FROM studio_deliveries later
+                        WHERE later.job_id=d.job_id AND later.platform=d.platform AND later.rowid>d.rowid
+                        AND later.status IN ('draft_saved','manual_pack_ready')
+                        AND (d.external_id='' OR later.external_id=d.external_id)
+                    )
                 ) ORDER BY ts DESC LIMIT 10
                 """
             ).fetchall()

@@ -120,6 +120,11 @@ def _read(url: str, *, params=None, payload=None, cookie: str = "", proxy: str =
     req = urllib.request.Request(url + query, data=body, headers={
         "User-Agent": "Mozilla/5.0", "Accept": "application/json", "Content-Type": "application/json",
     })
+    if parsed.netloc == "www.zhihu.com":
+        req.add_header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                       "(KHTML, like Gecko) Chrome/130.0 Safari/537.36")
+        req.add_header("Referer", "https://www.zhihu.com/")
+        req.remove_header("Content-type")
     if cookie:
         req.add_unredirected_header("Cookie", cookie)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({"https": proxy} if proxy else {}), _NoRedirect())
@@ -234,6 +239,8 @@ def _wechat(config: StudioConfig) -> tuple[str, list[dict]]:
                          proxy=config.wechat_proxy)
         except (OSError, ValueError):
             return "statistics_unavailable", rows
+        if page.get("errcode") == 48001:
+            return "statistics_permission_required_48001", rows
         if page.get("errcode") or not isinstance(page.get("list"), list):
             return ("whitelist_required" if page.get("errcode") == 40164 else "statistics_unavailable"), rows
         delayed |= bool(page.get("is_delay"))

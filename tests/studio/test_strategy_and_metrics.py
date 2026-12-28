@@ -167,6 +167,8 @@ class FlywheelTests(unittest.TestCase):
                 self.assertEqual(status, "ok")
                 self.assertEqual(rows[0]["views"], 10)
                 self.assertEqual(rows[0]["completion_rate"], 32.1)
+            with patch.object(metrics, "_read", side_effect=[{"access_token": object()}, {"errcode": 48001}]):
+                self.assertEqual(metrics._wechat(self.cfg), ("statistics_permission_required_48001", []))
             with patch.object(metrics, "_read", return_value={"errcode": 40164}):
                 self.assertEqual(metrics._wechat(self.cfg), ("whitelist_required", []))
 

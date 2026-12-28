@@ -35,6 +35,19 @@ class Workflows(unittest.TestCase):
                         right.replace("juejin.cn", "example.org")):
             self.assertNotEqual(_juejin_markdown(left), _juejin_markdown(changed))
 
+    def test_reconciliation_closes_only_the_matching_blocker(self):
+        def add(status, identifier):
+            self.store.record_delivery(job_id="work", platform="juejin", mode="draft",
+                                       status=status, external_id=identifier, error="check" if status=="failed" else "")
+
+        add("failed", "first")
+        add("draft_saved", "second")
+        self.assertEqual(len(self.store.summary_counts()["blockers"]), 1)
+        add("draft_saved", "first")
+        add("draft_saved", "first")
+        self.assertFalse(self.store.summary_counts()["blockers"])
+        self.assertEqual(self.store.summary_counts()["drafts_remote_total"], 2)
+
     def test_legacy_tools_and_phrases(self):
         original = {"scan_topics", "generate_bundle", "push_draft", "check_gates", "health_digest",
                     "record_metrics", "build_video_pack", "build_podcast", "export_garden", "sync_metrics"}
