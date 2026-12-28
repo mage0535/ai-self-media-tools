@@ -497,12 +497,9 @@ def validate_cover(
         )
         ocr_metrics = _ocr_metrics(full_ocr, expected_title, width, height)
         safe_zone = _safe_zone(width, height, ocr_metrics["title_boxes"])
-        if width >= height:
-            thumb_w = 480
-            thumb_h = max(1, int(round(480 * height / width)))
-        else:
-            thumb_w = 270
-            thumb_h = 480
+        # OCR title boxes are mapped with one uniform scale, also on 3:4 cards.
+        thumb_w = 480 if width >= height else 270
+        thumb_h = max(1, round(thumb_w * height / width))
         thumbnail = image.resize((thumb_w, thumb_h), Image.Resampling.LANCZOS)
         thumbnail_ocr = _run_ocr(thumbnail, scale="thumbnail", expected_text=expected_title)
         thumbnail_metrics = _ocr_metrics(thumbnail_ocr, expected_title, thumb_w, thumb_h)

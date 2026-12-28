@@ -83,6 +83,13 @@ def _motion(path, scenes, transitions):
                 transitions=transitions, camera=[s["movement"] for s in scenes])
 
 
+def _english_ocr_passed(report):
+    """Require affirmative OCR evidence on the encoded master, independently of the source SRT."""
+    return (isinstance(report, dict) and report.get("available") is True and report.get("warnings") == []
+            and all(type(report.get(k)) is int for k in ("ocr_frames", "ocr_boxes", "ocr_cjk_chars"))
+            and report["ocr_frames"] >= 5 and report["ocr_boxes"] > 0 and report["ocr_cjk_chars"] == 0)
+
+
 def review(platform, spec, scenes, visuals, movie, bgm, title):
     from ..body_visual_gate import delivery_verdict, evaluate_body_visual
     from ..cinema_delivery import validate_cinema_delivery
@@ -125,6 +132,8 @@ def review(platform, spec, scenes, visuals, movie, bgm, title):
         "prescreen": bool(prescreen.get("available") and not prescreen.get("warnings")),
         "cinema": cinema["passed"], "body_visual": body["passed"], "verdict": verdict["passed"],
     }
+    if spec["language"] == "en":
+        checks["english_ocr"] = _english_ocr_passed(prescreen)
     return dict(probe=probe, cinema=cinema, body_visual=body, scene_manifest=manifest,
                 qc_prescreen=prescreen, qc=checks, metadata_preserved=metadata, evidence=motion["samples"])
 
@@ -227,8 +236,11 @@ def final_video_check(config, pack):
             failures.append("script_caption_mismatch")
         if record["voice"] != spec["voice"] or pack["tts"]["voice"] != spec["voice"]:
             failures.append("voice_mismatch")
-        if spec["language"] == "en" and CJK.search(script + srt):
-            failures.append("non_english_media")
+        if spec["language"] == "en":
+            if CJK.search(script + srt):
+                failures.append("non_english_media")
+            if not _english_ocr_passed(pack.get("qc_prescreen")):
+                failures.append("english_ocr_failed")
         if platform == "bilibili" and not all(t in spoken for t in ("弹幕", "三连")):
             failures.append("cta_missing")
         if pack["mode"] != "manual-handoff" or not AIComplianceGate.verify_media_metadata_preserved(target).get("tags"):

@@ -54,6 +54,24 @@ class CinemaTests(unittest.TestCase):
                         validate_script(account, topic, lines[:-1] + ["混入中文"])
         self.assertEqual(len(scripts), 7)
 
+    def test_chinese_narration_allows_technical_terms_but_not_english_only_shots(self):
+        lines = ["先建 SQLite 测试库。", "看 EXPLAIN QUERY PLAN。", "执行 SELECT id FROM orders。", "再对比结果。"]
+        self.assertTrue(validate_script("bilibili", "索引", lines)["passed"])
+        for platform in ("bilibili", "douyin_ai", "douyin_pet", "shipinhao", "kuaishou"):
+            with self.subTest(platform=platform), self.assertRaisesRegex(ValueError, "chinese_script_required"):
+                validate_script(platform, "观察猫咪", ["先拍一张。", "Try another angle。", "对比结果。", "请咨询执业兽医。"])
+
+    def test_english_ocr_rejects_cjk_or_incomplete_evidence_even_without_warnings(self):
+        clear = dict(available=True, warnings=[], ocr_frames=5, ocr_boxes=6, ocr_cjk_chars=0)
+        self.assertTrue(cinema_review._english_ocr_passed(clear))
+        for change in (dict(ocr_frames=4), dict(ocr_boxes=0), dict(ocr_cjk_chars=1),
+                       dict(ocr_cjk_chars=False), dict(available=False), dict(warnings=["ocr_frame_failed"])):
+            with self.subTest(change=change):
+                self.assertFalse(cinema_review._english_ocr_passed({**clear, **change}))
+        clear.pop("ocr_cjk_chars")
+        self.assertFalse(cinema_review._english_ocr_passed(clear))
+        self.assertFalse(cinema_review._english_ocr_passed(None))
+
     def test_gated_before_speech_and_no_preview_handoff(self):
         with mock.patch.object(video, "synthesize_tts_segments") as speech:
             report = video.build_video_pack(self.config, platform="douyin_ai", topic="全网最强，100%有效", offline_only=True)

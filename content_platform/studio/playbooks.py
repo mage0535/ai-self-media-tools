@@ -70,6 +70,8 @@ def validate_script(platform: str, topic: str, lines: list[str]) -> dict:
         raise ValueError("storyboard_size")
     if platform in ENGLISH and any(CJK.search(line) or not re.search("[a-zA-Z]", line) for line in lines):
         raise ValueError("english_script_required")
+    if book["language"] == "zh" and any(not re.search(r"[\u3400-\u9fff]", line) for line in lines):
+        raise ValueError("chinese_script_required")
     if platform == "douyin_pet":
         check_lane(platform, " ".join(lines))
         if "执业兽医" not in "".join(lines):

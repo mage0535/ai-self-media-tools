@@ -246,3 +246,20 @@ def test_cover_gate_rejects_heavy_overlay_suppression(tmp_path: Path):
     result = validate_cover(cover, evidence)
     assert result["passed"] is False
     assert "heavy_overlay_suppressed_background" in result["failures"]
+
+
+def test_portrait_card_thumbnail_preserves_title_coordinates(tmp_path, monkeypatch):
+    path = tmp_path / "card.png"
+    Image.open(_poster(tmp_path / "source.png")).resize((1080, 1440)).save(path)
+    sizes = []
+
+    def no_text(image, *, scale, expected_text):
+        if scale == "thumbnail":
+            sizes.append(image.size)
+        return {"available": True, "words": []}
+
+    monkeypatch.setattr(cover_quality, "_run_ocr", no_text)
+    result = validate_cover(path, evidence=_evidence(path, platform="xiaohongshu"))
+    assert sizes == [(270, 360)]
+    assert not result["passed"]
+    assert "thumbnail_title_unreadable" in result["failures"]
