@@ -70,6 +70,10 @@ def mark_published(config, ledger, job_id, platform, metrics=None) -> dict:
 
 def video_delivery(config, ledger, *, topic, platform="douyin_pet", sync_onedrive=True, **kwargs) -> dict:
     pack = build_video_pack(config, topic=topic, platform=platform, **kwargs)
+    return _deliver_video(config, ledger, pack, topic, platform, sync_onedrive)
+
+
+def _deliver_video(config, ledger, pack, topic, platform, sync_onedrive):
     if pack.get("ok"):
         verdict = gates.final_video_check(config, pack)
         if not verdict["passed"]:

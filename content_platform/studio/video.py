@@ -212,36 +212,51 @@ def build_video_pack(
         pack["tts"]["path"] = str(mix)
         pack.update(video=movie, transitions=movie["transitions"], renderer=movie["renderer"],
                     captions_path=str(srt), srt_path=str(srt))
-        stage = "jianying"
-        draft = export_jianying_draft(
-            root/"jianying_draft", draft_name=title, visual_paths=visuals,
-            durations_s=[s["duration_s"] for s in scenes], audio_path=mix,
-            srt_text=srt.read_text(encoding="utf-8"), width=spec["width"], height=spec["height"], fps=movie["fps"],
-        )
-        pack["jianying_draft"] = draft
         stage = "video_review"
-        pack.update(review(platform, spec, scenes, visuals, movie, bgm, title))
-        pack["qc"]["three_tracks"] = (
-            draft["video_tracks"] == len(visuals) and draft["audio_tracks"] == 1 and draft["subtitle_cues"] == len(captions)
-        )
-        evidence = {k: pack[k] for k in ("platform", "voice", "renderer", "transitions", "bgm", "cinema", "body_visual",
-                                         "probe", "scene_manifest", "evidence", "qc")}
-        evidence["files"] = inventory(root, Path(movie["path"]))
-        evidence.update(poster_score=poster["score"], audio=movie["audio"], fallback_reason=movie["fallback_reason"])
-        pack["evidence_path"] = str(atomic_write_text(root/"cinema_evidence.json",
-                                                       json.dumps(evidence, ensure_ascii=False, indent=2)))
-        pack["evidence_sha256"] = digest(pack["evidence_path"])
-        rejected = [k for k, passed in pack["qc"].items() if passed is not True]
-        if rejected:
-            return _stop(pack, "failed:" + ",".join(rejected))
-        receipt = dict(platform=platform, status="manual_pack_ready", mode="manual-handoff",
-                       gate_passed=True, ok=True, gate_score=report["overall_score"], qc=pack["qc"],
-                       files=[Path(movie["path"]).name, cover.name, card.name, srt.name, "script.md", "evidence/", "jianying_draft/", "cinema_evidence.json"])
-        receipt_path = atomic_write_text(root/"receipt.json", json.dumps(receipt, ensure_ascii=False, indent=2))
-        pack.update(receipt, receipt_path=str(receipt_path))
-        pack["storyboard_path"] = str(atomic_write_text(root/"storyboard.json", json.dumps(pack, ensure_ascii=False, indent=2)))
-        return pack
+        return _finish_pack(pack, len(captions))
     except Exception as exc:
         code = str(exc) if isinstance(exc, ValueError) and re.fullmatch("[a-z_]{4,48}", str(exc)) else type(exc).__name__
         _LOG.warning("Video pack blocked account=%s stage=%s type=%s", platform, stage, type(exc).__name__)
         return _stop(pack, f"{stage}:{code}")
+
+
+def _finish_pack(pack, caption_count):
+    """Run the same export and final review after initial rendering or mastering corrections."""
+    platform = pack["platform"]
+    spec, root = get_playbook(platform), Path(pack["pack_dir"])
+    movie, report, poster, bgm = (pack[k] for k in ("video", "gates", "poster", "bgm"))
+    scenes = pack["scenes"]
+    visuals = [Path(p) for p in pack["frame_paths"]]
+    title = pack["paste_summary"]["title"]
+    mix, srt = root / "mix.wav", root / "captions.srt"
+    cover, card = root / "cover.png", root / "发布粘贴卡.md"
+    if not report["passed"] or not all(v["passed"] for v in report["gates"].values()):
+        return _stop(pack, "script_gates_failed")
+    pack.pop("error", None)
+    draft = export_jianying_draft(
+        root/"jianying_draft", draft_name=title, visual_paths=visuals,
+        durations_s=[s["duration_s"] for s in scenes], audio_path=mix,
+        srt_text=srt.read_text(encoding="utf-8"), width=spec["width"], height=spec["height"], fps=movie["fps"],
+    )
+    pack["jianying_draft"] = draft
+    pack.update(review(platform, spec, scenes, visuals, movie, bgm, title))
+    pack["qc"]["three_tracks"] = (
+        draft["video_tracks"] == len(visuals) and draft["audio_tracks"] == 1 and draft["subtitle_cues"] == caption_count
+    )
+    evidence = {k: pack[k] for k in ("platform", "voice", "renderer", "transitions", "bgm", "cinema", "body_visual",
+                                     "probe", "scene_manifest", "evidence", "qc")}
+    evidence["files"] = inventory(root, Path(movie["path"]))
+    evidence.update(poster_score=poster["score"], audio=movie["audio"], fallback_reason=movie["fallback_reason"])
+    pack["evidence_path"] = str(atomic_write_text(root/"cinema_evidence.json",
+                                                   json.dumps(evidence, ensure_ascii=False, indent=2)))
+    pack["evidence_sha256"] = digest(pack["evidence_path"])
+    rejected = [k for k, passed in pack["qc"].items() if passed is not True]
+    if rejected:
+        return _stop(pack, "failed:" + ",".join(rejected))
+    receipt = dict(platform=platform, status="manual_pack_ready", mode="manual-handoff",
+                   gate_passed=True, ok=True, gate_score=report["overall_score"], qc=pack["qc"],
+                   files=[Path(movie["path"]).name, cover.name, card.name, srt.name, "script.md", "evidence/", "jianying_draft/", "cinema_evidence.json"])
+    receipt_path = atomic_write_text(root/"receipt.json", json.dumps(receipt, ensure_ascii=False, indent=2))
+    pack.update(receipt, receipt_path=str(receipt_path))
+    pack["storyboard_path"] = str(atomic_write_text(root/"storyboard.json", json.dumps(pack, ensure_ascii=False, indent=2)))
+    return pack

@@ -124,8 +124,11 @@ class CinemaTests(unittest.TestCase):
         commands = [" ".join(c.args[0]) for c in process.call_args_list]
         self.assertIn("sidechaincompress", commands[0])
         self.assertIn("loudnorm=I=-14", commands[0])
-        self.assertIn("xfade=", commands[1])
-        self.assertIn("ass=overlay.ass", commands[1])
+        self.assertIn("print_format=json", commands[1])
+        self.assertIn("alimiter=", commands[2])
+        self.assertIn("applied_db", movie["audio"]["mastering"])
+        self.assertIn("xfade=", commands[3])
+        self.assertIn("ass=overlay.ass", commands[3])
         self.assertEqual(movie["renderer"], "ffmpeg_enhanced")
         self.assertTrue(movie["fallback_reason"])
         probe = cinema_review.probe_video(movie["path"])

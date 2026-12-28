@@ -177,6 +177,36 @@ def _overlay(scratch, data):
         return None, "remotion_failed"
 
 
+def master_mix(path):
+    """Correct measured integrated loudness on the ducked PCM, retaining headroom for AAC."""
+    import wave
+
+    with wave.open(str(path), "rb") as audio:
+        frames = audio.getnframes()
+    measurement = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-nostdin", "-i", str(path), "-af",
+         "loudnorm=I=-14:TP=-1.5:LRA=9:print_format=json", "-f", "null", "-"],
+        check=True, capture_output=True, timeout=90)
+    match = re.search(rb'\{\s*"input_i".*?\}', measurement.stderr, re.S)
+    if not match:
+        raise ValueError("loudness_unavailable")
+    value = float(json.loads(match[0])["input_i"])
+    gain = -14.0 - value
+    if not math.isfinite(gain) or abs(gain) > 6:
+        raise ValueError("invalid_master_gain")
+    filters = (f"volume={gain:.4f}dB,aresample=176400,alimiter=limit=0.82:level=0:latency=1,"
+               f"aresample=44100,apad,atrim=end_sample={frames}")
+    adjusted = path.with_suffix(".master.wav")
+    subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", str(path), "-af", filters,
+                    "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le", str(adjusted)],
+                   check=True, capture_output=True, timeout=100)
+    with wave.open(str(adjusted), "rb") as audio:
+        if audio.getnframes() != frames:
+            raise ValueError("master_timing_changed")
+    os.replace(adjusted, path)
+    return dict(before_lufs=value, applied_db=round(gain, 4))
+
+
 def _mix(scenes, speech, music, scratch):
     args = ["ffmpeg", "-nostdin", "-loglevel", "error", "-y"]
     filters = []
@@ -224,6 +254,7 @@ def _mix(scenes, speech, music, scratch):
         levels[stem] = values
     if min(levels["voice_check"]) < -40 or min(levels["music_check"]) < -65:
         raise ValueError("inaudible_stem")
+    levels["mastering"] = master_mix(scratch / "mix.wav")
     levels["sidechaincompress"] = True
     return levels
 
