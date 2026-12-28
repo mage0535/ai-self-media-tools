@@ -128,6 +128,16 @@ def make_studio_http_server(config: StudioConfig | None = None) -> ThreadingHTTP
                 self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(raw)
+            if status >= 400 and self.command == "POST":
+                # A rejected POST may still have a body in flight. Send the complete
+                # response before closing, without parsing or waiting for that body.
+                self.wfile.flush()
+                try:
+                    self.connection.shutdown(socket.SHUT_WR)
+                    self.connection.settimeout(.1)
+                    self.connection.recv(65536)
+                except OSError:
+                    pass
 
         def _json(self, status: int, payload: dict[str, Any], *, cookie: str = "") -> None:
             raw = json.dumps(payload, ensure_ascii=False, default=str, allow_nan=False).encode()

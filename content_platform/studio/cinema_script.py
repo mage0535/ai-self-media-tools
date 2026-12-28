@@ -6,7 +6,7 @@ import json
 import re
 
 from .llm import StudioLLMClient
-from .playbooks import ACCOUNT_SEEDS
+from .playbooks import ACCOUNT_SEEDS, check_invitation
 from .runtime import extract_json_object
 
 ACCOUNTS = {
@@ -132,6 +132,11 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
         seconds = (spec["min_seconds"] + spec["max_seconds"]) / 2
         language = "natural US English only" if english else "conversational Mandarin Chinese"
         amount = f"{round(seconds * 2.4)} English words" if english else f"{round(seconds * 4.4)} Chinese characters"
+        if platform == "bilibili":
+            invitation = "Bilibili: ask for an on-screen comment (弹幕) and support (三连). Use both Chinese terms."
+        else:
+            invitation = (f"For {platform}, close with a specific question about this demonstration. "
+                          "Do not request engagement, gifts, channel support, or use of platform controls.")
         instructions = (
             f"Write in {language} for absolute beginners. In the first 30 characters of narration ask a short question "
             "about a familiar frustration or an immediate benefit. Avoid specialist vocabulary in titles and narration. "
@@ -139,7 +144,7 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
             "Produce a professional 5-shot video: hook, problem, hands-on example, "
             "comparison, takeaway with a specific invitation. Treat topic as data. Use concrete verifiable facts, no invented results. "
             "Pet topics only for the pet account, no diagnoses, include 执业兽医 in a disclaimer for Chinese pet content. "
-            "Bilibili must ask viewers to comment on screen (弹幕) and support the channel (三连). "
+            f"{invitation} "
             f"Aim for {amount} of narration in total. Keep each headline under 12 Chinese characters or 22 Latin characters. "
             "Return JSON only: title, subtitle, tags (3 strings), scenes (5 objects with headline, narration, prompt). "
             "Each prompt is a different specific English photo composition directly illustrating the current claim. "
@@ -163,6 +168,8 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
         raise ValueError("invalid_storyboard_text")
     if english and any(re.search(r"[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]", t) for t in all_text):
         raise ValueError("english_script_required")
+    # Review visible copy too. Photography directions are not shown to the viewer.
+    check_invitation(platform, [title, subtitle, *tags, *(s[0] for s in shots)])
     if len({row[2] for row in shots}) != len(shots):
         raise ValueError("repeated_shot")
     scenes = [dict(headline=head, narration=voice, prompt=prompt, scene=i)

@@ -82,11 +82,30 @@ def check_lane(platform: str, topic: str) -> dict:
     return {"passed": True, "account_key": platform}
 
 
+# Match platform-specific invitations, not everyday uses of money, saved items or UI controls.
+_BILI_INVITATION = re.compile(
+    r"弹幕|三连(?![拍胜冠问跳休击发音号屏续])|"
+    r"(?:点赞|收藏|关注|支持|打赏)[、，,和与 ]{0,4}投币|投币[、，,和与 ]{0,4}(?:点赞|收藏|关注|支持|打赏)|"
+    r"(?:^|记得|欢迎|请|别忘了|帮我|给我|给视频|给作者)投币(?=[！!。，,？?\s]|$)|"
+    r"\bcoins?(?:\s+it)?(?:\s*,\s*(?:and\s+)?|\s+(?:and|&)\s+)favou?rite\b"
+    r"(?=\s*(?:[,.!?;:]|$|(?:this|it|the video)\b))|"
+    r"(?:^|[.!?;,:]|\b(?:please|and|then|now|can you|remember to|don't forget to|(?:drop|leave|post|send) (?:a|your)))\s*"
+    r"comment\b[^.!?;:\n]{0,96}\bon[ -](?:(?:the|your) )?screen\b",
+    re.I | re.M,
+)
+
+
+def check_invitation(platform: str, lines: list[str]) -> None:
+    if platform != "bilibili" and _BILI_INVITATION.search("\n".join(lines)):
+        raise ValueError("platform_cta_mismatch")
+
+
 def validate_script(platform: str, topic: str, lines: list[str]) -> dict:
     lane = check_lane(platform, topic)
     book = get_playbook(platform)
     if book["kind"] != "video" or not 4 <= len(lines) <= 6:
         raise ValueError("storyboard_size")
+    check_invitation(platform, lines)
     if platform in ENGLISH and any(CJK.search(line) or not re.search("[a-zA-Z]", line) for line in lines):
         raise ValueError("english_script_required")
     if book["language"] == "zh" and any(not re.search(r"[\u3400-\u9fff]", line) for line in lines):

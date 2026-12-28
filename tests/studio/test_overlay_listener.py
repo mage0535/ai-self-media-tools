@@ -68,6 +68,19 @@ class OverlayListenerTests(unittest.TestCase):
                     for path in ("/health", "/mcp", "/dashboard", "/api/dashboard/overview"):
                         request(addr, path, 401, post=path == "/mcp")
                     request(addr, "/health", 200, auth)
+                for host in (local, extra):
+                    conn = http.client.HTTPConnection(host, port, timeout=5)
+                    try:
+                        conn.putrequest("POST", "/mcp")
+                        conn.putheader("Content-Length", "32768")
+                        conn.endheaders()
+                        conn.send(b" " * 32768)
+                        denied = conn.getresponse()
+                        self.assertEqual(denied.status, 401)
+                        self.assertEqual(denied.getheader("Connection"), "close")
+                        self.assertIn(b"unauthorized", denied.read())
+                    finally:
+                        conn.close()
                 login = "/api/dashboard/login"
                 origin = f"http://{extra}:{port}"
                 request(extra, login, 403, {**auth, "Host": "other.invalid", "Origin": "http://other.invalid"}, True)
