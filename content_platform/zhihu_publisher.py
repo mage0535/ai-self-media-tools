@@ -205,7 +205,11 @@ class ZhihuPublisher:
         if not fi:
             page.keyboard.press("Escape")
             return ""
-        fi.set_input_files(file_path)
+        image = Path(file_path)
+        if image.suffix.lower() == ".png":
+            fi.set_input_files({"name": image.name, "mimeType": "image/png", "buffer": image.read_bytes()})
+        else:
+            fi.set_input_files(file_path)
 
         for _ in range(25):
             page.wait_for_timeout(1000)
@@ -233,7 +237,8 @@ class ZhihuPublisher:
         fis = page.query_selector_all("input[type='file']")
         for fi in fis:
             if ".markdown" in (fi.get_attribute("accept") or ""):
-                fi.set_input_files(str(md_path))
+                fi.set_input_files({"name": Path(md_path).name, "mimeType": "text/markdown",
+                                    "buffer": Path(md_path).read_bytes()})
                 break
 
         # Wait for processing

@@ -156,6 +156,53 @@ def _juejin_uploads(browser: Any, storage: dict, paths: list[Path]) -> list[str]
         ctx.close()
 
 
+def _juejin_read_images(browser, storage, did, markdown, urls):
+    """Read private draft assets via the authenticated editor, never forwarding credentials."""
+    if not did.isdecimal():
+        raise ValueError("invalid draft identity")
+    expected = {cdn_key("juejin", url) for url in urls}
+    ctx = browser.new_context(storage_state=storage, locale="zh-CN", service_workers="block")
+    hits = {}
+
+    def capture(response):
+        if response.request.resource_type == "image" and response.status == 200:
+            try:
+                key = cdn_key("juejin", response.url)
+            except ValueError:
+                return
+            if key in expected:
+                hits[key] = response
+
+    def readonly(route):
+        req = route.request
+        if req.method in ("GET", "HEAD", "OPTIONS") or (
+                req.method == "POST" and urllib.parse.urlsplit(req.url).path.endswith("/article_draft/detail")):
+            route.continue_()
+        else:
+            route.abort()
+
+    try:
+        ctx.route("**/article_draft/**", readonly)
+        page = ctx.new_page()
+        page.on("response", capture)
+        target = "https://juejin.cn/editor/drafts/" + did
+        page.goto(target + "?v=2", wait_until="domcontentloaded", timeout=45000)
+        editor = page.locator(".CodeMirror")
+        editor.wait_for(timeout=16000)
+        for _ in range(16):
+            page.wait_for_timeout(500)
+            text = editor.evaluate("e=>e.CodeMirror.getValue()") or ""
+            if _juejin_markdown(text) == _juejin_markdown(markdown) and len(hits) == len(expected):
+                break
+        if page.url.split("?")[0] != target or _juejin_markdown(text) != _juejin_markdown(markdown):
+            raise ValueError("draft editor mismatch")
+        if set(hits) != expected:
+            raise ValueError("missing private draft images")
+        return {k: r.body() for k, r in hits.items()}
+    finally:
+        ctx.close()
+
+
 def _push_juejin_live_draft(title: str, markdown: str, cookie_str: str, storage: dict,
                             cover_img: Path, images: list[Path]) -> dict:
     def api(action: str, body: dict) -> dict:
@@ -191,8 +238,15 @@ def _push_juejin_live_draft(title: str, markdown: str, cookie_str: str, storage:
                 or _juejin_markdown(actual) != _juejin_markdown(md)
                 or cdn_key("juejin", cover_url) != cdn_key("juejin", urls[0])):
             return _failure("juejin draft readback mismatch", sent=True, external_id=external_id)
-        proof = verify_remote("juejin", visible=actual, actual=MARKDOWN_IMAGE.findall(actual),
-                              expected=urls[1:], images=images, cover=cover_img, cover_url=cover_url)
+        refs = MARKDOWN_IMAGE.findall(actual)
+        options = dict(visible=actual, actual=refs, expected=urls[1:], images=images,
+                       cover=cover_img, cover_url=cover_url)
+        try:
+            proof = verify_remote("juejin", **options)
+        except OSError:
+            observed = run_in_browser(lambda browser: _juejin_read_images(
+                browser, storage, did, actual, [cover_url, *refs]), timeout=95)
+            proof = verify_remote("juejin", **options, downloaded=observed)
         return _saved(external_id, proof)
     except Exception as exc:  # noqa: BLE001 - Playwright exceptions must not leak user data.
         return _failure(f"juejin draft: {type(exc).__name__}", sent=sent, external_id=external_id)
@@ -285,6 +339,19 @@ def _zhihu_readback(browser, storage: dict, editor_url: str, title: str, markdow
         fresh.close()
 
 
+def _zhihu_media_only(route):
+    req = route.request
+    parsed = urllib.parse.urlsplit(req.url)
+    host = parsed.hostname or ""
+    upload = (host == "api.zhihu.com" and parsed.path.startswith("/images")
+              or host.endswith((".zhimg.com", ".qiniup.com", ".qbox.me", ".aliyuncs.com")))
+    if req.method in ("GET", "HEAD", "OPTIONS") or (
+            parsed.scheme == "https" and req.method in ("PUT", "POST") and upload):
+        route.continue_()
+    else:
+        route.abort()
+
+
 def _push_zhihu_live_draft(title: str, markdown: str, storage: dict, cover_img: Path, images: list[Path]) -> dict:
     try:
         from content_platform.zhihu_publisher import ZhihuPublisher
@@ -309,16 +376,25 @@ def _push_zhihu_live_draft(title: str, markdown: str, storage: dict, cover_img: 
                     or page.locator(_ZH_TITLE).input_value().strip()
                     or editor.inner_text().replace("\u200b", "").strip() or editor.locator("img,video").count()):
                 return _failure("zhihu editor is not blank", sent=False)
-            urls = []
-            for image in images:
-                url = pub._upload_to_zhihu_cdn(page, str(image))
-                url = re.sub(r"~resize:[^?]+", "", url.replace("pic-private.zhihu.com", "pic1.zhimg.com"))
-                cdn_key("zhihu", url)
-                urls.append(url)
-            md = replace_images("zhihu", markdown, images, urls)
-            page.locator(_ZH_BODY).click()
-            page.keyboard.press("Control+a")
-            page.keyboard.press("Backspace")
+            # Keep temporary inline uploads out of the editor being imported.
+            uploads = ctx.new_page()
+            try:
+                uploads.route("**/*", _zhihu_media_only)
+                uploads.goto("https://zhuanlan.zhihu.com/write", timeout=45000, wait_until="domcontentloaded")
+                uploads.locator(_ZH_BODY).wait_for(timeout=15000)
+                urls = []
+                for image in images:
+                    url = pub._upload_to_zhihu_cdn(uploads, str(image))
+                    url = re.sub(r"~resize:[^?]+", "", url.replace("pic-private.zhihu.com", "pic1.zhimg.com"))
+                    cdn_key("zhihu", url)
+                    urls.append(url)
+                md = replace_images("zhihu", markdown, images, urls)
+            except Exception as exc:
+                return _failure(f"zhihu media: {type(exc).__name__}", sent=False)
+            finally:
+                uploads.close()
+            if page.locator(_ZH_TITLE).input_value().strip() or editor.inner_text().replace("\u200b", "").strip():
+                return _failure("zhihu editor changed", sent=False)
             with tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / "article.md"
                 path.write_text(md, encoding="utf-8")
@@ -327,11 +403,11 @@ def _push_zhihu_live_draft(title: str, markdown: str, storage: dict, cover_img: 
             area = page.locator(_ZH_COVER).first
             field = area.locator('input[type="file"]').first
             if field.count():
-                field.set_input_files(str(cover_img))
+                field.set_input_files({"name": cover_img.name, "mimeType": "image/png", "buffer": cover_img.read_bytes()})
             else:
                 with page.expect_file_chooser(timeout=8000) as chooser:
                     area.click(timeout=6000)
-                chooser.value.set_files(str(cover_img))
+                chooser.value.set_files({"name": cover_img.name, "mimeType": "image/png", "buffer": cover_img.read_bytes()})
             page.wait_for_timeout(2000)
             crop = page.locator('[role="dialog"] button').filter(has_text=re.compile(r"^(确定|完成|保存)$"))
             if crop.count() == 1 and crop.is_visible():

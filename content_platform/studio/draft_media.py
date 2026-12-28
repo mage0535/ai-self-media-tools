@@ -114,12 +114,12 @@ def replace_images(platform: str, body: str, paths: list[Path], urls: list[str])
     return rewritten
 
 
-def _verify_image(platform: str, url: str, local: Path) -> str:
+def _verify_image(platform: str, url: str, local: Path, *, downloaded=None) -> str:
     from PIL import Image, ImageChops, ImageStat
 
     cdn_key(platform, url)
     limit = 16 * 1024 * 1024
-    raw = http_fetch(re.sub(r"^http:", "https:", url), timeout=15, max_bytes=limit,
+    raw = downloaded[cdn_key(platform, url)] if downloaded is not None else http_fetch(re.sub(r"^http:", "https:", url), timeout=15, max_bytes=limit,
                      headers={"Referer": {"juejin": "https://juejin.cn/", "zhihu": "https://zhuanlan.zhihu.com/",
                                           "wechat": "https://mp.weixin.qq.com/"}[platform]})
     with Image.open(io.BytesIO(raw)) as remote, Image.open(local) as original:
@@ -135,7 +135,7 @@ def _verify_image(platform: str, url: str, local: Path) -> str:
 
 
 def verify_remote(platform: str, *, visible: str, actual: list[str], expected: list[str],
-                  images: list[Path], cover: Path, cover_url: str) -> dict:
+                  images: list[Path], cover: Path, cover_url: str, downloaded=None) -> dict:
     from .gates import body_chars
 
     chars = body_chars(visible)
@@ -147,7 +147,8 @@ def verify_remote(platform: str, *, visible: str, actual: list[str], expected: l
         raise ValueError("duplicate image references")
     if refs != uploaded and platform != "wechat":
         raise ValueError("invalid image references in saved draft")
-    hashes = [_verify_image(platform, u, p) for u, p in zip([cover_url, *actual], [cover, *images], strict=True)]
+    hashes = [_verify_image(platform, u, p, downloaded=downloaded)
+              for u, p in zip([cover_url, *actual], [cover, *images], strict=True)]
     # WeChat may rewrite all permanent paths on draft/add. Verify both sets
     # in order against the approved pixels and compare the decoded results.
     if refs != uploaded:

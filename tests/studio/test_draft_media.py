@@ -184,3 +184,22 @@ class ArticleMediaTests(unittest.TestCase):
         self.assertEqual(self.fetch.call_count, 7)
         with self.assertRaises(ValueError):
             draft_media.verify_remote("wechat", actual=rewritten[::-1], **options)
+
+    def test_readback_of_private_media_still_checks_all_pixels(self):
+        urls = ["https://a.juejin.cn/" + p.name for p in [self.cover, *self.images]]
+        bits = {draft_media.cdn_key("juejin", url): path.read_bytes()
+                for url, path in zip(urls, [self.cover, *self.images], strict=True)}
+        options = dict(visible=self.body, actual=urls[1:], expected=urls[1:], images=self.images,
+                       cover=self.cover, cover_url=urls[0], downloaded=bits)
+        self.assertTrue(draft_media.verify_remote("juejin", **options)["verified"])
+        bits[draft_media.cdn_key("juejin", urls[-1])] = self.images[0].read_bytes()
+        with self.assertRaises(ValueError):
+            draft_media.verify_remote("juejin", **options)
+
+    def test_temporary_upload_page_rejects_editor_autosave(self):
+        route = MagicMock()
+        route.request.url = "https://zhuanlan.zhihu.com/api/articles/drafts"
+        route.request.method = "POST"
+        publishers._zhihu_media_only(route)
+        route.abort.assert_called_once()
+        route.continue_.assert_not_called()
