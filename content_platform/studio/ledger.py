@@ -129,6 +129,21 @@ def _daily(conn: sqlite3.Connection, row: dict[str, Any]) -> bool:
     return bool(change.rowcount)
 
 
+def _other_delivery(conn: sqlite3.Connection, platform: str, title: str, job_id: str) -> bool:
+    """Check title ambiguity against the same archived and legacy works as the panel."""
+    archives = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='studio_archives'").fetchone()
+    if archives and conn.execute("""SELECT 1 FROM studio_archives WHERE platform=? AND json_valid(detail)
+            AND json_extract(detail,'$.title')=? AND job_id<>? LIMIT 1""", (platform, title, job_id)).fetchone():
+        return True
+    # The v3.0 job topic is displayed only when there is no newer archive for this receipt.
+    exclude = """AND NOT EXISTS (SELECT 1 FROM studio_archives a
+                 WHERE a.platform=d.platform AND a.job_id=d.job_id)""" if archives else ""
+    return bool(conn.execute(f"""SELECT 1 FROM studio_deliveries d JOIN studio_jobs j ON j.id=d.job_id
+           WHERE d.platform=? AND j.topic=? AND d.job_id<>?
+           AND d.status IN ('draft_saved','manual_pack_ready','blocked') {exclude} LIMIT 1""",
+                             (platform, title, job_id)).fetchone())
+
+
 def _archive_dimensions(conn: sqlite3.Connection, platform: str, job_id: str, title: str) -> dict[str, str]:
     """Only attribute an observation to an unambiguous delivered work."""
     if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='studio_archives'").fetchone():
@@ -138,7 +153,7 @@ def _archive_dimensions(conn: sqlite3.Connection, platform: str, job_id: str, ti
            AND CASE WHEN ? != '' THEN job_id=? ELSE json_extract(detail,'$.title')=? END LIMIT 2""",
         (platform, job_id, job_id, title),
     ).fetchall()
-    if len(rows) != 1:
+    if len(rows) != 1 or (not job_id and _other_delivery(conn, platform, title, rows[0]["job_id"])):
         return {}
     info = json.loads(rows[0]["detail"])
     if not isinstance(info, dict):
@@ -391,6 +406,11 @@ class StudioLedger:
                     found = same[0]
                     conflict = (external_id and found["external_id"] and external_id != found["external_id"]) or (
                         job_id and found["job_id"] and job_id != found["job_id"])
+                    # A title-only observation cannot identify a particular revision
+                    # when several archived jobs on this platform share that title.
+                    if not conflict and bool(job_id) != bool(found["job_id"]) and not (
+                            external_id and external_id == found["external_id"]):
+                        conflict = _other_delivery(conn, platform, title, job_id or found["job_id"])
                     if not conflict:
                         old = found
                         if not external_id and (old["external_id"] or not job_id):

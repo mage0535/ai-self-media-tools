@@ -1,0 +1,195 @@
+"""Offline Chromium checks for the delivery panel with a synthetic, cross-year ledger."""
+import os
+import shutil
+import unittest
+from pathlib import Path
+
+from content_platform.studio.dashboard_ui import page
+
+
+def _work(job, day, platform="zhihu", *, published=False, archive="verified", **metrics):
+    return {
+        "job_id": job, "platform": platform, "title": "作品 " + job, "status": "draft_saved",
+        "created_day": day, "created_at": day + "T00:00:00+08:00" if day else "",
+        "has_cover": job == "today", "archive_status": archive, "published": published,
+        "is_current": archive == "verified", "history_reason": "" if archive == "verified" else "历史记录",
+        "metrics": {k: metrics.get(k) for k in ("views", "likes", "saves", "completion_rate", "score")},
+    }
+
+
+class DeliveryPanelTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            raise unittest.SkipTest("requires Playwright")
+        engine = sync_playwright().start()
+        cls.addClassCleanup(engine.stop)
+        binary = os.environ.get("STUDIO_TEST_BROWSER") or shutil.which("chromium") or engine.chromium.executable_path
+        if not Path(binary).is_file():
+            raise unittest.SkipTest("requires Chromium")
+        cls.browser = engine.chromium.launch(executable_path=binary, headless=True)
+        cls.addClassCleanup(cls.browser.close)
+
+    def setUp(self):
+        # Browser date and time zone must not determine which Beijing day is "today".
+        self.items = [
+            _work("today", "2026-01-02", published=True, views=0, likes=0, completion_rate=0, score=0),
+            _work("yesterday", "2026-01-01", views=1505, likes=7, saves=3, completion_rate=60, score=82.5),
+            _work("day7", "2025-12-27"),
+            _work("day8", "2025-12-26", "juejin", views=999),
+            _work("day30", "2025-12-04", "shipinhao"),
+            _work("day31", "2025-12-03", "wechat"),
+            _work("retired", "2026-01-02", archive="retired"),
+            _work("legacy", "", "wechat", archive="unverified"),
+        ]
+        self.items[0]["created_at"] = "2026-01-01T16:00:00Z"
+        # An archive can have passed verification before it was moved off disk.
+        self.items[-1]["archive_status"] = "verified"
+        self.errors = []
+        tab = self.tab = self.browser.new_page(timezone_id="America/Los_Angeles", offline=True)
+        self.addCleanup(tab.close)
+        tab.set_default_timeout(5000)
+        tab.on("pageerror", lambda exc: self.errors.append(type(exc).__name__))
+        tab.route("**/*", self._route)
+        tab.goto("https://studio.invalid/dashboard")
+        tab.get_by_role("button", name="作品交付").click()
+        tab.locator("#delivery-list").wait_for()
+
+    def _route(self, route):
+        request = route.request
+        path = request.url.removeprefix("https://studio.invalid")
+        if request.method == "GET":
+            if path == "/dashboard":
+                return route.fulfill(content_type="text/html", body=page(True, "test"))
+            if path == "/api/dashboard/overview":
+                return route.fulfill(json={"wechat": {}, "clients": [], "cookie_check": {"items": []}, "finops": []})
+            if path == "/api/dashboard/deliveries":
+                return route.fulfill(json={"items": self.items, "today": "2026-01-02"})
+            if path == "/api/dashboard/thumbnail/today/zhihu":
+                body = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"/>'
+                return route.fulfill(content_type="image/svg+xml", body=body)
+            if path == "/api/dashboard/thumbnail/replaced/zhihu":
+                return route.fulfill(content_type="image/svg+xml", body="invalid")
+        self.errors.append("unexpected request: " + path)
+        route.abort()
+
+    def tearDown(self):
+        self.assertEqual(self.errors, [])
+
+    def assert_cards(self, *jobs):
+        cards = self.tab.locator("#delivery-list [data-job-id]")
+        self.assertCountEqual(cards.evaluate_all("els => els.map(x => x.dataset.jobId)"), jobs)
+
+    def select_range(self, value):
+        button = self.tab.locator(f'button[data-range="{value}"]')
+        button.click()
+        self.assertEqual(button.get_attribute("aria-pressed"), "true")
+
+    def test_dates_include_both_ends_and_reject_reversed_range(self):
+        self.assert_cards("today", "yesterday", "day7", "day8", "day30", "day31")
+        self.select_range("today")
+        self.assert_cards("today")
+        self.select_range("7")
+        self.assert_cards("today", "yesterday", "day7")
+        self.select_range("30")
+        self.assert_cards("today", "yesterday", "day7", "day8", "day30")
+        self.select_range("all")
+        start, end = self.tab.locator("#delivery-start"), self.tab.locator("#delivery-end")
+        start.fill("2025-12-26")
+        self.assert_cards("today", "yesterday", "day7", "day8")
+        end.fill("2025-12-27")
+        self.assert_cards("day7", "day8")
+        start.fill("2026-01-01")
+        self.assertTrue(self.tab.locator("#delivery-error").is_visible())
+        self.assert_cards()
+        self.select_range("all")
+        self.assertEqual((start.input_value(), end.input_value()), ("", ""))
+        self.assertFalse(self.tab.locator("#delivery-error").is_visible())
+        self.assert_cards("today", "yesterday", "day7", "day8", "day30", "day31")
+
+    def test_all_platforms_filter_and_highlight_exclusively(self):
+        tab = self.tab
+        platforms = ("juejin", "zhihu", "wechat", "xiaohongshu", "douyin_ai", "douyin_pet", "shipinhao",
+                     "kuaishou", "bilibili", "youtube_shorts", "tiktok")
+        self.assertEqual(tab.locator("button[data-platform]").count(), len(platforms) + 1)
+        for platform in platforms:
+            with self.subTest(platform=platform):
+                chip = tab.locator(f'button[data-platform="{platform}"]')
+                chip.click()
+                active = tab.locator('button[data-platform][aria-pressed="true"]')
+                self.assertEqual(active.get_attribute("data-platform"), platform)
+                self.assert_cards(*(item["job_id"] for item in self.items
+                                    if item["is_current"] and item["platform"] == platform))
+
+    def test_platform_selection_recomputes_filtered_totals_and_means(self):
+        tab = self.tab
+        zhihu = tab.locator('button[data-platform="zhihu"]')
+        summary = tab.locator("#delivery-summary")
+        self.assertFalse(summary.is_visible())
+        chip_background = "el => getComputedStyle(el).backgroundColor"
+        unselected = zhihu.evaluate(chip_background)
+        zhihu.click()
+        self.assertNotEqual(zhihu.evaluate(chip_background), unselected)
+        self.assertEqual(zhihu.get_attribute("aria-pressed"), "true")
+        self.assert_cards("today", "yesterday", "day7")
+        self.assertTrue(summary.is_visible())
+
+        def metric(key):
+            return summary.locator(f'[data-metric="{key}"]').inner_text().replace(",", "")
+
+        self.assertEqual([metric(k) for k in ("total", "verified", "published", "views", "likes", "saves",
+                                              "completion_rate", "score")],
+                         ["3", "3", "1", "1505", "7", "3", "30%", "41.25"])
+        self.select_range("today")
+        self.assert_cards("today")
+        self.assertRegex(zhihu.inner_text(), r"知乎\s*·\s*1")
+        self.assertEqual([metric(k) for k in ("views", "saves", "completion_rate", "score")],
+                         ["0", "—", "0%", "0"])
+        tab.locator("#delivery-history").check()
+        self.assert_cards("today", "retired")
+        self.assertEqual([metric(k) for k in ("total", "verified", "published")], ["2", "1", "1"])
+        tab.locator("#refresh").click()
+        zhihu.wait_for()
+        self.assertEqual(zhihu.get_attribute("aria-pressed"), "true")
+        self.assert_cards("today", "retired")
+        zhihu.click()
+        self.assertEqual(zhihu.get_attribute("aria-pressed"), "false")
+        self.assertFalse(summary.is_visible())
+        tab.locator('button[data-platform="tiktok"]').click()
+        self.assert_cards()
+        self.assertEqual(metric("total"), "0")
+        tab.locator('button[data-platform="all"]').click()
+        self.assert_cards("today", "retired")
+
+    def test_mobile_missing_covers_do_not_request_thumbnails(self):
+        tab = self.tab
+        tab.set_viewport_size({"width": 390, "height": 844})
+        tab.locator("#delivery-history").check()
+        self.assert_cards(*(item["job_id"] for item in self.items))
+        for item in self.items[1:]:
+            card = tab.locator(f'[data-job-id="{item["job_id"]}"]')
+            self.assertTrue(card.locator(".cover-placeholder").is_visible())
+            self.assertEqual(card.locator("img").count(), 0)
+            if not item["is_current"]:
+                self.assertEqual(card.get_by_role("button", name="标记已发布").count(), 0)
+        tab.locator('button[data-platform="zhihu"]').click()
+        self.assertTrue(tab.locator("#delivery-summary").is_visible())
+        self.assertTrue(tab.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        tab.locator('button[data-platform="all"]').click()
+        cover = tab.locator('[data-job-id="today"] img')
+        cover.scroll_into_view_if_needed()
+        tab.wait_for_function("document.querySelector('[data-job-id=today] img')?.naturalWidth > 0")
+        self.assertEqual(cover.evaluate("el => getComputedStyle(el).opacity"), "1")
+        # A file may disappear after the listing. The fallback must remove the broken image.
+        self.items[0]["job_id"] = "replaced"
+        tab.locator("#refresh").click()
+        replaced = tab.locator('[data-job-id="replaced"]')
+        replaced.scroll_into_view_if_needed()
+        replaced.locator(".cover-placeholder").wait_for()
+        self.assertEqual(replaced.locator("img").count(), 0)
+        self.select_range("today")
+        self.assert_cards("replaced", "retired")
+        tab.locator("#delivery-history").uncheck()
+        self.assert_cards("replaced")

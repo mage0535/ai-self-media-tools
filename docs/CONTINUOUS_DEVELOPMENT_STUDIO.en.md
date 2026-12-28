@@ -157,6 +157,15 @@ Unauthenticated requests to `/dashboard` and `/api/dashboard/*` should return 40
 | Strategy | `strategy` reads the current plan and history and supports version-checked saves. |
 | Actions and audit | `jobs` accepts `today`, `all`, `review` or `sync_metrics`. Poll `jobs/<job_id>` and inspect gate results via `audit`. |
 
+**Delivery panel checks**
+
+1. The panel defaults to all dates and current deliveries only. Filter by the Beijing calendar date of `created_at`. Today and the last 7 or 30 days include today. Custom ranges include both endpoints. Undated entries appear only with all dates selected.
+2. Change the dates or toggle history and check the counts on all 11 platform buttons. Select a platform and verify that the list and summary update together. Check the total, verified and marked-as-published counts. Select the same platform again or choose All to clear the selection.
+3. Match metrics by platform and `job_id`. If a metric lacks a job ID, require an exact title unique across all deliveries on that platform. Use the latest observation per work and field. Sum views, likes and saves. Average completion rates and flywheel scores separately over works with values. Count measured zeros and show “—” for missing data.
+4. For ready deliveries with an archive path and status `verified`, `local` or `pending`, check that the local `receipt.json` matches the platform and job ID. A missing cover alone leaves a delivery current. When `has_cover=false`, show a platform color tile and skip the thumbnail request. Include history to inspect unverified legacy receipts, retired deliveries and unfinished work with their reasons.
+
+**Moving and restoring archives.** Before moving an old test directory, set `archive_status` to `retired` in its `studio_archives.detail`. Keep the original status, receipt, retirement time and reason. Never delete ledger records. The panel classifies unmarked moves as historical on the next read without modifying the ledger. Restore the directory in place and refresh to recheck. Explicitly retired entries stay in history.
+
 Run the full test suite and secret scan before release. Separately verify platform drafts, cloud manifests, media timing, database restore and unchanged knowledge manifests. Keep deployment details, account receipts and measured production results in private operations records.
 
 ---

@@ -10,6 +10,7 @@ Studio v4.1.0 produces platform-specific articles, carousels and videos for 11 a
 - Read the plan with `python -m content_platform.studio.cli strategy`. Monday reviews use first-party performance, public trends and comparable work. Never use publishing account sessions to research other creators.
 - “开始今日自媒体” runs today’s scheduled accounts immediately. “开始全平台自媒体” covers all 11. Both can create real drafts and cloud files. Poll `studio_job_status` with the returned identifier and inspect each result before any retry.
 - Sign in at `/dashboard` over loopback or an authorized NetBird connection for health, deliveries, trends, strategy and job audits. Marking an item as published only records human confirmation.
+- In Deliveries, select a Beijing date range and click an account to see its work and performance. Click again to clear it. Include history to review retired, unverified or unfinished work.
 
 **Delivery boundaries**　Juejin, Zhihu and WeChat accept drafts only. Xiaohongshu and all seven video accounts receive manual handoff packages. Cloud archives go under `OneDrive/自媒体工坊/<platform>/<YYYY-MM-DD-topic>/`. Knowledge notes remain read-only. Missing final evidence or a failed mandatory gate blocks delivery.
 

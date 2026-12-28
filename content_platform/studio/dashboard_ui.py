@@ -1,6 +1,8 @@
 """Studio's dependency-free, same-origin web console. Dynamic values are text nodes."""
 from __future__ import annotations
 
+from . import __version__
+
 _STYLE = """
 :root{--ink:#183632;--sub:#576d68;--line:#dbe5df;--green:#006653;--mint:#c6f3d9;--paper:#f5f7f4;
 font:15px/1.65 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--paper)}
@@ -39,6 +41,44 @@ figure{margin:0}svg{display:block;width:100%;min-height:82px;max-height:165px}fi
 details{margin:12px 0;border-top:1px solid var(--line);padding-top:12px}summary{cursor:pointer;font-weight:600}
 .cover{width:82px;max-height:110px;border-radius:8px;object-fit:cover;border:1px solid var(--line)}.work{align-items:start;flex-wrap:nowrap}.work div{min-width:0}
 pre,.path,.work h3{overflow-wrap:anywhere;white-space:pre-wrap}pre{font:inherit;font-size:14px;background:var(--paper);padding:13px;border-radius:9px;max-height:320px;overflow:auto}
+.delivery-filters h2,.summary-strip h2{margin:0}
+.delivery-filters .dates{padding-bottom:16px;margin:12px 0 16px;border-bottom:1px solid var(--line)}
+.dates label,.history-switch{display:flex;gap:7px;align-items:center;color:var(--sub);font-size:14px}
+.dates input,.dates button{padding:6px 11px}.dates input{color:var(--ink);font-variant-numeric:tabular-nums}
+.history-switch{cursor:pointer;color:var(--ink);font-weight:600}
+.history-switch input{width:19px;height:19px;accent-color:var(--green);margin:0}
+.delivery-filters button{transition:none}
+.delivery-filters [aria-pressed=true]{background:var(--green);border-color:var(--green);color:white}
+.platforms{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-top:14px}
+.platforms button{border-radius:24px;padding:8px 4px;font-size:13px;overflow-wrap:anywhere}
+.summary-strip{background:#e9f6ef;border-color:#c6e5d4}
+.summary-strip dl{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:12px;margin:15px 0 0}
+.summary-strip dt{font-size:13px;color:#3c675c}.summary-strip dd{margin:0;font-size:21px;font-weight:650;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#delivery-list{margin-top:14px}#delivery-list .empty{grid-column:1/-1}
+#delivery-list .box{display:flex;flex-direction:column;gap:12px}
+#delivery-list .row{gap:8px}#delivery-list details{margin:0}#delivery-list .options{margin-top:auto}
+#delivery-list .cover{flex:none}.cover-placeholder{display:grid;place-items:center;min-height:82px;text-align:center;
+font-size:13px;line-height:1.35;font-weight:700;background:#eff3f4;color:#466066;padding:6px;overflow-wrap:anywhere}
+.cover-placeholder[data-account=juejin]{background:#e3efff;color:#1857b8}
+.cover-placeholder[data-account=zhihu]{background:#def2fe;color:#11609a}
+.cover-placeholder[data-account=wechat]{background:#dbf5e6;color:#136543}
+.cover-placeholder[data-account=xiaohongshu]{background:#ffe8eb;color:#ae2748}
+.cover-placeholder[data-account=douyin_ai]{background:#252e3e;color:#88f2df}
+.cover-placeholder[data-account=douyin_pet]{background:#fff1d9;color:#7c4911}
+.cover-placeholder[data-account=shipinhao]{background:#ffe7d7;color:#9d420d}
+.cover-placeholder[data-account=kuaishou]{background:#ffdfca;color:#963013}
+.cover-placeholder[data-account=bilibili]{background:#ffe6f2;color:#a43169}
+.cover-placeholder[data-account=youtube_shorts]{background:#fbe4e4;color:#b12626}
+.cover-placeholder[data-account=tiktok]{background:#27213b;color:#ffb5e6}
+#delivery-list img.cover{opacity:0}#delivery-list img.cover.loaded{opacity:1}
+@media(max-width:1100px){.platforms{grid-template-columns:repeat(4,minmax(0,1fr))}
+.summary-strip dl{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:740px){.platforms{grid-template-columns:repeat(3,minmax(0,1fr))}
+.dates .row{gap:6px}.dates input{padding:6px;font-size:13px}}
+@media(max-width:560px){.platforms,.summary-strip dl{grid-template-columns:repeat(2,minmax(0,1fr))}
+.dates .row{display:grid;grid-template-columns:1fr 1fr;width:100%}.dates label{display:grid;gap:3px;min-width:0}.dates input{width:100%}}
+@media(min-width:360px) and (max-width:560px){.dates .row:first-child{grid-template-columns:repeat(4,1fr)}
+.dates button{padding:8px 3px}}
 dialog{width:min(580px,94vw);max-height:88vh;overflow:auto;color:var(--ink)}dialog::backdrop{background:#11382e64}
 #toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#103d32;color:white;border-radius:12px;padding:11px 18px;
 max-width:92vw;z-index:2}#toast:empty{display:none}.login{width:min(420px,92%);padding:32px;margin:12vh auto}.login input,.login button{display:block;width:100%;margin:12px 0}
@@ -47,8 +87,8 @@ max-width:92vw;z-index:2}#toast:empty{display:none}.login{width:min(420px,92%);p
 @media(max-width:500px){section,.box{padding:16px}.grid,.stats,.shelf,.form{gap:10px}header .brand b{display:none}
 main>.spread{margin-bottom:15px}.form{grid-template-columns:1fr}button{padding:9px 12px}.cell{gap:6px}}
 """
-_BRAND = """<div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-自媒体工坊 <b>Studio / 3.1</b></div>"""
+_BRAND = f"""<div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+自媒体工坊 <b>Studio / {__version__}</b></div>"""
 _LOGIN = """
 <form class="login" id="access">
 <div class="eyebrow">STUDIO · 工作空间</div>
@@ -84,7 +124,7 @@ const actions={today:'今日按策略执行',all:'全平台执行',review:'立�
 const platforms={juejin:'掘金',zhihu:'知乎',wechat:'公众号',xiaohongshu:'小红书',douyin_ai:'抖音 · AI',
  douyin_pet:'抖音 · 萌宠',shipinhao:'视频号',kuaishou:'快手',bilibili:'哔哩哔哩',youtube_shorts:'YouTube Shorts',tiktok:'TikTok'};
 const statuses={queued:'排队中',running:'进行中',succeeded:'已完成',failed:'失败',interrupted:'中断待核对',
- draft_saved:'已存草稿',manual_pack_ready:'手工包就绪',verified:'已核验',unverified:'未核验',not_ready:'未就绪',local:'仅本地',pending:'待同步',blocked:'已拦截',published:'已标记发布',draft_packet_ready:'本地待传',ready:'就绪'};
+ retired:'已移出',superseded:'已替换',draft_saved:'已存草稿',manual_pack_ready:'手工包就绪',verified:'已核验',unverified:'未核验',not_ready:'未就绪',local:'仅本地',pending:'待同步',blocked:'已拦截',published:'已标记发布',draft_packet_ready:'本地待传',ready:'就绪'};
 const pillars={enterprise_admin_ai:'职场提效',manufacturing_ai:'生活实测',opensource_automation:'AI 工具',douyin_pet:'萌宠观察'};
 const gateNames={enterprise_pii:'隐私保护',anti_slop:'内容质量',platform_compliance:'平台合规',ai_compliance:'AI 标识',pet_safety:'宠物安全'};
 let current='overview', generation=0, poll, toastTimer;
@@ -172,30 +212,116 @@ function metricsForm(item){
    modal.close();await load('deliveries');toast('已记录')
   }))
 }
+const deliveryState={range:'all',start:'',end:'',history:false,platform:'all'};
+function deliveryCard(item){
+ const card=box();card.dataset.jobId=item.job_id;
+ const title=el('div','',dim(lab(item.platform)+' · '+(item.created_day||'日期未知')),el('h3','',item.title||'未命名作品'));
+ const heading=row(title);heading.classList.add('work');
+ const placeholder=el('span','cover cover-placeholder',lab(item.platform));
+ placeholder.dataset.account=item.platform;placeholder.setAttribute('aria-hidden','true');
+ if(item.has_cover&&item.job_id&&item.platform){
+  const img=el('img','cover');img.alt='作品封面';img.loading='lazy';
+  img.onload=()=>img.classList.add('loaded');
+  img.onerror=()=>{item.has_cover=false;img.replaceWith(placeholder)};
+  heading.prepend(img);
+  img.src='/api/dashboard/thumbnail/'+encodeURIComponent(item.job_id)+'/'+encodeURIComponent(item.platform)
+ }else heading.prepend(placeholder);
+ const tags=row(tag(item.published?'已标记发布':lab(item.status)),tag('归档 · '+lab(item.archive_status),['verified','synced','archived'].includes(item.archive_status)?'good':''));
+ if(!item.is_current)tags.append(tag(item.history_reason||'历史记录','warn'));
+ if(item.jianying_ready)tags.append(tag('剪映就绪','good'));
+ const options=el('div','row options');
+ if(item.draft_url){
+  const link=el('a','',item.platform==='wechat'?'公众号后台 ↗':'打开草稿 ↗');
+  link.href=item.draft_url;link.target='_blank';link.rel='noopener noreferrer';options.append(link)
+ }
+ if(item.paste_card)options.append(button('复制粘贴卡',async()=>{try{await navigator.clipboard.writeText(item.paste_card);toast('已复制')}
+   catch{dialog('发布粘贴卡',el('pre','',item.paste_card),button('关闭',()=>modal.close()))}}));
+ if(item.is_current&&item.job_id&&item.archive_status==='verified'&&['draft_saved','manual_pack_ready'].includes(item.status))
+  options.append(button(item.published?'录入指标':'标记已发布',()=>metricsForm(item)));
+ const checks=(item.gates||[]).map(g=>[gateNames[g.name]||g.name,g.score,g.passed?'通过':'拦截',(g.findings||[]).join(' · ')||'—']);
+ card.append(heading,tags);
+ if(checks.length)card.append(details('本次门禁',table(['门禁','分数','结果','原因'],checks)));
+ card.append(el('p','path dim',item.archive_path||'暂无归档路径'));
+ if(options.childElementCount)card.append(options);
+ return card
+}
+function deliverySummary(platform,items){
+ const amounts=el('dl');
+ function add(key,label,value){
+  const number=el('dd','',value);number.dataset.metric=key;
+  amounts.append(el('div','',el('dt','',label),number))
+ }
+ add('total','交付总数',num(items.length));
+ add('verified','已核验',num(items.filter(x=>x.archive_status==='verified').length));
+ add('published','已标记发布',num(items.filter(x=>x.published).length));
+ for(const [key,name] of Object.entries({views:'累计曝光',likes:'累计点赞',saves:'累计收藏',completion_rate:'平均完播率',score:'飞轮均分'})){
+  const values=items.map(x=>x.metrics?.[key]).filter(Number.isFinite);
+  if(!values.length){add(key,name,'—');continue}
+  const sum=values.reduce((a,b)=>a+b,0), mean=key==='completion_rate'||key==='score';
+  add(key,name,num(mean?Math.round(sum*100/values.length)/100:sum)+(key==='completion_rate'?'%':''))
+ }
+ return [el('div','spread',el('h2','',lab(platform)+' · 交付表现'),dim('仅统计当前筛选中有数据的作品，未采集显示 —')),amounts]
+}
 function deliveries(data){
- const counts={};
- const cards=data.items.map(item=>{
-  counts[item.platform]=(counts[item.platform]||0)+1;
-  const link=el('a','',item.platform==='wechat'?'公众号后台 ↗':'打开草稿 ↗');link.href=item.draft_url||'';link.target='_blank';link.rel='noopener noreferrer';
-  const title=el('div','',dim(lab(item.platform)),el('h3','',item.title||'未命名作品'));
-  const heading=row(title);heading.classList.add('work');
-  if(item.has_cover){
-   const img=el('img','cover');img.alt='作品封面';img.loading='lazy';
-   img.src='/api/dashboard/thumbnail/'+encodeURIComponent(item.job_id)+'/'+encodeURIComponent(item.platform);heading.prepend(img)
+ const state=deliveryState, ranges={today:'今天','7':'近 7 天','30':'近 30 天',all:'全部'};
+ const presets=row(),dates=row(),chips=el('div','platforms'),history=el('input');
+ const hint=dim(''),error=el('p','notice bad');
+ const summary=el('section','summary-strip'),list=el('div','shelf'),count=el('strong');
+ error.id='delivery-error';error.setAttribute('role','alert');summary.id='delivery-summary';list.id='delivery-list';
+ history.type='checkbox';history.id='delivery-history';history.checked=state.history;
+ history.onchange=()=>{state.history=history.checked;draw()};
+ for(const key of ['today','7','30','all']){
+  const b=el('button','',ranges[key]);b.dataset.range=key;
+  b.onclick=()=>{state.range=key;applyRange();draw()};presets.append(b)
+ }
+ function dateField(key,label){
+  const f=el('input');f.type='date';f.id='delivery-'+key;f.setAttribute('aria-describedby',error.id);
+  f.oninput=()=>{state[key]=f.value;state.range=state.start||state.end||f.validity.badInput?'custom':'all';draw()};
+  dates.append(el('label','',label,f));return f
+ }
+ const start=dateField('start','起始日期'),end=dateField('end','结束日期');
+ function applyRange(){
+  if(state.range==='all')state.start=state.end='';
+  else if(state.range!=='custom'){
+   // Shift calendar days anchored to the server's Beijing date, never the browser's local zone.
+   const d=new Date(data.today+'T00:00:00Z');
+   d.setUTCDate(d.getUTCDate()-(state.range==='today'?0:Number(state.range)-1));
+   state.start=d.toISOString().slice(0,10);state.end=data.today
   }
-  const tags=row(tag(item.published?'已标记发布':lab(item.status)),tag('归档 · '+lab(item.archive_status),['verified','synced','archived'].includes(item.archive_status)?'good':''));
-  if(item.jianying_ready)tags.append(tag('剪映就绪','good'));
-  const options=row();
-  if(item.draft_url) options.append(link);
-  if(item.paste_card)options.append(button('复制粘贴卡',async()=>{try{await navigator.clipboard.writeText(item.paste_card);toast('已复制')}
-    catch{dialog('发布粘贴卡',el('pre','',item.paste_card),button('关闭',()=>modal.close()))}}));
-  if(item.job_id&&item.archive_status==='verified'&&['draft_saved','manual_pack_ready'].includes(item.status))options.append(button(item.published?'录入指标':'标记已发布',()=>metricsForm(item)));
-  const checks=(item.gates||[]).map(g=>[gateNames[g.name]||g.name,g.score,g.passed?'通过':'拦截',(g.findings||[]).join(' · ')||'—']);
-  return box(heading,el('br'),tags,checks.length?details('本次门禁',table(['门禁','分数','结果','原因'],checks)):'',el('p','path dim',item.archive_path||'暂无归档路径'),el('br'),options)
- });
- return [section('平台与账号',row(...Object.entries(platforms).map(([k,v])=>tag(v+' · '+(counts[k]||0),counts[k]?'good':'')))),
- dim('草稿仅保存到平台。卡片与视频请在网盘下载后手动发布。'),el('br'),el('br'),
- cards.length?el('div','shelf',...cards):empty('暂无作品。执行工作流后可在此核对交付状态。')]
+  start.value=state.start;end.value=state.end
+ }
+ for(const platform of ['all',...Object.keys(platforms)]){
+  const b=el('button');b.dataset.platform=platform;
+  b.onclick=()=>{state.platform=state.platform===platform?'all':platform;draw()};chips.append(b)
+ }
+ function draw(){
+  const bad=start.validity.badInput||end.validity.badInput;
+  const invalid=bad||Boolean(state.start&&state.end&&state.start>state.end);
+  error.hidden=!invalid;error.textContent=!invalid?'':bad?'请填写完整日期。':'起始日期不能晚于结束日期。';
+  for(const field of [start,end])field.setAttribute('aria-invalid',String(invalid));
+  for(const b of presets.children)b.setAttribute('aria-pressed',String(b.dataset.range===state.range));
+  hint.textContent=state.history?'当前及历史记录':'仅看当前有效交付';
+  const rows=invalid?[]:data.items.filter(x=>(state.history||x.is_current)&&
+   ((!state.start&&!state.end)||(x.created_day&&(!state.start||x.created_day>=state.start)&&(!state.end||x.created_day<=state.end))));
+  const counts=new Map();
+  for(const item of rows)counts.set(item.platform,(counts.get(item.platform)||0)+1);
+  for(const b of chips.children){
+   const p=b.dataset.platform;
+   b.textContent=p==='all'?'全部 · '+rows.length:lab(p)+' · '+(counts.get(p)||0);
+   b.setAttribute('aria-pressed',String(state.platform===p))
+  }
+  const all=state.platform==='all',visible=all?rows:rows.filter(x=>x.platform===state.platform);
+  summary.hidden=all||invalid;summary.replaceChildren(...(summary.hidden?[]:deliverySummary(state.platform,visible)));
+  count.textContent=invalid?'':'共 '+visible.length+' 份作品';
+  list.replaceChildren(...visible.map(deliveryCard));
+  if(!invalid&&!visible.length)list.append(empty('当前筛选没有作品，试试其他日期、平台或包含历史记录。'))
+ }
+ applyRange();draw();
+ return [el('section','delivery-filters',
+  el('div','spread',el('h2','','交付日期 · 北京时间'),el('label','history-switch',history,'包含历史记录')),
+  el('div','spread dates',presets,dates),error,
+  el('div','spread',el('h2','','平台与账号'),hint),chips),summary,
+  el('div','spread',count,dim('草稿仅保存到平台。卡片与视频请在网盘下载后手动发布。')),list]
 }
 function importMetrics(){
  const editor=el('textarea');editor.rows=9;editor.placeholder='粘贴 JSON 数组，每条记录包含 platform 和 title 或 job_id';editor.setAttribute('aria-label','指标记录');

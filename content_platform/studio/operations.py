@@ -18,7 +18,7 @@ from .delivery import (
 )
 from .metrics import import_metrics
 from . import gates
-from .runtime import get_logger
+from .runtime import assert_in_workspace, get_logger
 
 _LOG = get_logger("studio.operations")
 from .publishers import push_platform_draft
@@ -26,26 +26,73 @@ from .strategy import DAYS, current_strategy
 from .video import VIDEO_PLATFORMS, build_video_pack
 
 
-def delivery_queue(config, ledger) -> dict:
+def delivery_queue(config, ledger, *, limit=500, identity=None) -> dict:
+    """Keep the bounded tool response. The panel needs the full history or one thumbnail."""
+    args = (*identity, limit) if identity else (limit,)
+    where = "WHERE a.job_id=? AND a.platform=?" if identity else ""
     with ledger._tx() as db:
         prepare(db)
-        items = [dict(json.loads(row["detail"]), published=bool(row["published"])) for row in
-                 db.execute("SELECT * FROM studio_archives ORDER BY rowid DESC LIMIT 500")]
+        items = []
+        for row in db.execute(f"""SELECT a.*,j.created_at AS job_created FROM studio_archives a
+                LEFT JOIN studio_jobs j ON j.id=a.job_id {where} ORDER BY a.rowid DESC LIMIT ?""", args):
+            item = dict(json.loads(row["detail"]), published=bool(row["published"]))
+            item["created_at"] = item.get("created_at") or row["job_created"] or ""
+            items.append(item)
         # Keep v3.0 receipts visible without asserting that the new remote tree exists.
         known = {(i["job_id"], i["platform"]) for i in items}
-        rows = db.execute("""SELECT d.*,j.topic FROM studio_deliveries d LEFT JOIN studio_jobs j ON d.job_id=j.id
-                            WHERE d.status IN ('draft_saved','manual_pack_ready','blocked')
-                            ORDER BY d.rowid DESC LIMIT 500""")
+        rows = db.execute(f"""SELECT a.job_id,a.platform,a.status,a.external_id,j.topic,
+                                   coalesce(nullif(a.created_at,''),j.created_at,'') AS created_at
+                            FROM studio_deliveries a LEFT JOIN studio_jobs j ON a.job_id=j.id
+                            {where + ' AND' if where else 'WHERE'} a.status IN ('draft_saved','manual_pack_ready','blocked')
+                            ORDER BY a.rowid DESC LIMIT ?""", args)
         for row in rows:
             key = row["job_id"], row["platform"]
-            if key in known:
+            if key[0] and key in known:
                 continue
             known.add(key)
             items.append(dict(job_id=key[0], platform=key[1], title=row["topic"], status=row["status"],
                               draft_url=draft_link(key[1], row["external_id"]), archive_status="unverified",
                               archive_path="", cover_path="", paste_card="", jianying_ready=False,
-                              published=False, gates=[]))
+                              created_at=row["created_at"], published=False, gates=[]))
     return {"items": items}
+
+
+def delivery_history_reason(config, item) -> str:
+    """Recheck local identity on every read, including after a directory is moved or reused."""
+    status = item.get("archive_status")
+    if status == "retired" or item.get("retired_at") or item.get("replacement_job_id"):
+        return "已退役"
+    if status == "unverified":
+        return "旧版未核验"
+    if (status not in {"verified", "local", "pending"} or not item.get("job_id")
+            or item.get("status") not in {"draft_saved", "manual_pack_ready"}):
+        return "交付未就绪"
+    return archive_problem(config, item)
+
+
+def archive_problem(config, item) -> str:
+    if item.get("archive_path"):
+        try:
+            path = archive_folder(config, item) / "receipt.json"
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > 4_000_000:
+                return "本地归档或回执已移出"
+            receipt = json.loads(path.read_bytes())
+            if any(receipt.get(k) != item[k] for k in ("job_id", "platform")):
+                return "归档回执不匹配"
+        except (OSError, ValueError, RuntimeError, TypeError, AttributeError):
+            return "归档回执不可用"
+    return ""
+
+
+def archive_folder(config, item) -> Path:
+    # Remote paths can have an extra prefix. Only map the final platform/name pair.
+    parts = Path(item["archive_path"]).parts
+    if len(parts) < 2 or parts[-2] != item["platform"] or ".." in parts[-2:]:
+        raise ValueError("invalid archive location")
+    folder = config.workspace_dir.expanduser().resolve() / "deliveries" / parts[-2] / parts[-1]
+    if assert_in_workspace(folder, config) != folder:
+        raise ValueError("linked archive")
+    return folder
 
 
 def mark_published(config, ledger, job_id, platform, metrics=None) -> dict:
@@ -56,7 +103,7 @@ def mark_published(config, ledger, job_id, platform, metrics=None) -> dict:
         if not row:
             raise KeyError("unknown delivery")
         detail = json.loads(row[0])
-    if detail["status"] not in ("draft_saved", "manual_pack_ready") or detail["archive_status"] != "verified":
+    if detail["archive_status"] != "verified" or delivery_history_reason(config, detail):
         raise ValueError("delivery not verified")
     if metrics:
         fields = {k: metrics[k] for k in ("views", "likes", "comments", "shares", "saves", "completion_rate") if k in metrics}

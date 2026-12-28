@@ -1,18 +1,24 @@
 """Authenticated dashboard projections and a small, explicit write surface."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import threading
 import time
 from datetime import UTC, datetime
+from functools import lru_cache
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from PIL import Image
+
 from . import jobs
 from .config import StudioConfig
-from .ledger import StudioLedger, collect_cookie_warnings
+from .delivery import CST
+from .ledger import StudioLedger, collect_cookie_warnings, metric_score, metric_time
 from .publishers import check_wechat_token_health
 from .runtime import assert_in_workspace
 
@@ -33,17 +39,84 @@ def _safe_link(link: Any) -> str:
     return ""
 
 
-def _cover(config: StudioConfig, item: dict[str, Any]) -> Path | None:
-    path = item.get("cover_path")
-    if not path:
+@lru_cache(maxsize=512)
+def _image_type(file: Path, fingerprint: tuple, checksum: str) -> str:
+    """Cache only validation results for the same inode, size and change times."""
+    data = file.read_bytes()
+    if len(data) != fingerprint[2] or (checksum and hashlib.sha256(data).hexdigest() != checksum):
+        return ""
+    with Image.open(BytesIO(data), formats=("PNG", "JPEG", "WEBP")) as image:
+        if image.width * image.height > 16_000_000:
+            return ""
+        image.load()
+        return Image.MIME[image.format]
+
+
+def _cover(config: StudioConfig, item: dict[str, Any]) -> tuple[Path, str] | None:
+    from .operations import archive_folder, archive_problem
+
+    if not item.get("job_id") or not item.get("platform"):
         return None
     try:
+        path = item.get("cover_path")
+        hashes = item.get("sha256") or {}
+        if item.get("archive_path"):
+            if not hashes and archive_problem(config, item):
+                return None
+            folder = archive_folder(config, item)
+            # Recover only a named, checksummed cover from this immutable revision.
+            if not path:
+                path = next((folder / n for n in ("cover.png", "01_封面.png") if n in hashes), None)
+            if not path or Path(path).parent != folder:
+                return None
+        if not path:
+            return None
         file = assert_in_workspace(path, config)
-        if file.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"} and file.is_file() and file.stat().st_size <= 8_000_000:
-            return file
-    except (OSError, ValueError, RuntimeError):
+        if file != Path(path) or file.suffix.lower() not in {".jpg", ".jpeg", ".png", ".webp"}:
+            return None
+        stat = file.stat()
+        if not file.is_file() or not 0 < stat.st_size <= 8_000_000 or (hashes and file.name not in hashes):
+            return None
+        fingerprint = stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+        mime = _image_type(file, fingerprint, hashes.get(file.name, ""))
+        if mime:
+            return file, mime
+    except (OSError, ValueError, RuntimeError, TypeError, AttributeError, SyntaxError, Image.DecompressionBombError):
         pass
     return None
+
+
+def _created_day(value: str) -> str:
+    try:
+        return metric_time(value).astimezone(CST).date().isoformat() if value else ""
+    except (TypeError, ValueError, OverflowError):
+        return ""
+
+
+def _delivery_metrics(ledger: StudioLedger, items: list[dict]) -> None:
+    """Join before filtering. A same-title rerun must not inherit another work's counters."""
+    by_id, by_title = {}, {}
+    for item in items:
+        item["metrics"] = {}
+        key = item["platform"], item.get("title")
+        by_title[key] = None if key in by_title else item
+        if item["job_id"]:
+            by_id[item["platform"], item["job_id"]] = item
+    with ledger._tx() as db:
+        rows = db.execute("""SELECT m.platform,m.job_id,m.title,f.field,f.value
+            FROM studio_metric_fields f JOIN studio_metrics m ON f.metric_id=m.id
+            ORDER BY f.recorded_at,m.rowid""")
+        for row in rows:
+            if row["job_id"]:
+                work = by_id.get((row["platform"], row["job_id"]))
+            else:
+                work = row["title"] and by_title.get((row["platform"], row["title"]))
+            if work:
+                work["metrics"][row["field"]] = row["value"]
+    for item in items:
+        fields = item["metrics"]
+        item["metrics"] = {k: fields.get(k) for k in ("views", "likes", "saves", "completion_rate")}
+        item["metrics"]["score"] = metric_score(fields) if fields else None
 
 
 def _gates(config: StudioConfig, row: dict[str, Any]) -> list[dict[str, Any]]:
@@ -129,37 +202,40 @@ class Dashboard:
                 "drafts_24h": counts["drafts_remote_total"], "tokens_24h": counts["finops_tokens"],
                 "cost_usd_24h": cost_24h, "finops": [dict(row) for row in costs]}
 
-    def _deliveries(self) -> list[dict[str, Any]]:
+    def _deliveries(self, identity=None) -> list[dict[str, Any]]:
         from .operations import delivery_queue
-        return delivery_queue(self.config, self.ledger)["items"]
+        return delivery_queue(self.config, self.ledger, limit=-1, identity=identity)["items"]
 
     def thumbnail(self, job_id: str, platform: str) -> tuple[str, bytes]:
-        for item in self._deliveries():
+        for item in self._deliveries((job_id, platform)):
             if item.get("job_id") != job_id or item.get("platform") != platform:
                 continue
-            file = _cover(self.config, item)
-            if file:
-                data = file.read_bytes()
-                if data.startswith(b"\x89PNG\r\n\x1a\n"):
-                    return "image/png", data
-                if data.startswith(b"\xff\xd8\xff"):
-                    return "image/jpeg", data
-                if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
-                    return "image/webp", data
+            cover = _cover(self.config, item)
+            if cover:
+                try:
+                    return cover[1], cover[0].read_bytes()
+                except OSError:
+                    break
         raise KeyError("thumbnail")
 
     def read(self, path: str) -> dict[str, Any]:
         if path == "overview":
             return self.overview()
         if path == "deliveries":
+            from .operations import delivery_history_reason
             items = []
             for row in self._deliveries():
                 item = {k: row[k] for k in ("job_id", "platform", "title", "status", "published", "archive_status",
                                             "archive_path", "paste_card", "jianying_ready", "created_at", "gates") if k in row}
                 item["draft_url"] = _safe_link(row.get("draft_url"))
                 item["has_cover"] = bool(_cover(self.config, row))
+                item["created_day"] = _created_day(row.get("created_at"))
+                item["history_reason"] = delivery_history_reason(self.config, row)
+                item["is_current"] = not item["history_reason"]
                 items.append(item)
-            return {"items": items}
+            _delivery_metrics(self.ledger, items)
+            items.sort(key=lambda i: i["created_day"], reverse=True)
+            return {"items": items, "today": datetime.now(CST).date().isoformat()}
         if path == "metrics":
             from .metrics import metrics_dashboard
             return metrics_dashboard(self.ledger)

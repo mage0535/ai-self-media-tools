@@ -175,7 +175,8 @@ class DashboardTests(unittest.TestCase):
     def test_delivery_thumbnail_and_mark_only(self):
         cover = self.config.workspace_dir / "cover.png"
         cover.parent.mkdir(parents=True, exist_ok=True)
-        cover.write_bytes(b"\x89PNG\r\n\x1a\n")
+        from PIL import Image
+        Image.new("RGB", (8, 8)).save(cover)
         item = {"job_id": "demo", "platform": "zhihu", "title": "技术笔记", "archive_status": "verified",
                 "cover_path": str(cover), "draft_url": "javascript:void(0)", "paste_card": "学习笔记"}
         with patch("content_platform.studio.dashboard.Dashboard._deliveries", return_value=[item]):
