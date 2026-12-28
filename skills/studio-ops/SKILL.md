@@ -1,17 +1,17 @@
 ---
 name: studio-ops
-description: Studio 5.0.2 大众科普选题、前置数据分析、共享显卡排他准入、按批推理、三帧审片与月度核账、微信自有账号互导、七平台独立模板与题材选曲、草稿箱回读、OneDrive 手工交付、六类终审、周复盘与受控管理台操作。
+description: Studio 5.0.3 大众科普选题、前置数据分析、共享显卡排他准入、按批推理、三帧审片与月度核账、微信自有账号互导、七平台独立模板与题材选曲、草稿箱回读、OneDrive 手工交付、六类终审、周复盘与受控管理台操作。
 ---
 
-# Studio 5.0.2 操作指南
+# Studio 5.0.3 操作指南
 
-使用 `media-studio` 的 MCP 工具。用 `initialize` 核对运行时版本 `5.0.2`，`tools/list` 应返回下列 16 项。客户端和代理请求预算均为 300 秒。先用 `studio_health_digest` 看阻断、账号会话和交付统计。检查公众号授权时通过该工具按需启用 `check_wechat_token`。不要展示鉴权值、原始授权响应、私有配置或整篇草稿。
+使用 `media-studio` 的 MCP 工具。用 `initialize` 核对运行时版本 `5.0.3`，`tools/list` 应返回下列 16 项。客户端和代理请求预算均为 300 秒。先用 `studio_health_digest` 看阻断、账号会话和交付统计。检查公众号授权时通过该工具按需启用 `check_wechat_token`。不要展示鉴权值、原始授权响应、私有配置或整篇草稿。
 
 ## 接入预检
 
 - 默认使用回环。仅在私有环境中设置 `STUDIO_EXTRA_BIND_HOST` 为本机 NetBird 的 RFC 6598 地址，并将网络访问限于授权设备。保留回环入口。两个入口共享账本和会话管理，分别验证 `/dashboard`、`/api/dashboard/*`、`/health`、`/mcp` 未认证返回 401，认证后版本与策略一致。跨源写请求应拒绝。禁止公网监听。
 - 检查私有 `audio_plan_resolver` 配置和 `bgm_source.json` 的来源、授权、类别、风格。按[交接说明](../../docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)安装曲库，现代轻电子、办公 Lo-Fi、温暖原声或轻钢琴、流行鼓点每类至少四首。建议在 16 首基础录音外增加 3 首 `lifestyle_bright` 和 2 首 `pet_playful`，新增类别仅限 CC0。检查 `mood_tags`、`energy` 和 `avoid_topics`，用 `music.install_library(config, sources=sources)` 校验完整清单。文件和解码音频均须去重。授权或质量不符时阻断。
-- 微信互导仅限自有账号。核对私有设置 `STUDIO_SHIPINHAO_QR_FILE` 对应公众号文末展示的视频号原图，`STUDIO_WECHAT_MP_QR_FILE` 对应视频号尾帧展示的公众号方码。原图、含码截图与私有回执不得放入公开库。全量验收必须能独立解码两种目标。遇到 `channels_code_unreadable` 先更换经确认的自有标准二维码并复核，禁止凭外观相似放行。仅允许系统生成的固定结构和原文，正文内加微信、外部账号或跨平台引流继续拦截。
+- 核对公众号原图、缩放副本及视频尾帧前中后三次解码。视频号太阳码须登记原图、账号、版本和码区。比对点阵与清晰度，未独立确认扫码落地时保留 `qr_destination_verified=false`。
 
 ## 共享显卡与动态视频验收
 
@@ -21,12 +21,12 @@ description: Studio 5.0.2 大众科普选题、前置数据分析、共享显卡
 4. 全平台动态任务在开卡前核准全部必需输入。每号开场及倒数第二幕各一镜。先集中生成 14 份必要首帧，验收姿态和摘要，按账号轮转两轮。全批最多重绘四次，每镜最多两次。默认 `STUDIO_WAN_STEPS=4`，6 仅用于对照。每段 65 帧、16 fps，竖屏 480×832，横屏 832×480。等比中心裁切并叠加原生 1080p 信息层，复查转场后真实尾帧。
 5. 逐段对照 `evidence/*.triptych.png` 和 `cinema_evidence.json`。首、中、尾三帧须经 `gpt-6.2-sol` 确认见图、肢体自然、动作对应、角色连续，三个维度均需通过且各不低于 8.5。仅按合规反馈重绘，每段最多两次。缺证、畸变或未达标片段禁止进入成片。
 6. 查看 `receipt.json`、`cinema_evidence.json` 和交付详情。开启共享算力后，`scope=all` 强制要求七个账号均为 `digital_24g_wan22`，各有两个经审片的独立动作。常规封面和背景不使用该批显卡配额。检查分镜字段诊断、起始姿态、原生 0/32/64 三帧和均匀取样证据。
-   如另获整批重试授权，先为草稿平台换题。仅在新进程用 `STUDIO_EXCLUDE_DRAFT_JOBS` 指定上一批已有草稿或回执不明的图文任务号，多个编号用逗号分开。上传前核对原件、意图、标题和正文。旧稿无法验证、标题相同或正文五字符片段重合达到较短稿的 80% 时停止该平台写入。保留两次记录，分别核账。
+- 历史已保存及未确认草稿自动参与排重，`STUDIO_EXCLUDE_DRAFT_JOBS` 仅补充指定任务。标题或正文的五字符片段覆盖较短文本的 80% 时停止写入，按原内容编号核查。相同请求在排队、运行及结束后 10 分钟内复用工作流编号。超时后只用原 `job_id` 查询 `studio_job_status`。排重提示中的 `original_job_id` 是内容编号，供查原包及外部回执。
 7. `gpu_24h` 按作品分摊工作秒数，不含关机等待。“本月 GPU 算力”读取 `STUDIO_GPU_BILLING_PATH` 中已确认的开关机区间，按北京时间自然月合并重叠时段，按每小时 2.05 元估算。镜头统计含当月已核验和已退役的 Wan 作品。遇到未闭合、缺失或冲突记录须核账，禁止把缺测报为零。最终金额以供应方账单为准。
 
 ## 触发与状态
 
-本次部署待业主通过 OpenMausBot 实测。草稿按原编号续查，已接收但证据不足时保持未确认。微信感知指纹只分诊，逐图核对来源、次序、几何、局部结构、关键文字和二维码真实目标。知乎主题、可读性、观察结果和本地检测可独立否决。
+本次部署待业主通过 OpenMausBot 实测。知乎来源不足时停止选题，禁止编造引用。超时仅重审原件，按回执分别核对推理、传输与审片耗时。视频号码须核对 trusted_source_verified 和 image_integrity_verified，同时单列 qr_destination_verified。未扫码时保留未确认状态。
 
 - “开始今日自媒体”调用 `studio_run_workflow`，传 `scope=today`，按北京时间执行当日排期。时段供运营人员核对，任务在触发后开始。
 - “开始全平台自媒体”调用 `studio_run_workflow`，传 `scope=all`，覆盖全部 11 个账号。指定通用 `topic` 也不能把办公、工程或 AI 题材覆盖到萌宠专号。
@@ -52,7 +52,7 @@ description: Studio 5.0.2 大众科普选题、前置数据分析、共享显卡
 2. 用 `studio_generate_bundle` 准备图文。传 `topic`、公开 `evidence_urls` 与可复现的 `summary`。只制作某一端时传 `platforms`，例如 `["zhihu"]`。保留制品编号和门禁结果。`studio_check_gates` 只用于文本复查，不能替代视觉、媒体或平台终审。
 3. `studio_push_draft` 先用 `dry_run=true` 核对，实际执行必须禁用公开发布。掘金、知乎、公众号只写草稿。`draft_packet_ready` 只表示本地准备完成。`draft_saved` 还需独立回读核对字数、三幅以上远端有效插图与封面。公众号按草稿标识独立调用 `cgi-bin/draft/get`，检查通过 `cgi-bin/media/uploadimg` 上传的视频号卡片位于文末，核对末图像素与原图、`cross_promo_qr_embedded` 及 `qc.readback.cross_promo_qr_at_end`。互导卡片不计入正文字数或正文插图。
 4. 小红书保持 `manual-handoff`。检查 `01_封面.png`、对应审图文件、其余卡片与 `发布粘贴卡.md`。生成时已同步的卡片无需重复交付。禁止自动上传。
-5. `studio_build_video_pack` 按账号生成视频，检查成片、封面、SRT、粘贴卡、剪映三轨及回执。视频号核对 2.75 秒独立尾帧、配乐淡出和 `evidence/shot_outro.png`，从成片取帧检查 640 × 640 的公众号方码与原图一致，核对 `outro_qr_embedded`、`outro_qr_size`、`outro_duration_s` 和 `outro_evidence`。微信扫码落地单独核验。禁止自动上传到视频平台。`studio_build_podcast`、`studio_export_garden` 仅按需使用。
+5. `studio_build_video_pack` 按账号生成视频，检查成片、封面、SRT、粘贴卡、剪映三轨及回执。视频号核对 2.75 秒独立尾帧、配乐淡出和 `evidence/shot_outro.png`，实际解码成片尾帧前中后三个时刻，检查 640 × 640 的公众号方码与原图一致，核对 `outro_qr_embedded`、`outro_qr_size`、`outro_duration_s` 和 `outro_evidence`。微信扫码落地单独核验。禁止自动上传到视频平台。`studio_build_podcast`、`studio_export_garden` 仅按需使用。
 6. 归档根为 `OneDrive/自媒体工坊/<platform>/<YYYY-MM-DD-主题>/`。只单向复制，核对 `verified`、`missing_files=[]`、`size_mismatch=[]`。知识库和 Obsidian 树始终只读。云盘校验与草稿回读分别报告。
 
 ## 终审要点

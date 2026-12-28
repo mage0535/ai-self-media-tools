@@ -28,7 +28,10 @@ class WechatFollowTests(unittest.TestCase):
         empty = root / "empty"
         empty.touch()
         self.cfg = load_studio_config(workspace_dir=root / "workspace", env={
-            "STUDIO_WECHAT_ENV_FILE": str(empty), "STUDIO_SHIPINHAO_QR_FILE": str(self.card)})
+            "STUDIO_WECHAT_ENV_FILE": str(empty), "STUDIO_SHIPINHAO_QR_FILE": str(self.card),
+            "STUDIO_SHIPINHAO_QR_SHA256": draft_media.digest(self.card.read_bytes()),
+            "STUDIO_SHIPINHAO_QR_KIND": "standard", "STUDIO_SHIPINHAO_QR_VERSION": "fixture",
+            "STUDIO_SHIPINHAO_QR_ACCOUNT": "fixture"})
         self.assertEqual(self.cfg.shipinhao_qr_file, self.card)
         self.ws = self.cfg.workspace_dir
         self.ws.mkdir()
@@ -51,6 +54,10 @@ class WechatFollowTests(unittest.TestCase):
         self.enterContext(patch.object(draft_media, "http_fetch", side_effect=self.download))
 
     def upload(self, url, path, proxy):
+        if path not in (self.cover, *self.images):
+            self.assertEqual(path.read_bytes(), self.card.read_bytes())
+            self.assertEqual(path.stat().st_mode & 0o077, 0)
+            path = self.card
         self.uploads.append((url.partition("?")[0].split("cgi-bin/")[1], path))
         return {"media_id": "image", "url": self.base + path.name}
 
@@ -188,6 +195,7 @@ class WechatFollowTests(unittest.TestCase):
         ImageDraw.Draw(fixture).ellipse((160, 220, 980, 1400), fill="navy")
         fixture.save(self.card)
         original = self.card.read_bytes()
+        self.cfg = replace(self.cfg, shipinhao_qr_sha256=draft_media.digest(original))
         copies = []
 
         def upload(url, path, proxy):
@@ -218,6 +226,9 @@ class WechatFollowTests(unittest.TestCase):
 
     def test_missing_file_gets_text_without_scan_claim_or_extra_image(self):
         self.cfg = replace(self.cfg, shipinhao_qr_file=self.ws / "missing.jpg")
+        self.assertTrue(self.send()["unsent"])
+        self.assertFalse(self.uploads)
+        self.cfg = replace(self.cfg, shipinhao_qr_file=None, shipinhao_qr_sha256="")
         proof = self.send()["readback"]
         self.assertEqual(len(self.uploads), 4)
         self.assertIn(gates.WECHAT_ECOSYSTEM_TEXT["wechat"], self.news["content"])
@@ -228,7 +239,7 @@ class WechatFollowTests(unittest.TestCase):
         for bad in ({}, {"url": "https://untrusted.invalid/image"}, {"url": self.base + "figure-1.png"},
                     {"errcode": 1, "url": self.base + "portrait.jpg"}):
             def upload(url, path, proxy):
-                return bad if path == self.card else self.upload(url, path, proxy)
+                return bad if path not in (self.cover, *self.images) else self.upload(url, path, proxy)
 
             with patch.object(publishers, "_wechat_upload", side_effect=upload):
                 response = self.send()
@@ -273,9 +284,44 @@ class WechatFollowTests(unittest.TestCase):
         Image.new("RGB", (380, 560), "white").save(wrong)
         with patch.object(draft_media, "http_fetch", return_value=wrong.read_bytes()):
             with self.assertRaises(ValueError):
-                draft_media.verify_wechat_qr(self.news["content"], self.base + self.card.name, self.card)
+                draft_media.verify_wechat_qr(self.news["content"], self.base + self.card.name, self.card, config=self.cfg)
 
     def test_archive_reuses_only_verified_assets_and_does_not_copy_the_private_file(self):
+        self._verify_archive(True)
+
+    def test_solar_archive_does_not_claim_an_unverified_scan(self):
+        fixture = Image.new("RGB", (380, 560), "white")
+        draw = ImageDraw.Draw(fixture)
+        for x in range(54, 322, 14):
+            for y in range(146, 414, 14):
+                if (x - 190)**2 + (y - 280)**2 < 130**2:
+                    draw.ellipse((x-4, y-4, x+4, y+4), fill="navy")
+        fixture.save(self.card)
+        self.cfg = replace(self.cfg, shipinhao_qr_kind="solar", shipinhao_qr_box="50,140,330,420",
+                           shipinhao_qr_sha256=draft_media.digest(self.card.read_bytes()))
+        with patch.object(draft_media, "_qr_target", side_effect=AssertionError("not a square QR")):
+            self._verify_archive(False)
+
+    def test_card_proof_is_independent_of_failed_cover_check(self):
+        self._verify_archive(True, reject_cover=True)
+
+    def test_retry_does_not_reuse_card_proof_from_a_previous_get(self):
+        original = publishers.verify_wechat_qr
+        def once(*args, **kwargs):
+            if self.calls.count("draft/get") > 1:
+                raise ValueError("follow card changed")
+            return original(*args, **kwargs)
+
+        with (patch.object(publishers, "verify_wechat_qr", side_effect=once),
+              patch.object(publishers, "verify_remote", side_effect=ValueError("draft cover title differs")),
+              patch.object(publishers.time, "sleep")):
+            failure = self.send()
+        self.assertEqual(failure["status"], "unconfirmed")
+        self.assertNotIn("readback", failure)
+        self.assertEqual(self.calls.count("draft/get"), 2)
+        self.assertEqual(self.calls.count("draft/add"), 1)
+
+    def _verify_archive(self, expected_destination, reject_cover=False):
         store = StudioLedger(self.cfg.db_path)
         self.addCleanup(store.close)
         files = {"cover.png": self.cover, **{f"wechat/{p.name}": p for p in self.images}}
@@ -293,12 +339,37 @@ class WechatFollowTests(unittest.TestCase):
                 self.cfg, store, platform="wechat", packet=packet, files=files, pkt_path=self.ws / "packet.json",
                 bundle={"job_id": "sample", "topic": "操作核查"}, checks={}, scores=[{"name": "art", "passed": True}])
 
-        with patch.object(delivery, "sync_to_onedrive", return_value={"synced": True}):
+        with patch.object(delivery, "sync_to_onedrive", return_value={"synced": True}) as archive_sync:
+            if reject_cover:
+                with (patch.object(publishers, "verify_remote", side_effect=ValueError("draft cover title differs")),
+                      patch.object(publishers.time, "sleep")):
+                    failure = push()
+                self.assertEqual(failure["status"], "unconfirmed")
+                self.assertFalse(failure["ok"])
+                self.assertNotIn("verified", failure["readback"])
+                archive_sync.assert_not_called()
+                with store._tx() as db:
+                    values = db.execute("""SELECT trusted_source_verified, image_integrity_verified, qr_destination_verified
+                        FROM studio_deliveries WHERE job_id='sample' AND status='unconfirmed'""").fetchone()
+                    self.assertEqual(tuple(values), (1, 1, 1))
+                    self.assertIsNone(db.execute("SELECT external_id FROM studio_draft_intents").fetchone()[0])
             result = push()
+            if reject_cover:
+                self.assertEqual(result["mode"], "draft-readback")
+                self.assertEqual(self.calls.count("draft/add"), 1)
             self.assertTrue(result["ok"])
             folder = Path(result["archive_dir"])
             receipt = json.loads((folder / "receipt.json").read_bytes())
             self.assertTrue(receipt["cross_promo_qr_embedded"])
+            fields = ("trusted_source_verified", "image_integrity_verified", "qr_destination_verified")
+            expected = (True, True, expected_destination)
+            for field, state in zip(fields, expected, strict=True):
+                self.assertIs(receipt[field], state)
+                self.assertIs(receipt["qc"]["readback"][field], state)
+            with store._tx() as db:
+                values = db.execute("""SELECT trusted_source_verified, image_integrity_verified, qr_destination_verified
+                    FROM studio_deliveries WHERE job_id='sample' AND status='draft_saved'""").fetchone()
+            self.assertEqual(tuple(values), expected)
             self.assertFalse((folder / self.card.name).exists())
             self.assertNotIn(str(self.card), json.dumps(receipt))
             self.assertEqual(push()["mode"], "draft-reused")

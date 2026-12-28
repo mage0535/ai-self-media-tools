@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.client
+import io
 import json
 import re
 import tempfile
@@ -18,6 +19,7 @@ from . import gates, gpu_worker
 from .cards import render_xhs_carousel
 from .config import PolicyViolationError, StudioConfig, load_env_key_values
 from .delivery import (
+    DraftConflict,
     archive,
     _intent_key,
     _prior_packet,
@@ -41,6 +43,7 @@ from .draft_media import (
     verify_remote,
     verify_wechat_qr,
 )
+from .follow_card import registered_card
 from .gates import (
     EnterprisePIIGate,
     PetSafetyGate,
@@ -315,32 +318,39 @@ def read_wechat_draft(config: StudioConfig, external_id: str) -> dict:
 
 
 def _wechat_qr_hash(config: StudioConfig) -> str:
-    path = config.shipinhao_qr_file
-    if not path or not path.exists():
+    if not config.shipinhao_qr_file and not config.shipinhao_qr_sha256:
         return ""
-    if (path.resolve() != path or not path.is_file() or path.stat().st_size > 8_000_000
-            or path.suffix.lower() not in {".jpg", ".jpeg", ".png"}):
-        raise ValueError("invalid follow card source")
-    with Image.open(path, formats=("JPEG", "PNG")) as image:
-        if min(image.size) < 128 or image.width * image.height > 16_000_000:
-            raise ValueError("invalid follow card geometry")
-        image.load()
-    return digest(path.read_bytes())
+    return digest(registered_card(config).raw)
 
 
-def _upload_follow_card(url: str, source: Path, proxy: str) -> dict[str, Any]:
-    # The article editor resizes wide inline images after upload. Send a lossless
-    # display copy so the upload and draft can still be compared pixel for pixel.
-    with Image.open(source, formats=("JPEG", "PNG")) as image:
-        if image.width <= 1080:
-            return _wechat_upload(url, source, proxy)
-        size = (1080, round(image.height * 1080 / image.width))
-        if size[1] < 128:
-            raise ValueError("invalid follow card display geometry")
-        with tempfile.NamedTemporaryFile(suffix=".png") as display:
-            image.convert("RGB").resize(size, Image.Resampling.LANCZOS).save(display, format="PNG")
+def _upload_follow_card(url: str, card, proxy: str) -> dict[str, Any]:
+    # Upload the checked snapshot. Do not reopen a possibly replaced source by path.
+    with Image.open(io.BytesIO(card.raw)) as image:
+        suffix = ".jpg" if image.format == "JPEG" and image.width <= 1080 else ".png"
+        with tempfile.NamedTemporaryFile(suffix=suffix) as display:
+            if image.width <= 1080:
+                display.write(card.raw)
+            else:
+                size = (1080, round(image.height * 1080 / image.width))
+                if size[1] < 128:
+                    raise ValueError("invalid follow card display geometry")
+                image.convert("RGB").resize(size, Image.Resampling.LANCZOS).save(display, format="PNG")
             display.flush()
             return _wechat_upload(url, Path(display.name), proxy)
+
+
+def _card_checks(config, source_hash, proof):
+    # A failed remote read does not invalidate a verified local registration.
+    source = intact = False
+    try:
+        card = registered_card(config)
+        source = digest(card.raw) == source_hash
+        intact = (source and card.valid_proof(proof) and proof.get("cross_promo_qr_at_end") is True
+                  and bool(re.fullmatch(r"[a-f0-9]{64}", proof.get("cross_promo_qr_pixels_sha256") or "")))
+    except (OSError, ValueError, TypeError, RuntimeError, Image.DecompressionBombError):
+        pass
+    return dict(trusted_source_verified=source, image_integrity_verified=intact,
+                qr_destination_verified=intact and proof.get("qr_destination_verified") is True)
 
 
 def _push_wechat_live_draft(config: StudioConfig, title: str, html_content: str, summary_text: str,
@@ -358,10 +368,6 @@ def _push_wechat_live_draft(config: StudioConfig, title: str, html_content: str,
         qr_hash = _wechat_qr_hash(config)
         if expected_qr_hash is not None and expected_qr_hash != qr_hash:
             return _failure("follow card changed before upload", sent=False)
-        if qr_hash:
-            from .draft_media import _qr_target
-            with Image.open(config.shipinhao_qr_file) as source:
-                _qr_target(source)
         query = _wechat_query(config)
         if resume is not None:
             external_id, urls, tid = resume["id"], resume["urls"], resume["thumb"]
@@ -380,7 +386,10 @@ def _push_wechat_live_draft(config: StudioConfig, title: str, html_content: str,
             body = replace_images("wechat", rich, images, urls)
             qr_url = ""
             if qr_hash:
-                qr_result = _upload_follow_card(upload, config.shipinhao_qr_file, proxy)
+                snapshot = registered_card(config)
+                if digest(snapshot.raw) != qr_hash:
+                    return _failure("follow card changed before upload", sent=False)
+                qr_result = _upload_follow_card(upload, snapshot, proxy)
                 qr_url = qr_result.get("url", "")
                 if (qr_result.get("errcode") or not qr_url
                         or cdn_key("wechat", qr_url) in {cdn_key("wechat", url) for url in urls}
@@ -401,6 +410,8 @@ def _push_wechat_live_draft(config: StudioConfig, title: str, html_content: str,
         # Once saved, only repeat GET-by-ID and media reads. A network fault
         # on the last image must never cause a second draft/add.
         for attempt in range(2):
+            # Never reuse card proof from a previous CDN read.
+            card = {}
             try:
                 stage = "readback"
                 news = _wechat_post(config, query, "draft/get", {"media_id": mid}).get("news_item", [])
@@ -414,7 +425,11 @@ def _push_wechat_live_draft(config: StudioConfig, title: str, html_content: str,
                 card = {"cross_promo_qr_embedded": False}
                 if qr_hash:
                     stage = "follow_card"
-                    card = verify_wechat_qr(content, qr_url, config.shipinhao_qr_file)
+                    media_keys = {cdn_key("wechat", ref) for ref in (*urls, *actual[:-1])}
+                    if (not actual or cdn_key("wechat", actual[-1]) in media_keys
+                            or cdn_key("wechat", qr_url) in media_keys):
+                        raise ValueError("duplicate follow card")
+                    card = verify_wechat_qr(content, qr_url, config.shipinhao_qr_file, config=config)
                     if _wechat_qr_hash(config) != qr_hash:
                         return _failure("follow card changed", sent=True, external_id=external_id)
                     actual = actual[:-1]
@@ -448,7 +463,12 @@ def _push_wechat_live_draft(config: StudioConfig, title: str, html_content: str,
                     raise
                 time.sleep(2)
     except (OSError, http.client.HTTPException, TypeError, ValueError, KeyError, AttributeError, Image.DecompressionBombError) as exc:
-        return _failure(f"wechat draft {stage}: {type(exc).__name__}", sent=sent, external_id=external_id)
+        failed = _failure(f"wechat draft {stage}: {type(exc).__name__}", sent=sent, external_id=external_id)
+        if stage.startswith("article_media") and card.get("image_integrity_verified") is True:
+            # Separate the verified card from the unconfirmed article. This
+            # partial proof cannot confirm the intent or authorize archiving.
+            failed["readback"] = card
+        return failed
 
 
 _ZH_TITLE = 'textarea[placeholder*="标题"]'
@@ -690,7 +710,11 @@ def _pending_draft(store, key, platform, packet, job_id, record=None):
 
         def blocked(identifier=""):
             identifier = identifier if _valid_draft_id(platform, identifier) else ""
-            return _failure("prior draft lacks independent slot evidence", sent=True, external_id=identifier)
+            result = _failure("prior draft lacks independent slot evidence", sent=True, external_id=identifier)
+            owner = intent["job_id"] if intent else job_id
+            if isinstance(owner, str) and re.fullmatch(r"[\w-]{1,64}", owner):
+                result.update(original_job_id=owner, reconcile_required=True)
+            return result
 
         intent = db.execute("""SELECT fingerprint,job_id,external_id FROM studio_draft_intents
                                WHERE fingerprint=? AND platform=?""", (key, platform)).fetchone() if table("studio_draft_intents") else None
@@ -703,7 +727,7 @@ def _pending_draft(store, key, platform, packet, job_id, record=None):
                        (key, assets, json.dumps(validate(record))))
             return None
         prior = db.execute("""SELECT DISTINCT external_id FROM studio_deliveries WHERE job_id=? AND platform=?
-                              AND status IN ('unconfirmed','draft_saved')""",
+                              AND status IN ('unconfirmed','draft_saved','drafted')""",
                            (job_id, platform)).fetchall()
         if len(prior) > 1:
             return blocked()
@@ -771,8 +795,10 @@ def _push_reviewed(config, store, *, platform, packet, pkt_path, files, bundle, 
     resume = _pending_draft(store, candidate, platform, packet, job_id) if packet.get("asset_hashes") else None
     if resume and resume.get("status") == "unconfirmed":
         return {"platform": platform, **resume}
-    if not resume and (reason := draft_exclusion_reason(config, store, platform, packet)):
-        return {"ok": False, "platform": platform, "status": "blocked", "error": reason}
+    conflict = {}
+    if not resume and (reason := draft_exclusion_reason(config, store, platform, packet,
+                                                        job_id=job_id, details=conflict)):
+        return {"ok": False, "platform": platform, "status": "blocked", "error": reason, **conflict}
     if platform in {"juejin", "zhihu"}:
         cstr, storage = _resolve_cookie_storage(config, platform)
         ready = bool(cstr and storage)
@@ -801,7 +827,10 @@ def _push_reviewed(config, store, *, platform, packet, pkt_path, files, bundle, 
 
     if changed():
         return {"platform": platform, "status": "blocked", "ok": False, "error": "changed_draft_assets"}
-    key, prior_id = (candidate, "") if resume else reserve_draft(store, platform, packet, job_id)
+    try:
+        key, prior_id = (candidate, "") if resume else reserve_draft(store, platform, packet, job_id, config=config)
+    except DraftConflict as exc:
+        return {"ok": False, "platform": platform, "status": "blocked", "error": str(exc), **exc.details}
 
     def checkpoint(identifier, urls, **fields):
         _pending_draft(store, key, platform, packet, job_id, dict(id=identifier, urls=urls, **fields))
@@ -834,22 +863,22 @@ def _push_reviewed(config, store, *, platform, packet, pkt_path, files, bundle, 
         live, identifier = _failure("invalid draft reference", sent=True), ""
     if key and live.get("unsent") and not identifier:
         release_unsent(store, key)
+    qr_checks = _card_checks(config, qr_hash, proof) if platform == "wechat" and qr_hash else None
     if live.get("ok") or live.get("status") == "draft_saved":
         if (not live.get("ok") or live.get("status") != "draft_saved" or not _valid_draft_id(platform, identifier)
                 or proof.get("verified") is not True or proof.get("cover_verified") is not True
                 or (platform == "wechat" and proof.get("cross_promo_qr_embedded", False) is not bool(qr_hash))
                 or (copy and not _image_evidence(proof, packet, images))
-                or (qr_hash and (proof.get("cross_promo_qr_at_end") is not True
-                                 or proof.get("qr_destination_verified") is not True
-                                 or not re.fullmatch(r"[a-f0-9]{64}", proof.get("cross_promo_qr_pixels_sha256") or "")))
+                or (qr_hash and not (qr_checks and qr_checks["image_integrity_verified"]))
                 or proof.get("body_chars", 0) < 1800 or proof.get("remote_images") != len(images) or len(images) < 3):
             live = _failure("incomplete draft readback", sent=True, external_id=identifier)
         elif changed():
             live = _failure("local files changed during upload", sent=True, external_id=identifier)
         elif key:
             confirm_draft(store, key, identifier, packet=packet, readback=proof)
+    evidence = {"qr_checks": qr_checks} if qr_checks is not None else {}
     store.record_delivery(job_id=job_id, platform=platform, mode=mode, status=live["status"], external_id=identifier,
-                          artifact_path=str(pkt_path), error=live.get("error", ""))
+                          artifact_path=str(pkt_path), error=live.get("error", ""), **evidence)
     result = {"platform": platform, "mode": mode, **live, "packet_path": str(pkt_path)}
     if live["ok"]:
         if not gates.acceptance(platform, files, scores, proof=proof.get("verified"))["passed"]:
@@ -1029,7 +1058,7 @@ def push_platform_draft(
         # Do not overwrite the independent evidence used by a previous saved or uncertain intent.
         with store._tx() as db:
             protected = db.execute("""SELECT 1 FROM studio_deliveries WHERE job_id=? AND platform=?
-                                     AND status IN ('draft_saved','unconfirmed')""", (job_id, plat)).fetchone()
+                                     AND status IN ('draft_saved','drafted','unconfirmed')""", (job_id, plat)).fetchone()
             if not protected and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='studio_draft_intents'").fetchone():
                 protected = db.execute("SELECT 1 FROM studio_draft_intents WHERE job_id=? AND platform=?",
                                        (job_id, plat)).fetchone()

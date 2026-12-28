@@ -1,12 +1,13 @@
 # AI Self-Media Tools
 
-[中文](README.md) | Current version `5.0.2` | [Continuous Dev Guide (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) · [连续开发文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)
+[中文](README.md) | Current version `5.0.3` | [Continuous Dev Guide (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) · [连续开发文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)
 
-Studio v5.0.2 produces platform-specific articles, carousels and videos for 11 accounts. Use MCP and a private dashboard to inspect topics, run schedules, review work and reconcile deliveries. A SQLite ledger tracks strategy versions, jobs and receipts.
+Studio v5.0.3 produces platform-specific articles, carousels and videos for 11 accounts. Use MCP and a private dashboard to inspect topics, run schedules, review work and reconcile deliveries. A SQLite ledger tracks strategy versions, jobs and receipts.
 
-## Start with Studio v5.0.2
+## Start with Studio v5.0.3
 
 - Run the local tests below and consult the [operations guide](skills/studio-ops/SKILL.md) and [handover](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md). Offline examples exercise the workflow only and are ineligible for production delivery.
+- Check Zhihu evidence before writing. Retry review on the original clip and track inference, transfer and review separately. The owner initiates live acceptance.
 - Read the plan with `python -m content_platform.studio.cli strategy`. Monday reviews use first-party performance, public trends and comparable work. Never use publishing account sessions to research other creators.
 - “开始今日自媒体” runs today’s scheduled accounts immediately. “开始全平台自媒体” covers all 11. Both can create real drafts and cloud files. Poll `studio_job_status` with the returned identifier and inspect each result before any retry.
 - Sign in at `/dashboard` over loopback or an authorized NetBird connection for health, deliveries, trends, strategy and job audits. Marking an item as published only records human confirmation.
@@ -14,11 +15,11 @@ Studio v5.0.2 produces platform-specific articles, carousels and videos for 11 a
 
 ## Shared GPU and motion video
 
-Studio v5.0.2 retains the 16 MCP tools, seven account templates, WeChat cross-promotion and topic-based music. Shared compute defaults to off. Before enabling `STUDIO_GPU_MODE=auto`, require every GPU entry point to use the same `STUDIO_GPU_ADMISSION_LOCK` file. The shutdown watchdog still requires a separate lease.
+Studio v5.0.3 retains the 16 MCP tools, seven account templates, WeChat cross-promotion and topic-based music. Shared compute defaults to off. Before enabling `STUDIO_GPU_MODE=auto`, require every GPU entry point to use the same `STUDIO_GPU_ADMISSION_LOCK` file. The shutdown watchdog still requires a separate lease.
 
 - The batch limit is 45 minutes from lock acquisition. A shorter budget wins. The controller must reject writes below 5 GiB of available space. On completion, error or timeout, clean the batch’s temporary artifacts, release admission and the lease, and check shutdown independently.
-- With shared compute enabled, `scope=all` requires two approved actions per video. Verify permissions and two independently decodable owned QR codes before owner acceptance in OpenMausBot. Resolve `channels_code_unreadable` before submitting. Offline checks do not certify live generation.
-- For a separately authorized rerun, select new article topics. Set `STUDIO_EXCLUDE_DRAFT_JOBS` in that process only to a comma-separated list of saved or unresolved article job IDs. Before upload, Studio checks the original packets and intents. It blocks unverifiable evidence, normalized title duplicates and five-character overlap covering at least 80% of the shorter body. Keep and account for each run separately.
+- Decode the official account QR in the source, resized copy and three positions in the encoded outro. Register the Channels card, owner, version and code region privately. Check the dots and sharpness. Keep `qr_destination_verified=false` without independent confirmation.
+- Studio compares saved and unresolved drafts automatically. Use `STUDIO_EXCLUDE_DRAFT_JOBS` only for additional mandatory checks. If five-character runs cover at least 80% of the shorter title or body, reconcile the original content job without another write. Equivalent requests share a workflow ID while queued or running and for ten minutes after completion. Poll `studio_job_status` with the original workflow `job_id`. A duplicate warning gives the content ID `original_job_id` for packet and receipt reconciliation.
 - Monthly GPU estimates combine confirmed power windows in Beijing time at CNY 2.05 per hour. Configure a private log using `STUDIO_GPU_BILLING_PATH`. Investigate missing, open or invalid records and check actual charges with the provider.
 
 - Generate starting frames for 14 actions, then run two account rounds. Default `STUDIO_WAN_STEPS=4`, with 6 reserved for comparisons. Inspect native frames 0, 32 and 64 of each 65-frame clip at 16 fps. Require every dimension ≥8.5 and all booleans. Allow four redraws per batch, at most two per segment.
@@ -95,7 +96,7 @@ python -m content_platform.studio.cli serve
 
 ## Legacy toolkit reference
 
-The following general utilities, channel tables, onboarding and overnight examples provide historical context. Some publishing modes are obsolete. Use the 11-account table and operations guide above for Studio v5.0.2. Never invoke legacy publishing or upload scripts from Studio.
+The following general utilities, channel tables, onboarding and overnight examples provide historical context. Some publishing modes are obsolete. Use the 11-account table and operations guide above for Studio v5.0.3. Never invoke legacy publishing or upload scripts from Studio.
 
 ## What It Solves
 

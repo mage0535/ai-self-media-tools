@@ -1,8 +1,27 @@
-# AI Self-Media Tools · Studio v2 → v5.0.2 Continuous Development & Handover Guide (English)
+# AI Self-Media Tools · Studio v2 → v5.0.3 Continuous Development & Handover Guide (English)
 
 [中文版本](CONTINUOUS_DEVELOPMENT_STUDIO.zh.md) · [Documentation Index](index.md) · [Legacy Dev Log (v1.x)](CONTINUOUS_DEVELOPMENT.md) · [Main README](../README.en.md)
 
-## Studio v5.0.2 deployed, awaiting owner acceptance in OpenMausBot
+## Studio v5.0.3 deployed, awaiting owner acceptance in OpenMausBot
+
+Only offline tests and read-only production checks are in scope. Live speed, review pass rates, external receipts, billing and idle shutdown still need measurement. This section takes precedence over older notes.
+
+### WeChat verification
+
+- Decode the official account QR in the source, resized copy and three positions in the encoded outro. Register the Channels card, owner, version and code region privately. Check the dots and sharpness. Keep `qr_destination_verified=false` without independent confirmation. Check the fixed call to action in the article HTML. Card OCR is advisory.
+- Register `STUDIO_WECHAT_MP_TARGET_SHA256` for the approved UTF-8 destination, `STUDIO_SHIPINHAO_QR_SHA256`, `STUDIO_SHIPINHAO_QR_ACCOUNT` and `STUDIO_SHIPINHAO_QR_VERSION` in private settings. The default `STUDIO_SHIPINHAO_QR_KIND=solar` requires `STUDIO_SHIPINHAO_QR_BOX` as a square in original pixels, given as comma-separated left, top, right and bottom edges. Legacy square codes need explicit `standard` mode and decoding. Approve replacements independently. Keep private images and registration values out of source control.
+- Leave `STUDIO_SHIPINHAO_QR_CONFIRMATION` unset without an actual scan. A confirmation JSON record binds sha256, account, version, observed_account and a timezone-aware confirmed_at. Check `trusted_source_verified`, `image_integrity_verified` and `qr_destination_verified` individually in delivery records and `receipt.json`. The first two permit card image acceptance. The last one reports independent destination evidence. Leave unknown historical fields unset.
+
+### Requests and acceptance
+
+- Equivalent requests share a workflow ID while queued or running and for ten minutes after completion. Poll `studio_job_status` with the original workflow `job_id`. A duplicate warning gives the content ID `original_job_id` for packet and receipt reconciliation.
+- Studio compares saved and unresolved drafts automatically. Use `STUDIO_EXCLUDE_DRAFT_JOBS` only for additional mandatory checks. If five-character runs cover at least 80% of the shorter title or body, reconcile the original content job without another write. Preserve unresolved receipts. Zhihu blocks unsupported topics before composition with `zhihu_evidence_required`. Supply relevant evidence or choose a supported topic.
+- Track `gpu_inference_s` including queue and polling, `gpu_transfer_s` and `vlm_review_s` separately. Each on-card review has at most 40 seconds, subject to remaining first passes and cleanup. Retry the original clip on transport failure. Seven accounts share 14 segments and four redraws including poses, at most two per segment. Keep four steps, 65 frames at 16 fps, the 2,700-second limit and the 5 GiB floor. Require each native three-frame score to reach 8.5 and all boolean checks to pass.
+- The owner submits `studio_run_workflow` once in OpenMausBot with `{"scope":"all","use_llm":true}`. Read back three drafts. Deliver the carousel and seven videos as manual packages only. Check three tracks, cloud completeness, cleanup and shutdown. Never publish automatically.
+
+---
+
+## Studio v5.0.2 historical handover
 
 This rollout covers offline tests, installation and read-only connectivity checks. Live speed, quality, cost and completion across all 11 accounts are unmeasured. Previous clips belong to earlier runs. See the [design review and budget examples in Chinese](REVIEW_STUDIO_5_0_2.zh.md). The following rules supersede the historical notes.
 

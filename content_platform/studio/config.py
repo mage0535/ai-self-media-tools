@@ -108,6 +108,13 @@ class StudioConfig:
     xiaohongshu_publish_mode: str = XIAOHONGSHU_PUBLISH_MODE
     extra_env: dict[str, str] = field(default_factory=dict)
     exclude_draft_jobs: tuple[str, ...] = ()
+    wechat_mp_target_sha256: str = field(default="", repr=False)
+    shipinhao_qr_sha256: str = field(default="", repr=False)
+    shipinhao_qr_kind: str = field(default="solar", repr=False)
+    shipinhao_qr_account: str = field(default="", repr=False)
+    shipinhao_qr_version: str = field(default="", repr=False)
+    shipinhao_qr_box: str = field(default="", repr=False)
+    shipinhao_qr_confirmation: str = field(default="", repr=False)
 
     @property
     def topics_dir(self) -> Path:
@@ -287,6 +294,13 @@ def load_studio_config(
         gpu_billing_path=_opt_path(src.get("STUDIO_GPU_BILLING_PATH", "")),
         require_wan_motion=_env_bool(src, "STUDIO_REQUIRE_WAN_MOTION", False),
         exclude_draft_jobs=excluded,
+        wechat_mp_target_sha256=str(src.get("STUDIO_WECHAT_MP_TARGET_SHA256", "")).strip(),
+        shipinhao_qr_sha256=str(src.get("STUDIO_SHIPINHAO_QR_SHA256", "")).strip(),
+        shipinhao_qr_kind=str(src.get("STUDIO_SHIPINHAO_QR_KIND", "solar")).strip(),
+        shipinhao_qr_account=str(src.get("STUDIO_SHIPINHAO_QR_ACCOUNT", "")).strip(),
+        shipinhao_qr_version=str(src.get("STUDIO_SHIPINHAO_QR_VERSION", "")).strip(),
+        shipinhao_qr_box=str(src.get("STUDIO_SHIPINHAO_QR_BOX", "")).strip(),
+        shipinhao_qr_confirmation=str(src.get("STUDIO_SHIPINHAO_QR_CONFIRMATION", "")).strip(),
         tts_engine=str(src.get("STUDIO_TTS_ENGINE", "auto")).strip().casefold() or "auto",
         http_host=str(src.get("STUDIO_HTTP_HOST", "127.0.0.1")).strip() or "127.0.0.1",
         http_port=port,

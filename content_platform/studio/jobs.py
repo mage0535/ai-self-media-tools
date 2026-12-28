@@ -8,7 +8,7 @@ import re
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .config import StudioConfig
@@ -142,6 +142,28 @@ def _run(config: StudioConfig, ledger: StudioLedger, job_id: str, action: str, p
                       WHERE job_id=?""", (status, _now(), data, error, job_id))
 
 
+# Longer than the proxy request deadline. An ambiguous late reply must not
+# launch another paid batch just because the worker has already finished.
+_REPLAY_WINDOW = timedelta(minutes=10)
+
+
+def _canonical(action, params):
+    if action in ("all", "today"):
+        return {"topic": params.get("topic", "").strip(), "use_llm": params.get("use_llm", True)}
+    if action == "review":
+        return {"automatic": params.get("automatic", False), "use_llm": params.get("use_llm", True)}
+    return {}
+
+
+def _fingerprints(action, params):
+    # Also recognize requests queued by clients before defaults were canonical.
+    variants = [params]
+    for key, value in _canonical(action, {}).items():
+        if params[key] == value:
+            variants += [{k: v for k, v in item.items() if k != key} for item in variants]
+    return [hashlib.sha256(json.dumps(p, sort_keys=True).encode()).hexdigest() for p in variants]
+
+
 def enqueue(config: StudioConfig, ledger: StudioLedger, action: str,
             params: dict[str, Any] | None = None) -> dict[str, Any]:
     """Submit once while an equivalent action is in progress, including across clients."""
@@ -156,13 +178,21 @@ def enqueue(config: StudioConfig, ledger: StudioLedger, action: str,
         raise ValueError("invalid action parameters")
     if not isinstance(params.get("topic", ""), str) or len(params.get("topic", "")) > 200:
         raise ValueError("invalid topic")
-    request_hash = hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()
+    params = _canonical(action, params)
+    fingerprints = _fingerprints(action, params)
+    request_hash = fingerprints[0]
     job_id, now = uuid.uuid4().hex, _now()
     with ledger._tx() as db:
         db.execute("BEGIN IMMEDIATE")
         _prepare(db)
-        active = db.execute("""SELECT * FROM studio_workflow_jobs WHERE action=? AND request_hash=?
-                               AND status IN ('queued','running')""", (action, request_hash)).fetchone()
+        cutoff = (datetime.fromisoformat(now) - _REPLAY_WINDOW).isoformat(timespec="seconds")
+        # BEGIN IMMEDIATE covers both the read and the insert across processes.
+        marks = ",".join("?" for _ in fingerprints)
+        active = db.execute(f"""SELECT * FROM studio_workflow_jobs
+            WHERE action=? AND request_hash IN ({marks})
+              AND (status IN ('queued','running') OR (? AND updated_at >= ?))
+            ORDER BY (status IN ('queued','running')) DESC, rowid DESC LIMIT 1""",
+            (action, *fingerprints, action in ("all", "today"), cutoff)).fetchone()
         if active is not None:
             return _read(active)
         db.execute("""INSERT INTO studio_workflow_jobs (job_id, action, request_hash, status, owner, created_at, updated_at)

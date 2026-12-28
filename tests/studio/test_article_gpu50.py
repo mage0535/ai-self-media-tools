@@ -30,7 +30,7 @@ class ArticleGPUReceiptTests(TestCase):
             task = articles.produce_articles(
                 SimpleNamespace(pii_blocklist_file=None, shipinhao_qr_file=None), store, Path("."), _defer=True,
                 topic="test", pillar="opensource_automation", summary="", platforms=None, note_text="",
-                evidence_urls=[], kmm_note_ref="", include_admin_template=False, voice=SimpleNamespace(raw_guide=""),
+                evidence_urls=[articles._ACCURACY_SOURCE], kmm_note_ref="", include_admin_template=False, voice=SimpleNamespace(raw_guide=""),
                 date_str="2026-01-01", slug="test", client=None)
             task.generate(gpu)
             assets = task.finish()["assets"]

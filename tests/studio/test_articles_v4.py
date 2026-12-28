@@ -134,6 +134,8 @@ class ArticleTests(TestCase):
         self.complete.side_effect = [LLMResponse(_article("母稿"), "test", "fixture")]
         result = composer.compose_master_and_adaptations(self.cfg, topic="纸袋如何收纳", platforms=["zhihu"], use_llm=True)
         self.assertFalse(result["gate_passed"])
+        self.complete.assert_not_called()
+        self.assertEqual(result["error"], "zhihu_evidence_required")
         self.assertIn("zhihu_evidence_required", result["gates"]["zhihu"]["gates"]["article_generation"]["hints"])
         self.poster.assert_not_called()
 

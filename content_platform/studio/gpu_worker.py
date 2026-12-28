@@ -16,12 +16,16 @@ import time
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
+from statistics import median
 from urllib.parse import urlsplit
 
 from .runtime import atomic_write_text, is_loopback_host
 
 CURRENT = ContextVar("studio_render_session", default=None)
-FIELDS = ("render_backend", "i2v_shots_count", "vlm_motion_score", "gpu_elapsed_s",
+SHOT = ContextVar("studio_shot_timing", default=None)
+PHASES = ("gpu_inference_s", "gpu_transfer_s", "vlm_review_s")
+FIELDS = (*PHASES, "render_backend", "i2v_shots_count", "vlm_motion_score", "gpu_elapsed_s",
           "gpu_cost_cny", "gpu_fallback_reason", "gpu_images_count")
 
 
@@ -105,34 +109,67 @@ def _foreign(directory, own):
     return False
 
 
-class RenderBudget:
-    """Keep time for admission release and every pending first pass.
+@dataclass
+class ShotTiming:
+    """One scheduler attempt. A review may use only time above the protected reserve."""
+    reserved: float
+    gpu_inference_s: float = 0
+    gpu_transfer_s: float = 0
+    vlm_review_s: float = 0
 
-    Cold estimates are planning values, never a substitute for the watchdog.
-    Samples include review, transfer and controller checks, not just sampling.
-    """
+
+@contextmanager
+def measure_phase(field):
+    timing = SHOT.get()
+    if timing is None:
+        yield
+        return
+    start = time.monotonic()
+    try:
+        yield
+    finally:
+        setattr(timing, field, getattr(timing, field) + time.monotonic() - start)
+
+
+class RenderBudget:
+    """Price remaining work independently from network spikes already spent."""
     def __init__(self, session):
         self.session = session
         self.observed = {"image": [], "motion": []}
 
-    def record(self, kind, elapsed):
-        self.observed[kind].append(elapsed)
+    def record(self, kind, elapsed, timing=None):
+        timing = timing or ShotTiming(0)
+        core = max(0, elapsed - timing.vlm_review_s - timing.gpu_transfer_s)
+        self.observed[kind].append((core, timing.gpu_transfer_s, timing.vlm_review_s))
 
     def estimate(self, kind):
         samples = self.observed[kind]
+        cold = 42 if kind == "image" else 95
         if not samples:
-            return 42 if kind == "image" else 95
+            return cold
+        # The first sample can include model loading. Forecast transfer and
+        # broker latency separately. Avoid extrapolating a single network stall
+        # over every pending shot before a third warm observation is available.
         if len(samples) == 1:
-            # The first job includes a cold model load. Do not bill this
-            # one-off delay to thirteen more jobs before a warm observation.
-            return min(samples[0], 42 if kind == "image" else 95)
-        warm = samples[1:][-6:]
-        return max(1, sum(warm) / len(warm))
+            return min(sum(samples[0]), cold)
+        core, transfer, review = zip(*samples[1:][-6:])
+        # Model loading affects computation, not broker latency. Include the
+        # first network observation while a single slow review could otherwise
+        # set the forecast for the entire remaining batch.
+        if len(core) < 3:
+            io = min(5, samples[0][1], *transfer)
+            vlm = min(20 if kind == "image" else 10, samples[0][2], *review)
+        else:
+            io, vlm = median(transfer), median(review)
+        return max(1, sum(core) / len(core) + io + vlm)
+
+    def reserve(self, frames, motions):
+        return frames * self.estimate("image") + motions * self.estimate("motion")
 
     def admit(self, frames, motions, kind, *, extra):
         if not isinstance(self.session, Session):
             return True
-        needed = frames * self.estimate("image") + motions * self.estimate("motion")
+        needed = self.reserve(frames, motions)
         if extra:
             needed += self.estimate(kind)
         return self.session._live() >= needed + 60

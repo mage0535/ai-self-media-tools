@@ -300,6 +300,22 @@ def _qr_target(image):
     raise ValueError("follow card destination unreadable")
 
 
+def official_target(config):
+    """Verify both the original and exact rendered variant against an independent registration."""
+    from PIL import Image
+    from .cinema_render import official_qr
+
+    path = config.wechat_mp_qr_file
+    if not path or not config.wechat_mp_target_sha256:
+        raise ValueError("missing official target")
+    scaled = official_qr(path)
+    with Image.open(path, formats=("JPEG", "PNG")) as image:
+        target = _qr_target(image)
+    if digest(target.encode()) != config.wechat_mp_target_sha256 or _qr_target(scaled) != target:
+        raise ValueError("official destination differs")
+    return target
+
+
 def _align_wechat(original, remote, copy):
     """Allow a single measured central cover crop, never an arbitrary best fit."""
     ratio = remote.width / remote.height
@@ -316,7 +332,7 @@ def _align_wechat(original, remote, copy):
 
 
 def _verify_image(platform: str, url: str, local: Path, *, downloaded=None, fine_detail=False,
-                  audit=None, copy=None) -> str:
+                  audit=None, copy=None, card=None) -> str:
     from PIL import Image, ImageChops, ImageOps, ImageStat
 
     cdn_key(platform, url)
@@ -324,7 +340,7 @@ def _verify_image(platform: str, url: str, local: Path, *, downloaded=None, fine
     raw = downloaded[cdn_key(platform, url)] if downloaded is not None else http_fetch(re.sub(r"^http:", "https:", url), timeout=15, max_bytes=limit,
                      headers={"Referer": {"juejin": "https://juejin.cn/", "zhihu": "https://zhuanlan.zhihu.com/",
                                           "wechat": "https://mp.weixin.qq.com/"}[platform]})
-    with Image.open(io.BytesIO(raw)) as remote, Image.open(local) as original:
+    with Image.open(io.BytesIO(raw)) as remote, Image.open(io.BytesIO(card.raw) if card else local) as original:
         if (len(raw) >= limit or remote.width * remote.height > 32_000_000 or min(remote.size) < 128
                 or getattr(remote, "n_frames", 1) != 1):
             raise ValueError("invalid draft image geometry")
@@ -345,7 +361,10 @@ def _verify_image(platform: str, url: str, local: Path, *, downloaded=None, fine
             patches = delta.convert("L").resize((12, 18), Image.Resampling.BOX)
             if max(diff.rms) > 18 or patches.getextrema()[1] > 30:
                 raise ValueError("follow card pixels differ")
-            if _qr_target(original) != _qr_target(remote):
+            if card and card.box:
+                from .follow_card import solar_integrity
+                audit.append(solar_integrity(card, original, remote.convert("RGB")))
+            elif _qr_target(original) != _qr_target(remote):
                 raise ValueError("follow card destination differs")
         if max(diff.mean) > 18:
             raise ValueError("remote image differs from the reviewed original")
@@ -362,13 +381,25 @@ def _verify_image(platform: str, url: str, local: Path, *, downloaded=None, fine
         return digest(after.tobytes())
 
 
-def verify_wechat_qr(content: str, uploaded: str, source: Path) -> dict:
+def verify_wechat_qr(content: str, uploaded: str, source: Path, *, config=None) -> dict:
+    from .follow_card import registered_card
+
+    if not config or config.shipinhao_qr_file != source:
+        raise ValueError("missing follow card registration")
+    card = registered_card(config)
     actual = wechat_qr_tail(content)
-    fingerprint = _verify_image("wechat", actual, source, fine_detail=True)
+    checks = []
+    fingerprint = _verify_image("wechat", actual, source, fine_detail=True, card=card, audit=checks)
     if cdn_key("wechat", uploaded) != cdn_key("wechat", actual):
-        if fingerprint != _verify_image("wechat", uploaded, source, fine_detail=True):
+        initial = _verify_image("wechat", uploaded, source, fine_detail=True, card=card, audit=checks)
+        # CDN variants of the solar card are independently checked against the registered dots.
+        if not card.box and fingerprint != initial:
             raise ValueError("rewritten follow card differs")
-    return {"cross_promo_qr_embedded": True, "cross_promo_qr_at_end": True, "qr_destination_verified": True,
+    method = "decoded" if not card.box else ("manual" if card.confirmed else "unconfirmed")
+    return {"cross_promo_qr_embedded": True, "cross_promo_qr_at_end": True,
+            "trusted_source_verified": True, "image_integrity_verified": True,
+            "qr_destination_verified": method != "unconfirmed", "qr_verification_method": method,
+            "card_registration": card.binding, "solar_checks": checks,
             "cross_promo_qr_pixels_sha256": fingerprint}
 
 

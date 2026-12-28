@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 from PIL import Image
 
 from .config import PolicyViolationError, StudioConfig
+from .gpu_worker import measure_phase
 from .runtime import assert_in_workspace, is_loopback_host
 
 _TEMPLATES = Path(__file__).with_name("workflows")
@@ -218,7 +219,8 @@ class ComfyClient:
         boundary = uuid.uuid4().hex
         body = (f'--{boundary}\r\nContent-Disposition: form-data; name="image"; filename="{name}"\r\n'
                 'Content-Type: image/png\r\n\r\n').encode() + raw + f"\r\n--{boundary}--\r\n".encode()
-        result = self._request("/upload/image", body, content_type=f"multipart/form-data; boundary={boundary}")
+        with measure_phase("gpu_transfer_s"):
+            result = self._request("/upload/image", body, content_type=f"multipart/form-data; boundary={boundary}")
         if result.get("name") != name or result.get("subfolder") != "" or result.get("type") != "input":
             raise RuntimeError("comfy_upload_mismatch")
 
@@ -242,18 +244,20 @@ class ComfyClient:
             self._upload(Path(source), prefix)
         finished = False
         try:
-            reply = self._request("/prompt", {"prompt": graph, "prompt_id": job})
-            if reply.get("prompt_id") != job or reply.get("node_errors"):
-                raise RuntimeError("comfy_prompt_rejected")
-            while True:
-                item = self._request("/history/" + job).get(job)
-                if item is not None:
-                    break
-                time.sleep(min(1, self._remaining()))
-            status = item["status"]
-            if status.get("status_str") != "success" or status.get("completed") is not True:
-                raise RuntimeError("comfy_render_failed")
-            finished = True
+            # Wall time from submission to observed completion, including polling.
+            with measure_phase("gpu_inference_s"):
+                reply = self._request("/prompt", {"prompt": graph, "prompt_id": job})
+                if reply.get("prompt_id") != job or reply.get("node_errors"):
+                    raise RuntimeError("comfy_prompt_rejected")
+                while True:
+                    item = self._request("/history/" + job).get(job)
+                    if item is not None:
+                        break
+                    time.sleep(min(1, self._remaining()))
+                status = item["status"]
+                if status.get("status_str") != "success" or status.get("completed") is not True:
+                    raise RuntimeError("comfy_render_failed")
+                finished = True
             files = item["outputs"]["10"]["images"]
             if len(files) != 1:
                 raise RuntimeError("unexpected_comfy_output_count")
@@ -261,7 +265,8 @@ class ComfyClient:
             if (files[0].get("type") != "output" or files[0].get("subfolder") != ""
                     or not re.fullmatch(prefix + r"_\d+_" + re.escape(suffix), name)):
                 raise RuntimeError("comfy_output_mismatch")
-            raw = self._request("/view?type=output&filename=" + name, download=True)
+            with measure_phase("gpu_transfer_s"):
+                raw = self._request("/view?type=output&filename=" + name, download=True)
             target.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(dir=target.parent) as scratch:
                 ready = Path(scratch) / ("checked" + suffix)

@@ -193,6 +193,13 @@ def _zhihu_material(topic, urls, privacy):
     return urls, note
 
 
+def zhihu_source_ready(config, topic: str) -> bool:
+    """Use the same source and privacy gate as the automatic calendar writer."""
+    privacy = gates.EnterprisePIIGate(config.pii_blocklist_file)
+    sources, _ = _zhihu_material(privacy.redact(topic), [], privacy)
+    return bool(sources)
+
+
 def _rewrite(request, config, platform, pillar, topic, material, previous_bodies, evidence_urls=()):
     book = get_playbook(platform)
     minimum, maximum = book["min_chars"], book["max_chars"]
@@ -383,13 +390,18 @@ def _article_stages(config, store, bundle_dir: Path, *, topic, pillar, summary, 
         code = str(exc) if isinstance(exc, (ValueError, RuntimeError)) and re.fullmatch(r"[a-z_]{3,60}", str(exc)) else type(exc).__name__
         _check(report, stage, [code])
 
-    try:
-        master_title, master, reports["master_draft"] = _rewrite(
-            request, config, "master", pillar, clean_topic, evidence, [],
-        )
-    except Exception as exc:
-        blocked("master_draft", "master_generation", exc)
+    if "zhihu" in selected and not urls:
+        manifest["error"] = "zhihu_evidence_required"
+        blocked("zhihu", "article_generation", ValueError(manifest["error"]))
         master = ""
+    else:
+        try:
+            master_title, master, reports["master_draft"] = _rewrite(
+                request, config, "master", pillar, clean_topic, evidence, [],
+            )
+        except Exception as exc:
+            blocked("master_draft", "master_generation", exc)
+            master = ""
     if master:
         atomic_write_text(bundle_dir / "master_draft.md", f"# {master_title}\n\n{master}")
         # Use the master as a source outline. Passing its prose verbatim encouraged near-copies.
@@ -468,7 +480,7 @@ def _article_stages(config, store, bundle_dir: Path, *, topic, pillar, summary, 
     score = round(sum(r["overall_score"] for r in reports.values()) / len(reports)) if ok else 0
     job = store.record_job(topic=clean_topic, pillar=pillar, status="composed" if ok else "blocked",
                            bundle_dir=str(bundle_dir), gate_passed=ok, gate_score=score,
-                           blocker="" if ok else "content_gate_failed")
+                           blocker="" if ok else manifest.get("error", "content_gate_failed"))
     for result in calls:
         store.record_finops(job_id=job, stage="compose", provider=result.provider, model=result.model,
                             input_tokens=result.input_tokens, output_tokens=result.output_tokens,

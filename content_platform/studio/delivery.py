@@ -16,7 +16,7 @@ from typing import Any
 
 from .config import PolicyViolationError, StudioConfig
 from .draft_media import MARKDOWN_IMAGE
-from .ledger import StudioLedger
+from .ledger import QR_CHECKS, StudioLedger
 from .runtime import assert_in_workspace, atomic_write_text, dir_lock, slugify
 from .sync import sync_to_onedrive
 
@@ -122,6 +122,7 @@ def archive(config: StudioConfig, ledger: StudioLedger, *, job_id: str, platform
             receipt.update(telemetry(checks or {}))
             if platform == "wechat":
                 readback = (checks or {}).get("readback", {})
+                receipt.update({key: readback.get(key) is True for key in QR_CHECKS})
                 receipt["cross_promo_qr_embedded"] = all(
                     readback.get(k) is True for k in ("verified", "cross_promo_qr_embedded", "cross_promo_qr_at_end")
                 )
@@ -143,7 +144,9 @@ def archive(config: StudioConfig, ledger: StudioLedger, *, job_id: str, platform
                 or receipt["status"] != status or receipt["title"] != title
                 or (platform == "wechat" and (checks or {}).get("readback", {}).get("cross_promo_qr_embedded")
                     and (receipt.get("cross_promo_qr_embedded") is not True
-                         or receipt["qc"].get("readback") != checks["readback"]))
+                         or receipt["qc"].get("readback") != checks["readback"]
+                         or any(k in checks["readback"] and receipt.get(k) is not checks["readback"][k]
+                                for k in QR_CHECKS)))
                 or receipt.get("visual_recipe") != visual_recipe
                 or (visual_recipe is not None and receipt.get("bgm") != (checks or {}).get("bgm"))
                 or (platform in VIDEO_PLATFORMS and (receipt["qc"] != checks
@@ -185,19 +188,24 @@ def _copy_key(text: str) -> str:
     return key
 
 
-def _overlaps(first: str, second: str) -> bool:
-    # Compare five-character runs with multiplicity. Adding a new section or
-    # moving paragraphs cannot hide a copy of most of the shorter draft.
+def _signature(text: str) -> bytes:
+    """Store five-character multiset fingerprints, never a second copy of the article."""
+    text = _copy_key(text)
+    return b"".join(hashlib.blake2s(text[i:i + 5].encode(), digest_size=16).digest()
+                    for i in range(max(1, len(text) - 4)))
+
+
+def _overlaps(first: bytes, second: bytes) -> bool:
+    if any(not isinstance(s, bytes) or not s or len(s) % 16 for s in (first, second)):
+        raise ValueError("invalid draft signature")
     if first == second:
         return True
-    span = min(len(first), len(second)) - 4
-    if span <= 0:
-        return False
 
-    def runs(text):
-        return Counter(text[i:i + 5] for i in range(len(text) - 4))
+    def runs(data):
+        return Counter(data[i:i + 16] for i in range(0, len(data), 16))
 
-    return (runs(first) & runs(second)).total() * 5 >= span * 4
+    # At least 80% of the shorter text, including repeated and reordered paragraphs.
+    return (runs(first) & runs(second)).total() * 5 >= min(len(first), len(second)) // 16 * 4
 
 
 def _unique_fields(pairs):
@@ -227,41 +235,106 @@ def _prior_packet(config, row, platform):
     return data
 
 
-def draft_exclusion_reason(config: StudioConfig, ledger: StudioLedger, platform: str, packet: dict) -> str:
-    """Read only the requested history. Never create, change or resolve old intents."""
-    jobs = config.exclude_draft_jobs
-    if not jobs:
-        return ""
+class DraftConflict(PolicyViolationError):
+    def __init__(self, reason, job_id="", pending=False):
+        super().__init__(reason)
+        self.details = {"reconcile_required": pending}
+        if isinstance(job_id, str) and re.fullmatch(r"[\w-]{1,64}", job_id):
+            self.details["original_job_id"] = job_id
+
+
+def _remember_copy(db, key, signatures):
+    db.execute("INSERT OR IGNORE INTO studio_draft_signatures VALUES (?,?,?)", (key, *signatures))
+
+
+def _check_drafts(db, config, platform, packet, job_id, *, backfill=False):
+    """Check the original job's evidence before a new, same-platform write."""
+    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    requested = set(config.exclude_draft_jobs)
     unknown = "prior_draft_unverifiable"
+    for job in requested:
+        platforms = {r[0] for r in db.execute("""SELECT platform FROM studio_deliveries
+            WHERE job_id=? AND status IN ('draft_saved','drafted','unconfirmed')""", (job,))}
+        if not platforms or not platforms.issubset(DRAFTS):
+            raise DraftConflict(unknown, job, True)
+
+    candidate = _intent_key(platform, packet)
+    proposed = (_signature(packet["title"]), _signature(packet["markdown"]))
+    history = {}
+    for row in db.execute("""SELECT DISTINCT d.job_id,d.status,d.artifact_path,d.external_id,j.bundle_dir
+            FROM studio_deliveries d LEFT JOIN studio_jobs j ON j.id=d.job_id
+            WHERE d.platform=? AND d.status IN ('draft_saved','drafted','unconfirmed')""", (platform,)):
+        history.setdefault(row["job_id"], []).append(row)
+
+    # Also cover a crash or concurrent submission between reservation and receipt.
+    intents = {}
+    if "studio_draft_intents" in tables:
+        for row in db.execute("SELECT * FROM studio_draft_intents WHERE platform=?", (platform,)):
+            job = row["job_id"]
+            if job in intents:
+                raise DraftConflict(unknown, job, True)
+            intents[job] = row
+            history.setdefault(job, [])
+
+    for job, rows in history.items():
+        intent = intents.get(job)
+        key = intent["fingerprint"] if intent else None
+        if job_id and job == job_id and candidate == key and job not in requested:
+            # Only the original exact reservation can reuse its existing proof.
+            continue
+        pending = not intent["external_id"] if intent else any(r["status"] == "unconfirmed" for r in rows)
+        try:
+            prior = None
+            # Older receipts predate intents. Bind their index to the ledger
+            # identity without manufacturing a confirmed intent or destination.
+            index = key
+            if not key:
+                refs = sorted((r["artifact_path"], r["external_id"]) for r in rows)
+                index = "legacy:" + hashlib.sha256(json.dumps([platform, job, refs]).encode()).hexdigest()
+            if job not in requested and "studio_draft_signatures" in tables:
+                prior = db.execute("SELECT title,body FROM studio_draft_signatures WHERE fingerprint=?",
+                                   (index,)).fetchone()
+            if prior is None:
+                # Pre-index deployments may lack an intent. Validate the original
+                # packet in its own workspace. Explicit exclusions still require
+                # the stronger intent/receipt binding and fail on missing evidence.
+                paths = {row["artifact_path"] for row in rows}
+                if len(paths) != 1 or (job in requested and not intent):
+                    raise DraftConflict(unknown, job, True)
+                if intent:
+                    for row in rows:
+                        if row["status"] in ("draft_saved", "drafted") and not row["external_id"]:
+                            raise DraftConflict(unknown, job, True)
+                        if ((row["status"] in ("draft_saved", "drafted") or (row["external_id"] and not pending))
+                                and row["external_id"] != intent["external_id"]):
+                            raise DraftConflict(unknown, job, True)
+                original = _prior_packet(config, rows[0], platform)
+                if key and key != _intent_key(platform, original):
+                    raise DraftConflict(unknown, job, True)
+                prior = (_signature(original["title"]), _signature(original["markdown"]))
+                if backfill:
+                    _remember_copy(db, index, prior)
+            if any(_overlaps(old, new) for old, new in zip(prior, proposed, strict=True)):
+                raise DraftConflict("duplicate_draft", job, pending)
+        except DraftConflict:
+            raise
+        except (OSError, KeyError, ValueError, TypeError, RuntimeError) as exc:
+            raise DraftConflict(unknown, job, True) from exc
+    return proposed
+
+
+def draft_exclusion_reason(config: StudioConfig, ledger: StudioLedger, platform: str, packet: dict,
+                           *, job_id="", details=None) -> str:
+    """Read-only early rejection. The decisive check is inside the reservation transaction."""
     try:
         with ledger._tx() as db:
-            for job in jobs:
-                rows = db.execute("""SELECT DISTINCT d.platform,d.status,d.artifact_path,d.external_id,j.bundle_dir
-                    FROM studio_deliveries d JOIN studio_jobs j ON j.id=d.job_id
-                    WHERE d.job_id=? AND d.status IN ('draft_saved','unconfirmed')""", (job,)).fetchall()
-                if not rows or any(row["platform"] not in DRAFTS for row in rows):
-                    return unknown
-                relevant = [row for row in rows if row["platform"] == platform]
-                if not relevant:
-                    continue
-                if len(relevant) != 1:
-                    return unknown
-                row = relevant[0]
-                prior = _prior_packet(config, row, platform)
-                intent = db.execute("""SELECT job_id,external_id FROM studio_draft_intents
-                    WHERE fingerprint=? AND platform=?""", (_intent_key(platform, prior), platform)).fetchone()
-                if not intent or intent["job_id"] != job:
-                    return unknown
-                if row["status"] == "draft_saved":
-                    if not row["external_id"] or row["external_id"] != intent["external_id"]:
-                        return unknown
-                elif intent["external_id"] is not None:
-                    return unknown
-                for field in ("title", "markdown"):
-                    if _overlaps(_copy_key(prior[field]), _copy_key(packet[field])):
-                        return "duplicate_draft"
-    except (OSError, sqlite3.Error, KeyError, ValueError, TypeError, RuntimeError):
-        return unknown
+            _check_drafts(db, config, platform, packet, job_id)
+    except DraftConflict as exc:
+        if details is not None:
+            details.update(exc.details)
+        return str(exc)
+    except (sqlite3.Error, KeyError, ValueError, TypeError, RuntimeError):
+        return "prior_draft_unverifiable"
     return ""
 
 
@@ -280,17 +353,28 @@ def saved_proof(ledger: StudioLedger, platform: str, packet: dict, external_id: 
     return {}
 
 
-def reserve_draft(ledger: StudioLedger, platform: str, packet: dict, job_id: str) -> tuple[str, str]:
-    """Persist intent before the remote write. Ambiguous outcomes require reconciliation."""
+def reserve_draft(ledger: StudioLedger, platform: str, packet: dict, job_id: str, *,
+                  config: StudioConfig | None = None) -> tuple[str, str]:
+    """Serialize similarity checks and reservation, including across worker processes."""
     key = _intent_key(platform, packet)
     with ledger._tx() as db:
+        db.execute("BEGIN IMMEDIATE")
         db.execute("""CREATE TABLE IF NOT EXISTS studio_draft_intents (
                    fingerprint TEXT PRIMARY KEY, job_id TEXT, platform TEXT, external_id TEXT)""")
-        if db.execute("INSERT OR IGNORE INTO studio_draft_intents VALUES (?,?,?,NULL)",
-                      (key, job_id, platform)).rowcount:
-            return key, ""
-        found = db.execute("SELECT external_id FROM studio_draft_intents WHERE fingerprint=?", (key,)).fetchone()
-        return "", found[0] or ""
+        db.execute("""CREATE TABLE IF NOT EXISTS studio_draft_signatures (
+                   fingerprint TEXT PRIMARY KEY, title BLOB NOT NULL, body BLOB NOT NULL)""")
+        found = db.execute("SELECT job_id,external_id FROM studio_draft_intents WHERE fingerprint=?", (key,)).fetchone()
+        if found:
+            if config is not None and found["job_id"] != job_id:
+                raise DraftConflict("duplicate_draft", found["job_id"], not found["external_id"])
+            return "", found["external_id"] or ""
+        if config is not None:
+            signatures = _check_drafts(db, config, platform, packet, job_id, backfill=True)
+        else:
+            signatures = (_signature(packet["title"]), _signature(packet["markdown"]))
+        db.execute("INSERT INTO studio_draft_intents VALUES (?,?,?,NULL)", (key, job_id, platform))
+        _remember_copy(db, key, signatures)
+        return key, ""
 
 
 def confirm_draft(ledger: StudioLedger, key: str, external_id: str, *, packet: dict | None = None,
@@ -308,4 +392,7 @@ def confirm_draft(ledger: StudioLedger, key: str, external_id: str, *, packet: d
 def release_unsent(ledger: StudioLedger, key: str) -> None:
     """Only for errors proven to precede remote draft submission."""
     with ledger._tx() as db:
-        db.execute("DELETE FROM studio_draft_intents WHERE fingerprint=? AND external_id IS NULL", (key,))
+        removed = db.execute("DELETE FROM studio_draft_intents WHERE fingerprint=? AND external_id IS NULL", (key,))
+        if removed.rowcount and db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='studio_draft_signatures'").fetchone():
+            db.execute("DELETE FROM studio_draft_signatures WHERE fingerprint=?", (key,))

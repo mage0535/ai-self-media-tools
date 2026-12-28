@@ -18,6 +18,8 @@ from .runtime import get_logger
 
 _LOG = get_logger("studio.ledger")
 
+QR_CHECKS = ("trusted_source_verified", "image_integrity_verified", "qr_destination_verified")
+
 _SCHEMA_SQL = """
 PRAGMA journal_mode=WAL;
 PRAGMA synchronous=NORMAL;
@@ -281,6 +283,11 @@ class StudioLedger:
                 conn.executescript(_SCHEMA_SQL)
                 conn.executescript(_INDEX_SQL)
                 _migrate_metrics(conn)
+                # Keep historical deliveries unknown. A source hash cannot prove a scan.
+                fields = {r["name"] for r in conn.execute("PRAGMA table_info(studio_deliveries)")}
+                for name in QR_CHECKS:
+                    if name not in fields:
+                        conn.execute(f"ALTER TABLE studio_deliveries ADD COLUMN {name} INTEGER CHECK({name} IN (0, 1))")
             _INIT_SEEN[key] = self.db_path.stat().st_ino
 
     @contextmanager
@@ -332,12 +339,20 @@ class StudioLedger:
         artifact_path: str = "",
         remote_path: str = "",
         error: str = "",
+        qr_checks: dict[str, bool] | None = None,
     ) -> str:
+        if qr_checks is not None and (platform != "wechat" or set(qr_checks) != set(QR_CHECKS)
+                                     or any(type(v) is not bool for v in qr_checks.values())):
+            raise ValueError("invalid follow card checks")
         did = uuid.uuid4().hex[:12]
         with self._tx() as conn:
             conn.execute(
-                "INSERT INTO studio_deliveries (id, job_id, platform, mode, status, external_id, artifact_path, remote_path, error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (did, job_id, platform, mode, status, external_id, artifact_path, remote_path, error[:500], _now_iso()),
+                """INSERT INTO studio_deliveries
+                   (id, job_id, platform, mode, status, external_id, artifact_path, remote_path, error, created_at,
+                    trusted_source_verified, image_integrity_verified, qr_destination_verified)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (did, job_id, platform, mode, status, external_id, artifact_path, remote_path, error[:500], _now_iso(),
+                 *((qr_checks or {}).get(k) for k in QR_CHECKS)),
             )
         return did
 

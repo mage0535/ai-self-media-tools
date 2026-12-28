@@ -288,6 +288,7 @@ def _verify_outro(config, pack, record, root, end_us):
     """Require the actual official square in the encoded video, not just a receipt flag."""
     from PIL import Image, ImageChops, ImageStat
     from .cinema_render import OUTRO_SECONDS, QR_SIDE, official_qr
+    from .draft_media import official_target, _qr_target
     import cv2
 
     qr_file = config.wechat_mp_qr_file
@@ -302,24 +303,39 @@ def _verify_outro(config, pack, record, root, end_us):
         return False
     with Image.open(root / expected["outro_evidence"]) as still:
         evidence = still.convert("RGB")
-    original = official_qr(qr_file) if has_qr else None
-    if original and not cv2.QRCodeDetector().detect(cv2.imread(str(qr_file)))[0]:
+    try:
+        target = official_target(config)
+        original = official_qr(qr_file)
+    except (OSError, ValueError):
         return False
     capture = cv2.VideoCapture(str(source))
     try:
+        fps = capture.get(cv2.CAP_PROP_FPS)
+        if not math.isfinite(fps) or fps <= 0:
+            return False
+        previous = -1
         for offset in (.12, OUTRO_SECONDS/2, OUTRO_SECONDS - .12):
-            capture.set(cv2.CAP_PROP_POS_MSEC, (start + offset) * 1000)
-            ok, frame = capture.read()
-            if not ok:
+            index = round((start + offset) * fps)
+            if index <= previous or not capture.set(cv2.CAP_PROP_POS_FRAMES, index):
                 return False
+            ok, frame = capture.read()
+            # The decoder reports the next frame index after read(). A failed
+            # seek must not turn three time points into adjacent frames.
+            if not ok or capture.get(cv2.CAP_PROP_POS_FRAMES) != index + 1:
+                return False
+            previous = index
             image = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
             if max(ImageStat.Stat(ImageChops.difference(image, evidence)).mean) > 3:
                 return False
-            if original:
-                left, top = (image.width - QR_SIDE)//2, (image.height - QR_SIDE)//2
-                square = image.crop((left, top, left + QR_SIDE, top + QR_SIDE))
-                if max(ImageStat.Stat(ImageChops.difference(square, original)).mean) > 12:
+            left, top = (image.width - QR_SIDE)//2, (image.height - QR_SIDE)//2
+            square = image.crop((left, top, left + QR_SIDE, top + QR_SIDE))
+            if max(ImageStat.Stat(ImageChops.difference(square, original)).mean) > 12:
+                return False
+            try:
+                if _qr_target(square) != target:
                     return False
+            except ValueError:
+                return False
     finally:
         capture.release()
     return True

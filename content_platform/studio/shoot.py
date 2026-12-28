@@ -99,11 +99,15 @@ def run_rounds(gpu, films):
                 film.error = "gpu_budget_exhausted"
                 return
             raise gpu_worker.Unavailable("gpu_budget_exhausted")
-        start = time.monotonic()
+        # Protect the other first passes before the current shot can wait
+        # on the reviewer. A repeat is already absent from the pending set.
+        (missing if kind == "image" else pending).discard(key)
+        timing = gpu_worker.ShotTiming(budget.reserve(needed(missing), needed(pending)))
         count = gpu.images
+        start = time.monotonic()
+        token = gpu_worker.SHOT.set(timing)
         try:
             if kind == "image":
-                missing.discard(key)
                 try:
                     frame = film.draw(gpu, index, number, film.frames)
                 except ValueError as exc:
@@ -114,7 +118,6 @@ def run_rounds(gpu, films):
                     return "pose"
                 film.frames[index] = frame
             else:
-                pending.discard(key)
                 return _attempt(gpu, film, index, number, feedback)
         except gpu_worker.Unavailable:
             raise
@@ -123,8 +126,11 @@ def run_rounds(gpu, films):
             film.error = code if code in {"motion_review_failed", "motion_rejected", "keyframe_pose_rejected",
                                            "unverified_keyframe", "empty_keyframe"} else "motion_unavailable"
         finally:
+            gpu_worker.SHOT.reset(token)
             elapsed = time.monotonic() - start
-            budget.record(kind, elapsed)
+            for field in gpu_worker.PHASES:
+                film.pack[field] = round(film.pack.get(field, 0) + getattr(timing, field), 3)
+            budget.record(kind, elapsed, timing)
             film.seconds += elapsed
             film.images += gpu.images - count
 

@@ -1,8 +1,27 @@
-# AI Self-Media Tools · Studio v2 → v5.0.2 连续开发与架构交接文档（中文版）
+# AI Self-Media Tools · Studio v2 → v5.0.3 连续开发与架构交接文档（中文版）
 
 [English Version](CONTINUOUS_DEVELOPMENT_STUDIO.en.md) · [返回文档索引](index.md) · [历史开发记录（v1.x）](CONTINUOUS_DEVELOPMENT.md) · [项目主说明（中文）](../README.md)
 
-## Studio v5.0.2 已部署，待 OpenMausBot 实测验收
+## Studio v5.0.3 已部署，待业主通过 OpenMausBot 实测
+
+本轮只执行离线回归和生产只读检查。真实生成速度、三帧审核通过率、远端回执、计费及空闲关机均须另行验收。以下规则优先于历史版本说明。
+
+### 微信互导
+
+- 核对公众号原图、缩放副本及视频尾帧前中后三次解码。视频号太阳码须登记原图、账号、版本和码区。比对点阵与清晰度，未独立确认扫码落地时保留 `qr_destination_verified=false`。固定引导语在正文中核对，名片 OCR 只作辅助。
+- 仅在私有配置中登记 `STUDIO_WECHAT_MP_TARGET_SHA256`（已核准公众号目标的 UTF-8 摘要）、`STUDIO_SHIPINHAO_QR_SHA256`、`STUDIO_SHIPINHAO_QR_ACCOUNT`、`STUDIO_SHIPINHAO_QR_VERSION`。默认 `STUDIO_SHIPINHAO_QR_KIND=solar`，`STUDIO_SHIPINHAO_QR_BOX` 是原图内正方形区域的左、上、右、下像素坐标，逗号分隔。旧方码需明确选用 `standard` 并独立解码。原图变更须重新核准，禁止静默更新登记或将私有信息提交到仓库。
+- 可选 `STUDIO_SHIPINHAO_QR_CONFIRMATION` 只接受实际扫码后记录的 JSON，包含 sha256、account、version、observed_account 和有时区的 confirmed_at。缺证留空。在交付记录及 `receipt.json` 中分别核对 `trusted_source_verified`、`image_integrity_verified`、`qr_destination_verified`。前两项通过允许核验草稿图像。第三项只记录独立目标证据。历史行未知值不补造。
+
+### 任务与验收
+
+- 相同请求在排队、运行及结束后 10 分钟内复用工作流编号。超时后只用原 `job_id` 查询 `studio_job_status`。排重提示中的 `original_job_id` 是内容编号，供查原包及外部回执。
+- 历史已保存及未确认草稿自动参与排重，`STUDIO_EXCLUDE_DRAFT_JOBS` 仅补充指定任务。标题或正文的五字符片段覆盖较短文本的 80% 时停止写入，按原内容编号核查。证据缺失保持未确认。知乎自动选题缺乏适用来源时先报 `zhihu_evidence_required`，补充可信材料或更换有来源的题目。
+- 分别记录 `gpu_inference_s`（含排队及轮询）、`gpu_transfer_s`、`vlm_review_s`。持卡单次审片最多 40 秒，优先保留其余必做镜头与清退时间。传输失败只重审原片。七个账号共 14 段，首帧和动作共享四次重绘，每段最多两次。保持四步、65 帧、16 fps、单批 2700 秒和 5 GiB 保护。原生首中尾帧三项均须达到 8.5，所有布尔门禁均须通过。
+- 业主通过 OpenMausBot 仅调用一次 `studio_run_workflow`，参数 `{"scope":"all","use_llm":true}`。三平台只保存草稿并独立回读。小红书和七视频账号仅手工交付，核对三轨、云端完整性、清退与停机。禁止公开发布。
+
+---
+
+## Studio v5.0.2 历史交接记录
 
 本轮仅执行离线回归、部署与只读连通核查。尚未测量新规格的真实速度、通过率、计费窗口或 11 端完成率。上版样片及其分数属于历史记录。参阅[上线前评审与预算演算](REVIEW_STUDIO_5_0_2.zh.md)，以下约束优先于旧版历史说明。
 

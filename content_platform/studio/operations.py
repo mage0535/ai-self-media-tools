@@ -197,18 +197,17 @@ def _annotate(ledger, job_id, slot):
     return []
 
 
-def _preflight(config, platforms):
+def _preflight(config, platforms, *, zhihu_topic=None):
     """Read-only checks. Never create a draft, a remote folder or a GPU lease here."""
     import os
     import shutil
     import subprocess
 
-    from PIL import Image
     from . import publishers
-    from .cinema_render import official_qr
+    from .articles import zhihu_source_ready
     from .comfy_client import wan_steps
     from .config import delivery_remote
-    from .draft_media import _qr_target
+    from .draft_media import official_target
     from .ledger import collect_cookie_warnings
     from .poster import vision_route
 
@@ -222,16 +221,15 @@ def _preflight(config, platforms):
         if "wechat" in platforms:
             if not publishers._wechat_qr_hash(config):
                 return "channels_code_missing"
-            with Image.open(config.shipinhao_qr_file) as original:
-                if not _qr_target(original):
-                    return "channels_code_unreadable"
     except Exception:
-        return "channels_code_unreadable"
+        return "channels_source_untrusted"
     try:
-        if "shipinhao" in platforms and not _qr_target(official_qr(config.wechat_mp_qr_file)):
+        if "shipinhao" in platforms and not official_target(config):
             return "official_code_unreadable"
     except Exception:
         return "official_code_unreadable"
+    if "zhihu" in platforms and not zhihu_source_ready(config, zhihu_topic or ""):
+        return "zhihu_evidence_required"
     if not config.workspace_dir.is_dir() or not os.access(config.workspace_dir, os.W_OK):
         return "workspace_unavailable"
     package = Path(os.getenv("STUDIO_REMOTION_DIR") or Path(__file__).resolve().parents[2] / "remotion_studio")
@@ -296,13 +294,24 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True) -> di
     if scope == "all" and (deferred or getattr(config, "require_wan_motion", False)):
         from dataclasses import replace
         config = replace(config, require_wan_motion=True)
-        problem = (_preflight(config, {slot["platform"] for slot in slots})
+        zhihu_topic = topic.strip() or next(
+            (s.get("topic", "") for s in slots if s["platform"] == "zhihu"), "")
+        problem = (_preflight(config, {slot["platform"] for slot in slots}, zhihu_topic=zhihu_topic)
                    if deferred else "wan_motion_required")
         if problem:
             items = [dict(platform=s["platform"], time=s["time"], ok=False,
                           status="blocked", error=problem) for s in slots]
             return dict(ok=False, scope=scope, strategy_version=strategy["version"],
                         total=len(items), succeeded=0, items=items, error=problem)
+
+    elif any(s["platform"] == "zhihu" for s in slots):
+        from .articles import zhihu_source_ready
+        if any(not zhihu_source_ready(config, topic.strip() or s.get("topic", ""))
+               for s in slots if s["platform"] == "zhihu"):
+            reason = "zhihu_evidence_required"
+            return dict(ok=False, scope=scope, strategy_version=strategy["version"], total=len(slots),
+                        succeeded=0, error=reason, items=[dict(platform=s["platform"], time=s["time"],
+                        ok=False, status="blocked", error=reason) for s in slots])
 
     def prepare_slot(slot):
         platform = slot["platform"]
@@ -385,7 +394,7 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True) -> di
             item.update(gpu_worker.telemetry(result if platform in VIDEO_PLATFORMS
                                              else bundle.get("assets", {}).get(platform, {})))
             item.update({k: result[k] for k in ("status", "draft_url", "paste_summary", "archive_status", "error",
-                                                  "visual_recipe") if k in result})
+                                                  "visual_recipe", "original_job_id", "reconcile_required") if k in result})
             if platform in VIDEO_PLATFORMS and result.get("error") == "narration:speech_duration_out_of_range":
                 timing = result.get("tts", {})
                 if timing.get("seconds"):
