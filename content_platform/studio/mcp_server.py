@@ -177,6 +177,11 @@ def _tool_definitions() -> list[dict[str, Any]]:
               "32-hex workflow_id. Use the weekly plan unless an approved topic is explicitly requested. "
               "Only article drafts and manual handoff. Never publish.", {
             "scope": {"type": "string", "enum": ["today", "all"]},
+            "mode": {"type": "string", "enum": ["acceptance", "daily"],
+                     "description": "all defaults to strict acceptance, today only supports daily"},
+            "resume_from": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+            "accounts": {"type": "array", "items": {"type": "string"}, "uniqueItems": True,
+                         "description": "Explicit repair targets of an approved resume only"},
             "topic": {"type": "string", "maxLength": 200},
             "topic_version": {"type": "string", "maxLength": 80},
             "evidence_urls": {"type": "array", "items": {"type": "string", "maxLength": 1200}, "maxItems": 8},

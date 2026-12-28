@@ -335,7 +335,7 @@ def main() -> int:
     meter = os.getenv("STUDIO_GPU_BILLING_PATH")
     done = threading.Event()
     if meter and cfg.gpu_mode == "auto":
-        threading.Thread(target=watch_stops, args=(cfg.db_path, Path(meter), done),
+        threading.Thread(target=watch_stops, args=(cfg.db_path, Path(meter), done, cfg.gpu_admission_lock),
                          daemon=True, name="studio-power-observer").start()
     print(json.dumps({"ok": True, "service": SERVER_INFO["name"], "version": SERVER_INFO["version"],
                       "port": server.server_address[1]}, ensure_ascii=False), flush=True)

@@ -79,7 +79,13 @@ class Workflows(unittest.TestCase):
               patch.object(operations, "video_delivery", return_value={
                   "job_id": "item", "ok": True, "status": "manual_pack_ready",
                   "archive_status": "verified", "paste_summary": {"title": "示例"}}) as videos):
-            job = self.call("studio_run_workflow", scope="all")
+            strict = self.call("studio_run_workflow", scope="all")
+            jobs.drain()
+            blocked = self.call("studio_job_status", workflow_id=strict["workflow_id"])
+            self.assertEqual(blocked["result"]["error"], "wan_motion_required")
+            drafts.assert_not_called()
+            videos.assert_not_called()
+            job = self.call("studio_run_workflow", scope="all", mode="daily")
             jobs.drain()
             status = self.call("studio_job_status", job_id=job["job_id"])
             self.assertEqual(status["status"], "succeeded")

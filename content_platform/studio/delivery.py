@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from . import progress
+from . import control, progress
 from .config import PolicyViolationError, StudioConfig
 from .draft_media import MARKDOWN_IMAGE
 from .ledger import QR_CHECKS, StudioLedger
@@ -29,6 +29,24 @@ XHS = "xiaohongshu"
 def _hash(file: Path) -> str:
     with file.open("rb") as fh:
         return hashlib.file_digest(fh, "sha256").hexdigest()
+
+
+class LocalApproval:
+    """Hold a validated delivery until every local gate in the batch passed."""
+
+    def __init__(self, files, send):
+        self._hashes = {path: _hash(path) for path in files.values()}
+        self._send = send
+
+    def intact(self):
+        return bool(self._hashes) and all(not p.is_symlink() and p.is_file() and _hash(p) == digest
+                                          for p, digest in self._hashes.items())
+
+    def deliver(self):
+        control.check()
+        if not self.intact():
+            raise ValueError("changed_after_local_review")
+        return self._send()
 
 
 def draft_link(platform: str, external_id: str) -> str:
@@ -434,6 +452,7 @@ def reserve_draft(ledger: StudioLedger, platform: str, packet: dict, job_id: str
         else:
             signatures = (_signature(packet["title"]), _signature(packet["markdown"]))
         db.execute("INSERT INTO studio_draft_intents VALUES (?,?,?,NULL)", (key, job_id, platform))
+        control.reserve(db, key, platform)
         _remember_copy(db, key, signatures)
         return key, ""
 
@@ -448,11 +467,19 @@ def confirm_draft(ledger: StudioLedger, key: str, external_id: str, *, packet: d
             _proofs(db)
             db.execute("INSERT INTO studio_draft_proofs VALUES (?,?,?,?)",
                        (key, external_id, json.dumps(packet["asset_hashes"]), json.dumps(readback)))
+        control.settle(db, key)
+        if packet and readback and readback.get("verified") is True:
+            control.resolve_verified_draft(db, key)
 
 
 def release_unsent(ledger: StudioLedger, key: str) -> None:
     """Only for errors proven to precede remote draft submission."""
     with ledger._tx() as db:
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='studio_outbound'").fetchone():
+            if db.execute("SELECT 1 FROM studio_outbound WHERE kind='draft' AND identity=? AND state!='reserved'",
+                          (key,)).fetchone():
+                return
+            db.execute("DELETE FROM studio_outbound WHERE kind='draft' AND identity=?", (key,))
         removed = db.execute("DELETE FROM studio_draft_intents WHERE fingerprint=? AND external_id IS NULL", (key,))
         if removed.rowcount and db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='studio_draft_signatures'").fetchone():

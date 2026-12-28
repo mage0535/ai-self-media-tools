@@ -2,7 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 
-from . import progress
+from . import control, progress
 from .gpu_worker import Session, batch_session
 from .shoot import Film, run_rounds
 
@@ -56,6 +56,7 @@ def _run_stage(task, method, *args):
     if task.error is not None:
         return None
     try:
+        control.check()
         return method(task, *args)
     except Exception as exc:
         # Keep errors local to this title. Admission and release failures stay batch-wide.
@@ -67,17 +68,18 @@ def run_batch(config, tasks):
     try:
         waiting = [task for task in tasks if task.ready]
         films = [task.request for task in waiting if isinstance(task.request, Film)]
-        if films:
+        control.check()
+        if waiting:
             # Article and carousel illustration use the existing non-card routes.
             # They are outside the lease, including when the card is unavailable.
             others = [task for task in waiting if not isinstance(task.request, Film)]
             for task in others:
                 _run_stage(task, Production.generate, Session(config))
             waiting = [task for task in waiting if isinstance(task.request, Film)]
-        if waiting:
+        if films:
+            control.check()
             with batch_session(config) as gpu:
-                if films:
-                    run_rounds(gpu, films)
+                run_rounds(gpu, films)
                 for task in waiting:
                     _run_stage(task, Production.generate, gpu)
         # Compositing, music, scoring and local exports never hold the lease.
@@ -94,6 +96,10 @@ def produce(config, stages, defer):
         return task
     with closing(task):
         if task.ready:
-            with batch_session(config) as gpu:
-                task.generate(gpu)
+            control.check()
+            if isinstance(task.request, Film):
+                with batch_session(config) as gpu:
+                    task.generate(gpu)
+            else:
+                task.generate(Session(config))
         return task.finish()

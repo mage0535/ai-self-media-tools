@@ -12,7 +12,7 @@ from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from . import progress
+from . import control, progress
 from .config import StudioConfig
 from .gates import EnterprisePIIGate
 from .ledger import StudioLedger
@@ -86,13 +86,51 @@ def _prepare(db: Any) -> None:
         db.execute("""ALTER TABLE studio_workflow_jobs ADD COLUMN progress TEXT NOT NULL DEFAULT '{}'""")
     if "client_request_ids" not in columns:
         db.execute("""ALTER TABLE studio_workflow_jobs ADD COLUMN client_request_ids TEXT NOT NULL DEFAULT '[]'""")
+    for name, spec in {"cancel_requested_at": "TEXT", "reconcile_reason": "TEXT",
+                       "accounts_json": "TEXT NOT NULL DEFAULT '{}'", "mode": "TEXT",
+                       "business_date": "TEXT", "resume_from": "TEXT"}.items():
+        if name not in columns:
+            db.execute(f"ALTER TABLE studio_workflow_jobs ADD COLUMN {name} {spec}")
+    control.prepare_ledger(db)
     # A process can exit after a real draft save but before the receipt is recorded.
     # Never restart that work implicitly. Surface it for reconciliation.
-    for row in db.execute("SELECT DISTINCT owner FROM studio_workflow_jobs WHERE status IN ('queued','running')"):
-        if _gone(row[0]):
-            db.execute("""UPDATE studio_workflow_jobs SET status='interrupted',updated_at=?,
+    for wid, owner in db.execute("SELECT job_id,owner FROM studio_workflow_jobs WHERE status IN ('queued','running')").fetchall():
+        if _gone(owner):
+            pending = control.close_outbound(db, wid)
+            db.execute("""UPDATE studio_workflow_jobs SET status=CASE WHEN ? OR reconcile_reason IS NOT NULL
+                          THEN 'reconcile_required' ELSE 'interrupted' END,updated_at=?,
                           error='执行进程已结束，请先核对交付记录'
-                          WHERE owner=? AND status IN ('queued','running')""", (_now(), row[0]))
+                          WHERE job_id=? AND status IN ('queued','running')""", (pending, _now(), wid))
+
+
+def cancel(ledger, job_id, client_request_id, cancel_request_id):
+    """Local control only. Verify both the command and original submit before calling."""
+    key, command = _client_key(client_request_id), _client_key(cancel_request_id)
+    with ledger._tx() as db:
+        db.execute("BEGIN IMMEDIATE")
+        _prepare(db)
+        old = db.execute("SELECT submit_key,workflow_id FROM studio_cancel_requests WHERE request_key=?",
+                         (command,)).fetchone()
+        if old and (old[0] != key or (job_id and job_id != old[1])):
+            return _missing("cancel_request_conflict")
+        row = _bound_request(db, key)
+        if job_id and (not row or row["job_id"] != job_id):
+            return _missing()
+        if row and row["action"] not in ("all", "today"):
+            return _missing()
+        wid = row["job_id"] if row else None
+        now = _now()
+        db.execute("INSERT OR IGNORE INTO studio_cancel_requests VALUES (?,?,?,?)", (command, key, wid, now))
+        if not wid:
+            return {"ok": True, "status": "cancelled", "error": "cancel_before_submit"}
+        if db.execute("""UPDATE studio_workflow_jobs SET cancel_requested_at=?, updated_at=?,
+                          status=CASE WHEN status='queued' THEN 'cancelled' ELSE status END
+                          WHERE job_id=? AND status IN ('queued','running') AND cancel_requested_at IS NULL""",
+                      (now, now, wid)).rowcount:
+            progress.append(db, wid, "cancel_requested", state="requested")
+            if row["status"] == "queued":
+                progress.append(db, wid, "cancelled", state="cancelled")
+        return _read(db.execute("SELECT * FROM studio_workflow_jobs WHERE job_id=?", (wid,)).fetchone())
 
 
 def _read(row: Any) -> dict[str, Any]:
@@ -104,6 +142,12 @@ def _read(row: Any) -> dict[str, Any]:
     info.pop("client_request_ids", None)
     info["workflow_id"] = info["job_id"]
     info["progress"] = json.loads(info.get("progress") or "{}")
+    if info.get("cancel_requested_at") and info["status"] == "running":
+        info["status"] = "cancelling"
+    info["accounts"] = public_result(json.loads(info.pop("accounts_json", "{}")))
+    gpu = [e for e in info["progress"].get("events", []) if e["stage"] in ("gpu_power", "gpu_cleanup")
+           or e["stage"] == "gpu" and e.get("state") in ("wake_requested", "already_running", "ready")]
+    info["gpu_power"] = gpu[-1]["state"] if gpu and "state" in gpu[-1] else ("unknown" if gpu else "not_started")
     info["result"] = json.loads(info["result"]) if info.get("result") else None
     if isinstance(info["result"], dict):
         for item in info["result"].get("items") or []:
@@ -182,7 +226,7 @@ def list_jobs(ledger: StudioLedger, limit: int = 30, *, active=False) -> list[di
         rows = db.execute(f"SELECT * FROM studio_workflow_jobs {where} ORDER BY rowid DESC LIMIT ?",
                           (max(1, min(limit, 100)),))
         items = [_read(row) for row in rows]
-        return [item for item in items if not active or item["status"] in ("queued", "running")]
+        return [item for item in items if not active or item["status"] in ("queued", "running", "cancelling")]
 
 
 def _execute(config: StudioConfig, ledger: StudioLedger, action: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -220,22 +264,77 @@ def drain() -> None:
 
 def _run(config: StudioConfig, ledger: StudioLedger, job_id: str, action: str, params: dict[str, Any]) -> None:
     try:
-        with _worker_lock(ledger):
-            with ledger._tx() as db:
-                if not db.execute("""UPDATE studio_workflow_jobs SET status='running', updated_at=?
-                             WHERE job_id=? AND status='queued'""", (_now(), job_id)).rowcount:
-                    return
-            with progress.bind(ledger.db_path, job_id):
-                result = _execute(config, ledger, action, params)
+        _claim_and_execute(config, ledger, job_id, action, params)
+    except Exception as exc:
+        # Never replay an ambiguous dispatch. A failed claim is safe to fence separately.
+        _LOG.warning("worker unavailable job=%s error=%s", job_id, type(exc).__name__)
+        with ledger._tx() as db:
+            db.execute("""UPDATE studio_workflow_jobs SET updated_at=?,error='worker_unavailable',
+                       status=CASE WHEN status='queued' THEN 'interrupted' ELSE 'reconcile_required' END
+                       WHERE job_id=? AND owner=? AND status IN ('queued','running')""",
+                       (_now(), job_id, os.getpid()))
+
+
+def _claim_and_execute(config, ledger, job_id, action, params):
+    with _worker_lock(ledger):
+        with ledger._tx() as db:
+            db.execute("BEGIN IMMEDIATE")
+            _prepare(db)
+            if action in ("all", "today") and (db.execute("""SELECT 1 FROM studio_workflow_jobs
+                    WHERE status='reconcile_required' OR (status='running' AND cancel_requested_at IS NOT NULL)
+                    LIMIT 1""").fetchone() or db.execute(
+                    "SELECT 1 FROM studio_outbound WHERE state='sending' LIMIT 1").fetchone()):
+                db.execute("""UPDATE studio_workflow_jobs SET status='interrupted',error='reconcile_required',
+                           updated_at=? WHERE job_id=? AND status='queued'""", (_now(), job_id))
+                return
+            if not db.execute("""UPDATE studio_workflow_jobs SET status='running', updated_at=?
+                         WHERE job_id=? AND status='queued'""", (_now(), job_id)).rowcount:
+                return
+        _run_owned(config, ledger, job_id, action, params)
+
+
+def _run_owned(config, ledger, job_id, action, params):
+    try:
+        with progress.bind(ledger.db_path, job_id):
+            control.check()
+            result = _execute(config, ledger, action, params)
         data = json.dumps(public_result(result), ensure_ascii=False, allow_nan=False)
         ok = result.get("ok", True)
         status, error = ("succeeded", None) if ok else ("failed", "任务未全部通过，请检查交付与门禁")
+        if not ok and result.get("succeeded"):
+            status = "partial"
+        if any(i.get("status") == "unconfirmed" or i.get("reconcile_required") for i in result.get("items", [])):
+            status = "reconcile_required"
+    except control.Cancelled:
+        status, error, data = "cancelled", None, None
     except Exception as exc:
         _LOG.warning("job failed action=%s job=%s error=%s", action, job_id, type(exc).__name__)
         status, error, data = "failed", "执行失败，请先核对交付状态", None
     with ledger._tx() as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT * FROM studio_workflow_jobs WHERE job_id=? AND status='running' AND owner=?",
+                         (job_id, os.getpid())).fetchone()
+        if not row:
+            return
+        if control.close_outbound(db, job_id) or row["reconcile_reason"] or status == "reconcile_required":
+            status, error = "reconcile_required", row["reconcile_reason"] or "unconfirmed_delivery"
+        elif row["cancel_requested_at"] and status != "succeeded":
+            status, error = "cancelled", None
+        if status in ("cancelled", "reconcile_required"):
+            if data is None:
+                items = list(json.loads(row["accounts_json"]).values())
+                for item in items:
+                    if not item.get("status"):
+                        item["status"] = status
+                data = json.dumps(public_result(dict(ok=False, items=items, succeeded=sum(
+                    bool(i.get("ok")) for i in items))), ensure_ascii=False)
+            summary = json.loads(data)
+            summary.update(ok=False, outcome=status)
+            data = json.dumps(summary, ensure_ascii=False)
+            progress.append(db, job_id, status, state=status)
         db.execute("""UPDATE studio_workflow_jobs SET status=?, updated_at=?, result=?, error=?
-                      WHERE job_id=?""", (status, _now(), data, error, job_id))
+                      WHERE job_id=? AND status='running' AND owner=?""",
+                   (status, _now(), data, error, job_id, os.getpid()))
 
 
 # Longer than the proxy request deadline. An ambiguous late reply must not
@@ -263,6 +362,24 @@ def _canonical(action, params):
             request["evidence_urls"] = list(urls)
         if version:
             request["topic_version"] = version
+        mode = params.get("mode", "acceptance" if action == "all" else "daily")
+        if mode not in ("acceptance", "daily") or action == "today" and mode != "daily":
+            raise ValueError("invalid mode")
+        if mode != ("acceptance" if action == "all" else "daily"):
+            request["mode"] = mode
+        parent = params.get("resume_from")
+        if parent is not None:
+            if not isinstance(parent, str) or not re.fullmatch(r"[0-9a-f]{32}", parent) or action != "all":
+                raise ValueError("invalid parent")
+            request["resume_from"] = parent
+        accounts = params.get("accounts")
+        if accounts is not None:
+            from .operations import DRAFTS, VIDEO_PLATFORMS, XHS
+            if (not parent or not isinstance(accounts, list) or not accounts or
+                    any(not isinstance(p, str) or p not in (*DRAFTS, XHS, *VIDEO_PLATFORMS) for p in accounts)
+                    or len(set(accounts)) != len(accounts)):
+                raise ValueError("invalid accounts")
+            request["accounts"] = sorted(accounts)
         return request
     if action == "review":
         return {"automatic": params.get("automatic", False), "use_llm": params.get("use_llm", True)}
@@ -288,14 +405,16 @@ def enqueue(config: StudioConfig, ledger: StudioLedger, action: str,
     if not isinstance(params, dict):
         raise TypeError("object expected")
     allowed = {"review": {"use_llm", "automatic"}, "sync_metrics": set()}.get(
-        action, {"topic", "use_llm", "evidence_urls", "topic_version", "client_request_id"})
+        action, {"topic", "use_llm", "evidence_urls", "topic_version", "client_request_id", "mode", "resume_from", "accounts"})
     if set(params) - allowed or any(type(params[k]) is not bool for k in {"automatic", "use_llm"} & params.keys()):
         raise ValueError("invalid action parameters")
     key = _client_key(params["client_request_id"]) if "client_request_id" in params else None
     params = _canonical(action, params)
     fingerprints = _fingerprints(action, params)
-    request_hash = fingerprints[0]
     job_id, now = uuid.uuid4().hex, _now()
+    day = (datetime.fromisoformat(now) + timedelta(hours=8)).date().isoformat()
+    mode = params.get("mode", "acceptance" if action == "all" else "daily") if action in ("all", "today") else None
+    request_hash = fingerprints[0]
     with ledger._tx() as db:
         db.execute("BEGIN IMMEDIATE")
         _prepare(db)
@@ -307,14 +426,24 @@ def enqueue(config: StudioConfig, ledger: StudioLedger, action: str,
                 if prior["action"] != action or prior["request_hash"] not in fingerprints:
                     return {"ok": False, "error": "client_request_conflict", "code": -32009}
                 return _read(prior)
+            if db.execute("SELECT 1 FROM studio_cancel_requests WHERE submit_key=? AND workflow_id IS NULL",
+                          (key,)).fetchone():
+                return {"ok": False, "status": "cancelled", "error": "cancel_before_submit"}
+        if mode:
+            pending = db.execute("""SELECT job_id,status FROM studio_workflow_jobs
+                WHERE status='reconcile_required' OR (status='running' AND
+                (cancel_requested_at IS NOT NULL OR reconcile_reason IS NOT NULL)) LIMIT 1""").fetchone()
+            if pending:
+                return {"ok": False, "error": "cancelling" if pending[1] == "running" else "reconcile_required",
+                        "blocking_workflow_id": pending[0]}
         cutoff = (datetime.fromisoformat(now) - _REPLAY_WINDOW).isoformat(timespec="seconds")
         # BEGIN IMMEDIATE covers both the read and the insert across processes.
         marks = ",".join("?" for _ in fingerprints)
         active = db.execute(f"""SELECT * FROM studio_workflow_jobs
             WHERE action=? AND request_hash IN ({marks})
-              AND (status IN ('queued','running') OR (? AND updated_at >= ?))
+              AND (status IN ('queued','running') OR (? AND status NOT IN ('cancelled','reconcile_required') AND updated_at >= ? AND (business_date IS NULL OR business_date=?)))
             ORDER BY (status IN ('queued','running')) DESC, rowid DESC LIMIT 1""",
-            (action, *fingerprints, action in ("all", "today"), cutoff)).fetchone()
+            (action, *fingerprints, action in ("all", "today"), cutoff, day)).fetchone()
         if active is not None:
             if key:
                 db.execute("""UPDATE studio_workflow_jobs
@@ -322,8 +451,8 @@ def enqueue(config: StudioConfig, ledger: StudioLedger, action: str,
                            (key, active["job_id"]))
             return _read(active)
         db.execute("""INSERT INTO studio_workflow_jobs (job_id, action, request_hash, status, owner, created_at,
-                      updated_at, client_request_ids) VALUES (?,?,?,'queued',?,?,?,?)""",
-                   (job_id, action, request_hash, os.getpid(), now, now, json.dumps([key] if key else [])))
+                      updated_at, client_request_ids, mode, business_date, resume_from) VALUES (?,?,?,'queued',?,?,?,?,?,?,?)""",
+                   (job_id, action, request_hash, os.getpid(), now, now, json.dumps([key] if key else []), mode, day, params.get("resume_from")))
         queued = _read(db.execute("SELECT * FROM studio_workflow_jobs WHERE job_id=?", (job_id,)).fetchone())
     try:
         _POOL.submit(_run, config, ledger, job_id, action, dict(params))

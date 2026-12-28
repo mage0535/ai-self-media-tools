@@ -356,6 +356,13 @@ class WechatFollowTests(unittest.TestCase):
             result = push()
             if reject_cover:
                 self.assertEqual(result["mode"], "draft-readback")
+                self.assertEqual(result["archive_status"], "readback_only")
+                self.assertTrue(result["readback"]["verified"])
+                self.assertEqual(self.calls.count("draft/add"), 1)
+                archive_sync.assert_not_called()
+                # Authorize a separate archive against verified assets in this isolated fixture.
+                result = push()
+                self.assertEqual(result["mode"], "draft-reused")
                 self.assertEqual(self.calls.count("draft/add"), 1)
             self.assertTrue(result["ok"])
             folder = Path(result["archive_dir"])

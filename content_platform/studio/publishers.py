@@ -15,7 +15,7 @@ from typing import Any
 
 from PIL import Image
 
-from . import gates, gpu_worker, progress
+from . import control, gates, gpu_worker, progress
 from .cards import render_xhs_carousel
 from .config import PolicyViolationError, StudioConfig, load_env_key_values
 from .delivery import (
@@ -120,6 +120,7 @@ def _wechat_upload(url: str, img_path: Path, proxy: str) -> dict[str, Any]:
     bnd = "----StudioBoundary" + uuid.uuid4().hex
     ctype = "image/jpeg" if img_path.suffix.lower() in {".jpg", ".jpeg"} else "image/png"
     body = f'--{bnd}\r\nContent-Disposition: form-data; name="media"; filename="{img_path.name}"\r\nContent-Type: {ctype}\r\n\r\n'.encode() + img_path.read_bytes() + f"\r\n--{bnd}--\r\n".encode()
+    control.before_write()
     raw = http_fetch(url, data=body, headers={"Content-Type": f"multipart/form-data; boundary={bnd}"}, method="POST", timeout=45, proxy=proxy, bypass_proxy=not proxy)
     result = json.loads(raw.decode("utf-8"))
     if result.get("errcode"):
@@ -153,6 +154,7 @@ def _juejin_uploads(browser: Any, storage: dict, paths: list[Path]) -> list[str]
         for path in paths:
             with page.expect_file_chooser(timeout=6000) as ch:
                 button.click()
+            control.before_write()
             ch.value.set_files({"name": path.name, "mimeType": "image/png", "buffer": path.read_bytes()})
             for _ in range(25):
                 page.wait_for_timeout(1000)
@@ -245,6 +247,7 @@ def _push_juejin_live_draft(title: str, markdown: str, cookie_str: str, storage:
             payload = {"title": title[:100], "mark_content": md, "brief_content": brief, "category_id": "1",
                        "tag_ids": ["6809640405535096840"], "edit_type": 10, "cover_image": urls[0]}
             sent = True
+            control.before_write()
             created = api("create", payload)
             did = str((created.get("data") or {}).get("id") or "")
             if created.get("err_no") != 0 or not did.isdecimal():
@@ -402,6 +405,7 @@ def _push_wechat_live_draft(config: StudioConfig, title: str, html_content: str,
                        "need_open_comment": 1, "only_fans_can_comment": 0}
             stage = "save"
             sent = True
+            control.before_write()
             mid = _wechat_post(config, query, "draft/add", {"articles": [article]}).get("media_id")
             if not isinstance(mid, str) or not re.fullmatch(r"[\w-]+", mid):
                 return _failure("wechat draft/add unconfirmed", sent=True)
@@ -588,6 +592,8 @@ def _zhihu_readback(browser, storage: dict, editor_url: str, title: str, markdow
 
 def _zhihu_media_only(route):
     req = route.request
+    if req.method in ("PUT", "POST") and control.requested():
+        return route.abort()
     parsed = urllib.parse.urlsplit(req.url)
     host = parsed.hostname or ""
     upload = (host == "api.zhihu.com" and parsed.path.startswith("/images")
@@ -617,10 +623,17 @@ def _push_zhihu_live_draft(title: str, markdown: str, storage: dict, cover_img: 
     pub = ZhihuPublisher(save_as_draft=True)
     editor_url = ""
 
+    def authorize_request(route):
+        if route.request.method not in ("GET", "HEAD", "OPTIONS") and control.requested():
+            return route.abort()
+        return route.continue_()
+
     def write_and_read(browser):
         nonlocal editor_url
         ctx = browser.new_context(storage_state=storage, locale="zh-CN", service_workers="block")
         try:
+            if control.workflow_id():
+                ctx.route("**/*", progress.wrap(authorize_request))
             page = ctx.new_page()
             page.goto("https://zhuanlan.zhihu.com/write", timeout=60000, wait_until="domcontentloaded")
             page.wait_for_timeout(3000)
@@ -636,11 +649,12 @@ def _push_zhihu_live_draft(title: str, markdown: str, storage: dict, cover_img: 
             # Keep temporary inline uploads out of the editor being imported.
             uploads = ctx.new_page()
             try:
-                uploads.route("**/*", _zhihu_media_only)
+                uploads.route("**/*", progress.wrap(_zhihu_media_only))
                 uploads.goto("https://zhuanlan.zhihu.com/write", timeout=45000, wait_until="domcontentloaded")
                 uploads.locator(_ZH_BODY).wait_for(timeout=15000)
                 urls = []
                 for image in images:
+                    control.before_write()
                     url = pub._upload_to_zhihu_cdn(uploads, str(image))
                     url = re.sub(r"~resize:[^?]+", "", url.replace("pic-private.zhihu.com", "pic1.zhimg.com"))
                     cdn_key("zhihu", url)
@@ -655,8 +669,10 @@ def _push_zhihu_live_draft(title: str, markdown: str, storage: dict, cover_img: 
             with tempfile.TemporaryDirectory() as tmp:
                 path = Path(tmp) / "article.md"
                 path.write_text(md, encoding="utf-8")
+                control.before_write()
                 pub._import_markdown(page, path)
             editor.locator("img").nth(len(images) - 1).wait_for(state="attached", timeout=15000)
+            control.before_write()
             page.locator(_ZH_TITLE).fill(title[:100])
             candidate = page.url.split("?")[0]
             if re.fullmatch(r"https://zhuanlan\.zhihu\.com/p/\d+/edit", candidate):
@@ -664,16 +680,20 @@ def _push_zhihu_live_draft(title: str, markdown: str, storage: dict, cover_img: 
             area = page.locator(_ZH_COVER).first
             field = area.locator('input[type="file"]').first
             if field.count():
+                control.before_write()
                 field.set_input_files({"name": cover_img.name, "mimeType": "image/png", "buffer": cover_img.read_bytes()})
             else:
                 with page.expect_file_chooser(timeout=8000) as chooser:
                     area.click(timeout=6000)
+                control.before_write()
                 chooser.value.set_files({"name": cover_img.name, "mimeType": "image/png", "buffer": cover_img.read_bytes()})
             page.wait_for_timeout(2000)
             crop = page.locator('[role="dialog"] button').filter(has_text=re.compile(r"^(确定|完成|保存)$"))
             if crop.count() == 1 and crop.is_visible():
+                control.before_write()
                 crop.click()
             page.wait_for_timeout(2000)
+            control.before_write()
             page.keyboard.press("Control+s")
             page.wait_for_timeout(4000)
             url = page.url.split("?")[0]
@@ -695,7 +715,7 @@ def _push_zhihu_live_draft(title: str, markdown: str, storage: dict, cover_img: 
         return _saved(editor_url, proof)
 
     try:
-        return run_in_browser(progress.wrap(write_and_read), timeout=280.0)
+        return run_in_browser(write_and_read, timeout=280.0)
     except Exception as exc:  # noqa: BLE001 - browsers can fail after an autosave.
         # The editor can autosave on the first image upload, even before a stable ID becomes available.
         return _failure(f"zhihu draft: {type(exc).__name__}", sent=True, external_id=editor_url)
@@ -874,25 +894,26 @@ def _push_reviewed(config, store, *, platform, packet, pkt_path, files, bundle, 
         else:
             progress.emit("draft_save", state="started", **identity)
 
-    if not key:
-        proof = saved_proof(store, platform, packet, prior_id) if prior_id else {}
-        if not proof:
-            progress.emit("draft_readback", state="unconfirmed", **identity)
-            return {"ok": False, "platform": platform, "status": "unconfirmed",
-                    "error": "reconcile prior draft first", "external_id": prior_id}
-        mode, live = "draft-reused", _saved(prior_id, proof)
-    elif platform == "juejin":
-        mode = "juejin-draft-api"
-        live = _push_juejin_live_draft(title, packet["markdown"], cstr, storage, cover, images,
-                                       checkpoint=checkpoint, resume=resume)
-    elif platform == "zhihu":
-        mode = "zhihu-playwright-draft"
-        live = _push_zhihu_live_draft(title, packet["markdown"], storage, cover, images,
-                                      checkpoint=checkpoint, resume=resume)
-    else:
-        mode = "wechat-draft-api"
-        live = _push_wechat_live_draft(config, title, packet["html"], packet["markdown"], cover, images,
-                                       expected_qr_hash=qr_hash, checkpoint=checkpoint, resume=resume, copy=copy)
+    with control.draft(key if not resume else None):
+        if not key:
+            proof = saved_proof(store, platform, packet, prior_id) if prior_id else {}
+            if not proof:
+                progress.emit("draft_readback", state="unconfirmed", **identity)
+                return {"ok": False, "platform": platform, "status": "unconfirmed",
+                        "error": "reconcile prior draft first", "external_id": prior_id}
+            mode, live = "draft-reused", _saved(prior_id, proof)
+        elif platform == "juejin":
+            mode = "juejin-draft-api"
+            live = _push_juejin_live_draft(title, packet["markdown"], cstr, storage, cover, images,
+                                           checkpoint=checkpoint, resume=resume)
+        elif platform == "zhihu":
+            mode = "zhihu-playwright-draft"
+            live = _push_zhihu_live_draft(title, packet["markdown"], storage, cover, images,
+                                          checkpoint=checkpoint, resume=resume)
+        else:
+            mode = "wechat-draft-api"
+            live = _push_wechat_live_draft(config, title, packet["html"], packet["markdown"], cover, images,
+                                           expected_qr_hash=qr_hash, checkpoint=checkpoint, resume=resume, copy=copy)
     if resume:
         mode = "draft-readback"
         if live.get("external_id") != resume["id"] or live.get("unsent"):
@@ -917,6 +938,8 @@ def _push_reviewed(config, store, *, platform, packet, pkt_path, files, bundle, 
         elif key:
             confirm_draft(store, key, identifier, packet=packet, readback=proof)
     evidence = {"qr_checks": qr_checks} if qr_checks is not None else {}
+    control.account(platform, content_id=job_id, status=live["status"], external_id=identifier,
+                    readback_verified=live.get("ok") is True)
     store.record_delivery(job_id=job_id, platform=platform, mode=mode, status=live["status"], external_id=identifier,
                           artifact_path=str(pkt_path), error=live.get("error", ""), **evidence)
     if live["ok"]:
@@ -926,9 +949,10 @@ def _push_reviewed(config, store, *, platform, packet, pkt_path, files, bundle, 
         progress.emit("draft_readback" if identifier else "draft_save", state=live["status"],
                       **identity, **(qr_checks or {}))
     result = {"platform": platform, "mode": mode, **live, "packet_path": str(pkt_path)}
-    if readback_only:
+    if readback_only or resume:
         return {**result, "archive_status": "readback_only"}
     if live["ok"]:
+        control.check()
         if not gates.acceptance(platform, files, scores, proof=proof.get("verified"))["passed"]:
             return {**result, "ok": False, "error": "acceptance_failed", "archive_status": "blocked"}
         if changed():
@@ -963,7 +987,9 @@ def push_platform_draft(
     xhs_theme: str = "",
     ledger: StudioLedger | None = None,
     offline_only: bool = False,
+    _defer_send=False,
 ) -> dict[str, Any]:
+    from .delivery import LocalApproval
     plat = str(platform or "").strip().casefold()
     if plat not in {"juejin", "zhihu", "wechat", "xiaohongshu"}:
         raise ValueError("unsupported Studio platform")
@@ -1082,12 +1108,18 @@ def push_platform_draft(
             return blocked("manual_acceptance_failed")
         if not delivery_authorized(config, store, root, bundle, plat, body):
             return blocked("approved_topic_required")
-        output.update(archive(config, store, job_id=job_id, platform=plat, topic=topic, title=title,
-                              date=bundle.get("date"), status="manual_pack_ready", gates=gate_summary(report),
-                              files=files, summary=summary, sync=sync_xhs, checks=checks))
-        store.record_delivery(job_id=job_id, platform=plat, mode="manual-handoff", status="manual_pack_ready",
-                              artifact_path=pack["paste_card_path"], remote_path=output["onedrive_sync"].get("remote_path", ""))
-        return output
+        def send_cards():
+            control.check()
+            if not delivery_authorized(config, store, root, bundle, plat, body):
+                return blocked("approved_topic_required")
+            output.update(archive(config, store, job_id=job_id, platform=plat, topic=topic, title=title,
+                                  date=bundle.get("date"), status="manual_pack_ready", gates=gate_summary(report),
+                                  files=files, summary=summary, sync=sync_xhs, checks=checks))
+            store.record_delivery(job_id=job_id, platform=plat, mode="manual-handoff", status="manual_pack_ready",
+                                  artifact_path=pack["paste_card_path"], remote_path=output["onedrive_sync"].get("remote_path", ""))
+            return output
+
+        return LocalApproval(files, send_cards) if _defer_send else send_cards()
 
     files = {f"{plat}.md": root / f"{plat}.md"}
     if cover:
@@ -1133,6 +1165,17 @@ def push_platform_draft(
     if preview:
         return {"ok": True, "platform": plat, "mode": "draft-packet", "status": "draft_packet_ready",
                 "dry_run": True, "packet_path": str(pkt_path)}
-    return _push_reviewed(config, store, platform=plat, packet=packet, pkt_path=pkt_path, files=files,
-                          readback_only=readback_only,
-                          bundle=bundle, checks=checks, scores=gate_summary(report))
+    def send_draft():
+        control.check()
+        if not readback_only and not delivery_authorized(config, store, root, bundle, plat, body):
+            return blocked("approved_topic_required")
+        return _push_reviewed(config, store, platform=plat, packet=packet, pkt_path=pkt_path, files=files,
+                              readback_only=readback_only,
+                              bundle=bundle, checks=checks, scores=gate_summary(report))
+    if _defer_send:
+        conflict = {}
+        reason = draft_exclusion_reason(config, store, plat, packet, job_id=job_id, details=conflict)
+        if readback_only or reason:
+            return blocked(reason or "approved_topic_required")
+        return LocalApproval({**files, "packet": pkt_path}, send_draft)
+    return send_draft()

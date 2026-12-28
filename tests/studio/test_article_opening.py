@@ -75,7 +75,7 @@ class ArticleOpeningTests(unittest.TestCase):
         for account, opening in (("master", "三步就能查出多扣的一笔钱。"),
                                  ("wechat", "每次都把两笔订单看成一笔。"),
                                  ("zhihu", "原来小票上的编号也会重复。"),
-                                 ("juejin", "这份记录来自三个不同日期的小票。")):
+                                 ("juejin", "三个日期的订单怎样去重？")):
             with self.subTest(account=account):
                 initial, sections = self.parts("母稿" if account == "master" else "订单")
                 source = initial.replace("这份记录来自三个不同日期的小票。", opening)
@@ -86,6 +86,12 @@ class ArticleOpeningTests(unittest.TestCase):
                 self.assertNotIn("opening_question", report["gates"])
                 if account == "juejin":
                     self.assertNotIn("plain_language", report["gates"])
+
+    def test_technical_legacy_copy_also_needs_a_hook(self):
+        initial, _ = self.parts("订单")
+        _, body, report = self.draft("juejin", initial, initial, initial)
+        self.assertFalse(body)
+        self.assertFalse(report["gates"]["opening_hook"]["passed"])
 
     def test_card_prompt_requests_question_but_accepts_real_benefit(self):
         good = _spec()

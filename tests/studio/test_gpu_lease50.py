@@ -495,17 +495,19 @@ with open(sys.argv[1], 'r+') as f:
     def test_timeout_receipt_propagates_to_every_unfinished_title(self):
         from content_platform.studio import production
 
-        def work():
-            gpu_session = yield
-            if gpu_session.client:
-                try:
-                    gpu_session.motion()
-                except gpu.Unavailable:
-                    pass
+        def work(index):
+            folder = self.root / str(index)
+            folder.mkdir()
+            # Only real Film requests may enter a shared session.
+            def draw(session, *args):
+                session.keyframe()
+                self.fail("timeout should precede rendering")
+
+            yield production.Film(dict(pack_dir=str(folder), scenes=[{"i2v": True}] * 2), draw)
             yield
             return {"ok": False}
 
-        jobs = [production.Production(work()) for _ in range(3)]
+        jobs = [production.Production(work(i)) for i in range(3)]
         original = self.control
 
         def override(args, **options):
@@ -514,7 +516,7 @@ with open(sys.argv[1], 'r+') as f:
             return original(args, **options)
 
         with patch.object(gpu.subprocess, "run", side_effect=override):
-            results = production.run_batch(self.cfg, jobs)
+            results = production.run_batch(replace(self.cfg, gpu_budget_seconds=2700), jobs)
         self.assertEqual([r["gpu_fallback_reason"] for r in results], ["gpu_batch_timeout_capped"] * 3)
         self.assertEqual(self.actions.count("check"), 2)
         self.assertEqual(self.actions.count("release"), 1)

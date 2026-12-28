@@ -27,8 +27,8 @@ from content_platform.video_qc_prescreen import prescreen_video
 
 class StudioV3SecurityAndPerfTests(unittest.TestCase):
     def test_version_and_ssrf_and_workspace_guards(self) -> None:
-        self.assertEqual(__version__, "5.0.4")
-        self.assertEqual(SERVER_INFO["version"], "5.0.4")
+        self.assertEqual(__version__, "5.0.5")
+        self.assertEqual(SERVER_INFO["version"], "5.0.5")
 
         for bad in (
             "http://127.0.0.1:8080/admin",

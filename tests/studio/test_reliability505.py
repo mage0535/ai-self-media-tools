@@ -1,0 +1,298 @@
+"""Real SQLite and worker threads. All transports are replaced before execution."""
+import queue
+from contextvars import Context
+import tempfile
+import threading
+import unittest
+from unittest.mock import Mock
+from contextlib import contextmanager
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from content_platform.studio import (
+    checkpoints, control, delivery, jobs, media, operations, production, sync,
+)
+from content_platform.studio.config import load_studio_config
+from content_platform.studio.ledger import StudioLedger
+
+
+class Reliability(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.config = load_studio_config(workspace_dir=self.root, env={
+            "STUDIO_GPU_MODE": "auto", "STUDIO_RCLONE_REMOTE": "fixture:",
+        })
+        self.ledger = StudioLedger(self.config.db_path)
+        self.addCleanup(self.ledger.close)
+        self.addCleanup(jobs.drain)
+        self.packet = dict(title="reviewed", markdown="a unique reviewed article")
+
+    def queue(self, key="submit", **kwargs):
+        with patch.object(jobs._POOL, "submit"):
+            return jobs.enqueue(self.config, self.ledger, "all", dict(client_request_id=key, **kwargs))
+
+    def cancel(self, wid=None, key="submit"):
+        return jobs.cancel(self.ledger, wid, key, "cancel-" + key)
+
+    def status(self, wid):
+        return jobs.job_status(self.ledger, wid)
+
+    @contextmanager
+    def execution(self, fn, **params):
+        with patch.object(jobs, "_execute", side_effect=fn):
+            wid = self.queue(**params)["workflow_id"]
+            jobs._run(self.config, self.ledger, wid, "all", params)
+            yield self.status(wid)
+
+    def test_08_cancel_queued_and_conditional_claim(self):
+        wid = self.queue()["workflow_id"]
+        self.assertEqual(self.cancel(wid)["status"], "cancelled")
+        with patch.object(jobs, "_execute") as call:
+            jobs._run(self.config, self.ledger, wid, "all", {})
+            call.assert_not_called()
+        self.assertEqual(self.cancel(wid)["status"], "cancelled")
+        self.assertEqual([e["stage"] for e in self.status(wid)["progress"]["events"]],
+                         ["cancel_requested", "cancelled"])
+
+    def test_09_cancel_preparing_never_acquires(self):
+        def prepare(*args, **kwargs):
+            self.cancel()
+            control.check()
+        with (patch.object(operations, "_preflight", return_value=""),
+              patch.object(operations, "compose_master_and_adaptations", side_effect=prepare),
+              patch.object(operations, "build_video_pack", side_effect=prepare),
+              patch.object(production, "batch_session") as gpu):
+            wid = self.queue()["workflow_id"]
+            jobs._run(self.config, self.ledger, wid, "all", {})
+            self.assertEqual(self.status(wid)["status"], "cancelled")
+            gpu.assert_not_called()
+
+    def test_10_cancel_during_revision(self):
+        from content_platform.studio import articles
+        calls = []
+
+        def request(*args, **kwargs):
+            calls.append(1)
+            self.cancel()
+            return "# 临时示例标题\n\n请核对这一段内容。"
+
+        def revise(*args):
+            articles._rewrite(request, self.config, "master", "opensource_automation", "图表", "evidence", [])
+        with self.execution(revise) as result:
+            self.assertEqual(result["status"], "cancelled")
+            self.assertEqual(calls, [1])
+
+    def test_11_original_submit_permanent_even_across_dates(self):
+        wid = self.queue()["workflow_id"]
+        self.cancel(wid)
+        with self.ledger._tx() as db:
+            db.execute("UPDATE studio_workflow_jobs SET business_date='2000-01-01'")
+        self.assertEqual(self.queue(mode="acceptance")["workflow_id"], wid)
+        self.assertEqual(self.queue(mode="daily")["error"], "client_request_conflict")
+
+    def test_12_new_after_clean_cancel(self):
+        wid = self.queue()["workflow_id"]
+        self.cancel(wid)
+        self.assertNotEqual(self.queue("new")["workflow_id"], wid)
+
+    def test_13_cancel_while_running_and_late_submit(self):
+        started, release = threading.Event(), threading.Event()
+
+        def hold(*args):
+            started.set()
+            release.wait(5)
+            control.check()
+        with patch.object(jobs, "_execute", side_effect=hold):
+            wid = jobs.enqueue(self.config, self.ledger, "all", {"client_request_id": "submit"})["workflow_id"]
+            try:
+                self.assertTrue(started.wait(3))
+                self.assertEqual(self.queue("alias")["workflow_id"], wid)
+                self.assertEqual(self.cancel(wid)["status"], "cancelling")
+                self.assertEqual(self.queue("new")["error"], "cancelling")
+            finally:
+                release.set()
+                jobs.drain()
+            self.assertEqual(self.status(wid)["status"], "cancelled")
+
+    def reserve(self):
+        return delivery.reserve_draft(self.ledger, "juejin", self.packet, "abcdef123456")[0]
+
+    def test_14_never_dispatched_released(self):
+        def write(*args):
+            key = self.reserve()
+            self.cancel()
+            with control.draft(key):
+                control.before_write()
+        with self.execution(write) as result:
+            self.assertEqual(result["status"], "cancelled")
+            self.assertTrue(self.reserve())
+
+    def test_15_inflight_write_drains_before_cancel(self):
+        def write(*args):
+            key = self.reserve()
+            with control.draft(key):
+                control.before_write()
+                self.cancel()
+                delivery.confirm_draft(self.ledger, key, "juejin:37")
+                control.before_write()
+        with self.execution(write) as result:
+            self.assertEqual(result["status"], "cancelled")
+            self.assertEqual(delivery.reserve_draft(self.ledger, "juejin", self.packet, "abcdef123456"),
+                             ("", "juejin:37"))
+
+    def test_16_browser_expired_callback(self):
+        stream = queue.Queue()
+        calls = []
+        def dispatch(*args):
+            with (patch.object(media, "_BROWSER_QUEUE", stream),
+                  patch.object(media, "_BROWSER_THREAD", SimpleNamespace(is_alive=lambda: True))):
+                with self.assertRaises(queue.Empty):
+                    media.run_in_browser(calls.append, timeout=0.001)
+                fn, _ = stream.get_nowait()
+                with self.assertRaises(control.Cancelled):
+                    fn(object())
+                return {"ok": True}
+        with self.execution(dispatch) as result:
+            self.assertEqual(result["status"], "succeeded")
+            self.assertFalse(calls)
+
+    def test_17_lost_all_receipts_blocks_already_queued_and_new(self):
+        def send(*args):
+            with control.draft(self.reserve()):
+                control.before_write()
+                raise TimeoutError()
+        sibling = self.queue("sibling", mode="daily")["workflow_id"]
+        with self.execution(send) as result:
+            self.assertEqual(result["status"], "reconcile_required")
+            self.assertEqual(self.queue("next")["error"], "reconcile_required")
+            jobs._run(self.config, self.ledger, sibling, "all", {"mode": "daily"})
+            self.assertEqual(self.status(sibling)["status"], "interrupted")
+            self.assertFalse(self.reserve())
+            key = delivery._intent_key("juejin", self.packet)
+            delivery.confirm_draft(self.ledger, key, "juejin:37", packet=dict(asset_hashes={"cover": "ok"}),
+                                   readback={"verified": True})
+            self.assertEqual(self.status(result["workflow_id"])["error"], "reconciled_read_only")
+            self.assertFalse(self.reserve())
+
+    def test_claim_error_never_leaves_zombie_queue(self):
+        wid = self.queue()["workflow_id"]
+        with patch.object(jobs, "_worker_lock", side_effect=PermissionError):
+            jobs._run(self.config, self.ledger, wid, "all", {})
+        self.assertEqual(self.status(wid)["status"], "interrupted")
+
+    def test_detached_browser_event_inherits_expiry(self):
+        from content_platform.studio import progress
+        expired = threading.Event()
+        callbacks = []
+        def simulate(*args):
+            def queue_callback(browser):
+                callbacks.append(progress.wrap(control.before_write))
+            control.guard_browser(queue_callback, expired)(None)
+            expired.set()
+            with self.assertRaises(control.Cancelled):
+                Context().run(callbacks[0])
+            return {"ok": True}
+        with self.execution(simulate) as result:
+            self.assertEqual(result["status"], "succeeded")
+
+    def test_18_saved_draft_preserved(self):
+        packet = dict(self.packet, asset_hashes={"cover": "ok"})
+        def complete(*args):
+            key = self.reserve()
+            control.begin_send("draft", key)
+            delivery.confirm_draft(self.ledger, key, "juejin:37", packet=packet, readback={"verified": True})
+            self.cancel()
+            control.check()
+        with self.execution(complete) as result:
+            self.assertEqual(result["status"], "cancelled")
+            self.assertTrue(delivery.saved_proof(self.ledger, "juejin", packet, "juejin:37")["verified"])
+            self.assertFalse(self.reserve())
+
+    def test_19_cancel_during_partial_cloud_copy_only_lists(self):
+        src = self.root / "reviewed"
+        src.mkdir()
+        (src / "clip").write_bytes(b"local")
+        calls = []
+        def remote(cmd, **kwargs):
+            calls.append(cmd[1])
+            if cmd[1] == "copy":
+                self.cancel()
+                return SimpleNamespace(returncode=1)
+            return SimpleNamespace(returncode=0, stdout='[{"Path":"clip","Size":5}]')
+        def upload(*args):
+            result = sync.sync_to_onedrive(src, "demo/files", self.config)
+            self.assertFalse(result["synced"])
+            control.check()
+        with (patch.object(sync.shutil, "which", return_value="rclone"),
+              patch.object(sync.subprocess, "run", side_effect=remote),
+              self.execution(upload) as result):
+            self.assertEqual(calls, ["copy", "lsjson"])
+            self.assertEqual(result["status"], "reconcile_required")
+
+    def test_26_zero_films_no_lease(self):
+        def article():
+            session = yield
+            self.assertIsNone(session.client)
+            yield
+            return True
+        with patch.object(production, "batch_session") as gpu:
+            self.assertEqual(production.run_batch(self.config, [production.Production(article())]), [True])
+            gpu.assert_not_called()
+
+    def test_29_daily_isolation_and_both_acceptance_barriers(self):
+        sent = []
+        failed = set()
+        def prepare(*a, **options):
+            platform = options.get("platform") or options["platforms"][0]
+            if platform in failed:
+                raise ValueError("invalid")
+            return Mock(ready=True, error=None, result={"gate_passed": True, "job_id": "a"*12},
+                                   close=lambda: None)
+        def deliver(*args, **kw):
+            p = args[4] if len(args) > 4 else args[0]
+            sent.append(p)
+            return dict(ok=True, job_id="a"*12, status="manual_pack_ready", archive_status="verified")
+        with (patch.object(operations, "_preflight", return_value=""),
+              patch.object(operations, "compose_master_and_adaptations", side_effect=prepare),
+              patch.object(operations, "build_video_pack", side_effect=prepare),
+              patch.object(production, "run_batch") as batch,
+              patch.object(operations, "push_platform_draft", return_value={"error": "rejected"}),
+              patch.object(operations, "_deliver_video", side_effect=deliver)):
+            failed.add("youtube_shorts")
+            failed.add("zhihu")
+            first = operations.run_workflow(self.config, self.ledger, "all")
+            self.assertEqual(first["error"], "batch_preflight_failed")
+            batch.assert_not_called()
+            daily = operations.run_workflow(self.config, self.ledger, "all", mode="daily")
+            self.assertEqual(daily["outcome"], "partial")
+            self.assertIn("bilibili", sent)
+            failed.clear()
+            with patch.object(operations, "_deliver_video", return_value={"error": "rejected"}):
+                last = operations.run_workflow(self.config, self.ledger, "all")
+            self.assertEqual(last["error"], "batch_local_gate_failed")
+
+    def test_30_checkpoint_digest_and_version(self):
+        slot = {"platform": "wechat", "topic": "article"}
+        def plan(parent, version=1):
+            return checkpoints.plan([slot], strategy={"version": version}, topic="", sources=[], version="",
+                                    mode="acceptance", use_llm=True, resume_from=parent, accounts=None)[1]
+        def initial(*args):
+            with checkpoints.bind("wechat", plan(None)):
+                checkpoints.save({"passed": True}, assets=[self.root / "draft"])
+            return {"ok": False}
+        asset = self.root / "draft"
+        asset.write_bytes(b"reviewed")
+        with self.execution(initial) as first:
+            parent = first["workflow_id"]
+        def resume(*args):
+            with checkpoints.bind("wechat", plan(parent)):
+                self.assertTrue(checkpoints.restore()["passed"])
+            with self.assertRaisesRegex(ValueError, "checkpoint_stale"):
+                plan(parent, 2)
+            asset.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "checkpoint_asset_changed"):
+                plan(parent)
+            return {"ok": True}
+        with self.execution(resume, key="child", resume_from=parent) as result:
+            self.assertEqual(result["status"], "succeeded")

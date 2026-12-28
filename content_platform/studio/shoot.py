@@ -6,7 +6,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import gpu_worker, progress
+from . import control, gpu_worker, progress
 from .gates import EnterprisePIIGate, PlatformComplianceGate
 from .motion_review import _digest, review_motion
 
@@ -57,11 +57,14 @@ def _attempt(gpu, film, index, number, feedback, *, event=None):
         progress.emit("motion", state="rendered", **event)
     # Never append generation feedback to the frozen review brief. Reuse the
     # exact artifact for a transport retry. An actual veto cannot be resampled.
+    control.check()
     proof = review_motion(gpu.config, path, scene)
+    control.check()
     if proof.get("error") == "motion_review_unavailable":
         if event is not None:
             progress.emit("motion", state="review_retry", **event)
         proof = review_motion(gpu.config, path, scene)
+        control.check()
     if proof.get("error"):
         raise ValueError("motion_review_failed")
     if event is not None:
@@ -93,6 +96,7 @@ def run_rounds(gpu, films):
 
     def execute(kind, film, index, number, feedback):
         nonlocal retries
+        control.check()
         key = (id(film), index)
         if number and (not retries or number > 2):
             film.error = "motion_rejected" if kind == "motion" else "keyframe_pose_rejected"
@@ -124,6 +128,7 @@ def run_rounds(gpu, films):
             if kind == "image":
                 try:
                     frame = film.draw(gpu, index, number, film.frames)
+                    control.check()
                 except ValueError as exc:
                     if str(exc) == "keyframe_relevance_low":
                         return "relevance"
@@ -133,6 +138,9 @@ def run_rounds(gpu, films):
                 film.frames[index] = frame
             else:
                 return _attempt(gpu, film, index, number, feedback, event=event)
+        except control.Cancelled:
+            event["error"] = "cancel_requested"
+            raise
         except gpu_worker.Unavailable as exc:
             event["error"] = str(exc)
             raise
@@ -154,7 +162,7 @@ def run_rounds(gpu, films):
             if film.error:
                 event["error"] = film.error
             state = "passed" if index in accepted else "failed" if "error" in event else "rejected"
-            progress.emit(stage, state=state, **event)
+            progress.emit(stage, state="cancelled" if event.get("error") == "cancel_requested" else state, **event)
 
     try:
         if not gpu.client:
@@ -176,6 +184,7 @@ def run_rounds(gpu, films):
                 if note:
                     queue.append((film, index, number+1, note))
     except gpu_worker.Unavailable as exc:
+        control.check()
         if gpu.client:
             progress.emit("gpu", state="blocked", error=gpu.reason or str(exc))
         for film in films:

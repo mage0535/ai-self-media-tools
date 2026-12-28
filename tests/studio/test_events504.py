@@ -105,7 +105,7 @@ class EventTests(TestCase):
         with self.assertRaises(gpu_worker.Unavailable), gpu_worker.batch_session(self.cfg):
             pass
         self.assertEqual(self.states("gpu_cleanup"), ["failed"])
-        self.assertFalse(self.events("gpu_power"))
+        self.assertEqual(self.states("gpu_power"), ["cleanup_unconfirmed"])
 
     def test_budget_denied_redraw_does_not_consume_an_attempt(self):
         first, second = self.film("douyin_ai"), self.film("shipinhao")
@@ -197,6 +197,7 @@ class EventTests(TestCase):
             archive.assert_not_called()
             self.assertEqual(self.states("draft_readback"), ["started", "unconfirmed"])
             self.assertEqual(dispatch()["status"], "draft_saved")
+            archive.assert_not_called()
             self.assertEqual(dispatch()["mode"], "draft-reused")
         self.assertEqual(sent, [("create", []), ("detail", ["started"]),
                                 ("detail", ["started", "unconfirmed", "readback_only"])])

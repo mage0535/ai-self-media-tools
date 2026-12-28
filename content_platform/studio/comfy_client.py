@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 
 from PIL import Image
 
+from . import control
 from .config import PolicyViolationError, StudioConfig
 from .gpu_worker import measure_phase
 from .runtime import assert_in_workspace, is_loopback_host
@@ -113,7 +114,8 @@ class ComfyClient:
     """One leased batch. Never start a GPU, retry a submission or cancel another job here."""
 
     def __init__(self, config: StudioConfig, *, deadline: float, cancelled: Callable[[], bool] | None = None,
-                 on_uncertain: Callable[[], None] | None = None):
+                 on_uncertain: Callable[[], None] | None = None,
+                 can_settle: Callable[[], bool] | None = None):
         address = urlsplit(config.studio_comfy_url)
         if (config.gpu_mode != "auto" or address.scheme != "http" or not address.hostname
                 or not is_loopback_host(address.hostname) or not address.port or address.username is not None
@@ -127,6 +129,7 @@ class ComfyClient:
         self._cancelled = cancelled
         self._checked = False
         self._on_uncertain = on_uncertain
+        self._can_settle = can_settle
         self.unconfirmed_job = None
 
     def _remaining(self):
@@ -134,6 +137,9 @@ class ComfyClient:
             raise RuntimeError("comfy_cancel_unconfirmed")
         if self._cancelled and self._cancelled():
             raise RuntimeError("comfy_lease_interrupted")
+        # Business cancellation does not invalidate the lease: the owner must
+        # still be able to cancel this exact prompt and observe its terminal state.
+        control.check()
         seconds = self.deadline - time.monotonic()
         if seconds <= 0:
             raise TimeoutError("gpu_deadline")
@@ -141,6 +147,8 @@ class ComfyClient:
 
     def _request(self, route, payload=None, *, content_type="application/json", download=False, cleanup_until=None):
         # A direct connection ignores environment proxies and never follows redirects.
+        if cleanup_until is not None and self._can_settle and not self._can_settle():
+            raise RuntimeError("comfy_session_closed")
         limit = 4 * _LIMIT if download else 2 * 1024 * 1024
         timeout = cleanup_until - time.monotonic() if cleanup_until is not None else min(30, self._remaining())
         if timeout <= 0:
@@ -242,6 +250,7 @@ class ComfyClient:
                              image=prefix + ".png" if source else "", negative_prompt=negative_prompt, production=True)
         if source:
             self._upload(Path(source), prefix)
+        control.check()
         finished = False
         try:
             # Wall time from submission to observed completion, including polling.
@@ -250,6 +259,7 @@ class ComfyClient:
                 if reply.get("prompt_id") != job or reply.get("node_errors"):
                     raise RuntimeError("comfy_prompt_rejected")
                 while True:
+                    control.check()
                     item = self._request("/history/" + job).get(job)
                     if item is not None:
                         break

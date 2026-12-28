@@ -194,7 +194,10 @@ class DeliveryTests(unittest.TestCase):
             result = sync.sync_to_onedrive(source, "douyin_ai/example", self.config)
             self.assertFalse(result["synced"])
             self.assertNotIn("ignored", json.dumps(result))
-            run.assert_called_once()
+            self.assertEqual(len(run.call_args_list), 2)
+            self.assertIn("copy", run.call_args_list[0].args[0])
+            self.assertIn("lsjson", run.call_args_list[1].args[0])
+            self.assertTrue(result["reconcile_required"])
 
     def test_only_one_concurrent_writer_and_dedupe_survives_restart(self):
         packet = {"title": "标题", "markdown": "正文"}

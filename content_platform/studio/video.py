@@ -6,7 +6,7 @@ import json
 import re
 import shutil
 import tempfile
-from . import director, gpu_worker, production, progress
+from . import checkpoints, control, director, gpu_worker, production, progress
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -221,7 +221,13 @@ def _video_stages(
             pack["strategy_version"] = _strategy_snapshot["version"]
         pack["visual_recipe"] = recipe
         stage = "storyboard"
-        story = plan(config, platform, topic, spec, False if offline_only else use_llm, pack["finops"], guidance)
+        control.check()
+        saved = checkpoints.restore()
+        if saved is None:
+            story = plan(config, platform, topic, spec, False if offline_only else use_llm, pack["finops"], guidance)
+        else:
+            from .cinema_script import revalidate
+            story = revalidate(config, platform, topic, spec, saved["story"])
         director.validate(story, platform)
         pack.update(bible=story["bible"], director_digest=story["director_digest"])
         if story.get("storyboard_issues"):
@@ -273,6 +279,7 @@ def _video_stages(
         pace = {"tiktok": "+9%", "douyin_ai": "+4%", "shipinhao": "-3%", "douyin_pet": "-2%"}.get(platform, "+0%")
         with tempfile.TemporaryDirectory(dir=root) as temp:
             for take in range(2):
+                control.check()
                 speech, cues = synthesize_tts_segments(
                     [(s["narration"], spec["voice"], 0.0) for s in scenes],
                     Path(temp) / ("voice-retake.mp3" if take else "voice.mp3"),
@@ -311,6 +318,9 @@ def _video_stages(
             def draw(session, index, attempt, frames):
                 return _action_frame(config, root, platform, topic, scenes, session, index, attempt, frames, seed)
 
+            control.check()
+            checkpoints.save(dict(story=story, gate_score=report["overall_score"], passed=True),
+                             assets=(script_path, card))
             film = Film(pack, draw)
             gpu = yield film
             shots, score = 0, None

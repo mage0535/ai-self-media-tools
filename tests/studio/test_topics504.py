@@ -187,9 +187,11 @@ class TopicHandoff(unittest.TestCase):
         with (patch.object(operations, "build_video_pack", side_effect=prepare),
               patch.object(operations, "compose_master_and_adaptations", side_effect=prepare),
               patch.object(production, "run_batch", side_effect=batch),
-              patch.object(operations, "push_platform_draft", side_effect=send),
-              patch.object(operations, "_deliver_video", return_value=dict(
-                  ok=True, status="manual_pack_ready", job_id="abcd1234abcd", archive_status="verified"))):
+              patch.object(operations, "push_platform_draft", side_effect=lambda *a, **kw:
+                           operations.LocalApproval({"input": Path(__file__)}, lambda: send(*a, **kw))),
+              patch.object(operations, "_deliver_video", return_value=operations.LocalApproval(
+                  {"input": Path(__file__)}, lambda: dict(ok=True, status="manual_pack_ready",
+                                                         job_id="abcd1234abcd", archive_status="verified")))):
             job = call_tool("studio_run_workflow", dict(scope="all", use_llm=True, **self.request),
                             config=self.cfg, ledger=self.ledger)
             jobs.drain()

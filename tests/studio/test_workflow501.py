@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from content_platform.studio import cinema_script, jobs, operations, poster, production, shoot, video
 from content_platform.studio.config import load_studio_config
@@ -31,8 +31,8 @@ class StrictBatchTests(TestCase):
 
         def stages(account):
             events.append(("prepare", account))
-            yield
-            events.append(("gpu", account))
+            yield Mock(spec=shoot.Film, complete=True) if account in video.VIDEO_PLATFORMS else None
+            events.append(("gpu" if account in video.VIDEO_PLATFORMS else "local", account))
             yield
             return {"job_id": account, "gate_passed": True}
 
@@ -52,23 +52,28 @@ class StrictBatchTests(TestCase):
                             external_id=ids[platform], readback={"verified": True})
             return dict(job_id=platform, ok=True, status="manual_pack_ready", archive_status="verified")
 
+        def approved(platform):
+            return operations.LocalApproval({"input": Path(__file__)}, lambda: deliver(platform))
+
         with (patch.object(operations, "_preflight", return_value=""),
+              patch.object(production, "run_rounds"),
               patch.object(operations, "build_video_pack",
                            side_effect=lambda cfg, **kw: production.Production(stages(kw["platform"]))),
               patch.object(operations, "compose_master_and_adaptations",
                            side_effect=lambda cfg, **kw: production.Production(stages(kw["platforms"][0]))),
               patch.object(production, "batch_session", window),
-              patch.object(operations, "_deliver_video", side_effect=lambda *args: deliver(args[4])),
-              patch.object(operations, "push_platform_draft", side_effect=lambda p, *a, **kw: deliver(p))):
+              patch.object(operations, "_deliver_video", side_effect=lambda *args, **kw: approved(args[4])),
+              patch.object(operations, "push_platform_draft", side_effect=lambda p, *a, **kw: approved(p))):
             job = call_tool("studio_run_workflow", {"scope": "all", "use_llm": True},
                             config=self.cfg, ledger=self.ledger)
             jobs.drain()
             final = jobs.job_status(self.ledger, job["job_id"])
         self.assertEqual(final["status"], "succeeded")
         self.assertCountEqual(events[:11], [("prepare", name) for name in expected])
-        self.assertEqual(events[11], ("wake", None))
-        self.assertEqual(events[12:15], [("gpu", name) for name in ("douyin_ai", "shipinhao", "bilibili")])
-        self.assertCountEqual(events[12:23], [("gpu", name) for name in expected])
+        self.assertCountEqual(events[11:15], [("local", name) for name in expected[:4]])
+        self.assertEqual(events[15], ("wake", None))
+        self.assertEqual(events[16:19], [("gpu", name) for name in ("douyin_ai", "shipinhao", "bilibili")])
+        self.assertCountEqual(events[16:23], [("gpu", name) for name in expected[4:]])
         self.assertEqual(events[23], ("release", None))
         self.assertEqual(events[24:], [("deliver", name) for name in expected])
 

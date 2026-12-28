@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from statistics import median
 from urllib.parse import urlsplit
 
-from . import progress
+from . import control, progress
 from .runtime import atomic_write_text, is_loopback_host
 
 CURRENT = ContextVar("studio_render_session", default=None)
@@ -193,6 +193,9 @@ class Session:
         self.close_lock = threading.Lock()
         self.cleanup_error = None
         self.watch = None
+        self.registered = self.wake_sent = self.wake_confirmed = False
+        self.reused = False
+        self.lease_ref = progress.lease_ref(self.lease_id)
 
     def _admit(self, budget):
         import fcntl
@@ -244,8 +247,14 @@ class Session:
     def _control(self, action, expect, timeout=15):
         # Serialize controller mutations with the out-of-band deadline shutdown.
         with self.command_lock:
+            if action in ("state", "start", "ready", "reserve"):
+                control.check()
+            if self.closed and action != "release":
+                raise Unavailable("gpu_budget_or_lease")
             if action not in ("preflight", "release"):
                 timeout = min(timeout, self._live())
+            if action == "start":
+                self.wake_sent = True
             try:
                 result = subprocess.run([str(self.config.gpu_control), action, self.lease_id],
                                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -254,9 +263,11 @@ class Session:
                 if action not in ("preflight", "release"):
                     self._live()
                 raise
+            answer = result.stdout.strip()
+            if action == "start" and not result.returncode and answer in expect:
+                self.wake_confirmed = True
             if action not in ("preflight", "release"):
                 self._live()
-            answer = result.stdout.strip()
             if answer in (b"disk_low", b"gpu_batch_timeout_capped", b"gpu_cleanup_failed"):
                 self.reason = answer.decode("ascii")
                 self.stop.set()
@@ -289,8 +300,14 @@ class Session:
                     if not self._owned() or _foreign(self.path.parent, self.path):
                         raise Unavailable("budget_or_contention")
                     self._refresh()
-                if self.client is not None:
-                    self.check()
+                if self.client is not None and not self.closed:
+                    try:
+                        self._check_lease()
+                    except Unavailable:
+                        # Draining can race this health probe. Keep renewing
+                        # through the controller's independent stop check.
+                        if not self.closed:
+                            raise
             except Exception:
                 self.reason = self.reason or "heartbeat_interrupted"
                 self.stop.set()
@@ -298,9 +315,17 @@ class Session:
 
     def _uncertain(self):
         self.reason = self.reason or "comfy_cancel_unconfirmed"
-        self.stop.set()
+        # On owner cancellation the foreground unwinds the worker. Do not
+        # turn off the heartbeat while scoped interruption is being settled.
+        if not control.requested():
+            self.stop.set()
 
     def check(self):
+        control.check()
+        self._check_lease()
+        control.check()
+
+    def _check_lease(self):
         self._live()
         if not self._owned() or _foreign(self.path.parent, self.path):
             raise Unavailable("foreign_lease")
@@ -331,10 +356,26 @@ class Session:
                 self.stop.set()
                 raise Unavailable(self.reason) from None
             raise
+        control.check()
         self._live()
         return result
 
+    def _register(self, state):
+        # Committed before the first possible wake. A killed process leaves
+        # a durable unresolved operation; a lost reply is never permission to retry.
+        self.reused = state == b"Running"
+        with control.transaction(write=True) as db:
+            control.check(db)
+            if db is not None:
+                wid = control.workflow_id()
+                db.execute("""INSERT INTO studio_outbound(kind,identity,workflow_id,platform,state)
+                              VALUES ('gpu',?,?,'','sending')""", (self.lease_ref, wid))
+                progress.append(db, wid, "gpu", state="already_running" if self.reused else "wake_requested",
+                                lease_ref=self.lease_ref, lease_started_at=self.acquired)
+        self.registered = True
+
     def open(self):
+        control.check()
         cfg = self.config
         if cfg.gpu_mode != "auto":
             raise Unavailable("off")
@@ -355,7 +396,9 @@ class Session:
         assert_not_in_kmm_dir(cfg.gpu_admission_lock, cfg)
         self.guard = cfg.gpu_lease_dir / ".watchdog.lock"
         self.path = cfg.gpu_lease_dir / (self.lease_id + ".json")
+        control.check()
         self._control("preflight", {b"ready"})
+        control.check()
         self._admit(budget)
         with _locked(self.guard):
             if _foreign(cfg.gpu_lease_dir, self.path):
@@ -370,11 +413,11 @@ class Session:
         self.watch.start()
         self.thread = threading.Thread(target=self._beat, name="studio-lease", daemon=True)
         self.thread.start()
+        with self.close_lock:
+            self._live()
+            self._register(state)
         if state == b"Stopped":
-            progress.emit("gpu", state="wake_requested")
             self._control("start", {b"starting", b"Running"}, timeout=20)
-        else:
-            progress.emit("gpu", state="already_running")
         # A cold worker may finish warming its own engines after HTTP
         # readiness. Draining them still counts against this batch.
         until = min(self.deadline, self.started + 480)
@@ -382,6 +425,7 @@ class Session:
             if _foreign(cfg.gpu_lease_dir, self.path):
                 raise Unavailable("foreign_lease")
             if self._control("ready", {b"starting", b"ready"}) == b"ready":
+                control.check()
                 _idle(cfg, own_lock=True)
                 left = until - time.monotonic()
                 if left <= 0:
@@ -391,8 +435,9 @@ class Session:
                 from .comfy_client import ComfyClient
                 # Stop issuing remote work before the physical lease deadline.
                 reserve = min(60, budget * .2)
-                self.client = ComfyClient(cfg, deadline=self.deadline - reserve, cancelled=self.stop.is_set,
-                                          on_uncertain=self._uncertain)
+                self.client = ComfyClient(cfg, deadline=self.deadline - reserve,
+                                          cancelled=lambda: self.stop.is_set() or self.closed,
+                                          on_uncertain=self._uncertain, can_settle=lambda: not self.closed)
                 progress.emit("gpu", state="ready")
                 return
             self.stop.wait(2)
@@ -400,7 +445,10 @@ class Session:
         raise Unavailable("startup_timeout")
 
     def _watch_deadline(self):
-        interrupted = self.stop.wait(max(0, self.deadline - time.monotonic()))
+        # Reserve time inside the hard cap for controller teardown, even
+        # when the foreground is blocked on an unrelated network call.
+        reserve = min(60, (self.deadline - self.started) * .2)
+        interrupted = self.stop.wait(max(0, self.deadline - reserve - time.monotonic()))
         with self.close_lock:
             if not self.closed:
                 if not interrupted:
@@ -416,27 +464,45 @@ class Session:
         # The watchdog's later shutdown requires separate power evidence.
         try:
             self._cleanup()
-        except Exception:
-            progress.emit("gpu_cleanup", state="failed", error="gpu_cleanup_failed")
-            raise
-        if self.watch is not None:
+            if not self.registered:
+                return
+            if self.wake_sent and not self.wake_confirmed and control.workflow_id():
+                raise Unavailable("wake_unconfirmed")
             try:
                 self.path.lstat()
             except FileNotFoundError:
-                progress.emit("gpu_cleanup", state="released", error=self.reason)
-                progress.emit("gpu_power", state="awaiting_watchdog")
-                return
-            except OSError:
                 pass
-            progress.emit("gpu_cleanup", state="unconfirmed")
+            else:
+                raise Unavailable("lease_cleanup_unconfirmed")
+            state = "released" if self.reused else "awaiting_watchdog" if self.wake_sent else "not_started"
+            with control.transaction(write=True) as db:
+                if db is not None:
+                    control.settle(db, self.lease_ref, kind="gpu")
+                    wid = control.workflow_id()
+                    progress.append(db, wid, "gpu_cleanup", state="released", error=self.reason,
+                                    lease_ref=self.lease_ref)
+                    progress.append(db, wid, "gpu_power", state=state, lease_ref=self.lease_ref,
+                                    lease_started_at=self.acquired, lease_released_at=self.released_at)
+        except Exception:
+            # The private admission fence persists independently of the
+            # workflow process. Do not claim that a failed teardown was safe.
+            progress.emit("gpu_cleanup", state="failed", error="gpu_cleanup_failed")
+            progress.emit("gpu_power", state="cleanup_unconfirmed", lease_ref=self.lease_ref,
+                          lease_started_at=self.acquired, lease_released_at=getattr(self, "released_at", None))
+            control.require_reconcile("gpu_cleanup_unconfirmed")
+            raise
 
     def _cleanup(self):
+        # During normal and cooperative cancellation keep renewing the
+        # lease while the controller verifies termination AND batch cleanup.
+        # A failed controller hands off to its durable remote fence; only
+        # once the local flock is gone can its orphan watchdog reconcile it.
         self.closed = True
-        self.stop.set()
         try:
             if self.watch is not None:
                 self._control("release", {b"released"}, timeout=45)
         finally:
+            self.stop.set()
             try:
                 if hasattr(self, "thread") and self.thread.is_alive():
                     self.thread.join(8)
@@ -452,6 +518,7 @@ class Session:
                 # Truncate only our locked inode, never unlink a shared flock.
                 with self.admission:
                     self.admission.truncate(0)
+                    self.released_at = time.time()
 
     def close(self):
         with self.close_lock:

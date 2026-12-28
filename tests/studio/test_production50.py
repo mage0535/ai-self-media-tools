@@ -2,7 +2,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from content_platform.studio import production, shoot, operations, gpu_worker
 
@@ -30,7 +30,7 @@ class BatchTests(TestCase):
 
         def stages(index):
             events.append(("text", index))
-            session = yield
+            session = yield Mock(spec=shoot.Film, complete=True)
             self.assertEqual(session, "exclusive")
             events.append(("gpu", index))
             yield
@@ -38,7 +38,7 @@ class BatchTests(TestCase):
             return index
 
         cfg = SimpleNamespace(max_concurrent=3)
-        with patch.object(production, "batch_session", lease):
+        with patch.object(production, "batch_session", lease), patch.object(production, "run_rounds"):
             jobs = [production.produce(cfg, stages(i), True) for i in range(11)]
             self.assertEqual(production.run_batch(cfg, jobs), list(range(11)))
         self.assertEqual(events[:11], [("text", i) for i in range(11)])
@@ -111,8 +111,8 @@ class BatchTests(TestCase):
         order = []
         def stages(kind):
             order.append(kind)
-            gpu = yield
-            self.assertEqual(gpu.reason, "not_configured")
+            gpu = yield Mock(spec=shoot.Film, complete=True) if kind == "video" else None
+            self.assertEqual(gpu.reason, "not_configured" if kind == "video" else "")
             yield
             order.append("finish")
             return {"ok": True, "gate_passed": True, "job_id": kind, "assets": {}}
@@ -129,6 +129,7 @@ class BatchTests(TestCase):
         from content_platform.studio.config import load_studio_config
         cfg = load_studio_config(workspace_dir=self.enterContext(TemporaryDirectory()), env={"STUDIO_GPU_MODE": "auto"})
         self.enterContext(patch.object(operations, "_preflight", return_value=""))
+        self.enterContext(patch.object(production, "run_rounds"))
         with patch.object(operations, "current_strategy", return_value={"calendar": dict.fromkeys(
                 operations.DAYS, slots), "version": 4}), patch.object(
                 operations, "build_video_pack", side_effect=lambda *a, **kw: production.Production(stages("video"))), patch.object(

@@ -389,6 +389,27 @@ class PetSafetyGate:
         return GateResult(name="pet_safety", passed=passed, score=score, findings=findings, hints=hints)
 
 
+# Generated editorial copy has no authenticated first-person testimony.
+# A model-supplied link, quote or "verified" flag cannot authorize such claims.
+_PERSONAL = re.compile(
+    r"我(?:们)?(?:上周|上星期|昨天|前天|前几天|最近|上个月|曾经?|刚刚?|亲自|实际|亲身)"
+    r"(?:在[^。！？\n]{1,12})?(?:帮|替|给|做|试|测|用|遇到|整理|处理|花了|查了)|"
+    r"我(?:们)?(?:帮|替|给)(?:一个|一位|我的)?(?:朋友|同事|客户|邻居|家人)|"
+    r"(?:亲测|亲身体验|本人实测)|我(?:们)?(?:实测|试了|用了|只用|耗时|花了)"
+    r"(?:不到|约|只要|近)?[零〇一二三四五六七八九十百两半\d.]+(?:个)?(?:秒|分钟|小时|天)"
+)
+
+
+def unsupported_testimony(text: str) -> bool:
+    return bool(_PERSONAL.search(re.sub(r"[\s*_>\x60]+", "", unicodedata.normalize("NFKC", text))))
+
+
+def opening_text(text: str) -> str:
+    """Use exactly the same visible characters during generation, repair and review."""
+    lead = re.sub(r"(?m)^#{1,6}[ \t]+.*$|!\[[^\]]*\]\([^)]+\)|https?://\S+", "", _without_disclosure(text))
+    return re.sub(r"[\s*_>\x60]+", " ", lead).strip()
+
+
 class PlainLanguageGate:
     """Require a useful opening and flag dense, unexplained engineering vocabulary."""
 
@@ -413,6 +434,13 @@ class PlainLanguageGate:
         r"stuck|confused|want|need|save|skip|fix|avoid|faster|easier|stop|turn .{1,14} into)\b", re.I,
     )
 
+    @classmethod
+    def has_hook(cls, text: str) -> bool:
+        window = opening_text(text)[:30]
+        if re.match(r"^你(?:想)?知道吗[?？]", window):
+            return False
+        return bool(cls._benefit.search(window) or re.search(r"[\w\u3400-\u9fff].{3,}[?？]", window))
+
     def _unknown(self, text: str) -> list[int]:
         positions = []
         for match in self._jargon.finditer(text):
@@ -433,11 +461,10 @@ class PlainLanguageGate:
         if platform == "juejin":
             return GateResult("plain_language", True, 100)
         # Heading text, filenames, tracking URLs and the disclosure cannot stand in for a spoken or written lead.
-        lead = text if opening is None else opening
-        lead = re.sub(r"(?m)^#{1,6}[ \t]+.*$|!\[[^\]]*\]\([^)]+\)|https?://\S+", "", lead)
-        lead = re.sub(r"[\s*_>\x60]+", " ", lead).strip()
+        opening = text if opening is None else opening
+        lead = opening_text(opening)
         findings, hints = [], []
-        if not self._benefit.search(lead[:30]) and not re.search(r"[\w\u3400-\u9fff].{3,}[?？]", lead[:30]):
+        if not self.has_hook(opening):
             findings.append({"kind": "missing_opening_hook"})
             hints.append("正文或第一句旁白前30字直接写具体困扰、好奇的问题或读者能得到的好处。")
         prose = re.sub(r"https?://\S+|!\[[^\]]*\]\([^)]+\)", "", text)
@@ -491,6 +518,12 @@ def run_all_gates(
         results["plain_language"] = PlainLanguageGate().audit(
             working, platform=platform, opening=opening, titles=titles,
         )
+    if platform in {"master", "juejin", "wechat", "zhihu", "xiaohongshu"}:
+        if unsupported_testimony("\n".join([*titles, working])):
+            results["authenticity"] = GateResult(
+                "authenticity", False, 0, [{"kind": "unsupported_personal_claim"}],
+                ["删除无凭证的个人经历、亲测结果和耗时。请明确标为模拟案例并用第三人称说明。"],
+            )
     if pillar == "douyin_pet" or platform == "douyin_pet":
         results["pet_safety"] = pet_gate.audit(working)
 
@@ -659,6 +692,8 @@ def audit_xhs_delivery(config, *, bundle, spec, cards, offline_only=False):
     report = run_all_gates(spec["body"], platform=platform, min_chars=30, auto_fix_disclosures=False,
                            blocklist_file=config.pii_blocklist_file, titles=spec["titles"])
     errors = []
+    if unsupported_testimony(json.dumps(spec, ensure_ascii=False)):
+        errors.append("unsupported_personal_claim")
     language = PlainLanguageGate().audit_cards(spec)
     _merge(report, "card_language", [i["kind"] for i in language.findings], hints=language.hints)
     if not book["min_images"] <= len(cards) == len(spec["cards"]) <= book["max_images"]:

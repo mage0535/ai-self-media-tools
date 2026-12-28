@@ -53,7 +53,7 @@ _ACTION = re.compile(
     r"\b(?:tap|turn|point|slide|push|pull|lift|lower|tilt|pick|move|press|flip|hold|place|set|open|"
     r"close|take|raise|drop|unfold|fold|nod|smile|frown|pause|reach|stretch|touch|sniff|step|walk|"
     r"lean|glance|look|grip|curl|roll|pair|zip|trace|stack|spread|sweep|spin|tuck|sort|pack|unzip|"
-    r"circle|shift|pinch|tug|separate|align|rotate|guide|jump|paw|rub|shake|carry|"
+    r"carries|hoist|circle|shift|pinch|tug|separate|align|rotate|guide|jump|paw|rub|shake|carry|"
     r"read|write|sign|wave|kneel|remove|scoop|squeeze|pour|stir|cut|swipe|scan|arrange|cover|draw|wrap|run|"
     r"brush|tie|bite|drag|reveal|swing|check|swap|count|dig|wipe|test)(?:s|es)?\b", re.I,
 )
@@ -90,18 +90,26 @@ def instructions(platform: str, *, embedded_anchor: bool = False) -> str:
     limit = "six English words" if platform in ENGLISH else "ten Chinese characters"
     solution = ("a safe, repeatable pet care demonstration without mentioning AI"
                 if platform == "douyin_pet" else "an AI demonstration with AI named in the third narration")
+    if embedded_anchor:
+        anchor += ("Give each scene a motion object with prop_id (one concrete English noun or snake_case "
+                   "noun phrase, no numbers), action (one of " + ", ".join(_VERBS) + "), start_state and end_state "
+                   "(different short place or pose phrases, no verbs, no leading from/to). "
+                   "Use the same prop noun (underscores become spaces) and literal start_state in prompt. "
+                   "For example, a suitcase on the floor has prop_id suitcase, action lift, "
+                   "start_state the floor, end_state shoulder height. "
+                   "Use a single actor, the same adult presenter throughout. ")
     return (
         "Use five acts in order. Show a visible conflict within three seconds. "
         f"Begin narration with a direct question of at most {limit} ending in a question mark. "
         f"Act out the practical problem, show {solution}, then compare the result and show relief. "
         "Close with a question specific to this account and example. "
-        f"{anchor}Each action must be a single short English sentence with ONE large visible physical movement "
+        f"{anchor}Use ONE large visible physical movement "
         "from the initial pose to a specific, stable target. Show a distinct halfway state, no extra gestures, "
-        "blinking or camera moves. Use a simple present-tense physical verb. "
+        "blinking or camera moves. "
         "The first and penultimate scenes each need at least four seconds of narration for a full movement. "
         "In prompt describe the initial still pose and its concrete prop in English. "
-        "Repeat the prop noun verbatim in action with a visible verb such as taps, lifts, turns, opens or points. "
-        "Use the provided cast and location without restating appearance. Describe visuals only. "
+        + ("" if embedded_anchor else "Repeat the prop noun verbatim in one English action sentence with a visible verb. ")
+        + "Use the provided cast and location without restating appearance. Describe visuals only. "
         "Never request readable writing, labels, captions, symbols, displays with text or dialogue. "
         "Use English letters, spaces, commas, apostrophes, hyphens and periods only for prompt and action."
     )
@@ -111,8 +119,85 @@ class StoryboardError(ValueError):
     """Only developer-defined field paths and reason codes may reach a correction request."""
 
     def __init__(self, code: str, field: str, reason: str):
+        self.code, self.field, self.reason = code, field, reason
         super().__init__(f"{code} {field} {reason}")
         self.storyboard_issues = []
+
+
+# The production contract is a deterministic movement between two positions.
+# Only verbs that fit this grammar can be selected by an untrusted planner.
+_VERBS = {v: v + "s" for v in (
+    "lift", "hoist", "lower", "move", "slide", "rotate", "pull", "swing", "tilt",
+    "guide", "roll", "drag", "turn", "raise", "shift", "sweep", "spin", "unfold",
+)}
+_VERBS.update(push="pushes", carry="carries")
+_VISUAL = str.maketrans({"’": "'", "‘": "'", "–": "-", "‑": "-"})
+
+
+def clean_visual(value):
+    if not isinstance(value, str):
+        return value
+    value = value.strip()
+    if value.startswith("“") and value.endswith("”"):
+        value = value[1:-1].strip()
+    return re.sub(r" +", " ", value.translate(_VISUAL))
+
+
+def _heads(pose):
+    # Legacy editorial shots have no explicit prop id. Ignore an adjective
+    # shared only as a modifier of two different objects.
+    return {word.removesuffix("s") for word in re.findall(
+        r"\b([a-z]{3,})(?=$|[,.]| (?:next|at|on|in|by|for|of|between|beside|with|over|under|near|"
+        r"above|alongside|and|to|lying|resting|held|partly|high|far|low|from|inside|out|behind|opposite|"
+        r"rests|upright|is|sits|stands|lays|beneath|against|zipper|close|facing|across|positioned|"
+        r"placed|balanced|held|flat|set|lies|onto|above|visible|ready|just|directly|still|poised|nearby)\b)",
+        pose.lower())}
+
+
+def compile_motion(raw, pose, platform, index):
+    """Return validated motion, compiled direction and every independent field failure."""
+    prefix = f"scenes[{index}].motion"
+    if not isinstance(raw, dict):
+        return None, None, [StoryboardError("invalid_motion", prefix, "expected_object")]
+    motion = {key: clean_visual(raw.get(key)) for key in ("prop_id", "action", "start_state", "end_state")}
+    errors = []
+
+    def error(key, reason):
+        errors.append(StoryboardError("invalid_motion", f"{prefix}.{key}", reason))
+
+    prop, verb = motion["prop_id"], motion["action"]
+    if isinstance(verb, str):
+        forms = {present: base for base, present in _VERBS.items()}
+        verb = motion["action"] = forms.get(verb.lower(), verb.lower())
+    pose = pose.casefold() if isinstance(pose, str) else ""
+    if not isinstance(prop, str) or len(prop) > 48 or not re.fullmatch(r"[a-z]+(?:_[a-z]+){0,3}", prop):
+        error("prop_id", "concrete_english_noun_required")
+    else:
+        noun = prop.replace("_", " ")
+        if (_FORBIDDEN.search(noun) or not re.search(r"\b" + re.escape(noun) + r"\b", pose)
+                or noun.split()[-1].removesuffix("s") not in _heads(pose)):
+            error("prop_id", "use_exact_prop_in_initial_pose")
+    if not isinstance(verb, str) or verb not in _VERBS:
+        error("action", "choose_single_supported_action")
+    for key in ("start_state", "end_state"):
+        state = motion[key]
+        if isinstance(state, str):
+            state = motion[key] = clean_visual(state.replace("_", " "))
+        if (not isinstance(state, str) or not re.fullmatch(r"[A-Za-z][A-Za-z '-]{1,59}", state)
+                or _FORBIDDEN.search(state) or _has_motion(state)
+                or re.search(r"^(?:from|to)\b|\b(?:while|then|after|before|and|blinks?|winks?)\b", state, re.I)):
+            error(key, "use_short_stationary_position")
+        elif key == "start_state" and not re.search(r"\b" + re.escape(state.casefold()) + r"\b", pose):
+            error(key, "repeat_start_position_in_prompt")
+    start, end = motion["start_state"], motion["end_state"]
+    if isinstance(start, str) and isinstance(end, str):
+        positions = {re.sub(r"^(the|an?) ", "", x.lower()).replace("-", " ") for x in (start, end)}
+        if len(positions) == 1:
+            error("end_state", "position_must_change")
+    if errors:
+        return None, None, errors
+    actor = "The owner" if platform == "douyin_pet" else "The presenter"
+    return motion, f"{actor} {_VERBS[verb]} the {noun} from {start} to {end}", []
 
 
 def _has_motion(clause: str) -> bool:
@@ -128,16 +213,30 @@ def _has_motion(clause: str) -> bool:
                 or (stem[-1:] == stem[-2:-1] and _ACTION.fullmatch(stem[:-1])))
 
 
+def check_visual(field, part, prefix):
+    if not isinstance(part, str):
+        reason = "expected_string"
+    elif not 10 <= len(part) <= 360:
+        reason = f"length_{len(part)}_outside_10_to_360"
+    elif not re.match("[a-zA-Z]", part):
+        reason = "expected_initial_english_letter"
+    elif not re.fullmatch(r"[a-zA-Z ',.-]+", part):
+        reason = "unsupported_visual_character"
+    else:
+        reason = ""
+    if reason:
+        raise StoryboardError("unsafe_visual_direction", prefix + "." + field, reason)
+    if _FORBIDDEN.search(part):
+        raise StoryboardError("unsafe_visual_direction", prefix + "." + field, "remove_text_dialogue_or_identity_change")
+
+
 def _direction(scene: dict, act: str, bible: dict, index: int) -> dict:
     pose, action, anchor = scene.get("prompt"), scene["action"], scene.get("anchor")
     prefix = f"scenes[{index}]"
     if not isinstance(anchor, str) or not 2 <= len(anchor.strip()) <= 56 or anchor not in scene["narration"]:
         raise StoryboardError("missing_narration_anchor", prefix + ".anchor", "use_exact_spoken_phrase_length_2_to_56")
     for field, part in (("prompt", pose), ("action", action)):
-        if not isinstance(part, str) or not re.fullmatch(r"[a-zA-Z][a-zA-Z ',.-]{9,359}", part):
-            raise StoryboardError("unsafe_visual_direction", prefix + "." + field, "english_visual_phrase_length_10_to_360")
-        if _FORBIDDEN.search(part):
-            raise StoryboardError("unsafe_visual_direction", prefix + "." + field, "remove_text_dialogue_or_identity_change")
+        check_visual(field, part, prefix)
     clauses = re.split(r",|\b(?:and|while|before|after)\b", action, flags=re.I)
     if (re.search(r"\.\s*[a-z]|\b(?:then|afterwards|blinks?|winks?|twitch\w*|perks? up|ear flick\w*)\b", action, re.I)
             or sum(_has_motion(clause) for clause in clauses) > 1):
@@ -147,7 +246,7 @@ def _direction(scene: dict, act: str, bible: dict, index: int) -> dict:
     def nouns(text):
         return {w.removesuffix("s") for w in re.findall("[a-z]{3,}", text.lower())}
 
-    shared = nouns(pose) & nouns(action)
+    shared = _heads(pose) & nouns(action)
     shared -= nouns("the and with from into she him his her their that this over next then near under "
                     "adult woman man person host cook owner shopper traveler presenter worker cat dog")
     if not _ACTION.search(action) or not shared:
@@ -205,6 +304,9 @@ def _digest(story: dict, platform: str) -> str:
     # Ignore timing and render evidence added by later stages.
     keys = ("scene", "act", "headline", "narration", "mistake", "correction", "anchor", "prompt",
             "action", "i2v", "keyframe_prompt", "motion_prompt", "negative_prompt", "hook_seconds")
+    # Preserve existing signed briefs that predate structured motion.
+    if any("motion" in scene for scene in story["scenes"]):
+        keys += ("motion",)
     data = [platform, story["bible"], [[s.get(k) for k in keys] for s in story["scenes"]]]
     return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
@@ -216,6 +318,44 @@ def validate(story: dict, platform: str) -> None:
         raise ValueError("director_plan_changed")
 
 
+def speech_issues(platform, title, lines):
+    """Index all speech errors before spending the one repair call."""
+    errors = []
+
+    def issue(code, index, reason):
+        errors.append(StoryboardError(code, f"scenes[{index}].narration", reason))
+
+    try:
+        check_invitation(platform, lines)
+    except ValueError:
+        for i, line in enumerate(lines):
+            try:
+                check_invitation(platform, [line])
+            except ValueError:
+                issue("platform_cta_mismatch", i, "use_account_invitation")
+        if not errors:
+            issue("platform_cta_mismatch", len(lines) - 1, "use_account_invitation")
+    gate = PlainLanguageGate()
+    if not gate.audit("\n".join(lines), platform=platform, titles=[title]).passed:
+        before = len(errors)
+        if gate._jargon.search(title):
+            errors.append(StoryboardError("plain_language_required", "title", "remove_jargon"))
+        for i, line in enumerate(lines):
+            if gate._unknown(line) or (not i and not gate.has_hook(line)):
+                issue("plain_language_required", i, "use_plain_language")
+        if len(errors) == before:
+            issue("plain_language_required", 0, "use_plain_language")
+    hook = re.match(r"([^?？.!。！]+)[?？]", lines[0])
+    if not hook or (len(hook[1].split()) > 6 if platform in ENGLISH else len(hook[1]) > 10):
+        issue("opening_must_fit_hook", 0, "short_opening_question")
+    if not re.search(r"[?？]", lines[-1]) or (platform == "bilibili" and not all(
+            word in lines[-1] for word in ("弹幕", "三连"))):
+        issue("specific_invitation_required", len(lines) - 1, "end_with_specific_question")
+    if platform != "douyin_pet" and not re.search(r"(?<![a-z])AI(?![a-z])|人工智能", lines[2], re.I):
+        issue("ai_solution_required", 2, "name_ai_in_solution")
+    return errors
+
+
 def direct(story: dict, platform: str) -> dict:
     """Return a fresh, serializable plan. Re-entry must preserve the approved directions."""
     if "director_digest" in story:
@@ -225,21 +365,20 @@ def direct(story: dict, platform: str) -> dict:
     if len(scenes) not in ((5, 6) if platform == "bilibili" else (5,)):
         raise ValueError("five_acts_required")
     lines = [s["narration"] for s in scenes]
-    check_invitation(platform, lines)
-    if not PlainLanguageGate().audit("\n".join(lines), platform=platform, titles=[story["title"]]).passed:
-        raise ValueError("plain_language_required")
-    hook = re.match(r"([^?？.!。！]+)[?？]", lines[0])
-    if not hook or (len(hook[1].split()) > 6 if platform in ENGLISH else len(hook[1]) > 10):
-        raise ValueError("opening_must_fit_hook")
-    if not re.search(r"[?？]", lines[-1]) or (platform == "bilibili" and not all(
-            word in lines[-1] for word in ("弹幕", "三连"))):
-        raise ValueError("specific_invitation_required")
-    if platform != "douyin_pet" and not re.search(r"(?<![a-z])AI(?![a-z])|人工智能", lines[2], re.I):
-        raise ValueError("ai_solution_required")
+    speech = speech_issues(platform, story["title"], lines)
+    if speech:
+        raise speech[0]
     if not all(isinstance(s.get("action"), str) for s in scenes):
         raise ValueError("missing_action")
     if len({s["action"].casefold() for s in scenes}) != len(scenes):
         raise ValueError("repeated_motion")
+    for i, scene in enumerate(scenes):
+        if "motion" in scene:
+            motion, action, issues = compile_motion(scene["motion"], scene["prompt"], platform, i)
+            if issues:
+                raise issues[0]
+            if action != scene["action"] or motion != scene["motion"]:
+                raise StoryboardError("invalid_motion", f"scenes[{i}].motion", "compiled_action_mismatch")
     bible = bible_for(platform, story.get("topic", story["title"]))
     acts = ["hook", "pain"] + ["solution"] * (len(scenes)-4) + ["payoff", "cta"]
     directed = [_direction(scene, act, bible, i)

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
 
+from . import control
 from .config import (
     StudioConfig,
     assert_not_in_kmm_dir,
@@ -53,26 +55,36 @@ def sync_to_onedrive(
         str(src),
         remote_dest,
         "--immutable",
+        "--retries", "1",
+        "--low-level-retries", "1",
         "--transfers",
         "6",
         "--checkers",
         "8",
         "--create-empty-src-dirs",
     ]
-    try:
-        proc = subprocess.run(copy_cmd, capture_output=True, text=True, timeout=120, check=False)
-    except subprocess.TimeoutExpired:
-        return {"synced": False, "reason": "rclone_copy_timeout", "remote_path": remote_dest}
-    if proc.returncode != 0:
-        return {
-            "synced": False,
-            "reason": f"rclone_copy_failed:{proc.returncode}",
-            "remote_path": remote_dest,
-        }
-
     expected = ({p.relative_to(src).as_posix(): p.stat().st_size for p in src.rglob("*") if p.is_file()}
                 if src.is_dir() else {src.name: src.stat().st_size})
-    return _compare_listing(base_cmd, remote_dest, expected)
+    key = hashlib.sha256(remote_dest.encode()).hexdigest()
+    local_receipt = src / "receipt.json"
+    manifest = {"folder": safe_subpath, "sizes": expected}
+    if local_receipt.is_file():
+        manifest["receipt_digest"] = hashlib.sha256(local_receipt.read_bytes()).hexdigest()
+    control.begin_send("cloud", key, manifest=manifest)
+    try:
+        proc = subprocess.run(copy_cmd, capture_output=True, text=True, timeout=120, check=False)
+        reason = f"rclone_copy_failed:{proc.returncode}" if proc.returncode else ""
+    except (subprocess.TimeoutExpired, OSError):
+        reason = "rclone_copy_timeout"
+    # Drain the current immutable copy, then list even on cancellation. Never retry a partial copy.
+    result = _compare_listing(base_cmd, remote_dest, expected)
+    if reason:
+        result.update(synced=False, reason=reason, reconcile_required=True)
+    elif result["synced"]:
+        with control.transaction(write=True) as db:
+            if db is not None:
+                control.settle(db, key, kind="cloud")
+    return result
 
 
 def _compare_listing(base_cmd, remote_dest, expected):

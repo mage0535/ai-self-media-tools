@@ -101,6 +101,9 @@ _BROWSER_QUEUE: queue.Queue[tuple[Callable[[Any], Any], queue.Queue[tuple[bool, 
 _BROWSER_THREAD: threading.Thread | None = None
 
 
+from . import control
+
+
 def _browser_worker_loop(q: queue.Queue[Any], idle_timeout_s: float = 180.0) -> None:
     pw_ctx = None
     browser = None
@@ -120,7 +123,7 @@ def _browser_worker_loop(q: queue.Queue[Any], idle_timeout_s: float = 180.0) -> 
                 browser = pw_ctx.chromium.launch(headless=True, args=["--no-sandbox"])
             res = fn(browser)
             reply_q.put((True, res))
-        except Exception as exc:
+        except (Exception, control.Cancelled) as exc:
             reply_q.put((False, exc))
             if browser is not None:
                 try:
@@ -161,8 +164,13 @@ def run_in_browser(fn: Callable[[Any], Any], *, timeout: float = 120.0) -> Any:
             _BROWSER_THREAD.start()
         q = _BROWSER_QUEUE
     reply_q: queue.Queue[tuple[bool, Any]] = queue.Queue(maxsize=1)
-    q.put((fn, reply_q))
-    ok, val = reply_q.get(timeout=timeout)
+    expired = threading.Event()
+    q.put((control.guard_browser(fn, expired), reply_q))
+    try:
+        ok, val = reply_q.get(timeout=timeout)
+    except queue.Empty:
+        expired.set()
+        raise
     if not ok:
         raise val
     return val

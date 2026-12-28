@@ -11,6 +11,7 @@ from .delivery import (
     CST,
     DRAFTS,
     XHS,
+    LocalApproval,
     archive,
     draft_link,
     gate_summary,
@@ -18,7 +19,7 @@ from .delivery import (
     remember,
 )
 from .metrics import import_metrics
-from . import gates, gpu_worker, production, progress
+from . import checkpoints, control, gates, gpu_worker, production, progress
 from .runtime import assert_in_workspace, get_logger
 
 _LOG = get_logger("studio.operations")
@@ -142,7 +143,7 @@ def video_delivery(config, ledger, *, topic, platform="douyin_pet", sync_onedriv
     return _deliver_video(config, ledger, pack, topic, platform, sync_onedrive)
 
 
-def _deliver_video(config, ledger, pack, topic, platform, sync_onedrive):
+def _deliver_video(config, ledger, pack, topic, platform, sync_onedrive, *, _defer_send=False):
     if (pack.get("ok")
             and (pack.get("render_backend") != "digital_24g_wan22"
                  or type(pack.get("i2v_shots_count")) is not int or pack["i2v_shots_count"] != 2
@@ -192,26 +193,30 @@ def _deliver_video(config, ledger, pack, topic, platform, sync_onedrive):
             ref = Path(media["path"])
             if ref.is_absolute() or ".." in ref.parts or "jianying_draft/" + ref.as_posix() not in files:
                 raise ValueError("unresolved draft asset")
-    pack.update(archive(config, ledger, job_id=jid, platform=platform, topic=topic,
-                        title=pack["paste_summary"]["title"], date=pack["date"], status=pack["status"],
-                        gates=score, summary=pack["paste_summary"], files=files, sync=sync_onedrive,
-                        visual_recipe=pack["visual_recipe"],
-                        checks={**pack["qc"], **gpu_worker.telemetry(pack), "cover_score": pack["poster"]["score"],
-                                "fallback_reason": pack["video"]["fallback_reason"],
-                                "evidence_sha256": pack["evidence_sha256"],
-                                **{key: pack[key] for key in ("outro_qr_embedded", "outro_qr_size",
-                                                              "outro_duration_s", "outro_evidence") if key in pack},
-                                "strategy_version": pack.get("strategy_version"),
-                                "renderer": pack["renderer"], "voice": pack["voice"], "bgm": pack["bgm"],
-                                "transitions": pack["transitions"], "probe": pack["probe"]}))
-    if sync_onedrive:
-        pack["acceptance"] = gates.acceptance(platform, files, score, video=pack,
-                                              proof=pack["archive_status"] == "verified")
-        if not pack["acceptance"]["passed"]:
-            pack.update(ok=False, status="pending", error="handoff_unverified")
-    ledger.record_delivery(job_id=jid, platform=platform, mode=pack["mode"], status=pack["status"],
-                           artifact_path=pack["paste_card_path"], remote_path=pack["onedrive_sync"].get("remote_path", ""))
-    return pack
+    def send_video():
+        control.check()
+        pack.update(archive(config, ledger, job_id=jid, platform=platform, topic=topic,
+                            title=pack["paste_summary"]["title"], date=pack["date"], status=pack["status"],
+                            gates=score, summary=pack["paste_summary"], files=files, sync=sync_onedrive,
+                            visual_recipe=pack["visual_recipe"],
+                            checks={**pack["qc"], **gpu_worker.telemetry(pack), "cover_score": pack["poster"]["score"],
+                                    "fallback_reason": pack["video"]["fallback_reason"],
+                                    "evidence_sha256": pack["evidence_sha256"],
+                                    **{key: pack[key] for key in ("outro_qr_embedded", "outro_qr_size",
+                                                                  "outro_duration_s", "outro_evidence") if key in pack},
+                                    "strategy_version": pack.get("strategy_version"),
+                                    "renderer": pack["renderer"], "voice": pack["voice"], "bgm": pack["bgm"],
+                                    "transitions": pack["transitions"], "probe": pack["probe"]}))
+        if sync_onedrive:
+            pack["acceptance"] = gates.acceptance(platform, files, score, video=pack,
+                                                  proof=pack["archive_status"] == "verified")
+            if not pack["acceptance"]["passed"]:
+                pack.update(ok=False, status="pending", error="handoff_unverified")
+        ledger.record_delivery(job_id=jid, platform=platform, mode=pack["mode"], status=pack["status"],
+                               artifact_path=pack["paste_card_path"], remote_path=pack["onedrive_sync"].get("remote_path", ""))
+        return pack
+
+    return LocalApproval(files, send_video) if _defer_send else send_video()
 
 
 def _annotate(ledger, job_id, slot):
@@ -298,9 +303,14 @@ def _preflight(config, platforms, *, zhihu_topic=None, evidence_urls=(), topic_v
     return ""
 
 
-def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evidence_urls=(), topic_version="") -> dict:
+def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evidence_urls=(), topic_version="",
+                 mode=None, resume_from=None, accounts=None) -> dict:
     if scope not in ("today", "all"):
         raise ValueError("unknown scope")
+    control.check()
+    mode = mode or ("acceptance" if scope == "all" else "daily")
+    if mode not in ("acceptance", "daily") or (scope != "all" and (mode != "daily" or resume_from or accounts)):
+        raise ValueError("invalid workflow mode")
     strategy = current_strategy(config, ledger)
     calendar = strategy["calendar"]
     weekday = DAYS[datetime.now(CST).weekday()]
@@ -322,7 +332,7 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
             slots.append({**idea, **strategy["styles"][pillar], "platform": platform, "time": ""})
     deferred = config.gpu_mode == "auto"
 
-    strict_batch = deferred and scope == "all"
+    strict_batch = deferred and mode == "acceptance"
     topic = topic.strip()
     external = bool(topic or evidence_urls or topic_version)
     progress.emit("preflight", state="started")
@@ -334,7 +344,8 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
         config = replace(config, require_wan_motion=True)
         zhihu_topic = topic if external else next(
             (s.get("topic", "") for s in slots if s["platform"] == "zhihu"), "")
-        problem = (_preflight(config, {slot["platform"] for slot in slots}, zhihu_topic=zhihu_topic,
+        targets = set(accounts) if mode == "daily" and resume_from and accounts else {s["platform"] for s in slots}
+        problem = (_preflight(config, targets, zhihu_topic=zhihu_topic,
                               evidence_urls=evidence_urls, topic_version=topic_version, external=external)
                    if deferred else "wan_motion_required")
     else:
@@ -344,6 +355,8 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
                 problem = "zhihu_evidence_required"
         elif any(not zhihu_source_ready(config, s.get("topic", "")) for s in slots if s["platform"] == "zhihu"):
             problem = "zhihu_evidence_required"
+    if not problem and not deferred and mode == "acceptance":
+        problem = "wan_motion_required"
     if problem:
         progress.emit("preflight", state="blocked", error=problem)
         items = [dict(platform=s["platform"], time=s["time"], ok=False,
@@ -353,7 +366,29 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
     progress.emit("preflight", state="ready")
     sources = tuple(evidence_urls)
 
+    cached = {}
+    if scope == "all" and deferred:
+        try:
+            slots, cached = checkpoints.plan(
+                slots, strategy=strategy, topic=topic, sources=sources, version=topic_version, use_llm=use_llm,
+                mode=mode, resume_from=resume_from, accounts=accounts)
+        except ValueError as exc:
+            reason = str(exc) if str(exc).startswith("checkpoint_") else "checkpoint_invalid"
+            progress.emit("checkpoint", state="blocked", error=reason)
+            return dict(ok=False, mode=mode, scope=scope, error=reason, items=[], succeeded=0)
+    elif resume_from or accounts:
+        raise ValueError("checkpoint_requires_batch")
+    for slot in slots:
+        control.account(slot["platform"], ok=False)
+
     def prepare_slot(slot):
+        control.check()
+        if scope == "all" and deferred:
+            with checkpoints.bind(slot["platform"], cached):
+                return _prepare_slot(slot)
+        return _prepare_slot(slot)
+
+    def _prepare_slot(slot):
         platform = slot["platform"]
         override = external and platform != "douyin_pet"
         subject = (topic if override else slot["topic"]).strip()
@@ -436,7 +471,39 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
             ordered = sorted(jobs, key=lambda entry: priority.get(
                 entry[1]["platform"], 3 if entry[1]["platform"] in VIDEO_PLATFORMS else 4))
         production.run_batch(config, list(dict.fromkeys(job[-1] for job in ordered)))
+    approvals = {}
+    if strict_batch:
+        # Stage the real local gates once. No external write is reachable during preparation.
+        for item, slot, subject, work in jobs:
+            control.check()
+            platform = slot["platform"]
+            try:
+                if work.error or not work.result:
+                    raise ValueError("local_generation_failed")
+                bundle = work.result
+                if platform in VIDEO_PLATFORMS:
+                    approval = _deliver_video(config, ledger, bundle, subject, platform, True, _defer_send=True)
+                elif bundle.get("gate_passed"):
+                    approval = push_platform_draft(platform, bundle, config, ledger=ledger, _defer_send=True)
+                else:
+                    approval = {"error": "content_gate_failed"}
+                if not isinstance(approval, LocalApproval):
+                    item.update(status="blocked", error=approval.get("error") or "local_review_failed")
+                else:
+                    approvals[platform] = approval
+            except Exception as exc:
+                item.update(status="failed", error=work.error or type(exc).__name__)
+        if (len(approvals) != 11 or not all(a.intact() for a in approvals.values()) or not authorization_current()
+                or current_strategy(config, ledger)["version"] != strategy["version"]):
+            progress.emit("local_review", state="blocked", error="batch_local_gate_failed")
+            for item in items:
+                item.setdefault("status", "blocked")
+                item.setdefault("error", "batch_local_gate_failed")
+            return dict(ok=False, scope=scope, mode=mode, strategy_version=strategy["version"],
+                        total=len(items), succeeded=0, items=items, error="batch_local_gate_failed")
+        progress.emit("local_review", state="passed", total=len(approvals))
     for item, slot, subject, work in jobs:
+        control.check()
         if deferred and work.error is not None:
             item.update(status="failed", error=work.error)
             progress.emit("delivery", state="blocked", platform=slot["platform"], error=work.error)
@@ -449,7 +516,8 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
         progress.emit("delivery", state="started", platform=platform)
         try:
             if platform in VIDEO_PLATFORMS:
-                result = _deliver_video(config, ledger, work.result, subject, platform, True) if deferred else work
+                result = (approvals[platform].deliver() if strict_batch else
+                          _deliver_video(config, ledger, work.result, subject, platform, True) if deferred else work)
                 jid = result["job_id"]
             else:
                 bundle = work.result if deferred else work
@@ -460,7 +528,8 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
                     remember(ledger, dict(job_id=jid, platform=platform, title="内容拦截", gates=failed,
                                           status="blocked", archive_status="blocked"))
                 else:
-                    result = push_platform_draft(platform, bundle, config, ledger=ledger)
+                    result = (approvals[platform].deliver() if strict_batch else
+                              push_platform_draft(platform, bundle, config, ledger=ledger))
             item.update(job_id=jid, content_id=jid, gates=_annotate(ledger, jid, slot),
                         external_id=_external_id(platform, result.get("external_id")))
             if platform in DRAFTS:
@@ -472,7 +541,7 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
             item.update(gpu_worker.telemetry(result if platform in VIDEO_PLATFORMS
                                              else bundle.get("assets", {}).get(platform, {})))
             item.update({k: result[k] for k in ("status", "draft_url", "paste_summary", "archive_status", "error",
-                                                  "visual_recipe", "original_job_id", "reconcile_required") if k in result})
+                                                  "visual_recipe", "original_job_id", "reconcile_required", "storyboard_issues") if k in result})
             if platform in VIDEO_PLATFORMS and result.get("error") == "narration:speech_duration_out_of_range":
                 timing = result.get("tts", {})
                 if timing.get("seconds"):
@@ -485,11 +554,18 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
             item["ok"] = bool(verified and result.get("platform", platform) == platform
                               and result.get("ok") is True and result.get("archive_status") == "verified"
                               and not result.get("dry_run") and not result.get("offline_only"))
+            control.account(platform, **{k: v for k, v in item.items() if k in (
+                "ok", "content_id", "status", "archive_status", "external_id", "readback_verified")})
             progress.emit("delivery", state="verified" if item["ok"] else "blocked", platform=platform,
                           content_id=jid)
         except Exception as exc:
             _LOG.warning("workflow failed account=%s error=%s", platform, type(exc).__name__)
             item.update(status="failed", error=type(exc).__name__)
             progress.emit("delivery", state="failed", platform=platform, error=item["error"])
-    return {"ok": all(i["ok"] for i in items), "scope": scope, "strategy_version": strategy["version"],
+    ok = bool(items) and all(i["ok"] for i in items)
+    outcome = ("resumed_11" if resume_from else "single_11") if ok and strict_batch else (
+        "daily_complete" if ok else "partial" if any(i["ok"] for i in items) else "failed")
+    if any(i.get("reconcile_required") or i.get("status") == "unconfirmed" for i in items):
+        outcome = "reconcile_required"
+    return {"ok": ok, "scope": scope, "mode": mode, "outcome": outcome, "strategy_version": strategy["version"],
             "total": len(items), "succeeded": sum(i["ok"] for i in items), "items": items}
