@@ -88,12 +88,12 @@ def make_recipe(platform, topic, accounts):
             "accent": _ACCENTS[platform], "reason": reason}
 
 
-def resolve_recipe(config, platform, topic=""):
-    """Use the current local analysis only. Rendering never launches a network review."""
-    accounts = {}
-    if config is not None:
+def resolve_recipe(config, platform, topic="", *, _strategy_snapshot=None):
+    """Recompute from the batch's frozen signals, or the current analysis for a single work."""
+    data = _strategy_snapshot
+    if data is None and config is not None:
         path = assert_in_workspace(config.workspace_dir / "weekly_strategy.json", config)
         if path.is_file():
             data = json.loads(path.read_bytes())
-            accounts = data.get("pre_analysis_report", {}).get("accounts", {})
+    accounts = (data or {}).get("pre_analysis_report", {}).get("accounts", {})
     return make_recipe(platform, topic, accounts)

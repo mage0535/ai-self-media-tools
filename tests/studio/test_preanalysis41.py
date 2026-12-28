@@ -3,7 +3,7 @@
 import json
 import tempfile
 import unittest
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -24,9 +24,13 @@ class PreAnalysisTests(unittest.TestCase):
     def test_public_boards_and_partial_failure(self):
         def read(url, **kwargs):
             self.assertEqual(set(kwargs) & {"headers", "allow_loopback"}, set())
-            feed = next(k for k, v in sources._BOARDS.items() if v == url)
-            if feed == "weibo":
+            if "/data/weibo/" in url:
                 raise OSError(403, "ignored")
+            if "/data/zhihu/" in url:
+                yesterday = datetime.now(timezone(timedelta(hours=8))).date() - timedelta(days=1)
+                self.assertTrue(url.endswith(yesterday.strftime("%Y-%m.csv")))
+                return f"date,topic,best_rank\n{yesterday},AI 八卦明星娱乐圈,1\n".encode()
+            feed = next(k for k, v in sources._BOARDS.items() if v == url)
             if feed == "ithome":
                 return b"<rss><channel><item><title>AI tools</title></item></channel></rss>"
             return json.dumps({
@@ -34,7 +38,6 @@ class PreAnalysisTests(unittest.TestCase):
                 "bilibili": {"data": {"list": [
                     {"title": "拍照整理清单", "bvid": "BVabcdefghij", "stat": {"view": 31000}, "duration": 33}]}},
                 "toutiao": {"data": [{"Title": "学会核对会议纪要"}]},
-                "zhihu": {"data": [{"target": {"title": "AI 八卦明星娱乐圈"}}]},
             }[feed]).encode()
 
         with patch.object(sources, "http_fetch", side_effect=read):
@@ -42,9 +45,50 @@ class PreAnalysisTests(unittest.TestCase):
         statuses = {item["source"]: item for item in data["source_status"]}
         self.assertEqual(len(statuses), 6)
         self.assertEqual(statuses["weibo"]["error"], "http_403")
+        self.assertEqual(statuses["zhihu"]["provider"], "dataxapi")
+        self.assertIn("hot-search-archive", statuses["zhihu"]["attribution"])
         self.assertEqual(len(data["items"]), 5)
         self.assertEqual(len(trends._heat(data["items"], [])), 4)
         self.assertFalse(trends._matches("AI 总统选举", "opensource_automation"))
+
+    def test_offline_with_rss_never_resolves_or_requests(self):
+        with (patch.object(sources, "http_fetch") as fetch,
+              patch.object(sources, "assert_public_http_url") as resolve):
+            data = sources.fetch_public_trends(sources=("offline",), rss_urls=("https://example.org/rss",))
+            self.assertEqual(data["source_status"][0]["source"], "offline")
+            fetch.assert_not_called()
+            resolve.assert_not_called()
+
+    def test_archive_is_yesterdays_beijing_day_and_dailyhot_is_preferred(self):
+        with (patch.object(sources, "datetime") as clock, patch.object(sources, "http_fetch") as fetch):
+            clock.now.return_value = datetime(2026, 3, 1, 0, 1, tzinfo=timezone(timedelta(hours=8)))
+            fetch.return_value = b"date,topic,best_rank\n2026-02-27,AI,1\n"
+            self.assertFalse(sources._board("weibo", 3, ""))
+            self.assertTrue(fetch.call_args.args[0].endswith("/weibo/2026-02.csv"))
+            fetch.return_value = b'{"data":[{"title":"AI"},{"title":"Office"}]}'
+            self.assertEqual(sources._board("zhihu", 3, "https://example.org")[0]["source"], "dailyhot:zhihu")
+            fetch.side_effect = [OSError(403, "unavailable"),
+                                 b"date,topic,best_rank\n2026-02-28,AI,3\n2026-02-28,Office,1\n"]
+            rows = sources._board("weibo", 3, "https://example.org")
+            self.assertEqual([r["title"] for r in rows], ["Office", "AI"])
+            self.assertEqual(rows[0]["fallback_reason"], "dailyhot_unavailable")
+            self.assertEqual(rows[0]["as_of"], "2026-02-28")
+
+    def test_previous_day_archive_cache_expires_at_beijing_midnight(self):
+        sources.clear_trend_cache()
+        self.addCleanup(sources.clear_trend_cache)
+        with (patch.object(sources, "datetime") as clock, patch.object(sources, "_BOARDS", {"zhihu": "https://example.org/{month}.csv"}),
+              patch.object(sources, "http_fetch") as fetch):
+            fetch.return_value = b"date,topic,best_rank\n2026-02-27,AI,1\n2026-02-28,Office,2\n"
+            clock.now.return_value = datetime(2026, 2, 28, 23, 59, tzinfo=timezone(timedelta(hours=8)))
+            first = sources.fetch_public_trends(sources=["hotboards"])
+            self.assertEqual(first["items"][0]["as_of"], "2026-02-27")
+            self.assertTrue(sources.fetch_public_trends(sources=["hotboards"])["cache_hit"])
+            clock.now.return_value += timedelta(minutes=1)
+            second = sources.fetch_public_trends(sources=["hotboards"])
+            self.assertFalse(second["cache_hit"])
+            self.assertEqual(second["items"][0]["as_of"], "2026-02-28")
+            self.assertEqual(fetch.call_count, 2)
 
     def test_bilibili_rejection_limits_all_lanes_and_reuses_ranking(self):
         probes = []

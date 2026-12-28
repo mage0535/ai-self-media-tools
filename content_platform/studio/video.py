@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from .cinema_render import render, timeline
+from .cinema_render import remotion_complete, render, timeline
 from .cinema_review import digest, inventory, review
 from .cinema_script import ACCOUNTS, plan
 from .config import StudioConfig
@@ -128,6 +128,7 @@ def build_video_pack(
     render_video: bool = True, use_edge_tts: bool = True, fetch_stock: bool = False,
     export_jianying: bool = True, run_qc: bool = True, platform: str = "douyin_pet",
     use_llm: bool | None = None, offline_only: bool = False, guidance: str = "", previous_cover: Path | None = None,
+    _strategy_snapshot: dict | None = None,
 ) -> dict:
     """Build manual assets only. No network publishers. A preview cannot cross the delivery gate."""
     if platform not in VIDEO_PLATFORMS:
@@ -147,7 +148,9 @@ def build_video_pack(
     try:
         check_lane(platform, topic)
         stage = "visual_recipe"
-        recipe = resolve_recipe(config, platform, topic)
+        recipe = resolve_recipe(config, platform, topic, _strategy_snapshot=_strategy_snapshot)
+        if _strategy_snapshot is not None:
+            pack["strategy_version"] = _strategy_snapshot["version"]
         pack["visual_recipe"] = recipe
         stage = "storyboard"
         story = plan(config, platform, topic, spec, False if offline_only else use_llm, pack["finops"], guidance)
@@ -235,6 +238,11 @@ def build_video_pack(
 
 def _finish_pack(pack, caption_count):
     """Run the same export and final review after initial rendering or mastering corrections."""
+    if not remotion_complete(pack["video"]):
+        return _stop(pack, "remotion_preview_only")
+    if (pack["video"]["visual_recipe"] != pack["visual_recipe"]
+            or pack["renderer"] != pack["video"]["renderer"]):
+        return _stop(pack, "visual_recipe_mismatch")
     platform = pack["platform"]
     spec, root = get_playbook(platform), Path(pack["pack_dir"])
     movie, report, poster, bgm = (pack[k] for k in ("video", "gates", "poster", "bgm"))
@@ -271,6 +279,8 @@ def _finish_pack(pack, caption_count):
                    gate_passed=True, ok=True, gate_score=report["overall_score"], qc=pack["qc"],
                    visual_recipe=pack["visual_recipe"], renderer=pack["renderer"], bgm=bgm,
                    files=[Path(movie["path"]).name, cover.name, card.name, srt.name, "script.md", "evidence/", "jianying_draft/", "cinema_evidence.json"])
+    if "strategy_version" in pack:
+        receipt["strategy_version"] = pack["strategy_version"]
     receipt_path = atomic_write_text(root/"receipt.json", json.dumps(receipt, ensure_ascii=False, indent=2))
     pack.update(receipt, receipt_path=str(receipt_path))
     pack["storyboard_path"] = str(atomic_write_text(root/"storyboard.json", json.dumps(pack, ensure_ascii=False, indent=2)))

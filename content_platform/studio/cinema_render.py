@@ -22,6 +22,11 @@ _CUTS = {"fade", "dissolve", "wipeleft", "wipeup", "slideleft", "smoothleft", "z
 _PACE = {"fast": (.25, .22), "steady": (.5, .17), "gentle": (.75, .14)}
 
 
+def remotion_complete(result):
+    """The generic FFmpeg overlay is useful for preview but never fulfills a selected layout."""
+    return result.get("renderer") == "remotion+ffmpeg" and result.get("fallback_reason") == ""
+
+
 def validate_recipe(recipe, spec):
     """Only known layout IDs and filter names may reach Chromium and FFmpeg."""
     if spec["width"] > spec["height"]:
@@ -402,5 +407,6 @@ def render(root, spec, account, scenes, inputs, speech, music, cues, *, recipe=N
         shutil.copyfile(scratch / "mix.wav", root / "mix.wav")
     return {"path": str(dest), "width": spec["width"], "height": spec["height"], "duration_s": scenes[-1]["end_s"],
             "rendered": True, "burned_subtitles": True, "fps": FPS, "transitions": transitions, "audio": audio,
-            "visual_recipe": recipe, "renderer": "remotion+ffmpeg" if overlay else "ffmpeg_enhanced",
+            "visual_recipe": recipe if overlay else None,
+            "renderer": "remotion+ffmpeg" if overlay else "ffmpeg_enhanced",
             "fallback_reason": reason}

@@ -1,10 +1,10 @@
-# AI Self-Media Tools · Studio v2 → v4.0.0 Continuous Development & Handover Guide (English)
+# AI Self-Media Tools · Studio v2 → v4.1.0 Continuous Development & Handover Guide (English)
 
 [中文版本](CONTINUOUS_DEVELOPMENT_STUDIO.zh.md) · [Documentation Index](index.md) · [Legacy Dev Log (v1.x)](CONTINUOUS_DEVELOPMENT.md) · [Main README](../README.en.md)
 
-## Studio v4.0.0 handover
+## Studio v4.1.0 handover
 
-This guide defines the production contract and verification procedure. Validate every deployment against its own artifacts and receipts. The compatibility notes below preserve v3.1 connection, ledger and dashboard details. Use this section for current production rules.
+This release retains the v4.0.0 artifact checks and delivery rules while updating audiences, weekly decisions, layouts, music and access. Validate every deployment against its own artifacts and receipts. The compatibility notes below preserve v3.1 connection, ledger and dashboard details. Use this section for current production rules.
 
 ### Account contracts and boundaries
 
@@ -12,31 +12,59 @@ Generation and acceptance both use `playbooks.get_playbook(platform)`. Juejin, Z
 
 | Account | Output | Editorial requirements |
 | --- | --- | --- |
-| `juejin` | 1280 × 720 cover, 1800–2800 body units | Executable code, commands and verification, at least three in-body figures |
-| `zhihu` | 1280 × 720 cover, 1800–2800 units | Conclusion first, comparison table and traceable citations, at least three figures |
-| `wechat` | 900 × 383 cover, 1800–2600 units | Safe center crop, magazine layout and a diagnostic checklist, at least three figures |
-| `xiaohongshu` | 1080 × 1440, 5–7 cards | Cinematic cover, steps, diagram, comparison and final checks |
-| `bilibili` | 1920 × 1080, 60–120 seconds | Chinese landscape explainer, `tech_pulse` |
-| `douyin_ai` | 1080 × 1920, 35–60 seconds | Chinese technical demonstration, `tech_pulse` |
-| `douyin_pet` | 1080 × 1920, 30–50 seconds | Pet-only content with veterinary disclaimer, `pet_warm` |
-| `shipinhao` | 1080 × 1920, 45–75 seconds | Chinese workplace story, `office_lofi` |
-| `kuaishou` | 1080 × 1920, 30–55 seconds | Hands-on Chinese demonstration, `tech_pulse` |
-| `youtube_shorts` | 1080 × 1920, 30–55 seconds | English voice and animated English captions, `global_upbeat` |
-| `tiktok` | 1080 × 1920, 25–45 seconds | Fast English narration and animated English captions, `global_upbeat` |
+| `juejin` | 1280 × 720 cover, 1800–2800 body units | Practical AI tools, short runnable code and output checks, at least three in-body figures |
+| `zhihu` | 1280 × 720 cover, 1800–2800 units | Everyday question, comparison table and traceable citations, at least three figures |
+| `wechat` | 900 × 383 cover, 1800–2600 units | Workplace problem, safe center crop and checklist, at least three figures |
+| `xiaohongshu` | 1080 × 1440, 5–7 cards | Photographic cover, one step per card, diagram and comparison |
+| `bilibili` | 1920 × 1080, 60–120 seconds | Landscape experiment for curious beginners, `tech_pulse` |
+| `douyin_ai` | 1080 × 1920, 35–60 seconds | Everyday AI demo and common mistakes, `tech_pulse` |
+| `douyin_pet` | 1080 × 1920, 30–50 seconds | First-time pet care with veterinary disclaimer, `pet_warm` |
+| `shipinhao` | 1080 × 1920, 45–75 seconds | Practical tips for office workers, `office_lofi` |
+| `kuaishou` | 1080 × 1920, 30–55 seconds | Hands-on household tips, `tech_pulse` |
+| `youtube_shorts` | 1080 × 1920, 30–55 seconds | Everyday AI demo with English voice and word highlights, `global_upbeat` |
+| `tiktok` | 1080 × 1920, 25–45 seconds | Everyday tips with fast English voice and animated captions, `global_upbeat` |
+
+Juejin shows readers how to use a practical tool with a short runnable example, expected output and limits. The other ten accounts serve beginners. Choose one question from work or everyday life, demonstrate a solution and show how to check the source. Keep citations, figures, depth and compliance checks. Reserve the pet account for everyday pet care.
+
+`PlainLanguageGate` covers the master and general-audience accounts. State a problem, benefit or question in the first 30 characters of the body or opening narration. Titles, image markup and links cannot supply the hook. A title containing a flagged engineering term, an unexplained term in the opening or two unexplained terms within 100 characters block delivery. Follow necessary terms with familiar analogies and reproducible steps. Check all visible Xiaohongshu card text. Juejin is exempt only from this readability check.
 
 ### Configuration and preflight
 
 - Use Python 3.11 or later. Install the project with `studio-media`, Playwright, Chromium, Chinese fonts, rclone, yt-dlp, FFmpeg 8 and ffprobe. The video enhancement layer needs Node.js and the dependencies listed in `remotion_studio/package.json`. Use `STUDIO_REMOTION_DIR` for a separate template directory and `STUDIO_CHROMIUM` for the browser. Verify that FFmpeg supports subtitles, transitions, compression and loudness filters.
 - Configure the text model privately. Visual review requires an image-capable `gpt-6.2-sol` model on a loopback `openai-responses` route whose base URL ends with `/responses`. Keep credentials, private service addresses, sessions, internal paths and raw runtime evidence out of the public repository.
-- Point `STUDIO_LEGACY_CONFIG` at a private configuration. Its `audio_plan_resolver` section identifies local sources, license grants and a verified audio quality checker. Run `content_platform.studio.music.install_library(config)` against 16 authorized local CC0 recordings. The existing resolver checks licensing, spectral quality and fingerprints. The installer builds `instrumentals/library.json` from existing files, with four tracks per category and a `bgm_source.json` record for each track. Categories describe rhythm and mood. Check the configured order against the track positions in `music.py`. Missing rights or insufficient quality stop delivery. Silence cannot stand in for licensed music.
 - Test in a separate workspace. Use explicit `offline_only=True` only for isolated testing. Unavailable production models, missing images, incomplete visual evidence or failed reviews block delivery. Passing text checks still requires final artifact review.
+
+### Private access and dual listeners
+
+1. Configure `STUDIO_WORKSPACE` and `STUDIO_AUTH_TOKEN_FILE` privately and restrict read access to the credential file. The default listener uses loopback. For direct NetBird access, set `STUDIO_EXTRA_BIND_HOST` to the device’s assigned RFC 6598 interface address. Admit only authorized peers through network policy. The second listener requires authentication and accepts only loopback or RFC 6598 addresses. Wildcard and public binds are rejected. A valid address alone cannot establish peer authorization.
+2. Distinct addresses share a port, process, ledger, session manager, dashboard and concurrency limit. If the second address is unavailable, the service retries binding every 15 seconds while loopback remains usable. To disable direct access, remove the extra setting and restart the service.
+3. Test loopback and an authorized peer separately. Unauthenticated requests to `/dashboard`, `/api/dashboard/*`, `/health` and `/mcp` should return 401. A signed-in browser can use a dashboard session. Health and MCP require request authentication. Writes must match the active listener’s `Host` and use a same-origin `Origin` when supplied. Authenticated cross-origin writes should return 403. Compare active strategy versions across both listeners. Confirm `4.1.0` via MCP `initialize` and 16 tools via `tools/list`. Loopback tests cannot establish peer reachability.
+
+### Modern music library
+
+In the private configuration identified by `STUDIO_LEGACY_CONFIG`, set `sources`, `license_grants`, `native_quality_script` and `native_quality_sha256` under `audio_plan_resolver`. Prefer local CC0 1.0 recordings with verified provenance. The resolver also accepts CC BY 4.0 with attribution details. In both cases, the grant record must cover the target platform, commercial use, derivatives and embedded background music. A royalty-free label alone is insufficient. Each source specifies `audio_path`, `record_path` and `category`. The corresponding `bgm_source.json` should document source, title, artist, licensing evidence, the same category and an allowed `style`. Catalog order carries no style information.
+
+| Category | Sound | Allowed styles |
+| --- | --- | --- |
+| `tech_pulse` | Light electronic pulse | `synth_pop_electronic`, `light_electronic` |
+| `office_lofi` | Relaxed office beats | `lofi_chillhop`, `lofi`, `chillhop` |
+| `pet_warm` | Acoustic guitar or light piano | `acoustic_guitar`, `soft_piano` |
+| `global_upbeat` | Upbeat pop drums | `upbeat_power_pop`, `pop_beat` |
+
+Run `content_platform.studio.music.install_library(config)` with at least four tracks per category and at least 16 overall. The installer checks rights, spectral quality, file hashes and decoded audio fingerprints from the first 40 seconds before replacing `instrumentals/library.json`. Selection rotates tracks via `rotation.sqlite` and rechecks recording and provenance digests. Reject duplicates, missing rights or poor quality. Keep recordings, rights records and the catalog outside the public repository.
 
 ### Topic selection, orchestration and tracking
 
-1. `trends.py` reads public rankings, DailyHot, RSSHub and public technical sources, including feeds from `STUDIO_WECHAT_RSS_URLS`. It filters and deduplicates by lane and records new, rising, steady or cooling signals.
-2. Public video research uses yt-dlp without publishing account sessions to analyze title patterns, tags and opening structures. Never attach publisher cookies, sign-in state or private browser profiles to competitor research.
+1. `trends.py` reads public rankings, DailyHot, RSSHub and public technical sources, with optional `STUDIO_DAILYHOT_BASE_URL` and `STUDIO_WECHAT_RSS_URLS` settings. It filters and deduplicates by lane and records new, rising, steady or cooling signals. For Zhihu and Weibo, the configured DailyHot feed takes priority. The fallback reads the previous Beijing day from [DataXAPI](https://github.com/data-x-api/hot-search-archive) and records attribution, sample date and access date. This is historical data. A batch keeps its strategy version. Each account metric tracks its own observation date. Preview renders without Remotion cannot enter final delivery.
+2. Public video research uses yt-dlp without publishing account sessions to analyze title patterns, tags and opening structures. Bilibili probes run serially. On rejection, throttling or a login requirement, further active probes stop for that run and Studio checks public ranking evidence. Never attach publisher cookies, sign-in state or private browser profiles to competitor research.
 3. Optional `viral-snapshot.json` belongs in the workspace root. It contains `source_statuses` and `samples`. Eligible `douyin` and `xiaohongshu` samples have timezone-aware `published_at` and `observed_at` timestamps. Publication cannot follow observation. Observations must be less than seven days old and cannot be in the future. Only native evidence accepted by `hot_viral_intelligence` contributes to ranking. Leave missing, stale, insufficient or failed sources unmeasured.
 4. The weekly review combines 30-day first-party weights, comparable content structures and current heat. `trend_intelligence.accounts` in `weekly_strategy.json` holds each account’s topic, hook, long-tail terms, tags and engagement prompt. The dashboard reads the active version. Refresh counters with `studio_sync_metrics` before a manual review when needed.
+
+**Verify the analysis.** After refreshing metrics manually, call `studio_review_week` and track the job to completion. Compare the active SQLite strategy with `weekly_strategy.json` and open `pre_analysis_report` in the weekly strategy panel. Check observation time, cache status, source availability, sample counts, matches, `keywords`, `patterns` and `snapshot_status`. First-party results cover 30 Beijing calendar days. Views, likes and saves are separate sums. Completion rate is the mean across measured works. Check each field’s sample count and leave missing values empty. Initial setup and offline reviews skip live collection.
+
+**Verify the choice.** Inspect the topic, `topic_reason`, hook, keywords and results under `accounts`. The four non-video accounts have a null `visual_recipe`. Video production derives allowed parameters from the active report and the requested topic. Douyin AI and Kuaishou divide animated word highlights (`kinetic_pop`) and two-tone step badges (`bold_headline`) according to signals. WeChat Channels uses step badges. Pet videos use serif captions and soft dissolves (`warm_journal`). Bilibili has landscape chapters and side cards (`bili_explainer`). YouTube Shorts uses bold English hooks and word emphasis (`global_shorts`). TikTok can switch to the faster pop layout.
+
+Inspect each video’s `receipt.json` for `template_id`, `pacing`, `transitions`, `camera_moves`, `highlight`, `accent`, `bgm_mood` and `reason` under `visual_recipe`. Check `bgm.id`, `bgm.category` and `bgm.style`. Compare the shots and transitions in `cinema_evidence.json` with sampled frames. Only count a Remotion render when `renderer=remotion+ffmpeg`. For a fallback, preserve the cause, actual renderer and full review.
 
 For long jobs, start `studio_run_workflow` and poll `studio_job_status`. To prepare just one platform, pass a single-item `platforms` array such as `["juejin"]` to `studio_generate_bundle`. Include traceable public `evidence_urls` and reproduction details. Select only the required accounts to avoid unnecessary rendering. A global topic must never override the pet-only lane.
 
@@ -59,7 +87,7 @@ For long jobs, start `studio_run_workflow` and poll `studio_job_status`. To prep
 
 ## v3.1 compatibility notes and history
 
-> The connection and ledger reference below is retained for migration. Earlier workflows, aspect ratios, tool examples and measurements do not establish v4.0 acceptance.
+> The connection and ledger reference below is retained for migration. Earlier workflows, aspect ratios, tool examples and measurements do not establish v4.1.0 acceptance.
 
 ## Studio v3.1.0 handover
 

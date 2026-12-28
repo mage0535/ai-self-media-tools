@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import re
 import threading
@@ -11,7 +13,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -260,21 +262,53 @@ def _fetch_rss_feed(feed_url: str, *, timeout: float, limit: int) -> list[dict[s
 
 # These public feeds are independent. A failed site must never poison another site.
 _BOARDS = {
-    "zhihu": "https://www.zhihu.com/api/v3/feed/topstory/hot-lists/total?limit=50",
+    "zhihu": "https://raw.githubusercontent.com/data-x-api/hot-search-archive/main/data/zhihu/{month}.csv",
     "bilibili": "https://api.bilibili.com/x/web-interface/ranking/v2?rid=0&type=all",
     "douyin": "https://www.iesdouyin.com/web/api/v2/hotsearch/billboard/word/",
-    "weibo": "https://weibo.com/ajax/side/hotSearch",
+    "weibo": "https://raw.githubusercontent.com/data-x-api/hot-search-archive/main/data/weibo/{month}.csv",
     "toutiao": "https://www.toutiao.com/hot-event/hot-board/?origin=toutiao_pc",
     "ithome": "https://www.ithome.com/rss/",
 }
 
 
+def _archived_board(name, timeout, reason=""):
+    """Only yesterday's Beijing-day archive, with required attribution. Never label it real time."""
+    today = datetime.now(timezone(timedelta(hours=8))).date()
+    day = today - timedelta(days=1)
+    url = _BOARDS[name].format(month=day.strftime("%Y-%m"))
+    text = http_fetch(url, timeout=timeout).decode("utf-8-sig")
+    records = []
+    try:
+        for row in csv.DictReader(io.StringIO(text)):
+            if row.get("date") != day.isoformat():
+                continue
+            rank, title = row.get("best_rank") or "", (row.get("topic") or "").strip()
+            if title and re.fullmatch(r"[1-9][0-9]{0,3}", rank):
+                records.append({"title": title[:150], "score": max(1, 101 - int(rank)),
+                                "source": f"dataxapi:{name}", "board": name,
+                                "as_of": day.isoformat(), "accessed": today.isoformat(),
+                                "fallback_reason": reason})
+    except csv.Error:
+        raise ValueError("invalid_board_archive") from None
+    return sorted(records, key=lambda r: -r["score"])
+
+
 def _board(name, timeout, dailyhot_base_url):
-    """Use DailyHot when configured, otherwise the publisher's own public interface."""
+    """Use configured DailyHot or approved public feeds. Never request login-restricted pages."""
+    archive = name in {"zhihu", "weibo"}
+    if archive and not dailyhot_base_url:
+        return _archived_board(name, timeout)
     if dailyhot_base_url and name != "bilibili":
-        data = json.loads(http_fetch(dailyhot_base_url.rstrip("/") + "/" + name,
-                                     timeout=timeout, allow_loopback=True))
-        rows = data["data"]
+        try:
+            data = json.loads(http_fetch(dailyhot_base_url.rstrip("/") + "/" + name,
+                                         timeout=timeout, allow_loopback=True))
+            rows = data["data"]
+            if not isinstance(rows, list) or not rows:
+                raise ValueError("dailyhot_empty")
+        except (OSError, ValueError, KeyError, TypeError):
+            if archive:
+                return _archived_board(name, timeout, "dailyhot_unavailable")
+            raise
         provider = "dailyhot"
     elif name == "ithome":
         rows = _fetch_rss_feed(_BOARDS[name], timeout=timeout, limit=100)
@@ -283,8 +317,6 @@ def _board(name, timeout, dailyhot_base_url):
         data = json.loads(http_fetch(_BOARDS[name], timeout=timeout))
         if name == "bilibili":
             rows = data["data"]["list"]
-        elif name == "weibo":
-            rows = data["data"]["realtime"]
         elif name == "douyin":
             rows = data["word_list"]
         else:
@@ -324,7 +356,7 @@ def fetch_public_trends(
     """Collect public trends concurrently with SSRF URL enforcement and 10m TTL caching."""
     if fixture_trends is not None:
         return {"items": list(fixture_trends), "source_status": [{"source": "fixture", "status": "ok", "count": len(fixture_trends)}], "cache_hit": False}
-    if "offline" in sources and not rss_urls:
+    if "offline" in sources:
         return {"items": list(_DEFAULT_MOCK_TRENDS), "source_status": [{"source": "offline", "status": "ok", "count": len(_DEFAULT_MOCK_TRENDS)}], "cache_hit": False}
 
     cache_key = (tuple(str(s).strip().casefold() for s in sources), tuple(rss_urls), dailyhot_base_url, int(limit_per_source))
@@ -333,7 +365,9 @@ def fetch_public_trends(
         with _TREND_CACHE_LOCK:
             hit = _TREND_CACHE.get(cache_key)
             if hit and (now - hit[0]) < _TREND_TTL_S:
-                return {**hit[1], "cache_hit": True}
+                today = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
+                if all(item.get("accessed", today) == today for item in hit[1]["source_status"]):
+                    return {**hit[1], "cache_hit": True}
 
     # Validate RSS URLs upfront so SSRF attempts fail explicitly instead of silently degrading
     validated_rss = [assert_public_http_url(u, allow_loopback=False) for u in rss_urls]
@@ -386,8 +420,14 @@ def fetch_public_trends(
             if dailyhot_base_url and not any(item.get("source", "").startswith("dailyhot:") for item in rows):
                 statuses.append({"source": "dailyhot", "status": "degraded", "count": 0})
             name = "dailyhot" if any(item.get("source", "").startswith("dailyhot:") for item in rows) else "v2ex"
-        statuses.append({"source": name, "status": "ok" if rows else "empty", "count": added,
-                         "provider": rows[0]["source"].split(":")[0] if rows else ""})
+        status = {"source": name, "status": "ok" if rows else "empty", "count": added,
+                  "provider": rows[0]["source"].split(":")[0] if rows else ""}
+        if rows and status["provider"] == "dataxapi":
+            status.update(as_of=rows[0]["as_of"], accessed=rows[0]["accessed"],
+                          attribution="https://github.com/data-x-api/hot-search-archive")
+            if rows[0]["fallback_reason"]:
+                status["error"] = rows[0]["fallback_reason"]
+        statuses.append(status)
 
     out = {"items": items, "source_status": sorted(statuses, key=lambda row: row["source"]), "cache_hit": False}
     if use_cache and any(s["status"] == "ok" for s in statuses):

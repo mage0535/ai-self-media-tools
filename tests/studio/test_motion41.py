@@ -6,10 +6,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from content_platform.studio import cinema_render, delivery
+from content_platform.studio import cinema_render, cinema_review, delivery, operations, video
 from content_platform.studio.config import PolicyViolationError, load_studio_config
 from content_platform.studio.ledger import StudioLedger
-from content_platform.studio.playbooks import get_playbook
+from content_platform.studio.playbooks import ACCOUNT_SEEDS, get_playbook
 from content_platform.studio.recipes import make_recipe, resolve_recipe
 
 
@@ -92,12 +92,65 @@ class TemplateTests(unittest.TestCase):
         source.write_text("如何快速整理会议记录", encoding="utf-8")
         options = dict(job_id="sample", platform="bilibili", title="会议记录", topic="开会", sync=False,
                        files={"script.md": source}, gates=[{"passed": True}], status="manual_pack_ready")
-        track = dict(category=recipe["bgm_mood"], style="ambient", id="test-track")
-        options["checks"] = {"bgm": track}
+        track = dict(category=recipe["bgm_mood"], style="light_electronic", id="test-track")
+        options["checks"] = dict(bgm=track, renderer="remotion+ffmpeg", fallback_reason="",
+                                 strategy_version=8, transitions=recipe["transitions"])
+        for bad in (dict(renderer="ffmpeg_enhanced"), dict(fallback_reason="remotion_incomplete"),
+                    dict(transitions=["fade"] * 4), dict(bgm={**track, "category": "pet_warm"})):
+            with self.subTest(change=bad), patch.object(delivery, "sync_to_onedrive") as upload:
+                invalid = {**options, "sync": True, "checks": {**options["checks"], **bad}}
+                with self.assertRaises(PolicyViolationError):
+                    delivery.archive(self.config, ledger, visual_recipe=recipe, **invalid)
+                upload.assert_not_called()
         result = delivery.archive(self.config, ledger, visual_recipe=recipe, **options)
         archive = json.loads((Path(result["archive_dir"]) / "receipt.json").read_bytes())
         self.assertEqual(archive["visual_recipe"], recipe)
+        self.assertEqual(archive["strategy_version"], 8)
         self.assertEqual(archive["bgm"], track)
         self.assertEqual(archive["qc"]["bgm"], track)
         with self.assertRaisesRegex(PolicyViolationError, "archive identity"):
             delivery.archive(self.config, ledger, visual_recipe={**recipe, "reason": "changed"}, **options)
+
+    def test_fallback_is_preview_only_at_export_and_final_review(self):
+        for renderer, reason in (("ffmpeg_enhanced", "remotion_unavailable"),
+                                 ("remotion+ffmpeg", "overlay_composition_failed"),
+                                 ("ffmpeg_enhanced", "")):
+            with self.subTest(renderer=renderer, reason=reason):
+                movie = dict(renderer=renderer, fallback_reason=reason)
+                pack = dict(video=movie, platform="bilibili", ok=True, gate_passed=True)
+                verdict = cinema_review.final_video_check(self.config, pack)
+                self.assertFalse(verdict["passed"])
+                self.assertIn("remotion_preview_only", verdict["failures"])
+                with patch.object(video, "export_jianying_draft") as export:
+                    result = video._finish_pack(pack, 0)
+                    export.assert_not_called()
+                self.assertFalse(result["ok"])
+                self.assertFalse(result["gate_passed"])
+                self.assertEqual(result["files"], [])
+                self.assertEqual(result["error"], "remotion_preview_only")
+
+    def test_batch_keeps_one_strategy_when_current_file_changes_between_videos(self):
+        # The analysis signal is authoritative. Never consume a supplied layout or filter as code.
+        accounts = {"kuaishou": {"performance": {"completion_rate": 20},
+                                 "visual_recipe": {"template_id": "unknown"}}}
+        platforms = ("douyin_ai", "kuaishou")
+        slots = [dict(platform=p, topic=ACCOUNT_SEEDS[p][0], time="10:00") for p in platforms]
+        initial = dict(version=6, pre_analysis_report={"accounts": accounts},
+                       calendar={d: slots for d in operations.DAYS})
+        path = self.root / "weekly_strategy.json"
+        path.write_text(json.dumps(initial), encoding="utf-8")
+
+        def preview(config, ledger, **kwargs):
+            result = video.build_video_pack(config, offline_only=True, **kwargs)
+            self.assertEqual(result["strategy_version"], 6)
+            self.assertEqual(result["error"], "preview_only")
+            path.write_text(json.dumps({"version": 7, "pre_analysis_report": {"accounts": {}}}), encoding="utf-8")
+            return {**result, "job_id": "preview", "archive_status": "blocked"}
+
+        with (patch.object(operations, "current_strategy", return_value=initial),
+              patch.object(operations, "video_delivery", side_effect=preview),
+              patch.object(operations, "_annotate", return_value=[])):
+            job = operations.run_workflow(self.config, None)
+        recipes = [item["visual_recipe"] for item in job["items"]]
+        self.assertEqual([r["template_id"] for r in recipes], ["bold_headline", "kinetic_pop"])
+        self.assertEqual(resolve_recipe(self.config, "kuaishou")["template_id"], "bold_headline")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -11,7 +12,7 @@ from typing import Any
 
 from . import jobs, metrics, strategy
 from .composer import compose_master_and_adaptations
-from .config import load_studio_config
+from .config import PolicyViolationError, load_studio_config
 from .garden import export_garden_article
 from .gates import run_all_gates
 from .http_service import main as serve_http_main
@@ -20,27 +21,50 @@ from .mcp_server import run_stdio_server
 from .operations import video_delivery
 from .podcast import build_podcast_overview
 from .publishers import check_wechat_token_health, push_platform_draft
+from .runtime import assert_in_workspace, atomic_write_text
 from .sources import fetch_public_trends, generate_topic_brief, scan_kmm_notes
 from .playbooks import ACCOUNT_SEEDS
 from .video import VIDEO_PLATFORMS, build_video_pack
 
 
-def run_demo(output_dir: Path | str, *, render_video: bool = True) -> dict[str, Any]:
+def _demo_paths(output_dir, kmm_dir):
+    """Validate both output trees before creating the sample note or opening SQLite."""
+    target = Path(output_dir).expanduser().absolute()
+    if any(p.is_symlink() for p in (target, *target.parents)):
+        raise PolicyViolationError("linked_demo_output")
+    out = target.resolve()
+    roots = (out / "_sample_readonly_kmm", out / "workspace")
+    # The CLI override must not turn off protection for the configured notes.
+    paths = ("STUDIO_KMM_NOTES_DIR", "STUDIO_DB_PATH", "STUDIO_WORKSPACE")
+    live = load_studio_config(env={k: os.environ[k] for k in paths if k in os.environ})
+    reserved = [live.kmm_notes_dir, kmm_dir, live.db_path, live.workspace_dir]
+    protected = [Path(p).expanduser().resolve() for p in reserved if p]
+    for root in roots:
+        if any(root.is_relative_to(p) or p.is_relative_to(root) for p in protected):
+            raise PolicyViolationError("demo_overlaps_protected_data")
+        # Repeated demos reuse ordinary files only. A nested link can otherwise redirect a writer.
+        if root.is_symlink():
+            raise PolicyViolationError("linked_demo_output")
+        for node in root.rglob("*"):
+            if node.is_symlink() or (node.is_file() and node.stat().st_nlink > 1):
+                raise PolicyViolationError("linked_demo_output")
+    return roots
+
+
+def run_demo(output_dir: Path | str, *, render_video: bool = True, kmm_dir: Path | str | None = None) -> dict[str, Any]:
     """Zero-cookie, zero-API-key end-to-end demo producing full 4-platform + XHS PNG + video QC bundle."""
-    out = Path(output_dir).expanduser().resolve()
-    sample_kmm = out / "_sample_readonly_kmm"
+    sample_kmm, ws = _demo_paths(output_dir, kmm_dir)
     sample_note = sample_kmm / "专业技术" / "周报核对" / "周报核对.md"
     sample_note.parent.mkdir(parents=True, exist_ok=True)
     if not sample_note.exists():
-        sample_note.write_text(
-            "# 周报怎么区分已完成和待确认？\n\n"
-            "- 模拟便签：海报已交付，文案还在改，场地等回复。\n"
-            "- 先圈出每一条记录的动词，再把任务分到已完成、进行中和待确认。\n",
-            encoding="utf-8",
-        )
+        with sample_note.open("x", encoding="utf-8") as stream:
+            stream.write(
+                "# 周报怎么区分已完成和待确认？\n\n"
+                "- 模拟便签：海报已交付，文案还在改，场地等回复。\n"
+                "- 先圈出每一条记录的动词，再把任务分到已完成、进行中和待确认。\n"
+            )
 
-    ws = out / "workspace"
-    cfg = load_studio_config(workspace_dir=ws, kmm_notes_dir=sample_kmm)
+    cfg = load_studio_config(workspace_dir=ws, kmm_notes_dir=sample_kmm, env={"STUDIO_LLM_ENABLED": "false"})
     ledger = StudioLedger(cfg.db_path, persistent=True)
     try:
         notes = scan_kmm_notes(cfg.kmm_notes_dir, limit=10)
@@ -59,10 +83,10 @@ def run_demo(output_dir: Path | str, *, render_video: bool = True) -> dict[str, 
         )
         # A script-timing preview only. No synthetic media may enter the live handoff.
         if video.get("error") == "preview_only":
-            subtitles = Path(video["pack_dir"]) / "preview.srt"
-            subtitles.write_text("\n\n".join(
+            subtitles = assert_in_workspace(Path(video["pack_dir"]) / "preview.srt", cfg)
+            atomic_write_text(subtitles, "\n\n".join(
                 f"{i+1}\n00:00:{i*6:02d},000 --> 00:00:{i*6+6:02d},000\n{shot['narration']}"
-                for i, shot in enumerate(video["scenes"])), encoding="utf-8")
+                for i, shot in enumerate(video["scenes"])))
             video["captions_path"] = str(subtitles)
         garden = export_garden_article(cfg, bundle, include_english=True, sync_onedrive=False)
         podcast = build_podcast_overview(cfg, bundle, use_edge_tts=False, use_llm=False)
@@ -181,7 +205,7 @@ def dispatch_studio_cli(args: argparse.Namespace) -> dict[str, Any] | int:
     if cmd == "serve":
         return serve_http_main()
     if cmd == "demo":
-        return run_demo(args.output, render_video=not args.no_video)
+        return run_demo(args.output, render_video=not args.no_video, kmm_dir=getattr(args, "kmm_dir", None))
 
     cfg = load_studio_config(workspace_dir=getattr(args, "workspace", None), kmm_notes_dir=getattr(args, "kmm_dir", None))
     if cmd == "mcp-stdio":

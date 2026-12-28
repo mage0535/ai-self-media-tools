@@ -1,33 +1,40 @@
 # AI Self-Media Tools
 
-[中文](README.md) | Current version: `4.0.0` | [Continuous Dev Guide (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) · [连续开发文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)
+[中文](README.md) | Current version: `4.1.0` | [Continuous Dev Guide (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) · [连续开发文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)
 
-Studio v4.0.0 produces platform-specific articles, carousels and videos for 11 accounts. Use MCP and a private dashboard to inspect topics, run schedules, review work and reconcile deliveries. A SQLite ledger tracks strategy versions, jobs and receipts.
+Studio v4.1.0 produces platform-specific articles, carousels and videos for 11 accounts. Use MCP and a private dashboard to inspect topics, run schedules, review work and reconcile deliveries. A SQLite ledger tracks strategy versions, jobs and receipts.
 
-## Start with Studio v4.0
+## Start with Studio v4.1.0
 
 - Run the local tests below and consult the [operations guide](skills/studio-ops/SKILL.md) and [handover](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md). Offline examples exercise the workflow only and are ineligible for production delivery.
 - Read the plan with `python -m content_platform.studio.cli strategy`. Monday reviews use first-party performance, public trends and comparable work. Never use publishing account sessions to research other creators.
 - “开始今日自媒体” runs today’s scheduled accounts immediately. “开始全平台自媒体” covers all 11. Both can create real drafts and cloud files. Poll `studio_job_status` with the returned identifier and inspect each result before any retry.
-- Sign in at the loopback-only `/dashboard` for health, deliveries, trends, strategy and job audits. Marking an item as published only records human confirmation.
+- Sign in at `/dashboard` over loopback or an authorized NetBird connection for health, deliveries, trends, strategy and job audits. Marking an item as published only records human confirmation.
 
 **Delivery boundaries**　Juejin, Zhihu and WeChat accept drafts only. Xiaohongshu and all seven video accounts receive manual handoff packages. Cloud archives go under `OneDrive/自媒体工坊/<platform>/<YYYY-MM-DD-topic>/`. Knowledge notes remain read-only. Missing final evidence or a failed mandatory gate blocks delivery.
 
 | Account | Output | Editorial requirements |
 | --- | --- | --- |
-| `juejin` | 1280 × 720 cover, 1800–2800 body units | Executable code, commands and verification, at least three in-body figures |
-| `zhihu` | 1280 × 720 cover, 1800–2800 units | Conclusion first, comparison table and traceable citations, at least three figures |
-| `wechat` | 900 × 383 cover, 1800–2600 units | Safe center crop, magazine layout and a diagnostic checklist, at least three figures |
-| `xiaohongshu` | 1080 × 1440, 5–7 cards | Cinematic cover, steps, diagram, comparison and final checks |
-| `bilibili` | 1920 × 1080, 60–120 seconds | Chinese landscape explainer, `tech_pulse` |
-| `douyin_ai` | 1080 × 1920, 35–60 seconds | Chinese technical demonstration, `tech_pulse` |
-| `douyin_pet` | 1080 × 1920, 30–50 seconds | Pet-only content with veterinary disclaimer, `pet_warm` |
-| `shipinhao` | 1080 × 1920, 45–75 seconds | Chinese workplace story, `office_lofi` |
-| `kuaishou` | 1080 × 1920, 30–55 seconds | Hands-on Chinese demonstration, `tech_pulse` |
-| `youtube_shorts` | 1080 × 1920, 30–55 seconds | English voice and animated English captions, `global_upbeat` |
-| `tiktok` | 1080 × 1920, 25–45 seconds | Fast English narration and animated English captions, `global_upbeat` |
+| `juejin` | 1280 × 720 cover, 1800–2800 body units | Practical AI tools, short runnable code and output checks, at least three in-body figures |
+| `zhihu` | 1280 × 720 cover, 1800–2800 units | Everyday question, comparison table and traceable citations, at least three figures |
+| `wechat` | 900 × 383 cover, 1800–2600 units | Workplace problem, safe center crop and checklist, at least three figures |
+| `xiaohongshu` | 1080 × 1440, 5–7 cards | Photographic cover, one step per card, diagram and comparison |
+| `bilibili` | 1920 × 1080, 60–120 seconds | Landscape experiment for curious beginners, `tech_pulse` |
+| `douyin_ai` | 1080 × 1920, 35–60 seconds | Everyday AI demo and common mistakes, `tech_pulse` |
+| `douyin_pet` | 1080 × 1920, 30–50 seconds | First-time pet care with veterinary disclaimer, `pet_warm` |
+| `shipinhao` | 1080 × 1920, 45–75 seconds | Practical tips for office workers, `office_lofi` |
+| `kuaishou` | 1080 × 1920, 30–55 seconds | Hands-on household tips, `tech_pulse` |
+| `youtube_shorts` | 1080 × 1920, 30–55 seconds | Everyday AI demo with English voice and word highlights, `global_upbeat` |
+| `tiktok` | 1080 × 1920, 25–45 seconds | Everyday tips with fast English voice and animated captions, `global_upbeat` |
 
-Three independent rewrites start from a 2200–3000-unit master. Each Chinese character or contiguous alphanumeric word counts as one unit. Image markup and link destinations are excluded. Every article receives its own landscape cover, sketched architecture diagram and two section illustrations. A cover needs a score of at least 8.5 out of 10. Videos use multiple visual scenes, transitions, embedded captions and voice-triggered music ducking. International videos use English throughout. Bilingual notes stay in the handoff card.
+Three independent rewrites start from a 2200–3000-unit master. Each Chinese character or contiguous alphanumeric word counts as one unit. Image markup and link destinations are excluded. Every article receives its own landscape cover, sketched flow diagram and two section illustrations. A cover needs a score of at least 8.5 out of 10. Videos use multiple visual scenes, transitions, embedded captions and voice-triggered music ducking. International videos use English throughout. Bilingual notes stay in the handoff card.
+
+### From a reader question to a verified handoff
+
+1. Juejin explains practical tools with short runnable code. The other ten accounts serve beginners, with pet care kept separate. For a piece on missed meeting tasks, show readers how to check owners and dates against three sample notes. For general audiences, `PlainLanguageGate` checks the first 30 characters of the body or narration for a problem, question or benefit. It also flags technical jargon in titles and clusters of unexplained terms.
+2. Refresh first-party metrics with `studio_sync_metrics`, then run `studio_review_week`. Open the weekly strategy panel to inspect the `pre_analysis_report` for source status, sample counts, trends, patterns in comparable work and 30-day account performance. Keep missing values empty and identify restricted sources.
+3. Account rules and observations guide the choice of animated word highlights (`kinetic_pop`), a soft journal frame (`warm_journal`), step badges (`bold_headline`), landscape chapters (`bili_explainer`) or English word emphasis (`global_shorts`). Follow the [handover guide](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) to install four music categories with at least four recordings each. Check the style and rights of every recording.
+4. Verify `visual_recipe.reason`, the actual renderer and the `bgm` track in each video’s `receipt.json`. Check artifact review, draft readback and cloud files independently. Offline tests cannot certify external delivery.
 
 This public repository contains source code, rules, example configuration, and helper scripts only. It does not include cookies, browser profiles, API keys, proxy nodes, account data, generated works, screenshots, logs, or databases.
 
@@ -50,7 +57,9 @@ python -m content_platform.studio.cli check-gates --platform wechat --file draft
 
 ### MCP server and clients
 
-Set `STUDIO_AUTH_TOKEN_FILE` privately for both the service and proxy. Restrict the file to the service account, configure a separate `STUDIO_WORKSPACE` and run from the repository root. For remote access, establish an SSH local forward first. The proxy defaults to local port `18862`. Set the client timeout to 300 seconds too. Keep credentials out of commands, client examples and source control.
+Set `STUDIO_AUTH_TOKEN_FILE` privately for both the service and proxy. Restrict the file to the service account, configure a separate `STUDIO_WORKSPACE` and run from the repository root. Studio listens on loopback by default. SSH local forwarding remains available. The proxy defaults to local port `18862`. Set the client timeout to 300 seconds too. Keep credentials out of commands, client examples and source control.
+
+For direct NetBird access, set `STUDIO_EXTRA_BIND_HOST` privately to the device’s RFC 6598 interface address and retain loopback. Restrict access to approved peers. Both listeners share session handling and the ledger. Unauthenticated dashboard, dashboard API, health and MCP requests should all return 401. Never expose the service publicly.
 
 ```bash
 python -m content_platform.studio.cli serve
@@ -70,7 +79,7 @@ python -m content_platform.studio.cli serve
 
 ## Legacy toolkit reference
 
-The following general utilities, channel tables, onboarding and overnight examples provide historical context. Some publishing modes are obsolete. Use the 11-account table and operations guide above for Studio v4.0. Never invoke legacy publishing or upload scripts from Studio.
+The following general utilities, channel tables, onboarding and overnight examples provide historical context. Some publishing modes are obsolete. Use the 11-account table and operations guide above for Studio v4.1.0. Never invoke legacy publishing or upload scripts from Studio.
 
 ## What It Solves
 

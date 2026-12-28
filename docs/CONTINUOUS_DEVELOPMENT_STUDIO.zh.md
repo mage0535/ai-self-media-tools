@@ -1,10 +1,10 @@
-# AI Self-Media Tools · Studio v2 → v4.0.0 连续开发与架构交接文档（中文版）
+# AI Self-Media Tools · Studio v2 → v4.1.0 连续开发与架构交接文档（中文版）
 
 [English Version](CONTINUOUS_DEVELOPMENT_STUDIO.en.md) · [返回文档索引](index.md) · [历史开发记录（v1.x）](CONTINUOUS_DEVELOPMENT.md) · [项目主说明（中文）](../README.md)
 
-## Studio v4.0.0 交接
+## Studio v4.1.0 交接
 
-本文描述运行契约和验收方法。每次部署都要以当批制品和回执重新验收。下方兼容说明保留 v3.1 的接入、账本和管理台细节，制作规范以本节为准。
+本节延续 v4.0.0 的制品终审和交付边界，更新受众、周策略、模板、配乐与访问方式。每次部署都要以当批制品和回执重新验收。下方兼容说明保留 v3.1 的接入、账本和管理台细节，制作规范以本节为准。
 
 ### 账号契约与边界
 
@@ -12,31 +12,59 @@
 
 | 账号 | 成品规格 | 要点 |
 | --- | --- | --- |
-| `juejin` | 封面 1280 × 720，1800–2800 字 | 可执行代码、命令与结果核查，至少 3 幅正文图 |
-| `zhihu` | 封面 1280 × 720，1800–2800 字 | 结论先行、对比表和可核对引用，至少 3 幅正文图 |
-| `wechat` | 封面 900 × 383，1800–2600 字 | 居中裁切安全区、杂志式排版和排查清单，至少 3 幅正文图 |
-| `xiaohongshu` | 1080 × 1440，5–7 张 | 电影海报封面、步骤、流程图、对比和核查要点 |
-| `bilibili` | 1920 × 1080，60–120 秒 | 中文横屏拆解，`tech_pulse` |
-| `douyin_ai` | 1080 × 1920，35–60 秒 | 中文技术演示，`tech_pulse` |
-| `douyin_pet` | 1080 × 1920，30–50 秒 | 萌宠专属，含执业兽医免责，`pet_warm` |
-| `shipinhao` | 1080 × 1920，45–75 秒 | 中文职场场景，`office_lofi` |
-| `kuaishou` | 1080 × 1920，30–55 秒 | 中文动手示范，`tech_pulse` |
-| `youtube_shorts` | 1080 × 1920，30–55 秒 | 英文配音与动态英文字幕，`global_upbeat` |
-| `tiktok` | 1080 × 1920，25–45 秒 | 英文快节奏配音与动态英文字幕，`global_upbeat` |
+| `juejin` | 封面 1280 × 720，1800–2800 字 | 实用 AI 小工具、可执行短代码和结果核对，至少 3 幅正文图 |
+| `zhihu` | 封面 1280 × 720，1800–2800 字 | 从生活疑问入手、对比表和可核对引用，至少 3 幅正文图 |
+| `wechat` | 封面 900 × 383，1800–2600 字 | 职场小困扰、安全裁切和排查清单，至少 3 幅正文图 |
+| `xiaohongshu` | 1080 × 1440，5–7 张 | 摄影封面、每卡一步、流程图和对照核查 |
+| `bilibili` | 1920 × 1080，60–120 秒 | 中文横屏科普，动手做小实验，`tech_pulse` |
+| `douyin_ai` | 1080 × 1920，35–60 秒 | 零基础 AI 演示与常见误区，`tech_pulse` |
+| `douyin_pet` | 1080 × 1920，30–50 秒 | 新手养宠与陪伴，含执业兽医免责，`pet_warm` |
+| `shipinhao` | 1080 × 1920，45–75 秒 | 上班族当天能照做的技巧，`office_lofi` |
+| `kuaishou` | 1080 × 1920，30–55 秒 | 用家中常见物品示范生活技巧，`tech_pulse` |
+| `youtube_shorts` | 1080 × 1920，30–55 秒 | 英文生活 AI 演示与逐词英文字幕，`global_upbeat` |
+| `tiktok` | 1080 × 1920，25–45 秒 | 英文生活妙招、快节奏配音和动态英文字幕，`global_upbeat` |
+
+掘金面向愿意试用小工具的读者，示范几行可运行的代码、输出和局限。其他十个账号面向普通人，从通勤、办公、家庭或养宠中选一个问题。先示范，再带读者回查原始信息。保留各端的引用、图示、深度和合规要求。萌宠账号只做日常养宠题材。
+
+`PlainLanguageGate` 检查母稿和大众账号。正文或首句旁白前 30 个字符要说清具体困扰、好处或问题。标题、图片标记和网址不能替代开场。标题使用规则识别的工程术语、开场出现未解释术语，或 100 个字符内出现两处未解释术语，都会阻断交付。把必要术语紧接着用生活类比解释，再给出可复做的步骤。小红书还需复核各张卡片的可见文字。掘金仅豁免这项通俗度检查。
 
 ### 配置与预检
 
 - 使用 Python 3.11 或更高版本。安装项目及 `studio-media` 依赖、Playwright、Chromium、中文字体、rclone、yt-dlp、FFmpeg 8 系列和 ffprobe。视频增强层需要 Node.js，按 `remotion_studio/package.json` 安装依赖。可用 `STUDIO_REMOTION_DIR` 指定独立模板目录，`STUDIO_CHROMIUM` 指定浏览器。保持 FFmpeg 可用，并检查字幕、转场、压缩及响度滤镜。
 - 为文本路由配置私有模型服务。视觉审核要求本机回环的 `openai-responses` 路由、以 `/responses` 结尾的地址及 `gpt-6.2-sol`，需支持图像输入。只在受限配置中指定。严禁把凭据、私有服务地址、账号会话、内部文件路径或完整运行记录写进公开库。
-- 由 `STUDIO_LEGACY_CONFIG` 指向私有配置，`audio_plan_resolver` 提供本机源清单、授权记录和已校验的音质检查程序。用 `content_platform.studio.music.install_library(config)` 读取 16 首已授权的本地 CC0 录音，沿用 `audio_plan_resolver` 检查授权、频谱与指纹。安装器从现有文件构建 `instrumentals/library.json`，每类四首，每个曲目目录有 `bgm_source.json`。分类表示节奏与情绪。请按 `music.py` 中的曲目序位核对配置顺序，勿随意调换。授权或质量不满足时停止，禁止用静音占位。
 - 用单独工作区运行测试。显式 `offline_only=True` 仅供隔离测试。生产模式中模型不可用、缺图、视觉回执不完整或复核失败都要阻止交付。文本检查通过也需要继续过制品终审。
+
+### 私有接入与双监听
+
+1. 将 `STUDIO_WORKSPACE` 和 `STUDIO_AUTH_TOKEN_FILE` 放在私有配置中，限制凭据文件的读取权限。默认服务仅监听回环。需要 NetBird 直连时，将 `STUDIO_EXTRA_BIND_HOST` 配为本机已分配的 RFC 6598 接口地址，并在网络策略中仅允许授权设备。额外监听仅接受回环或 RFC 6598 地址，要求鉴权，拒绝通配和公网地址。地址范围校验无法证明设备已获授权。
+2. 两个不同地址在同一进程使用同一端口，共享账本、会话管理、管理台和并发上限。第二个地址尚未就绪时每 15 秒重试绑定，回环继续工作。停用直连时移除额外地址配置并重启服务。
+3. 分别从回环和授权设备核验。未认证访问 `/dashboard`、`/api/dashboard/*`、`/health`、`/mcp` 应返回 401。管理台登录后可用会话，健康检查和 MCP 用独立请求鉴权。写请求的 `Host` 必须匹配当前入口，存在 `Origin` 时必须同源。通过鉴权的跨源写请求应返回 403。两端核对同一活动策略版本、MCP `initialize` 返回 `4.1.0`、`tools/list` 返回 16 项。仅测回环无法证明远端可达。
+
+### 现代配乐库
+
+在 `STUDIO_LEGACY_CONFIG` 对应的私有配置中填写 `audio_plan_resolver` 的 `sources`、`license_grants`、`native_quality_script` 和 `native_quality_sha256`。优先使用本地已有且授权可核验的 CC0 1.0 录音。当前解析器还接受附署名信息的 CC BY 4.0。两种许可都必须有覆盖目标平台、商用、改编和嵌入式配乐的授权记录。仅标注“免版税”无法通过校验。每一项指定 `audio_path`、`record_path`、`category`，对应的 `bgm_source.json` 应含来源、曲名、作者、许可证据、相同的类别与下列一种 `style`。不得按清单顺序猜测曲风。
+
+| 类别 | 选曲方向 | 可用风格 |
+| --- | --- | --- |
+| `tech_pulse` | 现代轻电子 | `synth_pop_electronic`、`light_electronic` |
+| `office_lofi` | 轻快办公节拍 | `lofi_chillhop`、`lofi`、`chillhop` |
+| `pet_warm` | 温暖原声或轻钢琴 | `acoustic_guitar`、`soft_piano` |
+| `global_upbeat` | 流行鼓点 | `upbeat_power_pop`、`pop_beat` |
+
+运行 `content_platform.studio.music.install_library(config)`。每类至少四首，总计至少 16 首。核对授权、频谱与音质、文件摘要及前 40 秒解码音频指纹，全部通过才替换 `instrumentals/library.json`。选曲使用 `rotation.sqlite` 轮换，并复核音频与授权文件摘要。曲目重复、授权缺失或音质不足均应停止。录音、授权文件和曲库不进入公开仓库。
 
 ### 选题、编排与追踪
 
-1. `trends.py` 读取公开热榜、DailyHot、RSSHub 和公开技术源，支持 `STUDIO_WECHAT_RSS_URLS`。按赛道关键词去重，记录新增、上升、稳定或降温状态。
-2. 公开同赛道视频研究使用不带发布账号会话的 yt-dlp，分析标题、标签和开场结构。禁止将主号 Cookie、登录态或私有浏览器配置用于竞品抓取。
+1. `trends.py` 读取公开热榜、DailyHot、RSSHub 和公开技术源，支持 `STUDIO_DAILYHOT_BASE_URL` 和 `STUDIO_WECHAT_RSS_URLS`。按赛道关键词去重，记录新增、上升、稳定或降温状态。知乎和微博优先使用已配置的 DailyHot，缺失或不可用时只读 [DataXAPI 热榜历史归档](https://github.com/data-x-api/hot-search-archive) 的北京时间昨日数据。报告标明归属、数据日和访问日，不能当作实时榜。批量生产锁定策略版本，按字段统计本号近 30 日可证实的观测。缺少 Remotion 的预览不得归档为成片。
+2. 公开同赛道视频研究使用不带发布账号会话的 yt-dlp，分析标题、标签和开场结构。B 站串行请求，遇到拒绝、限流或登录要求便停止本轮主动探测，尝试使用公开排行证据。禁止将主号 Cookie、登录态或私有浏览器配置用于竞品抓取。
 3. 可选 `viral-snapshot.json` 放在工作区根目录。顶层为 `source_statuses` 与 `samples`。只接受 `douyin`、`xiaohongshu` 样本，`published_at` 和 `observed_at` 均应带时区。发布时间不能晚于观测时间，观测应在最近七天内且不在未来。通过 `hot_viral_intelligence` 原生证据判定后才使用。缺失、过期、不足或异常的信号不得补造。
 4. 复盘综合近 30 日自有权重、同类样本结构和实时热度，在 `weekly_strategy.json` 的 `trend_intelligence.accounts` 保存各账号的选题、开场、长尾词、标签与互动引导。管理台按活动版本读取。人工复盘前可先调用 `studio_sync_metrics`。
+
+**复核前置分析。** 手动刷新指标后调用 `studio_review_week`，跟踪任务至完成。核对 SQLite 的活动策略与 `weekly_strategy.json`，在管理台“每周策略”查看 `pre_analysis_report`。检查观测时间、缓存命中、每个来源的状态、样本数、匹配数、`keywords`、`patterns` 和 `snapshot_status`。自有数据按北京时间近 30 个自然日统计，曝光、点赞、收藏分别求和，完播率取已观测作品均值。每项都看样本数，未测值保留为空。首次初始化和纯离线复盘不请求实时数据。
+
+**核对选型。** 逐账号检查 `accounts` 中的选题、`topic_reason`、开场、关键词与表现。四个非视频账号的 `visual_recipe` 为空。视频按活动报告和本次主题重算受控参数。抖音 AI 与快手按信号分配 `kinetic_pop` 的弹跳逐词字幕或 `bold_headline` 的双色步骤徽章。视频号用步骤徽章，萌宠用 `warm_journal` 暖色衬线字幕和柔和溶解。B 站专用 `bili_explainer` 横屏章节和侧边要点卡。YouTube Shorts 用 `global_shorts` 英文大标题和逐词高亮，TikTok 可切换到快切弹跳模板。
+
+在视频 `receipt.json` 核对 `visual_recipe` 的 `template_id`、`pacing`、`transitions`、`camera_moves`、`highlight`、`accent`、`bgm_mood` 和 `reason`。核对 `bgm.id`、`bgm.category`、`bgm.style`，比对 `cinema_evidence.json` 中的实际镜头和转场及成片抽帧。只有 `renderer=remotion+ffmpeg` 才能确认为 Remotion 实渲。降级时保留失败原因、实际渲染器和完整终审结果。
 
 长任务调用 `studio_run_workflow` 后以 `studio_job_status` 轮询。测试单端时，给 `studio_generate_bundle` 的 `platforms` 传单元素数组，例如 `["juejin"]`，同时提供公开可查的 `evidence_urls` 和复现条件。只指定需要的账号，避免重复制作其余账号的图像。即使指定全平台主题，萌宠专号也只能采用宠物题材。
 
@@ -59,7 +87,7 @@
 
 ## v3.1 兼容接口与历史资料
 
-> 以下接入和账本说明保留供迁移查阅。旧制作流程、画幅、工具示例和过往测试记录不代表 v4.0 验收结果。
+> 以下接入和账本说明保留供迁移查阅。旧制作流程、画幅、工具示例和过往测试记录不代表 v4.1.0 验收结果。
 
 ## Studio v3.1.0 交接
 

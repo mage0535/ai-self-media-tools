@@ -380,6 +380,10 @@ def collect(config, previous=None, *, offline_only=False) -> dict:
             for status in public_data["source_status"]:
                 related = sum(any(_matches(item["title"], lane) for lane in _QUERIES)
                               for item in rows if item.get("feed") == status["source"])
+                if status.get("provider") == "dataxapi":
+                    label = (f"DataXAPI 昨日归档 {status['as_of']} · 访问 {status['accessed']} · "
+                             f"{status['attribution']}")
+                    status = {**status, "provider": label, "freshness": "previous_day"}
                 radar["sources"].append({**status, "matched": related})
         except (OSError, ValueError, TypeError, AttributeError, KeyError):
             radar["sources"] = [{"source": "public", "status": "unavailable", "count": 0}]

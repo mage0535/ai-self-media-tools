@@ -146,6 +146,43 @@ def _archive_dimensions(conn: sqlite3.Connection, platform: str, job_id: str, ti
     return {"job_id": rows[0]["job_id"], **{k: str(info.get(k) or "") for k in ("title", *_DIMENSIONS)}}
 
 
+def _save_fields(conn: sqlite3.Connection, row: dict[str, Any], fields) -> None:
+    """Do not let a partial refresh advance the observation time of an omitted counter."""
+    conn.executemany(
+        """INSERT INTO studio_metric_fields(metric_id, field, recorded_at, value) VALUES (?,?,?,?)
+           ON CONFLICT(metric_id,field) DO UPDATE SET recorded_at=excluded.recorded_at,value=excluded.value
+           WHERE excluded.recorded_at >= studio_metric_fields.recorded_at""",
+        ((row["id"], key, row["recorded_at"], row[key]) for key in fields),
+    )
+
+
+def _migrate_field_times(conn: sqlite3.Connection) -> None:
+    """Keep v3/v4 work totals and daily history intact. Backfill only dated evidence."""
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='studio_metric_fields'").fetchone():
+        return
+    conn.execute("""CREATE TABLE studio_metric_fields (
+        metric_id TEXT NOT NULL, field TEXT NOT NULL, recorded_at TEXT NOT NULL, value NUMERIC NOT NULL,
+        PRIMARY KEY(metric_id,field)) WITHOUT ROWID""")
+    previous = {}
+    for entry in conn.execute("SELECT metric_id,snapshot FROM studio_metric_daily ORDER BY metric_id,day"):
+        row = json.loads(entry["snapshot"])
+        if row["id"] != previous.get("id"):
+            previous = {"id": row["id"]}
+        # Older partial imports copied earlier counts into the daily snapshot. Only
+        # a first measurement or a changed value proves freshness in that format.
+        values = {k: row[k] for k in row["observed"].split(",") if k in _METRIC_FIELDS
+                  and row.get(k) is not None and (row.get("source") == "legacy" or previous.get(k) != row[k])}
+        if values:
+            _save_fields(conn, row, values)
+            previous.update(values)
+    # Rows from older installations with no daily history still carry a dated observation.
+    for raw in conn.execute("""SELECT m.* FROM studio_metrics m WHERE NOT EXISTS
+                              (SELECT 1 FROM studio_metric_daily d WHERE d.metric_id=m.id)"""):
+        row = dict(raw)
+        _save_fields(conn, row, (k for k in row["observed"].split(",")
+                                 if k in _METRIC_FIELDS and row.get(k) is not None))
+
+
 def _migrate_metrics(conn: sqlite3.Connection) -> None:
     """Add v3.1 fields in one transaction and seed history only from actual observations."""
     conn.execute("BEGIN IMMEDIATE")
@@ -183,6 +220,7 @@ def _migrate_metrics(conn: sqlite3.Connection) -> None:
                 conn.execute("DELETE FROM studio_metrics WHERE id=?", (row["id"],))
                 row["id"] = mid
             _daily(conn, row)
+    _migrate_field_times(conn)
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_metric_work ON studio_metrics(platform, metric_key)")
     conn.execute("""CREATE INDEX IF NOT EXISTS idx_metric_dimensions
                     ON studio_metrics(platform,pillar,content_style,title_pattern,recorded_at)""")
@@ -381,6 +419,7 @@ class StudioLedger:
                        source=source, recorded_at=at, observed=",".join(sorted(observed)),
                        completion_rate=float(completion_rate) if completion_rate is not None else base.get("completion_rate"))
             row.update({k: int(v) if v is not None else base.get(k, 0) for k, v in supplied.items()})
+            _save_fields(conn, row, fields)
             if not older and old and all(prior[k] == v for k, v in row.items() if k != "recorded_at"):
                 same_day = metric_time(at).astimezone(_CST).date() == metric_time(prior["recorded_at"]).astimezone(_CST).date()
                 if (not recorded_at and same_day) or at == prior["recorded_at"]:
@@ -415,14 +454,15 @@ class StudioLedger:
         cutoff = (now - timedelta(days=29)).replace(hour=0, minute=0, second=0, microsecond=0)
         bounds = [d.astimezone(timezone.utc).isoformat(timespec="seconds") for d in (cutoff, now)]
         with self._tx() as db:
-            rows = db.execute("""SELECT platform, observed, views, likes, saves, completion_rate
-                                FROM studio_metrics WHERE recorded_at BETWEEN ? AND ?""", bounds).fetchall()
+            rows = db.execute("""SELECT m.platform, f.metric_id, f.field, f.value
+                                FROM studio_metric_fields f JOIN studio_metrics m ON m.id=f.metric_id
+                                WHERE f.recorded_at BETWEEN ? AND ?""", bounds).fetchall()
         result = {}
         for platform in platforms:
             items = [r for r in rows if r["platform"] == platform]
-            summary = {"posts": len(items)}
+            summary = {"posts": len({r["metric_id"] for r in items})}
             for key in ("views", "likes", "saves", "completion_rate"):
-                values = [r[key] for r in items if key in r["observed"].split(",") and r[key] is not None]
+                values = [r["value"] for r in items if r["field"] == key]
                 summary[key] = None if not values else (
                     round(sum(values) / len(values), 2) if key == "completion_rate" else sum(values))
                 summary[key + "_samples"] = len(values)

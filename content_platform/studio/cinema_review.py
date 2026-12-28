@@ -156,7 +156,7 @@ def inventory(root: Path, movie: Path) -> dict[str, str]:
 
 def final_video_check(config, pack):
     """Re-open the exact files destined for manual archiving. Missing or changed proof blocks handoff."""
-    from .cinema_render import validate_recipe
+    from .cinema_render import remotion_complete, validate_recipe
     from .jianying import parse_srt_cues
     from .playbooks import CJK, get_playbook, validate_script
     from .runtime import assert_in_workspace
@@ -167,6 +167,8 @@ def final_video_check(config, pack):
         spec = get_playbook(platform)
         if pack.get("offline_only") or not pack.get("ok") or not pack.get("gate_passed"):
             return {"passed": False, "failures": ["unqualified_pack"]}
+        if not remotion_complete(pack["video"]):
+            return {"passed": False, "failures": ["remotion_preview_only"]}
         root = assert_in_workspace(pack["pack_dir"], config)
         if root.is_symlink() or root.parent != (config.video_dir / platform).resolve():
             raise ValueError("invalid_pack_directory")
@@ -175,6 +177,8 @@ def final_video_check(config, pack):
         if evidence_path.is_symlink() or digest(evidence_path) != pack["evidence_sha256"]:
             raise ValueError("invalid_evidence")
         record = json.loads(evidence_path.read_text(encoding="utf-8"))
+        if not remotion_complete(record):
+            failures.append("remotion_preview_only")
         if record["files"] != inventory(root, target):
             failures.append("media_digest_mismatch")
         for key, expected in ((pack["video"]["path"], target), (pack["captions_path"], root/"captions.srt"),

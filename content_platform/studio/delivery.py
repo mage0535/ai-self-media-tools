@@ -67,6 +67,18 @@ def archive(config: StudioConfig, ledger: StudioLedger, *, job_id: str, platform
         raise PolicyViolationError("no remote draft receipt")
     if platform not in DRAFTS and (status != "manual_pack_ready" or external_id):
         raise PolicyViolationError("manual-only delivery")
+    if platform in VIDEO_PLATFORMS:
+        from .cinema_render import remotion_complete, validate_recipe
+        from .playbooks import get_playbook
+
+        if not visual_recipe or not remotion_complete(checks or {}):
+            raise PolicyViolationError("video template not rendered")
+        validate_recipe(visual_recipe, get_playbook(platform))
+        cuts = visual_recipe["transitions"]
+        used = checks.get("transitions", [])
+        if (len(used) < 3 or used != [cuts[i % len(cuts)] for i in range(len(used))]
+                or checks.get("bgm", {}).get("category") != visual_recipe["bgm_mood"]):
+            raise PolicyViolationError("video template mismatch")
     if any(Path(k).is_absolute() or ".." in Path(k).parts or Path(k).as_posix() != k
            or k == "receipt.json" or k.endswith("_draft_packet.json") for k in files):
         raise PolicyViolationError("untrusted archive entry")
@@ -102,6 +114,8 @@ def archive(config: StudioConfig, ledger: StudioLedger, *, job_id: str, platform
                        "sha256": {k: _hash(folder / k) for k in files}}
             if visual_recipe is not None:
                 receipt["visual_recipe"] = visual_recipe
+                if checks and checks.get("strategy_version") is not None:
+                    receipt["strategy_version"] = checks["strategy_version"]
                 if checks and "bgm" in checks:
                     receipt["bgm"] = checks["bgm"]
             atomic_write_text(receipt_file, json.dumps(receipt, ensure_ascii=False, indent=2))
@@ -109,7 +123,9 @@ def archive(config: StudioConfig, ledger: StudioLedger, *, job_id: str, platform
         if (receipt["job_id"] != job_id or receipt["draft_id"] != external_id or receipt["platform"] != platform
                 or receipt["status"] != status or receipt["title"] != title
                 or receipt.get("visual_recipe") != visual_recipe
-                or (visual_recipe is not None and receipt.get("bgm") != (checks or {}).get("bgm"))):
+                or (visual_recipe is not None and receipt.get("bgm") != (checks or {}).get("bgm"))
+                or (platform in VIDEO_PLATFORMS and (receipt["qc"] != checks
+                    or receipt.get("strategy_version") != checks.get("strategy_version")))):
             raise PolicyViolationError("archive identity mismatch")
         paths = {f.relative_to(folder).as_posix() for f in folder.rglob("*") if f.is_file()}
         if paths != set(files) | {"receipt.json"} or sorted(files) != receipt["files"]:

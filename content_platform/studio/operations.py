@@ -107,6 +107,8 @@ def _deliver_video(config, ledger, pack, topic, platform, sync_onedrive):
                         gates=score, summary=pack["paste_summary"], files=files, sync=sync_onedrive,
                         visual_recipe=pack["visual_recipe"],
                         checks={**pack["qc"], "cover_score": pack["poster"]["score"],
+                                "fallback_reason": pack["video"]["fallback_reason"],
+                                "strategy_version": pack.get("strategy_version"),
                                 "renderer": pack["renderer"], "voice": pack["voice"], "bgm": pack["bgm"],
                                 "transitions": pack["transitions"], "probe": pack["probe"]}))
     if sync_onedrive:
@@ -165,7 +167,8 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True) -> di
         item = {"platform": platform, "time": slot["time"], "ok": False}
         try:
             if platform in VIDEO_PLATFORMS:
-                result = video_delivery(config, ledger, platform=platform, topic=subject, use_llm=use_llm, guidance=prompt)
+                result = video_delivery(config, ledger, platform=platform, topic=subject, use_llm=use_llm,
+                                        guidance=prompt, _strategy_snapshot=strategy)
                 jid = result["job_id"]
             else:
                 key = (subject, platform, "" if override else slot["angle"], slot["content_style"], slot["title_pattern"], prompt)

@@ -12,6 +12,7 @@ from unittest.mock import patch
 from content_platform.studio import composer, delivery, operations, publishers, sync
 from content_platform.studio.config import PolicyViolationError, load_studio_config
 from content_platform.studio.ledger import StudioLedger
+from content_platform.studio.recipes import resolve_recipe
 from content_platform.studio.video import VIDEO_PLATFORMS
 
 
@@ -92,10 +93,15 @@ class DeliveryTests(unittest.TestCase):
     def _archive(self, platform, files):
         remote_id = {"juejin": "juejin:123", "zhihu": "https://zhuanlan.zhihu.com/p/123/edit",
                      "wechat": "wechat:sample"}.get(platform, "")
+        evidence = {}
+        if platform in VIDEO_PLATFORMS:
+            recipe = resolve_recipe(None, platform)
+            evidence = dict(visual_recipe=recipe, checks=dict(renderer="remotion+ffmpeg", fallback_reason="",
+                            bgm={"category": recipe["bgm_mood"]}, transitions=recipe["transitions"]))
         return delivery.archive(
             self.config, self.ledger, platform=platform, files=files, job_id=self.bundle["job_id"],
             topic=self.bundle["topic"], date=self.bundle["date"], title=self.bundle["topic"], gates=self.gates,
-            status="draft_saved" if remote_id else "manual_pack_ready", external_id=remote_id,
+            status="draft_saved" if remote_id else "manual_pack_ready", external_id=remote_id, **evidence,
         )
 
     def test_eleven_destinations_are_copy_only_and_verified_recursively(self):
