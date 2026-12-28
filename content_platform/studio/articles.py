@@ -3,9 +3,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import sqlite3
+import stat
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import gates, gpu_worker, production
@@ -193,11 +198,121 @@ def _zhihu_material(topic, urls, privacy):
     return urls, note
 
 
-def zhihu_source_ready(config, topic: str) -> bool:
-    """Use the same source and privacy gate as the automatic calendar writer."""
+def _official_document(value: str, privacy) -> bool:
+    # No online fetch of caller-provided URLs. The private approval service performs
+    # document verification; Studio additionally constrains links before copying.
+    if not isinstance(value, str) or len(value) > 1200 or not privacy.audit(value).passed:
+        return False
+    match = re.fullmatch(r"https://([a-z0-9.-]{1,253})/([a-zA-Z0-9_./~-]+)", value)
+    if not match or any(x in {"", ".", ".."} for x in match[2].split("/")):
+        return False
+    host = match[1]
+    labels = host.split(".")
+    if (len(labels) < 2 or not labels[-1].isalpha()
+            or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", x) for x in labels)):
+        return False
+    approved = {v.strip().lower() for v in os.environ.get("STUDIO_TRUSTED_SOURCE_HOSTS", "").split(",")}
+    return host.endswith(".gov.cn") or host == "gov.cn" or host in approved
+
+
+def _approval_is_current(record: dict) -> bool:
+    """A stale export must never resurrect a revoked or superseded authorization."""
+    name = os.environ.get("STUDIO_APPROVED_TOPICS_DB")
+    if name is None:
+        return True
+    path = Path(name)
+    if not path.is_absolute() or not path.is_file() or path.resolve(strict=True) != path:
+        return False
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
+        db.execute("PRAGMA query_only=ON")
+        row = db.execute("""SELECT title, topic_version, approved_at_cst, evidence_urls
+                           FROM selfmedia_topic_cards WHERE id=? AND status='approved_for_media'
+                           AND production_authorized=1 AND source_verified=1""", (record["id"],)).fetchone()
+    return (row is not None and row[:3] == (record["title"], record["topic_version"], record["approved_at_cst"])
+            and json.loads(row[3]) == record["evidence_urls"])
+
+
+def _approved_sources(topic, evidence_urls, topic_version, privacy) -> bool:
+    """Require the exact, recent, production-authorized revision. Never trust caller flags."""
+    if not isinstance(topic_version, str) or not isinstance(topic, str):
+        return False
+    version = re.fullmatch(r"topic-([1-9][0-9]{0,17})-v[1-9][0-9]{0,17}", topic_version)
+    root = Path(os.environ.get("STUDIO_APPROVED_TOPICS_DIR", ""))
+    if (not version or not root.is_absolute() or not topic or not privacy.audit(topic).passed
+            or not isinstance(evidence_urls, (list, tuple)) or not 1 <= len(evidence_urls) <= 8
+            or not all(_official_document(url, privacy) for url in evidence_urls)
+            or len(set(evidence_urls)) != len(evidence_urls)):
+        return False
+    try:
+        if root.resolve(strict=True) != root:
+            return False
+        path = root / f"topic-{version[1]}.json"
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        if path.is_symlink() or not path.is_file():
+            return False
+        with os.fdopen(os.open(path, flags), "rb") as fh:
+            info = os.fstat(fh.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 65536:
+                return False
+            record = json.loads(fh.read(65537))
+        if not isinstance(record, dict):
+            return False
+        age = datetime.now(timezone.utc) - datetime.fromisoformat(record["approved_at_cst"])
+        return (timedelta(0) <= age <= timedelta(days=7)
+                and type(record.get("id")) is int and record["id"] == int(version[1])
+                and record.get("topic_version") == topic_version and record.get("title") == topic
+                and record.get("status") == "approved_for_media"
+                and record.get("production_authorized") is True and record.get("source_verified") is True
+                and record.get("evidence_urls") == list(evidence_urls) and _approval_is_current(record))
+    except (KeyError, OSError, RuntimeError, TypeError, ValueError, OverflowError, sqlite3.Error):
+        return False
+
+
+def zhihu_source_ready(config, topic: str, evidence_urls=(), topic_version="", *, external=False) -> bool:
+    """Keep calendar sources separate from the explicit approved-topic path."""
     privacy = gates.EnterprisePIIGate(config.pii_blocklist_file)
+    if external or topic_version or evidence_urls:
+        return _approved_sources(topic, evidence_urls, topic_version, privacy)
     sources, _ = _zhihu_material(privacy.redact(topic), [], privacy)
     return bool(sources)
+
+
+def _citation_urls(text):
+    prose = re.sub(r"~~~[\s\S]*?~~~|```[\s\S]*?```|`[^`]*`", "", text)
+    return re.findall(r"https?://[^\s<>\])）。，；、》]+", prose, re.I)
+
+
+def _manifest_hash(manifest):
+    # Compare the same fields when an in-process caller also attached a delivery result.
+    return _digest(json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
+
+
+def delivery_authorized(config, store, root, bundle, platform, body):
+    """Require a production record even if an offline bundle's flags were edited."""
+    from .draft_media import checked_file
+
+    try:
+        original = json.loads(checked_file(root, "bundle.json").read_bytes())
+        with store._tx() as db:
+            row = db.execute("SELECT digest FROM studio_article_approvals WHERE job_id=?",
+                             (bundle["job_id"],)).fetchone()
+        if (not row or row[0] != _manifest_hash(original) or platform not in original["platforms"]
+                or row[0] != _manifest_hash({k: bundle[k] for k in original})
+                or Path(original["bundle_dir"]).resolve() != root.resolve()):
+            return False
+        topic, urls = original["topic"], original["evidence_urls"]
+        if original["calendar"] is True:
+            expected = _zhihu_material(topic, [], gates.EnterprisePIIGate(config.pii_blocklist_file))[0]
+            if platform == "zhihu" and (not expected or expected != urls):
+                return False
+        elif not zhihu_source_ready(config, topic, urls, original["topic_version"], external=True):
+            return False
+        if platform == "zhihu":
+            citations = _citation_urls(body)
+            return bool(citations) and set(citations).issubset(urls)
+        return True
+    except (KeyError, TypeError, ValueError, OSError, RuntimeError, sqlite3.Error):
+        return False
 
 
 def _rewrite(request, config, platform, pillar, topic, material, previous_bodies, evidence_urls=()):
@@ -245,7 +360,7 @@ def _rewrite(request, config, platform, pillar, topic, material, previous_bodies
         if platform == "juejin" and not re.search(r"(?ms)^```[\w+.-]*\n.+?^```", body):
             failures.append("必须写出可执行的代码或命令块")
         if platform == "zhihu":
-            cited = re.findall(r"https?://[^\s<>\])）。，；、》]+", re.sub(r"~~~[\s\S]*?~~~|```[\s\S]*?```", "", body))
+            cited = _citation_urls(body)
             if not cited or set(cited).difference(evidence_urls):
                 failures.append("请在相关论据旁原样引用所给网址，删除资料中没有的链接")
             if (not re.search(r"(?m)^\s*\|[ :|\-]+\|\s*$", body)
@@ -350,26 +465,30 @@ def produce_articles(config, store, bundle_dir: Path, *, _defer=False, **kwargs)
 
 
 def _article_stages(config, store, bundle_dir: Path, *, topic, pillar, summary, platforms, note_text, evidence_urls,
-                     kmm_note_ref, include_admin_template, voice, date_str, slug, client):
+                     kmm_note_ref, include_admin_template, voice, date_str, slug, client, topic_version="", calendar=False):
     selected = tuple(CHANNELS if platforms is None else platforms)
     if not selected or len(set(selected)) != len(selected) or set(selected) - set(CHANNELS):
         raise ValueError("invalid_article_platforms")
 
     privacy = gates.EnterprisePIIGate(config.pii_blocklist_file)
     clean_topic = privacy.redact(topic)
-    urls = [u for u in evidence_urls if isinstance(u, str) and re.fullmatch(r"https?://[^?#\s@]+", u)
-            and privacy.audit(u).passed]
+    if calendar is True:
+        authorized = not evidence_urls and not topic_version
+    else:
+        authorized = zhihu_source_ready(config, topic, evidence_urls, topic_version, external=True)
+    urls = list(evidence_urls) if authorized else []
     evidence = "\n".join([privacy.redact(summary), *urls, privacy.redact(note_text[:6500])])
     if include_admin_template:
         evidence += "\n包含可复制的脱敏 Prompt 模板与人工审批边界。"
     zhihu_note = ""
-    if "zhihu" in selected:
+    if calendar and "zhihu" in selected:
         urls, zhihu_note = _zhihu_material(clean_topic, urls, privacy)
     editor = _EDITOR + "\n风格指引：" + privacy.redact(voice.raw_guide[:1000])
     reports, assets, calls, titles = {}, {}, [], {}
     manifest = {
         "topic": clean_topic, "pillar": pillar, "slug": slug, "date": date_str,
         "generation_mode": "native_editorial", "offline_only": False, "platforms": list(selected),
+        "calendar": calendar is True, "topic_version": topic_version if authorized else "",
         "bundle_dir": str(bundle_dir), "evidence_urls": urls, "kmm_note_ref": kmm_note_ref,
         "gates": reports, "assets": assets, "diagram_png": "", "diagram_svg": "",
     }
@@ -390,9 +509,9 @@ def _article_stages(config, store, bundle_dir: Path, *, topic, pillar, summary, 
         code = str(exc) if isinstance(exc, (ValueError, RuntimeError)) and re.fullmatch(r"[a-z_]{3,60}", str(exc)) else type(exc).__name__
         _check(report, stage, [code])
 
-    if "zhihu" in selected and not urls:
-        manifest["error"] = "zhihu_evidence_required"
-        blocked("zhihu", "article_generation", ValueError(manifest["error"]))
+    if not authorized or ("zhihu" in selected and not urls):
+        manifest["error"] = "zhihu_evidence_required" if "zhihu" in selected else "approved_topic_required"
+        blocked("zhihu" if "zhihu" in selected else _key(selected[0]), "article_generation", ValueError(manifest["error"]))
         master = ""
     else:
         try:
@@ -444,7 +563,11 @@ def _article_stages(config, store, bundle_dir: Path, *, topic, pillar, summary, 
             started = time.monotonic()
             key, title = _key(platform), titles[platform]
             try:
-                text, art = illustrate(request, config, bundle_dir, platform, title, clean_topic, body)
+                # Keep illustrations above the visible, platform-specific disclosure.
+                copy = body if platform == XHS else gates._without_disclosure(body)
+                text, art = illustrate(request, config, bundle_dir, platform, title, clean_topic, copy)
+                if platform != XHS:
+                    text = gates.AIComplianceGate().ensure_disclosure(text, platform).rstrip()
                 art.update(title_sha256=_digest(title), body_sha256=_digest(text))
                 if platform == XHS:
                     path = bundle_dir / "xiaohongshu_spec.json"
@@ -489,4 +612,8 @@ def _article_stages(config, store, bundle_dir: Path, *, topic, pillar, summary, 
                     titles=[titles[p] for p in CHANNELS if p in titles])
     manifest.update({p + "_title": t for p, t in titles.items()})
     atomic_write_text(bundle_dir / "bundle.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+    if ok:
+        with store._tx() as db:
+            db.execute("CREATE TABLE IF NOT EXISTS studio_article_approvals (job_id TEXT PRIMARY KEY, digest TEXT NOT NULL)")
+            db.execute("INSERT INTO studio_article_approvals VALUES (?,?)", (job, _manifest_hash(manifest)))
     return manifest

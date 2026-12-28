@@ -1,11 +1,29 @@
 ---
 name: studio-ops
-description: Studio 5.0.3 大众科普选题、前置数据分析、共享显卡排他准入、按批推理、三帧审片与月度核账、微信自有账号互导、七平台独立模板与题材选曲、草稿箱回读、OneDrive 手工交付、六类终审、周复盘与受控管理台操作。
+description: Studio 5.0.4 大众科普选题、前置数据分析、共享显卡排他准入、按批推理、三帧审片与月度核账、微信自有账号互导、七平台独立模板与题材选曲、草稿箱回读、OneDrive 手工交付、六类终审、周复盘与受控管理台操作。
 ---
 
-# Studio 5.0.3 操作指南
+# Studio 5.0.4 操作指南
 
-使用 `media-studio` 的 MCP 工具。用 `initialize` 核对运行时版本 `5.0.3`，`tools/list` 应返回下列 16 项。客户端和代理请求预算均为 300 秒。先用 `studio_health_digest` 看阻断、账号会话和交付统计。检查公众号授权时通过该工具按需启用 `check_wechat_token`。不要展示鉴权值、原始授权响应、私有配置或整篇草稿。
+使用 `media-studio` 的 MCP 工具。用 `initialize` 核对运行时版本 `5.0.4`，`tools/list` 应返回下列 16 项。客户端和代理请求预算均为 300 秒。先用 `studio_health_digest` 看阻断、账号会话和交付统计。检查公众号授权时通过该工具按需启用 `check_wechat_token`。不要展示鉴权值、原始授权响应、私有配置或整篇草稿。
+
+## Studio 5.0.4 生产入口与回执
+
+1. 业主直聊“开始全平台自媒体”或“开始今日自媒体”时，唯一调度者按周排期调用一次 `studio_run_workflow`，分别传 `scope=all` 和 `scope=today`、`use_llm=true`，不附单题。全平台覆盖 11 个账号，今日只取北京时间当日排期。研究、预览、内部审稿不提交。制作授权只允许预算内算力、三平台草稿及独立回读、八套云盘人工包，禁止自动公开发布。
+2. 将原始请求的稳定编号放入 `client_request_id`。以返回的 32 位 `workflow_id` 查 `studio_job_status`。缺号时按同一请求编号找回，或只读查询 `active=true`、`recent=true`。禁止猜最新一条或改题重发。跨十分钟也复用同一请求编号，参数冲突须先对账。12 位 `content_id` 用于作品，`external_id` 用于原平台回读。旧 `job_id` 仅在原上下文兼容。查错类型或缺记录返回业务错误 `code=-32004`，客户端应检查 `ok` 与 `error`。
+3. 明确指定单题才传 `topic`、`topic_version`（如 `topic-8-v2`）和 `evidence_urls`。配置 `STUDIO_APPROVED_TOPICS_DIR`，生产同时设置 `STUDIO_APPROVED_TOPICS_DB`。核准标题、来源、有效期和单独制作授权须一致。版本化的交接文件由受信任的选题服务写入，官方文章使用无重定向的 HTTPS 正文页。默认只收政府来源，可在私有环境通过 `STUDIO_TRUSTED_SOURCE_HOSTS` 补充精确域名。缺证返回 `zhihu_evidence_required`，不切换题目。萌宠号保留本赛道。采纳选题本身不授权花费或建稿。
+4. 根据 `progress.events` 的 `seq` 和时间播报，区分渲染与过审、原编号与回读、清单核对与下载复算、释放租约与关机。账单观察器每 30 秒核对已闭合的算力区间，没看到覆盖释放时刻的关机记录就保持待确认。进度写入遇数据库锁可能省略个别事件，优先保证任务清退。回执不明时仅按原编号只读对账。
+5. 常规归档记录本地 SHA-256 与云端清单核验。独立验收时运行 `python -m content_platform.studio.audit_download 'platform/YYYY-MM-DD-主题'`，下载并比对内容摘要，只有返回 `verified=true` 且退出码为零才算回读通过。聊天预览不算交付。离线模拟无法证明真实平台、支付或生成效果。
+
+`video_review/local_passed` 只代表本地检查，`cinema_final/passed` 才是成片终审。交付还须核验归档及平台专属回执。
+
+### 生成与终审边界
+
+自媒体制品只能由 Studio v5.0.4 正式工作流生成。严禁自行出图、调用旧版脚本、生成纯色文字图或用 HTML、组件、机器人文稿冒充公众号、知乎、掘金、小红书、视频制品。内部研究只能交建议或审稿意见，必须标记内部未验收。工具运行成功、预览可见、历史台账、单项勾选不等于本次审核通过。没有同一工作流、账号、作品版本的 Studio 正式回执和对应门禁证明，禁止声称审核通过、已完成或已交付。草稿须有原平台独立回读，人工包须有云盘清单回读。严禁自动公开发布。
+
+- 三个图文账号对封面、两张插图的原始底图和成图可见区域复核熵、对比度和分区纹理。只允许经过尺寸、节点、连线核验的受控流程图使用专门规则。小红书逐卡检查真实图带与流程图。照片检查属于必要条件，仍须通过语义审核、深度、隐私和可见的 AI 声明等门禁。
+- 日常排期走统一工作流。使用 `studio_generate_bundle` 处理指定外部选题时传入 `topic_version` 和 `evidence_urls`，命令行 `generate` 对应 `--topic-version` 和可重复的 `--url`。单件工具不授权绕行。归档复用前逐件比对本次来源及审核记录。
+- 生产视频只接受四步推理、每账号两镜。六步对照仅用于离线测试。混音前复核曲目，终审核对账号文案、AI 标识、平台安全、音视频与素材清单。云盘交付须绑定本次终审证据，任一项缺失都需阻断。
 
 ## 接入预检
 
@@ -26,7 +44,7 @@ description: Studio 5.0.3 大众科普选题、前置数据分析、共享显卡
 
 ## 触发与状态
 
-本次部署待业主通过 OpenMausBot 实测。知乎来源不足时停止选题，禁止编造引用。超时仅重审原件，按回执分别核对推理、传输与审片耗时。视频号码须核对 trusted_source_verified 和 image_integrity_verified，同时单列 qr_destination_verified。未扫码时保留未确认状态。
+实际制作由业主发起。知乎来源不足时停止选题，禁止编造引用。超时仅重审原件，按回执分别核对推理、传输与审片耗时。视频号码须核对 trusted_source_verified 和 image_integrity_verified，同时单列 qr_destination_verified。未扫码时保留未确认状态。
 
 - “开始今日自媒体”调用 `studio_run_workflow`，传 `scope=today`，按北京时间执行当日排期。时段供运营人员核对，任务在触发后开始。
 - “开始全平台自媒体”调用 `studio_run_workflow`，传 `scope=all`，覆盖全部 11 个账号。指定通用 `topic` 也不能把办公、工程或 AI 题材覆盖到萌宠专号。
@@ -49,8 +67,8 @@ description: Studio 5.0.3 大众科普选题、前置数据分析、共享显卡
 ## 创作与交付
 
 1. 用 `studio_scan_topics` 读取只读知识资料和公开趋势。公开热榜、RSSHub 和同赛道视频分析均不得使用主号会话。抖音、小红书只接受独立来源提供且通过证据核验的七天内快照。无数据时说明缺失。
-2. 用 `studio_generate_bundle` 准备图文。传 `topic`、公开 `evidence_urls` 与可复现的 `summary`。只制作某一端时传 `platforms`，例如 `["zhihu"]`。保留制品编号和门禁结果。`studio_check_gates` 只用于文本复查，不能替代视觉、媒体或平台终审。
-3. `studio_push_draft` 先用 `dry_run=true` 核对，实际执行必须禁用公开发布。掘金、知乎、公众号只写草稿。`draft_packet_ready` 只表示本地准备完成。`draft_saved` 还需独立回读核对字数、三幅以上远端有效插图与封面。公众号按草稿标识独立调用 `cgi-bin/draft/get`，检查通过 `cgi-bin/media/uploadimg` 上传的视频号卡片位于文末，核对末图像素与原图、`cross_promo_qr_embedded` 及 `qc.readback.cross_promo_qr_at_end`。互导卡片不计入正文字数或正文插图。
+2. 独立授权的操作员才可用 `studio_generate_bundle` 准备指定主题图文。传 `topic`、`topic_version`、公开 `evidence_urls` 与可复现的 `summary`。只制作某一端时传 `platforms`，例如 `["zhihu"]`。保留制品编号和门禁结果。`studio_check_gates` 只用于文本复查，不能替代视觉、媒体或平台终审。
+3. 单件操作须有独立授权。总管与协作机器人禁止自行调用此工具。操作员用 `studio_push_draft` 先用 `dry_run=true` 核对，实际执行必须禁用公开发布。掘金、知乎、公众号只写草稿。`draft_packet_ready` 只表示本地准备完成。`draft_saved` 还需独立回读核对字数、三幅以上远端有效插图与封面。公众号按草稿标识独立调用 `cgi-bin/draft/get`，检查通过 `cgi-bin/media/uploadimg` 上传的视频号卡片位于文末，核对末图像素与原图、`cross_promo_qr_embedded` 及 `qc.readback.cross_promo_qr_at_end`。互导卡片不计入正文字数或正文插图。
 4. 小红书保持 `manual-handoff`。检查 `01_封面.png`、对应审图文件、其余卡片与 `发布粘贴卡.md`。生成时已同步的卡片无需重复交付。禁止自动上传。
 5. `studio_build_video_pack` 按账号生成视频，检查成片、封面、SRT、粘贴卡、剪映三轨及回执。视频号核对 2.75 秒独立尾帧、配乐淡出和 `evidence/shot_outro.png`，实际解码成片尾帧前中后三个时刻，检查 640 × 640 的公众号方码与原图一致，核对 `outro_qr_embedded`、`outro_qr_size`、`outro_duration_s` 和 `outro_evidence`。微信扫码落地单独核验。禁止自动上传到视频平台。`studio_build_podcast`、`studio_export_garden` 仅按需使用。
 6. 归档根为 `OneDrive/自媒体工坊/<platform>/<YYYY-MM-DD-主题>/`。只单向复制，核对 `verified`、`missing_files=[]`、`size_mismatch=[]`。知识库和 Obsidian 树始终只读。云盘校验与草稿回读分别报告。

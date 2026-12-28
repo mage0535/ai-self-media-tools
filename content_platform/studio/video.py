@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import tempfile
-from . import director, gpu_worker, production
+from . import director, gpu_worker, production, progress
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .cinema_render import remotion_complete, render, timeline
-from .cinema_review import capture_outro, digest, inventory, review
+from .cinema_review import capture_outro, digest, disclosure_text, inventory, review
 from .cinema_script import ACCOUNTS, plan
 from .config import StudioConfig
 from .gates import EnterprisePIIGate, PlatformComplianceGate, run_all_gates
@@ -124,10 +125,18 @@ def _music(config, account, spec, job_id, topic, script):
     return path, data
 
 
+def _mix_source(track_path, bgm, scratch):
+    """Mix only a private snapshot matching the authorized recording selected before GPU work."""
+    snapshot = scratch / "approved.mp3"
+    shutil.copyfile(track_path, snapshot)
+    if digest(snapshot) != bgm["sha256"]:
+        raise ValueError("track_changed")
+    return snapshot
+
+
 def _gate(config, account, story):
     scenes = story["scenes"]
-    en = get_playbook(account)["language"] == "en"
-    disclosure = ("AI-assisted visuals and narration" if en else "AI 辅助画面与配音") + " (GB 45438-2025)"
+    disclosure = disclosure_text(account)
     script = "\n".join(s["narration"] for s in scenes)
     headline = story["title"]
     lines = [headline, story["subtitle"], *story["tags"]]
@@ -199,7 +208,6 @@ def _video_stages(
     pack = dict(platform=platform, mode="manual-handoff", ok=False, status="blocked", gate_passed=False,
                 gate_score=0, finops={}, qc={}, files=[], offline_only=offline_only)
     spec = get_playbook(platform)
-    en = spec["language"] == "en"
     private = EnterprisePIIGate(config.pii_blocklist_file)
     prompt = "\n".join((topic, guidance))
     if not private.audit(prompt).passed or not PlatformComplianceGate().audit(prompt).passed:
@@ -239,8 +247,6 @@ def _video_stages(
         body = story["subtitle"] + "\n" + disclosure
         if platform == "douyin_pet":
             body += "\n仅供日常观察参考，持续异常请咨询执业兽医。"
-        if en:
-            body += "\n中文说明：英文配音及字幕，请人工核对后勾选平台的人工智能辅助创作标识。"
         card = atomic_write_text(root / "发布粘贴卡.md", f"# {title}\n\n{body}\n\n{' '.join(story['tags'])}\n")
         pack.update(topic=topic, date=day, pack_dir=str(root), voice=spec["voice"], script=script,
                     generation_mode=story["mode"], script_path=str(script_path), paste_card_path=str(card),
@@ -249,8 +255,20 @@ def _video_stages(
         if offline_only or not all((render_video, use_edge_tts, export_jianying, run_qc)):
             return _stop(pack, "preview_only")
 
+        from .comfy_client import wan_steps
+        from .draft_media import official_target
         from .poster import create_poster
 
+        stage = "preflight"
+        if config.gpu_mode != "auto":
+            return _stop(pack, "wan_motion_required")
+        wan_steps(production=True)
+        if platform == "shipinhao":
+            try:
+                if not official_target(config):
+                    return _stop(pack, "official_code_unreadable")
+            except Exception:
+                return _stop(pack, "official_code_unreadable")
         stage = "narration"
         pace = {"tiktok": "+9%", "douyin_ai": "+4%", "shipinhao": "-3%", "douyin_pet": "-2%"}.get(platform, "+0%")
         with tempfile.TemporaryDirectory(dir=root) as temp:
@@ -276,13 +294,9 @@ def _video_stages(
                     # take's measured timings and word boundaries for the final mix.
                     raw = sum(c["duration_s"] for c in cues)
                     pace = "-12%" if raw < spec["min_seconds"] else "+12%"
-            from .comfy_client import wan_steps
             from .shoot import Film
-            require_motion = getattr(config, "require_wan_motion", False)
             stage = "preflight"
             director.validate(story, platform)
-            if require_motion:
-                wan_steps()
             if previous_cover:
                 old = assert_in_workspace(previous_cover, config)
                 if (old.parent.parent != root.parent or old.name != "cover.png"
@@ -303,7 +317,7 @@ def _video_stages(
             reason = film.error or (gpu.reason if len(film.accepted) != 2 else "")
             if not reason:
                 shots, score = film.result()
-            if require_motion and shots != 2:
+            if shots != 2:
                 return _missing_motion(pack, root, reason, film.seconds, film.images)
             pack.update(gpu_worker.metrics(film.seconds, shots=shots, score=score, reason=reason, images=film.images))
             yield
@@ -318,7 +332,7 @@ def _video_stages(
                     or cover.is_symlink() or Path(poster["path"]).resolve() != cover):
                 return _stop(pack, "poster_rejected")
             stage = "backgrounds"
-            chosen = dict(film.frames) if shots else {}
+            chosen = dict(film.frames)
             other = [i for i in range(len(scenes)) if i not in chosen]
             stills = _backgrounds(config, root, platform, topic, [scenes[i] for i in other])
             chosen.update(zip(other, stills, strict=True))
@@ -327,7 +341,9 @@ def _video_stages(
                 raise ValueError("duplicate_backgrounds")
             pack["frame_paths"] = [str(p) for p in visuals]
             stage = "render"
-            movie = render(root, spec, platform, scenes, visuals, pieces, track_path, captions,
+            progress.emit("compose", state="started", platform=platform)
+            source = _mix_source(track_path, bgm, Path(temp))
+            movie = render(root, spec, platform, scenes, visuals, pieces, source, captions,
                            recipe=recipe, qr_file=config.wechat_mp_qr_file)
         srt = root/"captions.srt"
         mix = root/"mix.wav"
@@ -335,12 +351,19 @@ def _video_stages(
         pack.update(video=movie, transitions=movie["transitions"], renderer=movie["renderer"],
                     captions_path=str(srt), srt_path=str(srt))
         stage = "video_review"
-        return _finish_pack(pack, len(captions))
+        progress.emit("compose", state="rendered" if remotion_complete(movie) else "preview", platform=platform)
+        progress.emit("video_review", state="started", platform=platform)
+        result = _finish_pack(pack, len(captions))
+        progress.emit("video_review", state="local_passed" if result.get("gate_passed") else "rejected",
+                      platform=platform)
+        return result
     except Exception as exc:
         code = str(exc) if isinstance(exc, ValueError) and re.fullmatch("[a-z_]{4,48}", str(exc)) else type(exc).__name__
         if isinstance(exc, director.StoryboardError):
             code = str(exc)
             pack["storyboard_issues"] = exc.storyboard_issues
+        if stage in ("render", "video_review"):
+            progress.emit("compose" if stage == "render" else stage, state="failed", platform=platform)
         _LOG.warning("Video pack blocked account=%s stage=%s type=%s", platform, stage, type(exc).__name__)
         return _stop(pack, f"{stage}:{code}")
 

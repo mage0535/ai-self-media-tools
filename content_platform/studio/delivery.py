@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from . import progress
 from .config import PolicyViolationError, StudioConfig
 from .draft_media import MARKDOWN_IMAGE
 from .ledger import QR_CHECKS, StudioLedger
@@ -59,6 +60,38 @@ def remember(ledger: StudioLedger, detail: dict) -> None:
                    (detail["job_id"], detail["platform"], json.dumps(detail, ensure_ascii=False)))
 
 
+def _verify_video_copy(folder, platform, checks, receipt):
+    """Compare the staged files with the exact inventory approved by the final reviewer."""
+    from .cinema_review import _qc_ok
+    from .gpu_worker import telemetry
+
+    name = "cinema_evidence.json"
+    source = folder / name
+    try:
+        raw = source.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != checks["evidence_sha256"]:
+            raise PolicyViolationError("video evidence changed")
+        evidence = json.loads(raw)
+        movie = "feature_16x9.mp4" if platform == "bilibili" else "short_9x16.mp4"
+        required = {movie, "cover.png", "cover.review.json", "captions.srt", "script.md",
+                    "发布粘贴卡.md", "jianying_draft/draft_content.json"}
+        if platform == "shipinhao":
+            required.add("evidence/shot_outro.png")
+            if checks.get("outro_qr_embedded") is not True or evidence.get("outro_qr_embedded") is not True:
+                raise PolicyViolationError("unverified video outro")
+        if (evidence["platform"] != platform or telemetry(evidence) != telemetry(checks)
+                or not _qc_ok(platform, evidence["qc"])
+                or any(checks.get(key) is not True for key in evidence["qc"])
+                or evidence["visual_recipe"] != receipt["visual_recipe"] or evidence["bgm"] != checks["bgm"]
+                or not required.issubset(evidence["files"])
+                or receipt["sha256"] != {**evidence["files"], name: checks["evidence_sha256"]}):
+            raise PolicyViolationError("video differs from final review")
+    except PolicyViolationError:
+        raise
+    except (OSError, KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise PolicyViolationError("missing or invalid video evidence") from exc
+
+
 def archive(config: StudioConfig, ledger: StudioLedger, *, job_id: str, platform: str,
             topic: str, title: str, status: str, gates: list[dict], files: dict[str, Path],
             date: str = "", external_id: str = "", summary: dict | None = None,
@@ -85,6 +118,14 @@ def archive(config: StudioConfig, ledger: StudioLedger, *, job_id: str, platform
         if (len(used) < 3 or used != [cuts[i % len(cuts)] for i in range(len(used))]
                 or checks.get("bgm", {}).get("category") != visual_recipe["bgm_mood"]):
             raise PolicyViolationError("video template mismatch")
+        if sync:
+            score = checks.get("vlm_motion_score")
+            if (not any(g.get("name") == "cinema_final" for g in gates)
+                    or checks.get("render_backend") != "digital_24g_wan22"
+                    or type(checks.get("i2v_shots_count")) is not int or checks["i2v_shots_count"] != 2
+                    or type(score) not in (float, int) or not 8.5 <= score <= 10
+                    or not checks.get("evidence_sha256") or "cinema_evidence.json" not in files):
+                raise PolicyViolationError("missing video final review")
     if any(Path(k).is_absolute() or ".." in Path(k).parts or Path(k).as_posix() != k
            or k == "receipt.json" or k.endswith("_draft_packet.json") for k in files):
         raise PolicyViolationError("untrusted archive entry")
@@ -157,8 +198,28 @@ def archive(config: StudioConfig, ledger: StudioLedger, *, job_id: str, platform
             raise PolicyViolationError("unexpected archive contents")
         if any(_hash(folder / k) != receipt["sha256"][k] for k in files):
             raise PolicyViolationError("changed archive contents")
+        if platform in (*DRAFTS, XHS):
+            if (receipt.get("gates") != gates or receipt.get("paste_summary") != (summary or {})
+                    or receipt.get("qc") != (checks or {})
+                    or any(src.is_symlink() or not assert_in_workspace(src, config).is_file()
+                           or _hash(src) != receipt["sha256"][k] for k, src in files.items())):
+                raise PolicyViolationError("current article does not match archive")
         relative = f"{platform}/{folder.name}"
-        result = sync_to_onedrive(folder, relative, config) if sync else {"synced": False, "skipped": True}
+        if sync:
+            if platform in VIDEO_PLATFORMS:
+                if receipt.get("gates") != gates or receipt.get("paste_summary") != (summary or {}):
+                    raise PolicyViolationError("video receipt changed")
+                _verify_video_copy(folder, platform, checks, receipt)
+            progress.emit("onedrive", state="started", platform=platform, content_id=job_id)
+            try:
+                result = sync_to_onedrive(folder, relative, config)
+            except Exception:
+                progress.emit("onedrive", state="failed", platform=platform, content_id=job_id)
+                raise
+            progress.emit("onedrive", state="manifest_verified" if result.get("synced") else "pending",
+                          platform=platform, content_id=job_id)
+        else:
+            result = {"synced": False, "skipped": True}
         paste = receipt["paste_summary"]
         cover = next((k for k in ("cover.png", "01_封面.png", "diagram.png") if k in files), "")
         detail = {**receipt, "archive_status": "verified" if result.get("synced") else ("pending" if sync else "local"),

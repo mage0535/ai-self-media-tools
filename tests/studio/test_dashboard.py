@@ -220,7 +220,9 @@ class DashboardTests(unittest.TestCase):
     def test_interrupted_job_is_not_replayed(self):
         self.assertEqual(jobs.list_jobs(self.ledger), [])
         with self.ledger._tx() as db:
-            db.execute("""INSERT INTO studio_workflow_jobs VALUES (
+            jobs._prepare(db)
+            db.execute("""INSERT INTO studio_workflow_jobs
+                (job_id,action,request_hash,status,owner,created_at,updated_at,result,error) VALUES (
                 'cancelled','today','empty','running',?,'','','','')""", (os.getpid()+1,))
         with patch.object(jobs.os, "kill", side_effect=ProcessLookupError), patch.object(jobs, "_execute") as execute:
             self.assertEqual(jobs.job_status(self.ledger, "cancelled")["status"], "interrupted")

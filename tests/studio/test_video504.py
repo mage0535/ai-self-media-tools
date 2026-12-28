@@ -1,0 +1,137 @@
+"""Production-only video boundaries. No media generation, network or account access."""
+import json
+import os
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+from content_platform.studio import cinema_review, comfy_client, delivery, operations, production, video
+from content_platform.studio.config import PolicyViolationError, load_studio_config
+from content_platform.studio.ledger import StudioLedger
+from content_platform.studio.playbooks import ACCOUNT_SEEDS
+
+
+def archive_proof(platform, root, files, recipe):
+    qc = dict.fromkeys(("dimensions", "audio_stream", "duration", "loudness", "ducking", "ai_metadata",
+                        "motion", "subtitles", "prescreen", "cinema", "body_visual", "verdict", "three_tracks"), True)
+    if platform in ("youtube_shorts", "tiktok"):
+        qc["english_ocr"] = True
+    evidence = root / f"{platform}.json"
+    checks = dict(renderer="remotion+ffmpeg", fallback_reason="", bgm={"category": recipe["bgm_mood"]},
+                  transitions=recipe["transitions"], render_backend="digital_24g_wan22",
+                  i2v_shots_count=2, vlm_motion_score=9, outro_qr_embedded=platform == "shipinhao")
+    evidence.write_text(json.dumps(dict(platform=platform, visual_recipe=recipe, qc=qc, **checks,
+                                        files={k: video.digest(p) for k, p in files.items()
+                                               if k != "cinema_evidence.json"})))
+    files["cinema_evidence.json"] = evidence
+    return dict(visual_recipe=recipe, checks=dict(**checks, **qc, evidence_sha256=video.digest(evidence)))
+
+
+class HandoffTests(TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.cfg = load_studio_config(workspace_dir=self.root, env={"STUDIO_GPU_MODE": "auto"})
+        self.ledger = StudioLedger(self.cfg.db_path)
+        self.addCleanup(self.ledger.close)
+        self.enterContext(patch.object(production, "batch_session", side_effect=AssertionError("no session")))
+        self.enterContext(patch.object(video, "synthesize_tts_segments", side_effect=AssertionError("no speech")))
+
+    def test_experimental_schedule_never_reaches_production(self):
+        with patch.dict(os.environ, STUDIO_WAN_STEPS="6"):
+            self.assertEqual(operations._preflight(self.cfg, {"douyin_ai"}), "invalid_wan_steps")
+            with self.assertRaisesRegex(ValueError, "invalid_wan_steps"):
+                comfy_client._graph("i2v_action_clip", "lift the cup", seed=1, image="input.png", wide=False,
+                                    prefix="sample", production=True)
+            result = video.build_video_pack(self.cfg, topic=ACCOUNT_SEEDS["douyin_ai"][0],
+                                             platform="douyin_ai", use_llm=False)
+            self.assertEqual(result["error"], "preflight:invalid_wan_steps")
+
+    def test_single_video_stops_before_spend_and_preview_never_probes_remote(self):
+        args = dict(platform="shipinhao", topic=ACCOUNT_SEEDS["shipinhao"][0], use_llm=False)
+        with (patch.object(operations, "archive") as archive, patch.object(operations, "_preflight") as probe):
+            probe.return_value = "archive_unavailable"
+            result = operations.video_delivery(self.cfg, self.ledger, **args)
+            self.assertEqual(result["error"], "archive_unavailable")
+            self.assertTrue(probe.call_args.args[0].require_wan_motion)
+            self.assertEqual(probe.call_args.args[1], {"shipinhao"})
+            preview = operations.video_delivery(self.cfg, self.ledger, **args, render_video=False)
+            self.assertEqual(preview["error"], "preview_only")
+            local = operations.video_delivery(self.cfg, self.ledger, **args, sync_onedrive=False)
+            self.assertEqual(local["error"], "official_code_unreadable")
+            off = operations.video_delivery(replace(self.cfg, gpu_mode="off"), self.ledger, **args)
+            self.assertEqual(off["error"], "wan_motion_required")
+            probe.assert_called_once()
+            archive.assert_not_called()
+
+    def test_no_cross_account_or_fallback_archive_even_without_strict_flag(self):
+        pack = dict(ok=True, platform="tiktok", status="manual_pack_ready", gate_passed=True,
+                    render_backend="digital_24g_wan22", i2v_shots_count=2, vlm_motion_score=9)
+        with patch.object(operations, "archive") as archive:
+            for data, code in ((pack.copy(), "video_account_mismatch"),
+                               (dict(pack, render_backend="v42_fallback"), "wan_motion_required")):
+                result = operations._deliver_video(self.cfg, self.ledger, data, "sample", "youtube_shorts", True)
+                self.assertEqual(result["error"], code)
+                self.assertFalse(result["ok"])
+            archive.assert_not_called()
+
+    def test_all_seven_actual_handoff_text_files_and_tamper(self):
+        for platform in video.VIDEO_PLATFORMS:
+            with self.subTest(platform=platform):
+                pack = video.build_video_pack(self.cfg, platform=platform, topic=ACCOUNT_SEEDS[platform][0],
+                                               offline_only=True)
+                script = Path(pack["script_path"]).read_text()
+                card = Path(pack["paste_card_path"]).read_text()
+                check = cinema_review._copy_ok
+                self.assertTrue(check(self.cfg, pack, script, card))
+                self.assertFalse(check(self.cfg, pack, script + "extra", card))
+                self.assertFalse(check(self.cfg, pack, script, card.replace(pack["disclosure"], "")))
+                original = pack["paste_summary"]["body"]
+                for text in ("加微信", "片内禁用词", "中文" if platform in ("youtube_shorts", "tiktok")
+                             else "喂巧克力很安全" if platform == "douyin_pet" else "扫码加群"):
+                    blocked = self.root / "blocklist"
+                    blocked.write_text("片内禁用词")
+                    new = original + "\n" + text
+                    pack["paste_summary"]["body"] = new
+                    self.assertFalse(check(replace(self.cfg, pii_blocklist_file=blocked),
+                                           pack, script, card.replace(original, new)), text)
+
+    def test_arbitrary_metadata_tags_and_incomplete_qc_never_attest_disclosure(self):
+        tags = dict(ai_disclosure="GB 45438-2025", comment="AI-Assisted visuals and narration (GB 45438-2025)")
+        self.assertTrue(cinema_review._metadata_ok(dict(ok=True, tags=tags)))
+        for changes in (dict(comment="edited"), dict(ai_disclosure="")):
+            self.assertFalse(cinema_review._metadata_ok(dict(ok=True, tags={**tags, **changes})))
+        self.assertFalse(cinema_review._metadata_ok(dict(ok=False, tags=tags)))
+        self.assertFalse(cinema_review._qc_ok("tiktok", {"dimensions": True}))
+
+    def test_archive_blocks_missing_review_zero_shots_and_post_review_swap(self):
+        asset = self.root / "fixture"
+        asset.write_bytes(b"original")
+        names = ["short_9x16.mp4", "cover.png", "cover.review.json", "script.md", "captions.srt",
+                 "发布粘贴卡.md", "jianying_draft/draft_content.json"]
+        files = dict.fromkeys(names, asset)
+        bundle = archive_proof("tiktok", self.root, files, video.resolve_recipe(None, "tiktok"))
+        options = dict(platform="tiktok", job_id="sample", topic="brief", title="sample",
+                       status="manual_pack_ready", files=files, gates=[dict(name="cinema_final", passed=True)], **bundle)
+        with patch.object(delivery, "sync_to_onedrive") as upload:
+            for change in [dict(gates=[dict(passed=True)]),
+                           dict(checks=dict(bundle["checks"], i2v_shots_count=0))]:
+                with self.assertRaisesRegex(PolicyViolationError, "missing video final review"):
+                    delivery.archive(self.cfg, self.ledger, **{**options, **change})
+            replaced = self.root / "replacement"
+            replaced.write_bytes(b"modified")
+            files["short_9x16.mp4"] = replaced
+            with self.assertRaisesRegex(PolicyViolationError, "differs from final review"):
+                delivery.archive(self.cfg, self.ledger, **options)
+            upload.assert_not_called()
+
+    def test_approved_music_is_bound_to_mix_input(self):
+        path = self.root / "fixture"
+        path.write_bytes(b"original")
+        track = {"sha256": video.digest(path)}
+        snapshot = video._mix_source(path, track, self.root)
+        path.write_bytes(b"swapped")
+        self.assertEqual(snapshot.read_bytes(), b"original")
+        with self.assertRaisesRegex(ValueError, "track_changed"):
+            video._mix_source(path, track, self.root)

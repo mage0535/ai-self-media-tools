@@ -119,10 +119,16 @@ class BatchTests(TestCase):
         def dispatch(*args, **kwargs):
             self.assertEqual(order.count("finish"), 2)
             self.assertIsNone(gpu_worker.CURRENT.get())
-            return {"job_id": "clip", "archive_status": "verified", "ok": True}
+            if args[0] == "wechat":
+                return dict(ok=True, status="draft_saved", archive_status="verified",
+                            external_id="wechat:sample", readback={"verified": True})
+            return dict(job_id="clip", ok=True, status="manual_pack_ready", archive_status="verified")
         slots = [dict(platform=name, time="", topic="猫咪", pillar="douyin_pet", angle="",
                       title_pattern="", content_style="") for name in ["douyin_pet", "wechat"]]
-        cfg = SimpleNamespace(gpu_mode="auto", gpu_budget_seconds=30, gpu_lease_dir=None, max_concurrent=2)
+        from tempfile import TemporaryDirectory
+        from content_platform.studio.config import load_studio_config
+        cfg = load_studio_config(workspace_dir=self.enterContext(TemporaryDirectory()), env={"STUDIO_GPU_MODE": "auto"})
+        self.enterContext(patch.object(operations, "_preflight", return_value=""))
         with patch.object(operations, "current_strategy", return_value={"calendar": dict.fromkeys(
                 operations.DAYS, slots), "version": 4}), patch.object(
                 operations, "build_video_pack", side_effect=lambda *a, **kw: production.Production(stages("video"))), patch.object(

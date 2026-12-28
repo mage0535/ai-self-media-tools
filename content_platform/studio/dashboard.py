@@ -320,7 +320,10 @@ class Dashboard:
         if path == "jobs":
             return {"items": jobs.list_jobs(self.ledger)}
         if path.startswith("jobs/"):
-            return jobs.job_status(self.ledger, path[5:])
+            job = jobs.job_status(self.ledger, path[5:])
+            if job.get("code") == -32004:
+                raise KeyError("job not found")
+            return job
         if path == "audit":
             with self.ledger._tx() as db:
                 items = [dict(row) for row in db.execute("""SELECT id,topic,pillar,status,bundle_dir,

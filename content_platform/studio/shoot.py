@@ -6,7 +6,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import gpu_worker
+from . import gpu_worker, progress
 from .gates import EnterprisePIIGate, PlatformComplianceGate
 from .motion_review import _digest, review_motion
 
@@ -37,7 +37,7 @@ class Film:
         return 2, min(p["score"] for _, p in self.accepted.values())
 
 
-def _attempt(gpu, film, index, number, feedback):
+def _attempt(gpu, film, index, number, feedback, *, event=None):
     scene = film.pack["scenes"][index]
     source = film.frames[index]
     path = film.root / f"shot_{index+1:02d}_take_{number:02d}.mp4"
@@ -53,13 +53,23 @@ def _attempt(gpu, film, index, number, feedback):
     gpu.motion(direction, source, path, wide=film.pack["aspect"] == "16:9",
                seed=(index+1)*10000 + number, negative_prompt=scene["negative_prompt"])
     verify_source()
+    if event is not None:
+        progress.emit("motion", state="rendered", **event)
     # Never append generation feedback to the frozen review brief. Reuse the
     # exact artifact for a transport retry. An actual veto cannot be resampled.
     proof = review_motion(gpu.config, path, scene)
     if proof.get("error") == "motion_review_unavailable":
+        if event is not None:
+            progress.emit("motion", state="review_retry", **event)
         proof = review_motion(gpu.config, path, scene)
     if proof.get("error"):
         raise ValueError("motion_review_failed")
+    if event is not None:
+        # Preserve rejected scores, never the original brief or free-form feedback.
+        dimensions = proof.get("dimensions")
+        if isinstance(dimensions, dict):
+            event.update({k: dimensions.get(k) for k in ("anatomy", "action", "continuity")})
+        event["score"] = proof.get("score")
     if proof["passed"] is True and 8.5 <= proof["score"] <= 10:
         proof["retries"] = number
         proof.pop("feedback", None)
@@ -84,11 +94,9 @@ def run_rounds(gpu, films):
     def execute(kind, film, index, number, feedback):
         nonlocal retries
         key = (id(film), index)
-        if number:
-            if not retries or number > 2:
-                film.error = "motion_rejected" if kind == "motion" else "keyframe_pose_rejected"
-                return
-            retries -= 1
+        if number and (not retries or number > 2):
+            film.error = "motion_rejected" if kind == "motion" else "keyframe_pose_rejected"
+            return
         live = {id(f) for f in films if not f.error}
         def needed(items):
             return sum(owner in live for owner, _ in items)
@@ -103,6 +111,12 @@ def run_rounds(gpu, films):
         # on the reviewer. A repeat is already absent from the pending set.
         (missing if kind == "image" else pending).discard(key)
         timing = gpu_worker.ShotTiming(budget.reserve(needed(missing), needed(pending)))
+        stage = "keyframe" if kind == "image" else "motion"
+        if number:
+            retries -= 1
+        event = dict(platform=film.pack.get("platform"), shot=film.actions.index(index) + 1, scene=index + 1,
+                     attempt=number + 1, redraws_used=4 - retries, total=len(actions))
+        progress.emit(stage, state="started", **event)
         count = gpu.images
         start = time.monotonic()
         token = gpu_worker.SHOT.set(timing)
@@ -118,8 +132,9 @@ def run_rounds(gpu, films):
                     return "pose"
                 film.frames[index] = frame
             else:
-                return _attempt(gpu, film, index, number, feedback)
-        except gpu_worker.Unavailable:
+                return _attempt(gpu, film, index, number, feedback, event=event)
+        except gpu_worker.Unavailable as exc:
+            event["error"] = str(exc)
             raise
         except Exception as exc:
             code = str(exc) if isinstance(exc, ValueError) else ""
@@ -133,6 +148,13 @@ def run_rounds(gpu, films):
             budget.record(kind, elapsed, timing)
             film.seconds += elapsed
             film.images += gpu.images - count
+            accepted = film.frames if kind == "image" else film.accepted
+            event["completed"] = sum(len(f.frames if kind == "image" else f.accepted) for f in films)
+            event.update({k: round(getattr(timing, k), 3) for k in gpu_worker.PHASES})
+            if film.error:
+                event["error"] = film.error
+            state = "passed" if index in accepted else "failed" if "error" in event else "rejected"
+            progress.emit(stage, state=state, **event)
 
     try:
         if not gpu.client:
@@ -154,6 +176,8 @@ def run_rounds(gpu, films):
                 if note:
                     queue.append((film, index, number+1, note))
     except gpu_worker.Unavailable as exc:
+        if gpu.client:
+            progress.emit("gpu", state="blocked", error=gpu.reason or str(exc))
         for film in films:
             if not film.error and len(film.accepted) != 2:
                 film.error = gpu.reason or str(exc)

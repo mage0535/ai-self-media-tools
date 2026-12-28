@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 
+from . import progress
 from .gpu_worker import Session, batch_session
 from .shoot import Film, run_rounds
 
@@ -81,7 +82,7 @@ def run_batch(config, tasks):
                     _run_stage(task, Production.generate, gpu)
         # Compositing, music, scoring and local exports never hold the lease.
         with ThreadPoolExecutor(max_workers=min(2, max(1, config.max_concurrent))) as pool:
-            return list(pool.map(lambda task: _run_stage(task, Production.finish), tasks))
+            return list(pool.map(progress.wrap(lambda task: _run_stage(task, Production.finish)), tasks))
     finally:
         for task in tasks:
             task.close()

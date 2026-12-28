@@ -230,8 +230,12 @@ def background(config, platform, topic, prompt, output: Path, *, skip_stock=Fals
                 with Image.open(raw) as im:
                     if min(im.size) < 720 or max(im.size) > 8192:
                         raise ValueError("background_resolution")
-                    clean = ImageOps.exif_transpose(im).convert("RGB")
-                    if cover_quality._pixel_metrics(clean)["entropy"] < cover_quality.MIN_ENTROPY:
+                    from .art_pixels import photo
+                    original = ImageOps.exif_transpose(im)
+                    clean = original.convert("RGB")
+                    if not storyboard:
+                        photo(original)
+                    elif cover_quality._pixel_metrics(clean)["entropy"] < cover_quality.MIN_ENTROPY:
                         raise ValueError("flat_background")
                     buf = io.BytesIO()
                     clean.save(buf, "PNG")
@@ -433,6 +437,12 @@ def _layout(platform, art, headline, deck, output, attempt, *, spaced=False):
         if platform == "wechat" and any(left < (w-h*16/9)/2 or right > (w+h*16/9)/2
                                         for left, _, right, _ in [box]):
             failures.append("wechat_center_crop")
+    from .art_pixels import photo
+    try:
+        with Image.open(output) as final_image:
+            photo(final_image, "cover")
+    except ValueError:
+        failures.append("missing_cover_art")
     if not AIComplianceGate.verify_media_metadata_preserved(output)["ok"]:
         failures.append("metadata_missing")
     return dict(passed=report["passed"] and not failures, failures=failures,

@@ -328,7 +328,15 @@ def make_studio_http_server(config: StudioConfig | None = None) -> ThreadingHTTP
 def main() -> int:
     cfg = load_studio_config()
     cfg.ensure_workspace()
+    from pathlib import Path
+    from .progress import watch_stops
+
     server = make_studio_http_server(cfg)
+    meter = os.getenv("STUDIO_GPU_BILLING_PATH")
+    done = threading.Event()
+    if meter and cfg.gpu_mode == "auto":
+        threading.Thread(target=watch_stops, args=(cfg.db_path, Path(meter), done),
+                         daemon=True, name="studio-power-observer").start()
     print(json.dumps({"ok": True, "service": SERVER_INFO["name"], "version": SERVER_INFO["version"],
                       "port": server.server_address[1]}, ensure_ascii=False), flush=True)
     try:
@@ -336,6 +344,7 @@ def main() -> int:
     except KeyboardInterrupt:
         pass
     finally:
+        done.set()
         server.server_close()
         shutdown_browser_worker()
     return 0

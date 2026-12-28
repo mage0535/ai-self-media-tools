@@ -136,7 +136,8 @@ def build_studio_parser(subparsers: Any = None) -> argparse.ArgumentParser:
     gen_p.add_argument("--pillar", default="opensource_automation")
     gen_p.add_argument("--summary", default="")
     gen_p.add_argument("--kmm-note-ref", default="")
-    gen_p.add_argument("--url", action="append", default=[])
+    gen_p.add_argument("--url", action="append", required=True)
+    gen_p.add_argument("--topic-version", required=True, help="Production-approved topic revision")
     gen_p.add_argument("--admin-template", action="store_true")
     gen_p.add_argument("--no-xhs-sync", action="store_true")
     gen_p.add_argument("--xhs-theme", default="")
@@ -164,6 +165,8 @@ def build_studio_parser(subparsers: Any = None) -> argparse.ArgumentParser:
     flow = sub.add_parser("run", help="开始今日自媒体或开始全平台自媒体")
     flow.add_argument("scope", choices=["today", "all", "开始今日自媒体", "开始全平台自媒体"])
     flow.add_argument("--topic", default="")
+    flow.add_argument("--topic-version", default="", help="Approved revision for an explicit topic")
+    flow.add_argument("--evidence-url", action="append", default=[], help="Approved source URL, repeat in handoff order")
     flow.add_argument("--no-llm", action="store_true")
     review = sub.add_parser("review-week")
     review.add_argument("--automatic", action="store_true")
@@ -228,8 +231,10 @@ def dispatch_studio_cli(args: argparse.Namespace) -> dict[str, Any] | int:
             bundle = compose_master_and_adaptations(
                 cfg, topic=args.topic, pillar=args.pillar, summary=args.summary, evidence_urls=args.url,
                 kmm_note_ref=args.kmm_note_ref, include_admin_template=(True if args.admin_template else None),
-                use_llm=args.use_llm, ledger=ledger,
+                use_llm=args.use_llm, ledger=ledger, topic_version=args.topic_version,
             )
+            if bundle.get("gate_passed") is not True:
+                return bundle
             with ThreadPoolExecutor(max_workers=3) as ex:
                 f_xhs = ex.submit(push_platform_draft, "xiaohongshu", bundle, cfg, dry_run=bool(args.no_xhs_sync), sync_xhs=not args.no_xhs_sync, xhs_theme=args.xhs_theme, ledger=ledger)
                 f_gar = ex.submit(export_garden_article, cfg, bundle) if args.export_garden else None
@@ -267,7 +272,8 @@ def dispatch_studio_cli(args: argparse.Namespace) -> dict[str, Any] | int:
             return metrics.sync_metrics(cfg, store)
         if cmd == "run":
             scope = {"开始今日自媒体": "today", "开始全平台自媒体": "all"}.get(args.scope, args.scope)
-            job = jobs.enqueue(cfg, store, scope, {"topic": args.topic, "use_llm": not args.no_llm})
+            job = jobs.enqueue(cfg, store, scope, {"topic": args.topic, "use_llm": not args.no_llm,
+                                                   "topic_version": args.topic_version, "evidence_urls": args.evidence_url})
         else:
             job = jobs.enqueue(cfg, store, "review", {"automatic": args.automatic, "use_llm": not args.no_llm})
         jobs.drain()

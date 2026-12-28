@@ -46,7 +46,11 @@ class StrictBatchTests(TestCase):
 
         def deliver(platform):
             events.append(("deliver", platform))
-            return dict(job_id=platform, ok=True, archive_status="verified")
+            ids = {"juejin": "juejin:42", "wechat": "wechat:sample", "zhihu": "https://zhuanlan.zhihu.com/p/42/edit"}
+            if platform in ids:
+                return dict(ok=True, status="draft_saved", archive_status="verified",
+                            external_id=ids[platform], readback={"verified": True})
+            return dict(job_id=platform, ok=True, status="manual_pack_ready", archive_status="verified")
 
         with (patch.object(operations, "_preflight", return_value=""),
               patch.object(operations, "build_video_pack",

@@ -29,7 +29,8 @@ class PosterTests(unittest.TestCase):
 
     def _photo_fixture(self):
         # Contrast test pattern. No network images, no real account data.
-        Image.linear_gradient("L").resize((1280, 720)).convert("RGB").save(self.art)
+        from tests.studio.test_pixels504 import _png
+        self.art.write_bytes(_png(1, 1280, 720))
 
     @staticmethod
     def _scores(numbers=(9, 8, 9, 8)):

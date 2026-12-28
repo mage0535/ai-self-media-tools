@@ -18,13 +18,19 @@ from .delivery import (
     remember,
 )
 from .metrics import import_metrics
-from . import gates, gpu_worker, production
+from . import gates, gpu_worker, production, progress
 from .runtime import assert_in_workspace, get_logger
 
 _LOG = get_logger("studio.operations")
-from .publishers import push_platform_draft
+from .publishers import _valid_draft_id, push_platform_draft
 from .strategy import DAYS, current_strategy
 from .video import VIDEO_PLATFORMS, build_video_pack
+
+
+def _external_id(platform, identifier):
+    if platform in DRAFTS and _valid_draft_id(platform, identifier):
+        return identifier
+    return ""
 
 
 def delivery_queue(config, ledger, *, limit=500, identity=None) -> dict:
@@ -38,6 +44,7 @@ def delivery_queue(config, ledger, *, limit=500, identity=None) -> dict:
                 LEFT JOIN studio_jobs j ON j.id=a.job_id {where} ORDER BY a.rowid DESC LIMIT ?""", args):
             item = dict(json.loads(row["detail"]), published=bool(row["published"]))
             item["created_at"] = item.get("created_at") or row["job_created"] or ""
+            item.update(content_id=item["job_id"], external_id=_external_id(item["platform"], item.get("draft_id")))
             items.append(item)
         # Keep v3.0 receipts visible without asserting that the new remote tree exists.
         known = {(i["job_id"], i["platform"]) for i in items}
@@ -51,7 +58,8 @@ def delivery_queue(config, ledger, *, limit=500, identity=None) -> dict:
             if key[0] and key in known:
                 continue
             known.add(key)
-            items.append(dict(job_id=key[0], platform=key[1], title=row["topic"], status=row["status"],
+            items.append(dict(job_id=key[0], content_id=key[0], platform=key[1], title=row["topic"], status=row["status"],
+                              external_id=_external_id(key[1], row["external_id"]),
                               draft_url=draft_link(key[1], row["external_id"]), archive_status="unverified",
                               archive_path="", cover_path="", paste_card="", jianying_ready=False,
                               created_at=row["created_at"], published=False, gates=[]))
@@ -117,21 +125,43 @@ def mark_published(config, ledger, job_id, platform, metrics=None) -> dict:
 
 
 def video_delivery(config, ledger, *, topic, platform="douyin_pet", sync_onedrive=True, **kwargs) -> dict:
-    pack = build_video_pack(config, topic=topic, platform=platform, **kwargs)
+    from dataclasses import replace
+    preview = kwargs.get("offline_only") or not all(kwargs.get(key, True) for key in (
+        "render_video", "use_edge_tts", "export_jianying", "run_qc"))
+    problem = ""
+    if not preview:
+        config = replace(config, require_wan_motion=True)
+        if config.gpu_mode != "auto":
+            problem = "wan_motion_required"
+        elif sync_onedrive:
+            problem = _preflight(config, {platform})
+    if problem:
+        pack = dict(platform=platform, ok=False, gate_passed=False, status="blocked", error=problem)
+    else:
+        pack = build_video_pack(config, topic=topic, platform=platform, **kwargs)
     return _deliver_video(config, ledger, pack, topic, platform, sync_onedrive)
 
 
 def _deliver_video(config, ledger, pack, topic, platform, sync_onedrive):
-    if (pack.get("ok") and getattr(config, "require_wan_motion", False)
+    if (pack.get("ok")
             and (pack.get("render_backend") != "digital_24g_wan22"
                  or type(pack.get("i2v_shots_count")) is not int or pack["i2v_shots_count"] != 2
                  or type(pack.get("vlm_motion_score")) not in (int, float)
                  or not 8.5 <= pack["vlm_motion_score"] <= 10)):
         pack.update(ok=False, gate_passed=False, gate_score=0, status="blocked", error="wan_motion_required",
                     render_backend=None, i2v_shots_count=0, vlm_motion_score=None)
+    if pack.get("ok") and pack.get("platform") != platform:
+        pack.update(ok=False, gate_passed=False, gate_score=0, status="blocked", error="video_account_mismatch")
     if pack.get("ok"):
-        verdict = gates.final_video_check(config, pack)
-        if not verdict["passed"]:
+        progress.emit("cinema_final", state="started", platform=platform)
+        try:
+            verdict = gates.final_video_check(config, pack)
+            passed = verdict["passed"] is True
+        except Exception:
+            progress.emit("cinema_final", state="failed", platform=platform)
+            raise
+        progress.emit("cinema_final", state="passed" if passed else "rejected", platform=platform)
+        if not passed:
             _LOG.warning("final video review failed platform=%s", platform)
             pack.update(ok=False, gate_passed=False, status="blocked", error="video_final_review", final=verdict)
     score = gate_summary(pack.get("gates", {}))
@@ -154,7 +184,7 @@ def _deliver_video(config, ledger, pack, topic, platform, sync_onedrive):
     src = Path(pack["pack_dir"])
     draft = src / "jianying_draft"
     record = json.loads((src / "cinema_evidence.json").read_bytes())
-    files = {k: src / k for k in [*record["files"], "cinema_evidence.json", "cover.review.json"]}
+    files = {k: src / k for k in [*record["files"], "cinema_evidence.json"]}
     score.append(dict(name="cinema_final", passed=True, score=100, findings=[]))
     content = json.loads((draft / "draft_content.json").read_text(encoding="utf-8"))
     for group in ("videos", "audios"):
@@ -168,6 +198,7 @@ def _deliver_video(config, ledger, pack, topic, platform, sync_onedrive):
                         visual_recipe=pack["visual_recipe"],
                         checks={**pack["qc"], **gpu_worker.telemetry(pack), "cover_score": pack["poster"]["score"],
                                 "fallback_reason": pack["video"]["fallback_reason"],
+                                "evidence_sha256": pack["evidence_sha256"],
                                 **{key: pack[key] for key in ("outro_qr_embedded", "outro_qr_size",
                                                               "outro_duration_s", "outro_evidence") if key in pack},
                                 "strategy_version": pack.get("strategy_version"),
@@ -197,7 +228,7 @@ def _annotate(ledger, job_id, slot):
     return []
 
 
-def _preflight(config, platforms, *, zhihu_topic=None):
+def _preflight(config, platforms, *, zhihu_topic=None, evidence_urls=(), topic_version="", external=False):
     """Read-only checks. Never create a draft, a remote folder or a GPU lease here."""
     import os
     import shutil
@@ -214,7 +245,7 @@ def _preflight(config, platforms, *, zhihu_topic=None):
     if not config.draft_only or config.xiaohongshu_publish_mode != "manual-handoff":
         return "delivery_policy"
     try:
-        wan_steps()
+        wan_steps(production=True)
     except ValueError:
         return "invalid_wan_steps"
     try:
@@ -228,7 +259,8 @@ def _preflight(config, platforms, *, zhihu_topic=None):
             return "official_code_unreadable"
     except Exception:
         return "official_code_unreadable"
-    if "zhihu" in platforms and not zhihu_source_ready(config, zhihu_topic or ""):
+    if ("zhihu" in platforms or external) and not zhihu_source_ready(
+            config, zhihu_topic or "", evidence_urls, topic_version, external=external):
         return "zhihu_evidence_required"
     if not config.workspace_dir.is_dir() or not os.access(config.workspace_dir, os.W_OK):
         return "workspace_unavailable"
@@ -266,7 +298,7 @@ def _preflight(config, platforms, *, zhihu_topic=None):
     return ""
 
 
-def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True) -> dict:
+def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evidence_urls=(), topic_version="") -> dict:
     if scope not in ("today", "all"):
         raise ValueError("unknown scope")
     strategy = current_strategy(config, ledger)
@@ -291,37 +323,50 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True) -> di
     deferred = config.gpu_mode == "auto"
 
     strict_batch = deferred and scope == "all"
-    if scope == "all" and (deferred or getattr(config, "require_wan_motion", False)):
+    topic = topic.strip()
+    external = bool(topic or evidence_urls or topic_version)
+    progress.emit("preflight", state="started")
+    problem = ""
+    if not slots:
+        problem = "no_scheduled_work"
+    elif deferred or (scope == "all" and getattr(config, "require_wan_motion", False)):
         from dataclasses import replace
         config = replace(config, require_wan_motion=True)
-        zhihu_topic = topic.strip() or next(
+        zhihu_topic = topic if external else next(
             (s.get("topic", "") for s in slots if s["platform"] == "zhihu"), "")
-        problem = (_preflight(config, {slot["platform"] for slot in slots}, zhihu_topic=zhihu_topic)
+        problem = (_preflight(config, {slot["platform"] for slot in slots}, zhihu_topic=zhihu_topic,
+                              evidence_urls=evidence_urls, topic_version=topic_version, external=external)
                    if deferred else "wan_motion_required")
-        if problem:
-            items = [dict(platform=s["platform"], time=s["time"], ok=False,
-                          status="blocked", error=problem) for s in slots]
-            return dict(ok=False, scope=scope, strategy_version=strategy["version"],
-                        total=len(items), succeeded=0, items=items, error=problem)
-
-    elif any(s["platform"] == "zhihu" for s in slots):
+    else:
         from .articles import zhihu_source_ready
-        if any(not zhihu_source_ready(config, topic.strip() or s.get("topic", ""))
-               for s in slots if s["platform"] == "zhihu"):
-            reason = "zhihu_evidence_required"
-            return dict(ok=False, scope=scope, strategy_version=strategy["version"], total=len(slots),
-                        succeeded=0, error=reason, items=[dict(platform=s["platform"], time=s["time"],
-                        ok=False, status="blocked", error=reason) for s in slots])
+        if external:
+            if not zhihu_source_ready(config, topic, evidence_urls, topic_version, external=True):
+                problem = "zhihu_evidence_required"
+        elif any(not zhihu_source_ready(config, s.get("topic", "")) for s in slots if s["platform"] == "zhihu"):
+            problem = "zhihu_evidence_required"
+    if problem:
+        progress.emit("preflight", state="blocked", error=problem)
+        items = [dict(platform=s["platform"], time=s["time"], ok=False,
+                      status="blocked", error=problem) for s in slots]
+        return dict(ok=False, scope=scope, strategy_version=strategy["version"],
+                    total=len(items), succeeded=0, items=items, error=problem)
+    progress.emit("preflight", state="ready")
+    sources = tuple(evidence_urls)
 
     def prepare_slot(slot):
         platform = slot["platform"]
-        override = bool(topic.strip()) and platform != "douyin_pet"
+        override = external and platform != "douyin_pet"
         subject = (topic if override else slot["topic"]).strip()
         prompt = "" if override else " ".join([slot.get("hook", ""), *slot.get("keywords", []),
                                                 *slot.get("tags", []), slot.get("cta", "")])
         item = {"platform": platform, "time": slot["time"], "ok": False}
+        if override:
+            item["topic_version"] = topic_version
+        progress.emit("prepare", state="started", platform=platform)
         try:
             if platform in VIDEO_PLATFORMS:
+                if override:
+                    prompt = "Approved references, do not invent claims or display URLs: " + " ".join(sources)
                 kwargs = dict(platform=platform, topic=subject, use_llm=use_llm,
                               guidance=prompt, _strategy_snapshot=strategy)
                 work = (build_video_pack(config, **kwargs, _defer=True) if deferred
@@ -333,17 +378,22 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True) -> di
                              "交代具体输入、核对方法和例外，禁止编造实测结果。")
                 work = compose_master_and_adaptations(config, topic=subject, pillar=slot["pillar"],
                                                       summary=guidance, use_llm=use_llm, ledger=ledger,
-                                                      platforms=(platform,), _defer=deferred)
+                                                      platforms=(platform,), evidence_urls=sources if override else (),
+                                                      topic_version=topic_version if override else "",
+                                                      _calendar=not override, _defer=deferred)
+            accepted = work.ready if deferred else bool(work.get("gate_passed") or work.get("ok"))
+            progress.emit("prepare", state="ready" if accepted else "blocked", platform=platform)
             return item, slot, subject, work
         except Exception as exc:
             item.update(status="failed", error=type(exc).__name__)
+            progress.emit("prepare", state="failed", platform=platform, error=item["error"])
             return item, slot, subject, None
 
     if deferred and scope == "all":
         # scope=all selects exactly one slot per account. Only text and voice
         # preparation may overlap, and no platform writes occur in these jobs.
         with ThreadPoolExecutor(max_workers=min(4, max(1, config.max_concurrent))) as pool:
-            prepared = list(pool.map(prepare_slot, slots))
+            prepared = list(pool.map(progress.wrap(prepare_slot), slots))
     else:
         prepared = list(map(prepare_slot, slots))
     items = [entry[0] for entry in prepared]
@@ -360,8 +410,23 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True) -> di
             if result.get("storyboard_issues"):
                 item["storyboard_issues"] = result["storyboard_issues"]
             work.close()
+        progress.emit("prepare", state="blocked", error="batch_preflight_failed")
         return dict(ok=False, scope=scope, strategy_version=strategy["version"],
                     total=len(items), succeeded=0, items=items, error="batch_preflight_failed")
+    def authorization_current():
+        if not external:
+            return True
+        from .articles import zhihu_source_ready
+        return zhihu_source_ready(config, topic, sources, topic_version, external=True)
+
+    if deferred and not authorization_current():
+        for _, _, _, work in jobs:
+            work.close()
+        progress.emit("prepare", state="blocked", error="zhihu_evidence_required")
+        for item in items:
+            item.update(status="blocked", error="zhihu_evidence_required")
+        return dict(ok=False, scope=scope, strategy_version=strategy["version"], total=len(items),
+                    succeeded=0, items=items, error="zhihu_evidence_required")
     if deferred:
         # A strict motion batch should spend its limited window on video first.
         # Preserve the calendar and reporting order, including on partial failure.
@@ -374,8 +439,14 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True) -> di
     for item, slot, subject, work in jobs:
         if deferred and work.error is not None:
             item.update(status="failed", error=work.error)
+            progress.emit("delivery", state="blocked", platform=slot["platform"], error=work.error)
             continue
         platform = slot["platform"]
+        if not authorization_current():
+            item.update(status="blocked", error="zhihu_evidence_required")
+            progress.emit("delivery", state="blocked", platform=platform, error=item["error"])
+            continue
+        progress.emit("delivery", state="started", platform=platform)
         try:
             if platform in VIDEO_PLATFORMS:
                 result = _deliver_video(config, ledger, work.result, subject, platform, True) if deferred else work
@@ -390,7 +461,14 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True) -> di
                                           status="blocked", archive_status="blocked"))
                 else:
                     result = push_platform_draft(platform, bundle, config, ledger=ledger)
-            item.update(job_id=jid, gates=_annotate(ledger, jid, slot))
+            item.update(job_id=jid, content_id=jid, gates=_annotate(ledger, jid, slot),
+                        external_id=_external_id(platform, result.get("external_id")))
+            if platform in DRAFTS:
+                proof = result.get("readback") or {}
+                item["readback_verified"] = proof.get("verified") is True
+                if platform == "wechat":
+                    from .ledger import QR_CHECKS
+                    item.update({k: proof.get(k) for k in QR_CHECKS if type(proof.get(k)) is bool})
             item.update(gpu_worker.telemetry(result if platform in VIDEO_PLATFORMS
                                              else bundle.get("assets", {}).get(platform, {})))
             item.update({k: result[k] for k in ("status", "draft_url", "paste_summary", "archive_status", "error",
@@ -399,9 +477,19 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True) -> di
                 timing = result.get("tts", {})
                 if timing.get("seconds"):
                     item.update(narration_seconds=round(sum(timing["seconds"]), 3), narration_rate=timing["rate"])
-            item["ok"] = bool(result.get("ok") and result.get("archive_status") == "verified")
+            if platform in DRAFTS:
+                verified = (result.get("status") == "draft_saved" and bool(item["external_id"])
+                            and item["readback_verified"])
+            else:
+                verified = result.get("status") == "manual_pack_ready"
+            item["ok"] = bool(verified and result.get("platform", platform) == platform
+                              and result.get("ok") is True and result.get("archive_status") == "verified"
+                              and not result.get("dry_run") and not result.get("offline_only"))
+            progress.emit("delivery", state="verified" if item["ok"] else "blocked", platform=platform,
+                          content_id=jid)
         except Exception as exc:
             _LOG.warning("workflow failed account=%s error=%s", platform, type(exc).__name__)
             item.update(status="failed", error=type(exc).__name__)
+            progress.emit("delivery", state="failed", platform=platform, error=item["error"])
     return {"ok": all(i["ok"] for i in items), "scope": scope, "strategy_version": strategy["version"],
             "total": len(items), "succeeded": sum(i["ok"] for i in items), "items": items}

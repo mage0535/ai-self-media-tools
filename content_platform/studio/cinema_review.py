@@ -9,8 +9,47 @@ import re
 import subprocess
 from pathlib import Path
 
-from .gates import AIComplianceGate
+from .gates import AIComplianceGate, DISCLOSURE_STANDARD, EnterprisePIIGate, PetSafetyGate, PlatformComplianceGate
+from .playbooks import CJK, ENGLISH
 from .runtime import atomic_write_bytes
+
+
+def disclosure_text(platform):
+    mark = "AI-assisted visuals and narration" if platform in ENGLISH else "AI 辅助画面与配音"
+    return f"{mark} ({DISCLOSURE_STANDARD})"
+
+
+def _metadata_ok(report):
+    tags = report.get("tags") or {}
+    return (report.get("ok") is True and tags.get("ai_disclosure") == DISCLOSURE_STANDARD
+            and tags.get("comment") == f"AI-Assisted visuals and narration ({DISCLOSURE_STANDARD})")
+
+
+def _copy_ok(config, pack, script, card):
+    """Recheck the actual handoff text, including fields added after storyboard approval."""
+    platform = pack["platform"]
+    paste = pack["paste_summary"]
+    title, body = paste["title"], paste["body"]
+    disclosure = disclosure_text(platform)
+    if (pack.get("disclosure") != disclosure or disclosure not in body.splitlines()
+            or script != f"# {title}\n\n{pack['script']}\n\n{disclosure}\n"
+            or card != f"# {title}\n\n{body}\n\n{' '.join(paste['tags'])}\n"):
+        return False
+    text = script + "\n" + card
+    if (not EnterprisePIIGate(config.pii_blocklist_file).audit(text).passed
+            or not PlatformComplianceGate().audit(text, platform=platform).passed):
+        return False
+    if platform == "douyin_pet":
+        return ("持续异常请咨询执业兽医" in body and PetSafetyGate().audit(text).passed)
+    return platform not in ENGLISH or not CJK.search(text)
+
+
+def _qc_ok(platform, checks):
+    required = {"dimensions", "audio_stream", "duration", "loudness", "ducking", "ai_metadata",
+                "motion", "subtitles", "prescreen", "cinema", "body_visual", "verdict", "three_tracks"}
+    if platform in ENGLISH:
+        required.add("english_ocr")
+    return required.issubset(checks) and all(x is True for x in checks.values())
 
 
 def digest(path):
@@ -245,7 +284,7 @@ def review(platform, spec, scenes, visuals, movie, bgm, title):
                     and abs(probe["duration_seconds"] - movie["duration_s"]) <= .05,
         "loudness": abs(probe["loudness_lufs"] + 14) <= 1.5 and probe["true_peak_dbtp"] <= 0,
         "ducking": movie["audio"].get("sidechaincompress") is True,
-        "ai_metadata": bool(metadata.get("ok") and metadata.get("tags")),
+        "ai_metadata": _metadata_ok(metadata),
         "motion": motion["passed"], "subtitles": subtitles["passed"],
         "prescreen": bool(prescreen.get("available") and not prescreen.get("warnings")),
         "cinema": cinema["passed"], "body_visual": body["passed"], "verdict": verdict["passed"],
@@ -343,7 +382,8 @@ def _verify_outro(config, pack, record, root, end_us):
 
 def inventory(root: Path, movie: Path) -> dict[str, str]:
     """Keep the digest table portable. Include every editable source, not the mutable receipt."""
-    files = [movie, *(root / name for name in ("cover.png", "script.md", "captions.srt", "发布粘贴卡.md"))]
+    files = [movie, *(root / name for name in ("cover.png", "cover.review.json", "script.md",
+                                              "captions.srt", "发布粘贴卡.md"))]
     for folder, pattern in (("evidence", "shot_*.png"), ("jianying_draft", "*")):
         if (root/folder).is_symlink():
             raise ValueError("unsafe_media_folder")
@@ -362,7 +402,7 @@ def final_video_check(config, pack):
     from .cinema_render import remotion_complete, validate_recipe
     from .jianying import parse_srt_cues
     from .music import validate_match
-    from .playbooks import CJK, get_playbook, validate_script
+    from .playbooks import get_playbook, validate_script
     from .runtime import assert_in_workspace
 
     failures = []
@@ -402,7 +442,7 @@ def final_video_check(config, pack):
         for k in ("cinema", "body_visual", "transitions", "visual_recipe", "renderer", "voice", "bgm", "platform", "qc", "probe"):
             if record[k] != pack[k]:
                 failures.append(k + "_mismatch")
-        if not record["qc"] or any(x is not True for x in record["qc"].values()):
+        if not _qc_ok(platform, record["qc"]):
             failures.append("failed_video_qc")
         if not all(record[k].get("passed") is True for k in ("cinema", "body_visual")):
             failures.append("cinema_gate_failed")
@@ -432,7 +472,9 @@ def final_video_check(config, pack):
             failures.append("music_mood_mismatch")
         if not validate_script(platform, pack["topic"], lines).get("passed"):
             failures.append("script_contract")
-        if not all(len(record["audio"][k]) == len(lines) for k in ("voice_check", "music_check")):
+        if not all(len(record["audio"][key]) == len(lines)
+                   and all(type(db) in (float, int) and math.isfinite(db) and db >= floor for db in record["audio"][key])
+                   for key, floor in (("voice_check", -40), ("music_check", -65))):
             failures.append("missing_audio_evidence")
         if not record["cinema"]["motion_evidence"]["passed"] or len(set(record["transitions"])) < 3 or (
             len(record["transitions"]) != len(shots)-1 or len(record["evidence"]) != len(shots)
@@ -454,6 +496,9 @@ def final_video_check(config, pack):
                 if ref.is_absolute() or ".." in ref.parts or "jianying_draft/" + ref.as_posix() not in record["files"]:
                     failures.append("draft_asset_missing")
         script = (root/"script.md").read_text(encoding="utf-8")
+        card = (root/"发布粘贴卡.md").read_text(encoding="utf-8")
+        if not _copy_ok(config, pack, script, card):
+            failures.append("handoff_copy_invalid")
         srt = (root/"captions.srt").read_text(encoding="utf-8")
         cues = parse_srt_cues(srt)
         if not cues or cues[-1]["start_us"] + cues[-1]["duration_us"] > probe["duration_seconds"] * 1e6:
@@ -474,7 +519,7 @@ def final_video_check(config, pack):
                 failures.append("english_ocr_failed")
         if platform == "bilibili" and not all(t in spoken for t in ("弹幕", "三连")):
             failures.append("cta_missing")
-        if pack["mode"] != "manual-handoff" or not AIComplianceGate.verify_media_metadata_preserved(target).get("tags"):
+        if pack["mode"] != "manual-handoff" or not _metadata_ok(AIComplianceGate.verify_media_metadata_preserved(target)):
             failures.append("invalid_delivery")
     except Exception as exc:
         failures.append(f"media_evidence_invalid:{type(exc).__name__}")

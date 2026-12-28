@@ -8,7 +8,7 @@ from pathlib import Path
 from PIL import Image, ImageStat
 
 from content_platform import article_illustrator, asset_cache, asset_semantic_review
-from . import article_panels, poster
+from . import article_panels, art_pixels, poster
 from .diagrams import render_excalidraw_diagram
 from .gates import AIComplianceGate, EnterprisePIIGate, PlatformComplianceGate
 from .playbooks import get_playbook
@@ -103,12 +103,16 @@ def _direction(request, config, title, text):
     raise ValueError("invalid_illustration_plan")
 
 
-def _pixels(path: Path, size=None):
+def _pixels(path: Path, size=None, *, role="photo"):
     if path.is_symlink() or not path.is_file():
         raise ValueError("missing_artwork")
     with Image.open(path) as image:
         if image.format != "PNG" or (size and image.size != size):
             raise ValueError("unexpected_art_format")
+        if role == "diagram":
+            art_pixels.diagram(image)
+        else:
+            art_pixels.photo(image, role)
         rgb = image.convert("RGB")
         if max(ImageStat.Stat(rgb).stddev) < 5:
             raise ValueError("flat_artwork")
@@ -135,8 +139,8 @@ class _Rejected(ValueError):
         self.feedback = feedback
 
 
-def _semantic(config, path, topic, context, seen):
-    pixels = _pixels(path)
+def _semantic(config, path, topic, context, seen, *, role="panel"):
+    pixels = _pixels(path, (1600, 900) if role == "panel" else None, role=role)
     if pixels in seen:
         raise ValueError("duplicate_artwork")
     digest = _DIGEST(path.read_bytes())
@@ -161,7 +165,7 @@ def _prepare_diagram(request, config, folder, topic, steps, section, seen):
     for attempt in range(2):
         render_excalidraw_diagram(steps, topic, path.with_suffix(".svg"), png_path=path)
         try:
-            review = _semantic(config, path, topic, context, seen)
+            review = _semantic(config, path, topic, context, seen, role="diagram")
             break
         except ValueError:
             if attempt:
@@ -202,7 +206,7 @@ def illustrate(request, config, root, platform, title, topic, body, *, previous=
         raise ValueError("cover_rejected")
     if platform == "zhihu" and poster.zhihu_cover_checks(receipt) != poster.zhihu_cover_checks(json.loads(proof.read_bytes())):
         raise ValueError("zhihu_cover_review_changed")
-    seen = {_pixels(cover, (book["width"], book["height"]))}
+    seen = {_pixels(cover, (book["width"], book["height"]), role="cover")}
     evidence = {"cover": dict(receipt, path=str(cover), sha256=_DIGEST(cover.read_bytes())), "illustrations": []}
     diagram = _prepare_diagram(request, config, folder, topic, steps, section, seen)
     if xhs:
@@ -225,13 +229,16 @@ def illustrate(request, config, root, platform, title, topic, body, *, previous=
                 pixels = _pixels(photo)
                 if pixels in photos:
                     raise ValueError("duplicate_photo")
+                original = _DIGEST(photo.read_bytes())
                 article_panels.render_panel(photo, path, entry["heading"], rows, i == 2)
+                if _DIGEST(photo.read_bytes()) != original:
+                    raise ValueError("changed_background")
                 brief = context + "\n需逐项核对图中的原文摘录及其可读性、内容关联与底图。原文：" + json.dumps(rows, ensure_ascii=False)
                 review = _semantic(config, path, topic, brief, seen)
                 photos.add(pixels)
                 reviewed[picture["section"]] = dict(review, kind="section" if i == 1 else "comparison",
                                                    source=source, section=entry["heading"], caption=picture["caption"],
-                                                   excerpts=rows, background_sha256=_DIGEST(photo.read_bytes()))
+                                                   excerpts=rows, background_sha256=original)
                 if source != "cache":
                     atomic_write_bytes(cached, photo.read_bytes())
                 break

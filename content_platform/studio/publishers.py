@@ -15,7 +15,7 @@ from typing import Any
 
 from PIL import Image
 
-from . import gates, gpu_worker
+from . import gates, gpu_worker, progress
 from .cards import render_xhs_carousel
 from .config import PolicyViolationError, StudioConfig, load_env_key_values
 from .delivery import (
@@ -252,6 +252,7 @@ def _push_juejin_live_draft(title: str, markdown: str, cookie_str: str, storage:
             external_id = f"juejin:{did}"
             if checkpoint:
                 checkpoint(external_id, urls)
+            progress.emit("draft_readback", state="started", platform="juejin")
         detail = api("detail", {"draft_id": did})
         article = (detail.get("data") or {}).get("article_draft") or {}
         actual = str(article.get("mark_content") or "")
@@ -414,6 +415,8 @@ def _push_wechat_live_draft(config: StudioConfig, title: str, html_content: str,
             card = {}
             try:
                 stage = "readback"
+                if attempt or resume is None:
+                    progress.emit("draft_readback", state="retry" if attempt else "started", platform="wechat")
                 news = _wechat_post(config, query, "draft/get", {"media_id": mid}).get("news_item", [])
                 if len(news) != 1 or news[0].get("title") != title[:64] or news[0].get("thumb_media_id") != tid:
                     return _failure("wechat draft readback mismatch", sent=True, external_id=external_id)
@@ -476,6 +479,34 @@ _ZH_BODY = ".public-DraftEditor-content"
 _ZH_COVER = ':is(.UploadPicture-wrapper, .TitleImage, .WriteIndex-titleImage, .ArticleCover, [class*="TitleImage"], [class*="ArticleCover"])'
 
 
+def _check_zhihu_text(source, visible, body):
+    """Verify visible words, identifiers and actual link targets, including Zhihu's redirect wrapper."""
+    from .articles import _citation_urls
+
+    expected = _citation_urls(source)
+    displayed = re.sub(r"\[([^\]]+)\]\(https?://[^)]+\)", r"\1", source)
+    def words(text):
+        return re.sub(r"[^\u3400-\u9fffA-Za-z0-9]", "", text)
+
+    numeric = r"[+-]?\d+(?:[.,]\d+)*"
+    if (not words(displayed) or words(displayed) != words(visible)
+            or re.findall(numeric, displayed) != re.findall(numeric, visible)):
+        raise ValueError("zhihu content readback mismatch")
+    if expected:
+        targets = body.locator("a[href]").evaluate_all("links => links.map(a => a.href)")
+        actual = []
+        for link in targets:
+            parsed = urllib.parse.urlsplit(link)
+            if parsed.scheme == "https" and parsed.netloc == "link.zhihu.com":
+                values = urllib.parse.parse_qs(parsed.query).get("target", [])
+                if len(values) != 1:
+                    raise ValueError("ambiguous zhihu citation")
+                link = values[0]
+            actual.append(link)
+        if actual != expected:
+            raise ValueError("zhihu citation mismatch")
+
+
 def _zhihu_readback(browser, storage: dict, editor_url: str, title: str, markdown: str,
                     urls: list[str], images: list[Path], cover: Path) -> dict:
     """Read from a new context. The writer's open DOM and local storage are not proof of a saved draft."""
@@ -515,13 +546,7 @@ def _zhihu_readback(browser, storage: dict, editor_url: str, title: str, markdow
             if caption.strip():
                 visible = visible.replace(caption, "", 1)
         source = MARKDOWN_IMAGE.sub("", markdown)
-        plain = re.sub(r"[^\u4e00-\u9fff]", "", source)
-        rendered = re.sub(r"[^\u4e00-\u9fff]", "", visible)
-        # Markdown link targets are not visible article content.
-        numeric = r"[+-]?\d+(?:[.,]\d+)*"
-        displayed = re.sub(r"\[([^\]]+)\]\(https?://[^)]+\)", r"\1", source)
-        if not plain or plain != rendered or re.findall(numeric, displayed) != re.findall(numeric, visible):
-            raise ValueError("zhihu content readback mismatch")
+        _check_zhihu_text(source, visible, body)
         actual = body.locator("img").evaluate_all(
             "imgs => imgs.map(i => i.dataset.original || i.dataset.actualsrc || i.currentSrc || i.src)")
         cover_url = page.locator(_ZH_COVER).first.evaluate(r"""box => {
@@ -665,11 +690,12 @@ def _push_zhihu_live_draft(title: str, markdown: str, storage: dict, cover_img: 
                     checkpoint(editor_url, urls)
             finally:
                 ctx.close()
+        progress.emit("draft_readback", state="started", platform="zhihu")
         proof = _zhihu_readback(browser, storage, editor_url, title, markdown, urls, images, cover_img)
         return _saved(editor_url, proof)
 
     try:
-        return run_in_browser(write_and_read, timeout=280.0)
+        return run_in_browser(progress.wrap(write_and_read), timeout=280.0)
     except Exception as exc:  # noqa: BLE001 - browsers can fail after an autosave.
         # The editor can autosave on the first image upload, even before a stable ID becomes available.
         return _failure(f"zhihu draft: {type(exc).__name__}", sent=True, external_id=editor_url)
@@ -788,13 +814,18 @@ def _image_evidence(proof, packet, images):
     return True
 
 
-def _push_reviewed(config, store, *, platform, packet, pkt_path, files, bundle, checks, scores) -> dict:
+def _push_reviewed(config, store, *, platform, packet, pkt_path, files, bundle, checks, scores,
+                   readback_only=False) -> dict:
     """Send only the reviewed packet. Reuse an ID only with evidence for these exact assets."""
     job_id, title = bundle["job_id"], packet["title"]
+    identity = dict(platform=platform, content_id=job_id)
     candidate = _intent_key(platform, packet)
     resume = _pending_draft(store, candidate, platform, packet, job_id) if packet.get("asset_hashes") else None
     if resume and resume.get("status") == "unconfirmed":
+        progress.emit("draft_readback", state="unconfirmed", **identity)
         return {"platform": platform, **resume}
+    if readback_only and not resume:
+        return {"ok": False, "platform": platform, "status": "blocked", "error": "approved_topic_required"}
     conflict = {}
     if not resume and (reason := draft_exclusion_reason(config, store, platform, packet,
                                                         job_id=job_id, details=conflict)):
@@ -833,11 +864,20 @@ def _push_reviewed(config, store, *, platform, packet, pkt_path, files, bundle, 
         return {"ok": False, "platform": platform, "status": "blocked", "error": str(exc), **exc.details}
 
     def checkpoint(identifier, urls, **fields):
+        # A saved reference is not proof of the content, images or cover.
         _pending_draft(store, key, platform, packet, job_id, dict(id=identifier, urls=urls, **fields))
+        progress.emit("draft_save", state="reference_saved", **identity)
+
+    if key:
+        if resume:
+            progress.emit("draft_readback", state="readback_only", **identity)
+        else:
+            progress.emit("draft_save", state="started", **identity)
 
     if not key:
         proof = saved_proof(store, platform, packet, prior_id) if prior_id else {}
         if not proof:
+            progress.emit("draft_readback", state="unconfirmed", **identity)
             return {"ok": False, "platform": platform, "status": "unconfirmed",
                     "error": "reconcile prior draft first", "external_id": prior_id}
         mode, live = "draft-reused", _saved(prior_id, proof)
@@ -879,7 +919,15 @@ def _push_reviewed(config, store, *, platform, packet, pkt_path, files, bundle, 
     evidence = {"qr_checks": qr_checks} if qr_checks is not None else {}
     store.record_delivery(job_id=job_id, platform=platform, mode=mode, status=live["status"], external_id=identifier,
                           artifact_path=str(pkt_path), error=live.get("error", ""), **evidence)
+    if live["ok"]:
+        progress.emit("draft_readback", state="verified" if key else "reused_verified",
+                      **identity, **(qr_checks or {}))
+    else:
+        progress.emit("draft_readback" if identifier else "draft_save", state=live["status"],
+                      **identity, **(qr_checks or {}))
     result = {"platform": platform, "mode": mode, **live, "packet_path": str(pkt_path)}
+    if readback_only:
+        return {**result, "archive_status": "readback_only"}
     if live["ok"]:
         if not gates.acceptance(platform, files, scores, proof=proof.get("verified"))["passed"]:
             return {**result, "ok": False, "error": "acceptance_failed", "archive_status": "blocked"}
@@ -969,7 +1017,7 @@ def push_platform_draft(
     report = run_all_gates(body, platform=plat, pillar=pillar, blocklist_file=config.pii_blocklist_file,
                            auto_redact_pii=False, auto_fix_disclosures=False, min_chars=30 if xhs else 80,
                            titles=spec.get("titles", [])).to_dict()
-    extra = json.dumps([topic, title, spec.get("titles"), spec.get("tags"), spec.get("cards")], ensure_ascii=False)
+    extra = json.dumps([topic, title, spec], ensure_ascii=False)
     audits = [EnterprisePIIGate(config.pii_blocklist_file).audit(extra), PlatformComplianceGate().audit(extra)]
     if pillar == "douyin_pet":
         audits.append(PetSafetyGate().audit(extra + "\n" + body))
@@ -998,7 +1046,12 @@ def push_platform_draft(
         except (OSError, KeyError, TypeError, ValueError, PolicyViolationError):
             return blocked("unverified_article_assets")
 
+    from .articles import delivery_authorized
+    readback_only = not preview and not delivery_authorized(config, store, root, bundle, plat, body)
+
     if xhs:
+        if readback_only:
+            return blocked("approved_topic_required")
         if not 5 <= len(spec.get("cards", [])) <= 7:
             return blocked("invalid_card_count")
         theme = xhs_theme or ("tech_blueprint" if pillar in {"manufacturing_ai", "opensource_automation"} else "editorial_warm")
@@ -1027,6 +1080,8 @@ def push_platform_draft(
         files = {p.name: p for p in [*cards, cards[0].with_suffix(".review.json"), Path(pack["paste_card_path"])]}
         if not gates.acceptance(plat, files, gate_summary(report))["passed"]:
             return blocked("manual_acceptance_failed")
+        if not delivery_authorized(config, store, root, bundle, plat, body):
+            return blocked("approved_topic_required")
         output.update(archive(config, store, job_id=job_id, platform=plat, topic=topic, title=title,
                               date=bundle.get("date"), status="manual_pack_ready", gates=gate_summary(report),
                               files=files, summary=summary, sync=sync_xhs, checks=checks))
@@ -1054,6 +1109,8 @@ def push_platform_draft(
         except (OSError, ValueError, RuntimeError, Image.DecompressionBombError):
             return blocked("invalid_wechat_follow_card")
     pkt_path = assert_in_workspace(root / f"{plat}_draft_packet.json", config)
+    if readback_only and not pkt_path.is_file():
+        return blocked("approved_topic_required")
     if pkt_path.exists():
         # Do not overwrite the independent evidence used by a previous saved or uncertain intent.
         with store._tx() as db:
@@ -1062,7 +1119,7 @@ def push_platform_draft(
             if not protected and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='studio_draft_intents'").fetchone():
                 protected = db.execute("SELECT 1 FROM studio_draft_intents WHERE job_id=? AND platform=?",
                                        (job_id, plat)).fetchone()
-        if config.exclude_draft_jobs or protected:
+        if readback_only or config.exclude_draft_jobs or protected:
             try:
                 prior = _prior_packet(config, dict(artifact_path=pkt_path, bundle_dir=root), plat)
             except (OSError, ValueError, TypeError, RuntimeError):
@@ -1077,4 +1134,5 @@ def push_platform_draft(
         return {"ok": True, "platform": plat, "mode": "draft-packet", "status": "draft_packet_ready",
                 "dry_run": True, "packet_path": str(pkt_path)}
     return _push_reviewed(config, store, platform=plat, packet=packet, pkt_path=pkt_path, files=files,
+                          readback_only=readback_only,
                           bundle=bundle, checks=checks, scores=gate_summary(report))

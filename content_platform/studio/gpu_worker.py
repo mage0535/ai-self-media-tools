@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from statistics import median
 from urllib.parse import urlsplit
 
+from . import progress
 from .runtime import atomic_write_text, is_loopback_host
 
 CURRENT = ContextVar("studio_render_session", default=None)
@@ -365,12 +366,15 @@ class Session:
             self._live()
             self._refresh()
         # An unrelated VLM call can block the foreground thread past the deadline.
-        self.watch = threading.Thread(target=self._watch_deadline, name="studio-cutoff", daemon=True)
+        self.watch = threading.Thread(target=progress.wrap(self._watch_deadline), name="studio-cutoff", daemon=True)
         self.watch.start()
         self.thread = threading.Thread(target=self._beat, name="studio-lease", daemon=True)
         self.thread.start()
         if state == b"Stopped":
+            progress.emit("gpu", state="wake_requested")
             self._control("start", {b"starting", b"Running"}, timeout=20)
+        else:
+            progress.emit("gpu", state="already_running")
         # A cold worker may finish warming its own engines after HTTP
         # readiness. Draining them still counts against this batch.
         until = min(self.deadline, self.started + 480)
@@ -389,6 +393,7 @@ class Session:
                 reserve = min(60, budget * .2)
                 self.client = ComfyClient(cfg, deadline=self.deadline - reserve, cancelled=self.stop.is_set,
                                           on_uncertain=self._uncertain)
+                progress.emit("gpu", state="ready")
                 return
             self.stop.wait(2)
         self._live()
@@ -407,6 +412,25 @@ class Session:
                     self.cleanup_error = "gpu_cleanup_failed"
 
     def _release(self):
+        # Report only after the controller, lease and flock have been released.
+        # The watchdog's later shutdown requires separate power evidence.
+        try:
+            self._cleanup()
+        except Exception:
+            progress.emit("gpu_cleanup", state="failed", error="gpu_cleanup_failed")
+            raise
+        if self.watch is not None:
+            try:
+                self.path.lstat()
+            except FileNotFoundError:
+                progress.emit("gpu_cleanup", state="released", error=self.reason)
+                progress.emit("gpu_power", state="awaiting_watchdog")
+                return
+            except OSError:
+                pass
+            progress.emit("gpu_cleanup", state="unconfirmed")
+
+    def _cleanup(self):
         self.closed = True
         self.stop.set()
         try:
@@ -447,6 +471,7 @@ def batch_session(config):
         except (Unavailable, OSError, ValueError, subprocess.SubprocessError, ImportError) as exc:
             session.reason = session.reason or (str(exc) if isinstance(exc, Unavailable) else "gpu_unavailable")
             session.close()
+            progress.emit("gpu", state="blocked", error=session.reason)
             session.started = None
         token = CURRENT.set(session if session.client else None)
         try:

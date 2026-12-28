@@ -98,6 +98,11 @@ def _body_html(card: dict[str, Any], diagram_data_uri: str = "") -> str:
     return blocks + (f'<div class="tip">💬 {_format_inline(sub)}</div>' if sub else "")
 
 
+def ribbon_layout(kind):
+    return (124 if kind == "diagram" else 184,
+            {"steps": 66, "diagram": 74, "comparison": 82, "checklist": 90}.get(kind, 70))
+
+
 def _card_html(card: dict[str, Any], total_cards: int, *, theme_name: str = "editorial_warm", diagram_data_uri: str = "", art_data_uri: str = "") -> str:
     pal = CARD_THEMES.get(theme_name, CARD_THEMES["editorial_warm"])
     idx, kind = int(card.get("index") or 1), str(card.get("kind") or "content").casefold()
@@ -109,8 +114,7 @@ def _card_html(card: dict[str, Any], total_cards: int, *, theme_name: str = "edi
     ribbon = ""
     if art_data_uri:
         # Crop the lower photo zone. The poster headline occupies the top half.
-        pos = {"steps": 66, "diagram": 74, "comparison": 82, "checklist": 90}.get(kind, 70)
-        height = 124 if kind == "diagram" else 184
+        height, pos = ribbon_layout(kind)
         ribbon = (f'<div style="height:{height}px;border-radius:20px;margin-bottom:22px;background-image:url({art_data_uri});'
                   f'background-size:cover;background-position:50% {pos}%"></div>')
     css_vars = f":root{{--bg:{bg};--fg:{fg};--card:{pal['body_card']};--ccard:{pal['cover_card']};--acc:{acc};--sec:{pal['secondary']};--bdr:{pal['border']};}}"

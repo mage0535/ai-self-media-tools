@@ -216,6 +216,8 @@ def compose_master_and_adaptations(
     ledger: StudioLedger | None = None,
     platforms: tuple[str, ...] | list[str] | None = None,
     offline_only: bool = False,
+    topic_version: str = "",
+    _calendar: bool = False,
     _defer: bool = False,
 ) -> dict[str, Any]:
     if type(offline_only) is not bool:
@@ -247,7 +249,8 @@ def compose_master_and_adaptations(
         from .articles import produce_articles
         return produce_articles(
             config, store, bundle_dir, _defer=_defer, topic=topic, pillar=pillar, summary=summary, platforms=platforms,
-            note_text=note_text, evidence_urls=merged_urls, kmm_note_ref=kmm_note_ref,
+            note_text=note_text, evidence_urls=evidence_urls, kmm_note_ref=kmm_note_ref,
+            topic_version=topic_version, calendar=_calendar,
             include_admin_template=include_admin_template, voice=voice, date_str=date_str, slug=slug,
             client=StudioLLMClient(config) if use_llm is not False else None,
         )

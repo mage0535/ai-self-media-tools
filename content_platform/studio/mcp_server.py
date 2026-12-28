@@ -1,4 +1,4 @@
-"""Pure-stdlib JSON-RPC 2.0 MCP server exposing Studio v4.2 workflows."""
+"""Pure-stdlib JSON-RPC 2.0 MCP server exposing Studio workflows."""
 
 from __future__ import annotations
 
@@ -57,7 +57,8 @@ def _tool_definitions() -> list[dict[str, Any]]:
                     "summary": {"type": "string", "default": ""},
                     "platforms": {"type": "array", "minItems": 1, "uniqueItems": True,
                                   "items": {"enum": ["juejin", "zhihu", "wechat", "xiaohongshu"]}},
-                    "evidence_urls": {"type": "array", "items": {"type": "string"}},
+                    "evidence_urls": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 8},
+                    "topic_version": {"type": "string", "description": "Current production-approved topic revision."},
                     "kmm_note_ref": {"type": "string", "default": ""},
                     "include_admin_template": {"type": "boolean"},
                     "render_xhs_pack": {"type": "boolean", "default": True},
@@ -67,7 +68,7 @@ def _tool_definitions() -> list[dict[str, Any]]:
                     "export_garden": {"type": "boolean", "default": False},
                     "build_podcast": {"type": "boolean", "default": False},
                 },
-                "required": ["topic"],
+                "required": ["topic", "topic_version", "evidence_urls"],
             },
         },
         {
@@ -172,11 +173,21 @@ def _tool_definitions() -> list[dict[str, Any]]:
             "description": "Collect read-only performance data and snapshots, update daily observations and pillar weights.",
             "inputSchema": {"type": "object", "properties": {}},
         },
-        _spec("run_workflow", "开始今日自媒体 / 开始全平台自媒体。异步执行策略，图文仅草稿，其余人工交付。", {
-            "scope": {"type": "string", "enum": ["today", "all"]}, "topic": {"type": "string"},
-            "use_llm": {"type": "boolean"}}, ["scope"]),
-        _spec("job_status", "Poll an asynchronous operation for per-account outcomes and paste summaries.",
-              {"job_id": {"type": "string"}}, ["job_id"]),
+        _spec("run_workflow", "开始全平台自媒体 (all) / 开始今日自媒体 (today). Submit once, then poll the returned "
+              "32-hex workflow_id. Use the weekly plan unless an approved topic is explicitly requested. "
+              "Only article drafts and manual handoff. Never publish.", {
+            "scope": {"type": "string", "enum": ["today", "all"]},
+            "topic": {"type": "string", "maxLength": 200},
+            "topic_version": {"type": "string", "maxLength": 80},
+            "evidence_urls": {"type": "array", "items": {"type": "string", "maxLength": 1200}, "maxItems": 8},
+            "client_request_id": {"type": "string", "minLength": 1, "maxLength": 160,
+                                  "description": "Stable originating message id. Reuse it for recovery."},
+            "use_llm": {"type": "boolean", "default": True}}, ["scope"]),
+        _spec("job_status", "Read only. Supply one selector: workflow_id (32 hex), legacy job_id, "
+              "client_request_id, active=true or recent=true. A 12-hex content_id or external_id is not a workflow. "
+              "Report only the returned status, progress events and results. Never resubmit on lookup errors.", {
+            "workflow_id": {"type": "string"}, "job_id": {"type": "string"},
+            "client_request_id": {"type": "string"}, "active": {"type": "boolean"}, "recent": {"type": "boolean"}}),
         _spec("strategy", "Read the active plan, list history, or save a validated versioned override.",
               {"action": {"type": "string", "enum": ["current", "history", "save"]},
                "strategy": {"type": "object"}}),
@@ -184,8 +195,9 @@ def _tool_definitions() -> list[dict[str, Any]]:
               {"use_llm": {"type": "boolean"}}),
         _spec("import_metrics", "Batch import cumulative measurements, including manual channels.",
               {"records": {"type": "array", "items": {"type": "object"}, "maxItems": 5000}}, ["records"]),
-        _spec("deliveries", "List deliveries or record local confirmation only. Never publishes.",
+        _spec("deliveries", "List by content_id (12 hex; legacy job_id), or record local confirmation only. Never publishes.",
               {"action": {"type": "string", "enum": ["list", "mark_published"]}, "job_id": {"type": "string"},
+               "content_id": {"type": "string"},
                "platform": {"type": "string"}, "metrics": {"type": "object"}}),
     ]
 
@@ -210,6 +222,13 @@ def call_tool(
     """Dispatch one Studio MCP tool call cleanly."""
     cfg = config or load_studio_config()
     args = arguments if isinstance(arguments, dict) else {}
+    if name == "studio_job_status":
+        # Do not construct a ledger for a read: initialization writes database schema.
+        if "content_id" in args or "external_id" in args:
+            return jobs._missing("wrong_id_type")
+        if not set(args) <= TOOLS[name]["inputSchema"]["properties"].keys():
+            return jobs._missing("invalid_selector")
+        return jobs.job_status(ledger or cfg, **args)
     store = ledger or StudioLedger(cfg.db_path)
 
     if name == "studio_scan_topics":
@@ -239,11 +258,14 @@ def call_tool(
             summary=str(args.get("summary") or ""),
             platforms=args.get("platforms"),
             evidence_urls=list(args.get("evidence_urls") or ()),
+            topic_version=args.get("topic_version", ""),
             kmm_note_ref=str(args.get("kmm_note_ref") or ""),
             include_admin_template=args.get("include_admin_template"),
             use_llm=use_llm,
             ledger=store,
         )
+        if bundle.get("gate_passed") is not True:
+            return bundle
         with ThreadPoolExecutor(max_workers=3) as ex:
             futures: dict[str, Any] = {}
             if args.get("render_xhs_pack", True) and "xiaohongshu" in bundle.get("platforms", ["xiaohongshu"]):
@@ -258,6 +280,8 @@ def call_tool(
                 futures["podcast_overview"] = ex.submit(build_podcast_overview, cfg, bundle, use_edge_tts=True, use_llm=use_llm)
             for key, fut in futures.items():
                 bundle[key] = fut.result()
+        if bundle.get("job_id"):
+            bundle["content_id"] = bundle["job_id"]
         return bundle
 
     if name == "studio_push_draft":
@@ -289,7 +313,7 @@ def call_tool(
         return {"ok": True, "recorded": store.record_metrics(**fields)}
 
     if name == "studio_build_video_pack":
-        return video_delivery(
+        result = video_delivery(
             cfg, store, platform=str(args.get("platform") or "douyin_pet"),
             sync_onedrive=bool(args.get("sync_onedrive", True)),
             topic=_require_str(args, "topic"), pet_profile_id=str(args.get("pet_profile_id") or "tuanzi_orange_cat"),
@@ -297,6 +321,9 @@ def call_tool(
             fetch_stock=bool(args.get("fetch_stock", False)), export_jianying=bool(args.get("export_jianying", True)),
             run_qc=bool(args.get("run_qc", True)), use_llm=args.get("use_llm"),
         )
+        if result.get("job_id"):
+            result["content_id"] = result["job_id"]
+        return result
 
     if name == "studio_build_podcast":
         raw_use_llm = args.get("use_llm")
@@ -320,18 +347,25 @@ def call_tool(
         raise ValueError("unknown strategy action")
     if name == "studio_run_workflow":
         scope = args.get("scope")
-        if scope not in ("today", "all") or set(args) - {"scope", "topic", "use_llm"}:
+        if scope not in ("today", "all") or set(args) - TOOLS[name]["inputSchema"]["properties"].keys():
             raise ValueError("invalid workflow parameters")
         return jobs.enqueue(cfg, store, scope, {k: v for k, v in args.items() if k != "scope"})
-    if name == "studio_job_status":
-        return jobs.job_status(store, _require_str(args, "job_id"))
     if name == "studio_review_week":
         return jobs.enqueue(cfg, store, "review", {"use_llm": args.get("use_llm", True)})
     if name == "studio_deliveries":
+        if "job_id" in args and "content_id" in args and args["job_id"] != args["content_id"]:
+            raise ValueError("conflicting content ids")
+        content_id = args.get("content_id", args.get("job_id"))
         if args.get("action", "list") == "list":
-            return delivery_queue(cfg, store)
+            platform = args.get("platform")
+            identity = (content_id, platform) if content_id and platform else None
+            rows = delivery_queue(cfg, store, identity=identity)["items"]
+            return {"items": [item for item in rows if (not content_id or item["job_id"] == content_id)
+                             and (not platform or item["platform"] == platform)]}
         if args.get("action") == "mark_published":
-            return mark_published(cfg, store, _require_str(args, "job_id"), _require_str(args, "platform"), args.get("metrics"))
+            if not isinstance(content_id, str) or not content_id.strip():
+                raise ValueError("content_id required")
+            return mark_published(cfg, store, content_id, _require_str(args, "platform"), args.get("metrics"))
         raise ValueError("unknown delivery action")
 
     raise KeyError(f"unknown tool: {name}")

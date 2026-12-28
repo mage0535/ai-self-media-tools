@@ -105,6 +105,7 @@ class NarrationTests(TestCase):
 
     def test_failed_retake_blocks_before_gpu_and_reports_measured_audio_only(self):
         with closing(StudioLedger(self.cfg.db_path)) as ledger, patch.object(operations, "current_strategy") as strategy, \
+                patch.object(operations, "_preflight", return_value=""), \
                 patch.object(video, "synthesize_tts_segments", side_effect=[speech(14), speech(16)]) as synth, \
                 patch.object(production, "batch_session") as wake:
             slot = dict(platform="kuaishou", topic=ACCOUNT_SEEDS["kuaishou"][0], time="",

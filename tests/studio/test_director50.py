@@ -145,6 +145,9 @@ class DirectorPlanTests(unittest.TestCase):
             model.complete.return_value = LLMResponse(json.dumps(data), "test", "fixture")
             cfg = SimpleNamespace(pii_blocklist_file=Path(folder) / "terms")
             args = (cfg, "youtube_shorts", "A travel adapter", get_playbook("youtube_shorts"), True, {})
+            with self.assertRaisesRegex(ValueError, "pii_blocklist_unavailable"):
+                cinema_script.plan(*args)
+            cfg.pii_blocklist_file.write_text("confidential example", encoding="utf-8")
             film = cinema_script.plan(*args)
             self.assertIn("lifts the adapter", film["scenes"][0]["motion_prompt"])
             inputs = json.loads(model.complete.call_args.kwargs["user_prompt"])

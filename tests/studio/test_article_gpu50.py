@@ -1,7 +1,7 @@
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, patch
 
 from content_platform.studio import articles
 
@@ -21,7 +21,7 @@ class ArticleGPUReceiptTests(TestCase):
         def rewrite(request, config, platform, *args):
             return platform, platform, dict(passed=True, overall_score=100, gates={})
 
-        store = Mock()
+        store = MagicMock()
         store.record_job.return_value = "job"
         with patch.object(articles, "_rewrite", rewrite), patch.object(articles, "_xhs", return_value=(
                 "cards", {"body": "cards"}, dict(passed=True, overall_score=100, gates={}))), patch.object(
@@ -29,8 +29,8 @@ class ArticleGPUReceiptTests(TestCase):
                 articles, "render_wechat_html", return_value="<img ><img >"):
             task = articles.produce_articles(
                 SimpleNamespace(pii_blocklist_file=None, shipinhao_qr_file=None), store, Path("."), _defer=True,
-                topic="test", pillar="opensource_automation", summary="", platforms=None, note_text="",
-                evidence_urls=[articles._ACCURACY_SOURCE], kmm_note_ref="", include_admin_template=False, voice=SimpleNamespace(raw_guide=""),
+                topic="怎样核对 AI 周报", pillar="opensource_automation", summary="", platforms=None, note_text="",
+                calendar=True, evidence_urls=[], kmm_note_ref="", include_admin_template=False, voice=SimpleNamespace(raw_guide=""),
                 date_str="2026-01-01", slug="test", client=None)
             task.generate(gpu)
             assets = task.finish()["assets"]

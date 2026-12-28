@@ -94,13 +94,14 @@ class DeliveryTests(unittest.TestCase):
         remote_id = {"juejin": "juejin:123", "zhihu": "https://zhuanlan.zhihu.com/p/123/edit",
                      "wechat": "wechat:sample"}.get(platform, "")
         evidence = {}
+        gates = list(self.gates)
         if platform in VIDEO_PLATFORMS:
-            recipe = resolve_recipe(None, platform)
-            evidence = dict(visual_recipe=recipe, checks=dict(renderer="remotion+ffmpeg", fallback_reason="",
-                            bgm={"category": recipe["bgm_mood"]}, transitions=recipe["transitions"]))
+            from tests.studio.test_video504 import archive_proof
+            evidence = archive_proof(platform, self.source, files, resolve_recipe(None, platform))
+            gates.append(dict(name="cinema_final", passed=True))
         return delivery.archive(
             self.config, self.ledger, platform=platform, files=files, job_id=self.bundle["job_id"],
-            topic=self.bundle["topic"], date=self.bundle["date"], title=self.bundle["topic"], gates=self.gates,
+            topic=self.bundle["topic"], date=self.bundle["date"], title=self.bundle["topic"], gates=gates,
             status="draft_saved" if remote_id else "manual_pack_ready", external_id=remote_id, **evidence,
         )
 
@@ -115,8 +116,12 @@ class DeliveryTests(unittest.TestCase):
                 folder = f"{self.bundle['date']}-{self.bundle['slug']}"
                 remote = f"test:自媒体工坊/{platform}/{folder}"
                 if platform in VIDEO_PLATFORMS:
-                    names = ["cover.png", "short_9x16.mp4", "captions.srt", "发布粘贴卡.md",
-                             "jianying_draft/draft_content.json", "jianying_draft/assets/cover.png"]
+                    movie = "feature_16x9.mp4" if platform == "bilibili" else "short_9x16.mp4"
+                    names = ["cover.png", "cover.review.json", movie, "captions.srt", "发布粘贴卡.md",
+                             "script.md", "cinema_evidence.json", "jianying_draft/draft_content.json",
+                             "jianying_draft/assets/cover.png"]
+                    if platform == "shipinhao":
+                        names.append("evidence/shot_outro.png")
                 elif platform == delivery.XHS:
                     names = ["发布粘贴卡.md", "01_封面.png", *(f"0{i}_内容卡.png" for i in range(2, 6))]
                 else:

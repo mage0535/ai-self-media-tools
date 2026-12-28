@@ -31,9 +31,9 @@ WAN_FRAMES = 65
 WAN_FPS = 16
 
 
-def wan_steps():
+def wan_steps(*, production=False):
     value = os.environ.get("STUDIO_WAN_STEPS", "4")
-    if value not in {"4", "6"}:
+    if value not in {"4", "6"} or (production and value != "4"):
         raise ValueError("invalid_wan_steps")
     return int(value)
 
@@ -47,7 +47,7 @@ def wan_stream(stream, expected):
             and abs(float(stream["duration"]) - WAN_FRAMES / WAN_FPS) < .001)
 
 
-def _graph(kind, prompt, *, wide, seed, prefix, image="", negative_prompt=""):
+def _graph(kind, prompt, *, wide, seed, prefix, image="", negative_prompt="", production=False):
     if kind not in {"t2i_keyframe", "t2i_poster", _VIDEO} or not prompt.strip():
         raise ValueError("invalid_comfy_workflow")
     if type(seed) is not int or not 0 <= seed < 2**64:
@@ -65,7 +65,7 @@ def _graph(kind, prompt, *, wide, seed, prefix, image="", negative_prompt=""):
                 or size["length"] != WAN_FRAMES or graph["17"]["inputs"]["fps"] != WAN_FPS):
             raise ValueError("invalid_wan_template")
         # The low-noise expert continues the same schedule without adding new noise.
-        steps = wan_steps()
+        steps = wan_steps(production=production)
         graph["8"]["inputs"].update(steps=steps, start_at_step=0, end_at_step=steps // 2)
         graph["16"]["inputs"].update(steps=steps, start_at_step=steps // 2, end_at_step=steps)
         graph["4"]["inputs"]["image"] = image
@@ -239,7 +239,7 @@ class ComfyClient:
         key = uuid.uuid4()
         job, prefix = str(key), "studio_" + key.hex
         graph, size = _graph(kind, prompt, wide=wide, seed=seed, prefix=prefix,
-                             image=prefix + ".png" if source else "", negative_prompt=negative_prompt)
+                             image=prefix + ".png" if source else "", negative_prompt=negative_prompt, production=True)
         if source:
             self._upload(Path(source), prefix)
         finished = False

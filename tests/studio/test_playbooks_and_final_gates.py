@@ -6,7 +6,6 @@ import hashlib
 import json
 import tempfile
 import unittest
-from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,8 +13,9 @@ from PIL import Image, ImageOps
 
 from content_platform.studio import gates, playbooks, poster
 from content_platform.studio.config import load_studio_config
-from content_platform.studio.media import inject_png_text_metadata
-from tests.studio.test_articles_v4 import _article, _judgment, _png, _spec
+from content_platform.studio.cards import ribbon_layout
+from tests.studio.test_articles_v4 import _article, _judgment, _spec
+from tests.studio.test_pixels504 import _encoded, _flow_png, _png
 
 
 class FinalGatesTests(unittest.TestCase):
@@ -75,12 +75,20 @@ class FinalGatesTests(unittest.TestCase):
         text = _article("复核") + "\n" + gates.PLATFORM_DISCLOSURES[platform]
         files, reviews = [], []
         for i, kind in enumerate(("architecture", "section", "comparison"), 1):
-            path = self.root / f"img{i}.png"
-            path.write_bytes(_png(i))
+            if kind == "architecture":
+                path = self.root / "diagram.png"
+                path.write_bytes(_flow_png())
+                evidence = {"source": "diagram"}
+            else:
+                path = self.root / f"img{i}.png"
+                path.write_bytes(_png(i, 1600, 900))
+                source = path.with_suffix(".art.png")
+                source.write_bytes(_png(i))
+                evidence = dict(source="cache", background_sha256=hashlib.sha256(source.read_bytes()).hexdigest())
             heading = f"对照第{i}组输出"
             text = text.replace(f"## {heading}", f"## {heading}\n\n![要点](./{platform}/{path.name})")
             files.append(path)
-            reviews.append({**_judgment(), "section": heading, "kind": kind, "path": str(path),
+            reviews.append({**_judgment(), **evidence, "section": heading, "kind": kind, "path": str(path),
                             "model": "gpt-6.2-sol", "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
         return {"platform": platform, "body": text, "title": "核对重复订单", "cover": self.cover(platform),
                 "images": files, "bundle": {"assets": {platform: {"illustrations": reviews}}}, "offline_only": True}
@@ -96,6 +104,16 @@ class FinalGatesTests(unittest.TestCase):
                 report = gates.audit_article_delivery(self.config, **options)
                 self.assertFalse(report.gates["art_and_cover"]["passed"])
                 self.assertFalse(report.passed)
+
+    def test_changed_or_flat_panel_art_blocked_even_when_final_image_scores_pass(self):
+        options = self.article("juejin")
+        source = options["images"][1].with_suffix(".art.png")
+        source.write_bytes(_png(42))
+        self.assertFalse(gates.audit_article_delivery(self.config, **options).passed)
+        source.write_bytes(_encoded(Image.new("RGB", (960, 540), "navy")))
+        row = options["bundle"]["assets"]["juejin"]["illustrations"][1]
+        row["background_sha256"] = hashlib.sha256(source.read_bytes()).hexdigest()
+        self.assertFalse(gates.audit_article_delivery(self.config, **options).passed)
 
     def test_depth_duplicate_image_semantics_wrong_ratio_and_low_score_veto(self):
         opts = self.article("juejin")
@@ -117,24 +135,37 @@ class FinalGatesTests(unittest.TestCase):
         spec = _spec()
         spec["body"] += "\n" + gates.PLATFORM_DISCLOSURES["xiaohongshu"]
         pages = [self.cover("xiaohongshu")]
-        for i in range(4):
+        flow = self.root / "xiaohongshu" / "diagram.png"
+        flow.parent.mkdir()
+        flow.write_bytes(_flow_png())
+        proof = dict(kind="architecture", source="diagram", sha256=hashlib.sha256(flow.read_bytes()).hexdigest())
+        bundle = dict(bundle_dir=str(self.root), assets={"xiaohongshu": {"illustrations": [proof]}})
+        with Image.open(pages[0]) as im:
+            scaled = im.resize((952, 1269))
+        for i, item in enumerate(spec["cards"][1:]):
             path = self.root / f"page{i}.png"
             gradient = Image.linear_gradient("L").resize((1080, 1440))
             page = ImageOps.colorize(gradient, (5 + i * 15, 45, 55), (255, 255 - i * 16, 245))
-            buf = BytesIO()
-            page.save(buf, "PNG")
-            path.write_bytes(inject_png_text_metadata(buf.getvalue(), {"AI-Assisted": "true", "Standard": "GB-45438-2025"}))
+            height, percent = ribbon_layout(item["kind"])
+            top = round((scaled.height - height) * percent / 100)
+            page.paste(scaled.crop((0, top, 952, top + height)), (64, 300))
+            if item["kind"] == "diagram":
+                with Image.open(flow) as drawing:
+                    page.paste(drawing.resize((904, 206)), (88, 580))
+            path.write_bytes(_encoded(page))
             pages.append(path)
 
         def audit(cards):
-            return gates.audit_xhs_delivery(self.config, bundle={}, spec=spec, cards=cards, offline_only=True)
+            return gates.audit_xhs_delivery(self.config, bundle=bundle, spec=spec, cards=cards, offline_only=True)
 
         passed = audit(pages)
         self.assertTrue(passed.passed, passed.gates)
         self.assertFalse(audit(pages[:-1]).passed)
         self.assertFalse(audit([*pages[:4], pages[2]]).passed)
         backup = pages[3].read_bytes()
-        pages[3].write_bytes(_png(4, 1080, 1440))
+        pages[3].write_bytes(_encoded(gradient.convert("RGB")))
+        self.assertFalse(audit(pages).passed)
+        pages[3].write_bytes(_encoded(Image.new("RGB", (1080, 1440), "ivory")))
         findings = audit(pages).gates["art_and_cover"]["findings"]
         self.assertIn("empty_card", [item["kind"] for item in findings])
         pages[3].write_bytes(backup)

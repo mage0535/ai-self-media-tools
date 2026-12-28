@@ -67,7 +67,11 @@ class Workflows(unittest.TestCase):
     def test_queue_all_eleven_and_today(self):
         def deliver(platform, *args, **kwargs):
             self.assertFalse(kwargs.get("auto_publish"))
-            return {"archive_status": "verified", "status": "draft_saved", "ok": True}
+            if platform == operations.XHS:
+                return dict(ok=True, status="manual_pack_ready", archive_status="verified")
+            ids = {"juejin": "juejin:42", "wechat": "wechat:sample", "zhihu": "https://zhuanlan.zhihu.com/p/42/edit"}
+            return dict(ok=True, status="draft_saved", archive_status="verified",
+                        external_id=ids[platform], readback={"verified": True})
 
         with (patch.object(operations, "compose_master_and_adaptations",
                            return_value={"job_id": "item", "gate_passed": True}),

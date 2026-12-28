@@ -70,6 +70,13 @@ def sync_to_onedrive(
             "remote_path": remote_dest,
         }
 
+    expected = ({p.relative_to(src).as_posix(): p.stat().st_size for p in src.rglob("*") if p.is_file()}
+                if src.is_dir() else {src.name: src.stat().st_size})
+    return _compare_listing(base_cmd, remote_dest, expected)
+
+
+def _compare_listing(base_cmd, remote_dest, expected):
+    """Fast remote check. Archive creation verifies local SHA-256 before this comparison."""
     ls_cmd = [*base_cmd, "lsjson", remote_dest, "--recursive", "--files-only"]
     try:
         verify = subprocess.run(ls_cmd, capture_output=True, text=True, timeout=60, check=False)
@@ -83,16 +90,23 @@ def sync_to_onedrive(
         }
     try:
         entries = json.loads(verify.stdout or "[]")
-    except ValueError:
-        entries = []
-    expected = {p.relative_to(src).as_posix(): p.stat().st_size for p in src.rglob("*") if p.is_file()} if src.is_dir() else {src.name: src.stat().st_size}
-    actual = {e["Path"]: e.get("Size") for e in entries if isinstance(e, dict) and e.get("Path")}
+        if not isinstance(entries, list):
+            raise ValueError
+        actual = {}
+        for entry in entries:
+            name, size = entry["Path"], entry["Size"]
+            if not isinstance(name, str) or name in actual or type(size) is not int or size < 0:
+                raise ValueError
+            actual[name] = size
+    except (KeyError, ValueError, TypeError):
+        return {"synced": False, "reason": "rclone_invalid_listing", "remote_path": remote_dest}
     missing = sorted(set(expected) - set(actual))
     extra = sorted(set(actual) - set(expected))
     wrong_size = sorted(k for k in expected.keys() & actual.keys() if expected[k] != actual[k])
     return {
         "synced": bool(expected) and not missing and not wrong_size and not extra,
         "remote_path": remote_dest,
+        "readback_mode": "names_count_bytes",
         "verified_files": sorted(actual),
         "verified_count": len(actual),
         "expected_count": len(expected),

@@ -1,13 +1,10 @@
 """Isolated editorial contract tests. No external image, model or publishing calls."""
 import hashlib
 import json
-from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
-
-from PIL import Image, ImageDraw
 
 from content_platform.studio import article_panels, articles, articles_visuals, cards, composer, diagrams, draft_media, gates, poster
 from content_platform.studio.config import PolicyViolationError, load_studio_config
@@ -15,14 +12,7 @@ from content_platform.studio.llm import LLMResponse
 from content_platform.studio.media import inject_png_text_metadata
 from content_platform.studio.playbooks import get_playbook
 from content_platform.studio.templates import render_wechat_html
-
-
-def _png(number, width=960, height=540):
-    image = Image.new("RGB", (width, height), "ivory")
-    ImageDraw.Draw(image).rectangle((10, 10, width // 2 + number * 4, height - 10), fill="teal")
-    buf = BytesIO()
-    image.save(buf, "PNG")
-    return inject_png_text_metadata(buf.getvalue(), {"AI-Assisted": "true", "Standard": "GB-45438-2025"})
+from tests.studio.test_pixels504 import _flow_png, _png
 
 
 _SQLITE_SOURCE = "https://www.sqlite.org/eqp.html"
@@ -37,7 +27,7 @@ def _article(name):
             section += (
                 f"观察{name}第{i + 1}组第{j + 1}次整理的订单，分别写下日期、金额和编号。"
                 "对照原始小票。两件商品即便价格一样，店铺和下单日期也可能不同。"
-                "先核对再删除。\n\n"
+                "先备份原始清单，核对后再删除。\n\n"
             )
         sections.append(section)
     return intro + "".join(sections) + "```sql\nSELECT 1;\n```\n\n| 维度 | 实例 |\n| --- | --- |\n| 排序 | 倒序 |\n| 数量 | 五行 |\n\n" + _SQLITE_SOURCE
@@ -78,7 +68,7 @@ class ArticleTests(TestCase):
         self.poster = self.enterContext(patch.object(poster, "create_poster", side_effect=self._cover))
         self.images = self.enterContext(patch.object(poster, "background", side_effect=self._photo))
         self.review = self.enterContext(patch.object(poster, "review_relevance", return_value=_judgment()))
-        self.enterContext(patch.object(diagrams, "render_html_batch", return_value=[_png(1)]))
+        self.enterContext(patch.object(diagrams, "render_html_batch", return_value=[_flow_png()]))
         self.render = self.enterContext(patch.object(article_panels, "render_html_batch",
                                         side_effect=lambda items: [_png(self.render.call_count + 9, 1600, 900)]))
         client = self.enterContext(patch.object(composer, "StudioLLMClient"))
@@ -104,9 +94,10 @@ class ArticleTests(TestCase):
 
     def _compose(self, platform, *raw):
         self.complete.side_effect = [LLMResponse(r, "test", "fixture") for r in raw]
-        return composer.compose_master_and_adaptations(
-            self.cfg, topic="怎么核对重复订单", platforms=[platform], use_llm=True,
-            evidence_urls=[_SQLITE_SOURCE] if platform == "zhihu" else ())
+        with patch.object(articles, "_approved_sources", return_value=True):
+            return composer.compose_master_and_adaptations(
+                self.cfg, topic="怎么核对重复订单", platforms=[platform], use_llm=True,
+                topic_version="topic-8-v1", evidence_urls=[_SQLITE_SOURCE])
 
     def test_zhihu_calendar_slot_gets_scoped_source_and_rejects_unsupported_links(self):
         topic = "周报里待确认的事怎样用 AI 查错？"
@@ -116,7 +107,7 @@ class ArticleTests(TestCase):
         self.complete.side_effect = [LLMResponse(r, "test", "fixture") for r in (
             _article("母稿").replace(_SQLITE_SOURCE, ""), raw, good.replace("| 数量 | 五行 |", ""),
             good, json.dumps(_plan()))]
-        result = composer.compose_master_and_adaptations(self.cfg, topic=topic, platforms=["zhihu"], use_llm=True)
+        result = composer.compose_master_and_adaptations(self.cfg, topic=topic, platforms=["zhihu"], use_llm=True, _calendar=True)
         self.assertTrue(result["gate_passed"], result["gates"]["zhihu"]["gates"]["native_editorial"])
         self.assertEqual(result["evidence_urls"], [source])
         prompts = [call.kwargs["user_prompt"] for call in self.complete.call_args_list]
@@ -132,7 +123,7 @@ class ArticleTests(TestCase):
         for topic in ("纸袋如何收纳", "AI 绘制风景", "怎样核对收据"):
             self.assertEqual(articles._zhihu_material(topic, [], privacy), ([], ""))
         self.complete.side_effect = [LLMResponse(_article("母稿"), "test", "fixture")]
-        result = composer.compose_master_and_adaptations(self.cfg, topic="纸袋如何收纳", platforms=["zhihu"], use_llm=True)
+        result = composer.compose_master_and_adaptations(self.cfg, topic="纸袋如何收纳", platforms=["zhihu"], use_llm=True, _calendar=True)
         self.assertFalse(result["gate_passed"])
         self.complete.assert_not_called()
         self.assertEqual(result["error"], "zhihu_evidence_required")

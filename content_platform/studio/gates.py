@@ -105,10 +105,10 @@ PET_SAFETY_DISCLAIMER = "提示：本内容仅供日常养宠科普参考，不�
 DISCLOSURE_STANDARD = "GB 45438-2025"
 
 PLATFORM_DISCLOSURES: dict[str, str] = {
-    "juejin": "> 声明（GB 45438-2025）：本文基于真实工程实践与公开资料整理，部分结构化表达与配图由 AI 辅助生成，关键数据与操作步骤已核验。",
-    "zhihu": "> 内容声明（GB 45438-2025）：本文结合个人实操记录与公开来源编写，部分梳理与配图由 AI 辅助生成。",
-    "wechat": "说明（GB 45438-2025）：本文基于公开资料与一线实践整理，部分文字润色与配图使用 AI 辅助生成，关键结论与数据已复核。",
-    "xiaohongshu": "📌 笔记由人工整理核验，部分文案排版与卡片配图由 AI 辅助生成（请于发布页勾选「AI 辅助创作」标识）。",
+    "juejin": "> 声明（GB 45438-2025）：本文文字与配图由 AI 辅助生成，示例和操作步骤请结合实际环境核验。",
+    "zhihu": "> 内容声明（GB 45438-2025）：本文文字与配图由 AI 辅助生成，引用资料请以原文为准。",
+    "wechat": "说明（GB 45438-2025）：本文文字与配图由 AI 辅助生成，关键信息请以原始资料为准。",
+    "xiaohongshu": "📌 本笔记文案与卡片配图由 AI 辅助生成（请于发布页勾选「AI 辅助创作」标识）。",
     "douyin_pet": "AI 辅助生成动画/配音科普，仅供日常参考（GB 45438-2025）。",
 }
 
@@ -146,13 +146,14 @@ class EnterprisePIIGate:
                 seen.add(cleaned)
         if blocklist_file:
             p = Path(blocklist_file)
-            if p.is_file():
-                for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
-                    cleaned = line.strip()
-                    if not cleaned or cleaned.startswith("#") or cleaned in seen:
-                        continue
-                    self.custom_terms.append(cleaned)
-                    seen.add(cleaned)
+            if not p.is_file():
+                raise ValueError("pii_blocklist_unavailable")
+            for line in p.read_text(encoding="utf-8").splitlines():
+                cleaned = line.strip()
+                if not cleaned or cleaned.startswith("#") or cleaned in seen:
+                    continue
+                self.custom_terms.append(cleaned)
+                seen.add(cleaned)
 
     def audit(self, text: str) -> GateResult:
         findings: list[dict[str, Any]] = []
@@ -272,18 +273,23 @@ class AIComplianceGate:
         key = str(platform or "").strip().casefold()
         return PLATFORM_DISCLOSURES.get(
             key,
-            f"说明（{DISCLOSURE_STANDARD}）：部分内容或视觉素材由 AI 辅助生成，关键信息经人工复核。",
+            f"说明（{DISCLOSURE_STANDARD}）：部分内容或视觉素材由 AI 辅助生成，请核对关键信息。",
         )
 
     def ensure_disclosure(self, text: str, platform: str) -> str:
-        if "GB 45438-2025" in text or "AI 辅助" in text or "AI辅助" in text:
-            return text
         footer = self.disclosure_for(platform)
+        if text.rstrip().splitlines()[-1:] == [footer]:
+            return text
         sep = "\n\n---\n\n" if text.strip() else ""
         return f"{text.rstrip()}{sep}{footer}\n"
 
-    def audit_text(self, text: str) -> GateResult:
-        has_marker = any(tok in text for tok in ("GB 45438-2025", "AI 辅助", "AI辅助", "AI 创作"))
+    def audit_text(self, text: str, platform: str = "") -> GateResult:
+        if platform in {"juejin", "zhihu", "wechat", "xiaohongshu"}:
+            has_marker = text.rstrip().splitlines()[-1:] == [self.disclosure_for(platform)]
+        elif not platform:
+            has_marker = any(text.rstrip().splitlines()[-1:] == [footer] for footer in PLATFORM_DISCLOSURES.values())
+        else:
+            has_marker = any(tok in text for tok in ("GB 45438-2025", "AI 辅助", "AI辅助", "AI 创作"))
         findings = [] if has_marker else [{"kind": "missing_ai_disclosure"}]
         hints = [] if has_marker else ["附加符合 GB 45438-2025 的平台 AI 辅助声明"]
         return GateResult(name="ai_compliance", passed=has_marker, score=100 if has_marker else 0, findings=findings, hints=hints)
@@ -473,11 +479,12 @@ def run_all_gates(
         if pillar == "douyin_pet" or platform == "douyin_pet":
             working = pet_gate.ensure_disclaimer(working)
 
+    prose = _without_disclosure(working) if platform in {"juejin", "zhihu", "wechat", "xiaohongshu"} else working
     results: dict[str, GateResult] = {
         "enterprise_pii": pii_gate.audit(working),
-        "anti_slop": slop_gate.audit(working, min_chars=min_chars, titles=titles),
+        "anti_slop": slop_gate.audit(prose, min_chars=min_chars, titles=titles),
         "platform_compliance": plat_gate.audit(working),
-        "ai_compliance": compliance_gate.audit_text(working),
+        "ai_compliance": compliance_gate.audit_text(working, platform),
     }
     from .playbooks import PLAYBOOKS
     if platform == "master" or (platform in PLAYBOOKS and platform != "juejin"):
@@ -497,7 +504,16 @@ def run_all_gates(
     )
 
 
+def _without_disclosure(text: str) -> str:
+    # A mandatory footer is neither editorial prose nor evidence.
+    lines = text.rstrip().splitlines()
+    if lines and lines[-1] in PLATFORM_DISCLOSURES.values():
+        return "\n".join(lines[:-1]).rstrip().removesuffix("---").rstrip()
+    return text
+
+
 def body_chars(text: str) -> int:
+    text = _without_disclosure(text)
     text = re.sub(r"!?\[([^\]]*)\]\([^)]+\)", lambda m: "" if m[0].startswith("!") else m[1], text)
     text = re.sub(r"https?://[^\s\u3000-\u9fff]+", "", text)
     return len(re.findall(r"[\u3400-\u9fff]|[A-Za-z0-9]+", text))
@@ -508,6 +524,7 @@ def check_depth(text: str, platform: str) -> dict:
     from .playbooks import get_playbook
 
     book = get_playbook(platform)
+    text = _without_disclosure(text)
     prose = re.sub(r"```[\s\S]*?```", "", text)
     sections = re.findall(r"^##[ \t]+(\S.*)", prose, re.M)
     code = re.findall(r"^```[^\n]*\n([\s\S]+?)^```", text, re.M)
@@ -542,7 +559,7 @@ def _merge(report: GateReport, name, failures, **details):
         report.overall_score = 0
 
 
-def _pixels(config, path, size=None):
+def _pixels(config, path, size=None, *, role="photo"):
     import hashlib
     from PIL import Image
     from .runtime import assert_in_workspace
@@ -554,6 +571,11 @@ def _pixels(config, path, size=None):
     with Image.open(path) as im:
         if im.format != "PNG" or (size and im.size != size):
             raise ValueError("art_geometry")
+        from . import art_pixels
+        if role == "diagram":
+            art_pixels.diagram(im)
+        elif role != "card":
+            art_pixels.photo(im, role)
         return hashlib.sha256(im.convert("RGB").tobytes()).hexdigest()
 
 
@@ -562,7 +584,7 @@ def _cover(config, platform, path):
     from .playbooks import get_playbook
 
     book = get_playbook(platform)
-    pixels = _pixels(config, path, (book["width"], book["height"]))
+    pixels = _pixels(config, path, (book["width"], book["height"]), role="cover")
     proof = path.with_suffix(".review.json")
     if proof.is_symlink() or not proof.is_file():
         raise ValueError("missing_cover_evidence")
@@ -599,8 +621,21 @@ def audit_article_delivery(config, *, platform, title, body, cover, images, bund
             errors.append("illustration_count")
         if not {"architecture", "section", "comparison"} <= {r["kind"] for r in rows}:
             errors.append("illustration_mix")
+        backgrounds = set()
         for path, row in zip(images, rows, strict=True):
-            pixel = _pixels(config, path)
+            if row["kind"] == "architecture":
+                if path.name != "diagram.png" or row["source"] != "diagram":
+                    raise ValueError("untrusted_diagram")
+                pixel = _pixels(config, path, role="diagram")
+            else:
+                if row["kind"] not in ("section", "comparison") or not row["source"] or row["source"] == "diagram":
+                    raise ValueError("invalid_panel")
+                art = path.with_suffix(".art.png")
+                original = _pixels(config, art)
+                if original in backgrounds or hashlib.sha256(art.read_bytes()).hexdigest() != row["background_sha256"]:
+                    errors.append("duplicate_or_changed_background")
+                backgrounds.add(original)
+                pixel = _pixels(config, path, (1600, 900), role="panel")
             if pixel in seen or hashlib.sha256(path.read_bytes()).hexdigest() != row["sha256"]:
                 errors.append("duplicate_or_changed_image")
             seen.add(pixel)
@@ -629,13 +664,24 @@ def audit_xhs_delivery(config, *, bundle, spec, cards, offline_only=False):
     if not book["min_images"] <= len(cards) == len(spec["cards"]) <= book["max_images"]:
         errors.append("card_count")
     try:
+        import hashlib
+        from .art_pixels import card_art
         seen = {_cover(config, platform, cards[0])}
-        for card in cards[1:]:
-            seen.add(_pixels(config, card, (book["width"], book["height"])))
-            with Image.open(card) as im:
-                metrics = _pixel_metrics(im)
-            if metrics["gray_std"] < MIN_GRAY_STD or metrics["entropy"] < MIN_ENTROPY:
-                errors.append("empty_card")
+        flow_path = Path(bundle["bundle_dir"]) / platform / "diagram.png"
+        flow_row, = bundle["assets"][platform]["illustrations"]
+        _pixels(config, flow_path, role="diagram")
+        if (flow_row["kind"] != "architecture" or flow_row["source"] != "diagram"
+                or flow_row["sha256"] != hashlib.sha256(flow_path.read_bytes()).hexdigest()
+                or sum(c["kind"] == "diagram" for c in spec["cards"][1:]) != 1):
+            raise ValueError("invalid_card_diagram")
+        with Image.open(cards[0]) as cover, Image.open(flow_path) as flow:
+            for card, item in zip(cards[1:], spec["cards"][1:], strict=True):
+                seen.add(_pixels(config, card, (book["width"], book["height"]), role="card"))
+                with Image.open(card) as im:
+                    metrics = _pixel_metrics(im)
+                    if metrics["gray_std"] < MIN_GRAY_STD or metrics["entropy"] < MIN_ENTROPY:
+                        errors.append("empty_card")
+                    card_art(im, cover, item["kind"], flow)
         if len(seen) != len(cards):
             errors.append("duplicate_card")
     except (ValueError, KeyError, TypeError, OSError, IndexError):
