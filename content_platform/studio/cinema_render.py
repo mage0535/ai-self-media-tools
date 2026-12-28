@@ -13,16 +13,56 @@ from pathlib import Path
 
 from .cinema_script import ACCOUNTS
 from .gates import AIComplianceGate
+from .recipes import resolve_recipe
 from .runtime import atomic_write_text
 
 FPS = 24
 _MOVES = ("push_in", "pan_right", "pull_out", "pan_left", "drift_up", "push_in")
-_CUTS = {
-    "douyin_pet": ("fade", "smoothleft", "dissolve", "smoothright"),
-    "bilibili": ("fade", "wipeleft", "smoothleft", "dissolve", "fade"),
-    "tiktok": ("slideleft", "wipeup", "slideright", "dissolve"),
-    "kuaishou": ("wipeup", "slideleft", "smoothright", "fade"),
-}
+_CUTS = {"fade", "dissolve", "wipeleft", "wipeup", "slideleft", "smoothleft", "zoomin", "smoothright", "slideright"}
+_PACE = {"fast": (.25, .22), "steady": (.5, .17), "gentle": (.75, .14)}
+
+
+def validate_recipe(recipe, spec):
+    """Only known layout IDs and filter names may reach Chromium and FFmpeg."""
+    if spec["width"] > spec["height"]:
+        allowed = {"bili_explainer"}
+    elif spec["language"] == "en":
+        allowed = {"kinetic_pop", "global_shorts"}
+    elif spec["bgm"] == "pet_warm":
+        allowed = {"warm_journal"}
+    else:
+        allowed = {"kinetic_pop", "bold_headline"}
+    cuts, moves = recipe["transitions"], recipe["camera_moves"]
+    if (recipe["template_id"] not in allowed or recipe["pacing"] not in _PACE
+            or recipe["highlight"] not in {"word", "phrase", "number"}
+            or recipe["bgm_mood"] != spec["bgm"] or not recipe["reason"].strip()
+            or not re.fullmatch(r"#[0-9a-fA-F]{6}", recipe["accent"])
+            or len(set(cuts[:3])) < 3 or not set(cuts) <= _CUTS
+            or len(set(moves)) < 3 or not set(moves) <= set(_MOVES)):
+        raise ValueError("invalid_visual_recipe")
+
+
+def _karaoke(phrase, start, end, offsets, offset, speech_start, english):
+    """Retain punctuation and line breaks. Use word marks when aligned, then interpolate within gaps."""
+    pattern = r"[a-zA-Z0-9]+(?:['’\-][a-zA-Z0-9]+)*" if english else r"[a-zA-Z0-9]+|[\u3400-\u9fff]{1,2}"
+    spans = list(re.finditer(pattern, phrase))
+    if not spans:
+        return [dict(leading="", word=phrase, tail="", start=start)]
+    tokens, anchors = [], {0: start, len(spans): end}
+    for i, match in enumerate(spans):
+        boundary = spans[i+1].start() if i+1 < len(spans) else len(phrase)
+        tokens.append(dict(leading=phrase[:match.start()] if not i else "", word=match.group(),
+                           tail=phrase[match.end():boundary]))
+        if i and offset in offsets:
+            stamp = speech_start + offsets[offset]
+            if max(anchors[j] for j in anchors if j < i) < stamp < end:
+                anchors[i] = stamp
+        offset += len(re.sub(r"\W+", "", match.group()))
+    markers = sorted(anchors)
+    for a, b in zip(markers, markers[1:]):
+        for i in range(a, b):
+            tokens[i]["start"] = anchors[a] + (anchors[b] - anchors[a]) * (i - a) / (b - a)
+    return tokens
 
 
 def split_caption(text: str, english: bool, wide: bool) -> list[str]:
@@ -49,13 +89,16 @@ def split_caption(text: str, english: bool, wide: bool) -> list[str]:
     return captions
 
 
-def timeline(spec, scenes, voice_cues, platform):
+def timeline(spec, scenes, voice_cues, platform, *, recipe=None):
+    recipe = resolve_recipe(None, platform) if recipe is None else recipe
+    validate_recipe(recipe, spec)
+    moves = recipe["camera_moves"]
     if len(voice_cues) != len(scenes) or not all(c["duration_s"] > 0 for c in voice_cues):
         raise ValueError("missing_voice_timing")
     english = spec["language"] == "en"
     raw = sum(c["duration_s"] for c in voice_cues)
     lead = 0.45 if platform == "tiktok" else 0.70
-    gap = 0.25 if platform in {"tiktok", "kuaishou", "douyin_ai"} else 0.45
+    gap = {"fast": .25, "steady": .4, "gentle": .5}[recipe["pacing"]]
     tail = 1.1
     silence = lead + gap * (len(scenes) - 1) + tail
     target = max(spec["min_seconds"] + 0.8, min(raw + silence, spec["max_seconds"] - 0.8))
@@ -69,7 +112,7 @@ def timeline(spec, scenes, voice_cues, platform):
         stop = start + length
         end = math.ceil((stop + (tail if i == len(scenes)-1 else gap)) * FPS) / FPS
         scene.update(start_s=cursor, end_s=end, duration_s=end - cursor, speech_start=start,
-                     speech_end=stop, movement=_MOVES[i], speed=speed)
+                     speech_end=stop, movement=moves[i % len(moves)], speed=speed)
         phrases = split_caption(scene["narration"], english, spec["width"] > spec["height"])
         weights = [max(1, len(re.sub(r"\W+", "", p))) for p in phrases]
         words = [(float(t), re.sub(r"\W+", "", word)) for t, word in cue.get("words", [])]
@@ -89,7 +132,8 @@ def timeline(spec, scenes, voice_cues, platform):
                 until = stop
             if until <= prev or until > stop + 0.001:
                 raise ValueError("invalid_caption_boundaries")
-            captions.append({"text": phrase, "start": prev, "end": until})
+            tokens = _karaoke(phrase, prev, until, offsets if aligned else {}, count-weights[j], start, english)
+            captions.append({"text": phrase, "start": prev, "end": until, "tokens": tokens})
             prev = until
         cursor = end
     return captions
@@ -118,7 +162,9 @@ def write_subtitles(root, data, enhanced):
     for i, cue in enumerate(data["cues"], 1):
         start, end, text = cue["start"], cue["end"], cue["text"]
         srt.append(f"{i}\n{_stamp(start, True)} --> {_stamp(end, True)}\n{text}\n")
-        # ASS stays on the direct FFmpeg path even when Remotion enhances the active phrase.
+        # Keep a single caption compositor. The AI disclosure is always burned on the master.
+        if enhanced:
+            continue
         label = text.replace("\n", r"\N")
         add(start, end, rf"{{\an5\pos({width//2},{caption_y})\fscx97\fscy97\t(0,120,\fscx100\fscy100)}}{label}")
     last = data["scenes"][-1]["end_s"]
@@ -281,17 +327,17 @@ def _picture(inputs, scenes, transitions, data, enhanced, root, scratch, target)
     width, height = data["width"], data["height"]
     args = ["ffmpeg", "-v", "error", "-nostdin", "-y"]
     filters = []
-    fade = 0.25 if data["account"] in {"tiktok", "kuaishou"} else 0.5
+    fade, zoom = _PACE[data["recipe"]["pacing"]]
     for i, (scene, src) in enumerate(zip(scenes, inputs)):
         args += ["-threads", "1", "-i", str(src)]
         frames = round((scene["duration_s"] + (fade if i+1 < len(inputs) else 0)) * FPS)
         p = f"on/{frames}"
         z, x, y = {
-            "push_in": (f"1+0.16*{p}", "0.5", "0.5"),
-            "pull_out": (f"1.17-0.16*{p}", "0.5", "0.5"),
-            "pan_right": ("1.21", p, "0.5"),
-            "pan_left": ("1.22", f"1-{p}", "0.5"),
-            "drift_up": ("1.18", "0.5", f"1-{p}"),
+            "push_in": (f"1+{zoom}*{p}", "0.5", "0.5"),
+            "pull_out": (f"1+{zoom}*(1-{p})", "0.5", "0.5"),
+            "pan_right": (str(1+zoom), p, "0.5"),
+            "pan_left": (str(1+zoom), f"1-{p}", "0.5"),
+            "drift_up": (str(1+zoom), "0.5", f"1-{p}"),
         }[scene["movement"]]
         filters.append(
             f"[{i}:v]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},"
@@ -323,15 +369,23 @@ def _picture(inputs, scenes, transitions, data, enhanced, root, scratch, target)
     return subprocess.run(args, cwd=root, capture_output=True, timeout=480, check=False).returncode == 0
 
 
-def render(root, spec, account, scenes, inputs, speech, music, cues):
+def render(root, spec, account, scenes, inputs, speech, music, cues, *, recipe=None):
+    recipe = resolve_recipe(None, account) if recipe is None else recipe
+    validate_recipe(recipe, spec)
     wide = spec["width"] > spec["height"]
     dest = root / ("feature_16x9.mp4" if wide else "short_9x16.mp4")
     frames = math.ceil(scenes[-1]["end_s"] * 12)
     english = spec["language"] == "en"
-    transitions = _CUTS.get(account, ("fade", "smoothleft", "wipeup", "dissolve"))
+    # An existing edit may only have sentence-level cues.
+    cues = [cue if cue.get("tokens") else dict(cue, tokens=_karaoke(
+        cue["text"], cue["start"], cue["end"], {}, 0, cue["start"], english)) for cue in cues]
+    moves = recipe["camera_moves"]
+    for i, scene in enumerate(scenes):
+        scene["movement"] = moves[i % len(moves)]
+    transitions = recipe["transitions"]
     transitions = [transitions[i % len(transitions)] for i in range(len(scenes)-1)]
     data = {"width": spec["width"], "height": spec["height"], "english": english, "frames": frames,
-            "brand": ACCOUNTS[account][int(english)], "accent": ACCOUNTS[account][2], "account": account,
+            "brand": ACCOUNTS[account][int(english)], "accent": recipe["accent"], "account": account, "recipe": recipe,
             "scenes": scenes, "cues": cues}
     with tempfile.TemporaryDirectory(dir=root) as tmp:
         scratch = Path(tmp)
@@ -348,4 +402,5 @@ def render(root, spec, account, scenes, inputs, speech, music, cues):
         shutil.copyfile(scratch / "mix.wav", root / "mix.wav")
     return {"path": str(dest), "width": spec["width"], "height": spec["height"], "duration_s": scenes[-1]["end_s"],
             "rendered": True, "burned_subtitles": True, "fps": FPS, "transitions": transitions, "audio": audio,
-            "renderer": "remotion+ffmpeg" if overlay else "ffmpeg_enhanced", "fallback_reason": reason}
+            "visual_recipe": recipe, "renderer": "remotion+ffmpeg" if overlay else "ffmpeg_enhanced",
+            "fallback_reason": reason}

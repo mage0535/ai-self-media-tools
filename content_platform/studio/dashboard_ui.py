@@ -85,7 +85,7 @@ const platforms={juejin:'掘金',zhihu:'知乎',wechat:'公众号',xiaohongshu:'
  douyin_pet:'抖音 · 萌宠',shipinhao:'视频号',kuaishou:'快手',bilibili:'哔哩哔哩',youtube_shorts:'YouTube Shorts',tiktok:'TikTok'};
 const statuses={queued:'排队中',running:'进行中',succeeded:'已完成',failed:'失败',interrupted:'中断待核对',
  draft_saved:'已存草稿',manual_pack_ready:'手工包就绪',verified:'已核验',unverified:'未核验',not_ready:'未就绪',local:'仅本地',pending:'待同步',blocked:'已拦截',published:'已标记发布',draft_packet_ready:'本地待传',ready:'就绪'};
-const pillars={enterprise_admin_ai:'行政办公',manufacturing_ai:'企业实战',opensource_automation:'开源自动化',douyin_pet:'萌宠知识'};
+const pillars={enterprise_admin_ai:'职场提效',manufacturing_ai:'生活实测',opensource_automation:'AI 工具',douyin_pet:'萌宠观察'};
 const gateNames={enterprise_pii:'隐私保护',anti_slop:'内容质量',platform_compliance:'平台合规',ai_compliance:'AI 标识',pet_safety:'宠物安全'};
 let current='overview', generation=0, poll, toastTimer;
 function el(tag,cls,...children){const node=document.createElement(tag);if(cls)node.className=cls;node.append(...children);return node}
@@ -235,6 +235,49 @@ function metrics(data){
   section('内容维度',row(...filters),el('br'),result),grid(box(el('h2','','曝光趋势 · 当前筛选'),trend),
    box(el('h2','','近 30 天权重变化'),weights,history)),grid(rank('表现领先',data.top),rank('优先复盘',data.bottom))]
 }
+function analysisPanel(report){
+ if(!report)return empty('这个历史版本还没有前置分析报告。');
+ const labels={zhihu:'知乎',bilibili:'哔哩哔哩',douyin:'抖音',weibo:'微博',toutiao:'今日头条',ithome:'IT之家',
+  ok:'成功',degraded:'受限',unavailable:'不可用',empty:'无样本',no_caption:'无字幕',native_ready:'已核验',
+  no_match:'无匹配',below_threshold:'播放不足',source_rejected:'访问受限（412）',rate_limited:'请求限频',
+  http_401:'需登录（401）',http_403:'限制访问（403）',http_412:'请求被拒（412）',http_429:'限频（429）',
+  public_ranking:'公开排行',search_metadata:'搜索摘要',yt_dlp:'公开视频',auth_required:'需登录',
+  tag_extractor_unavailable:'标签解析受限',TimeoutExpired:'请求超时',TimeoutError:'请求超时',
+  fast:'短平快',steady:'分步讲解',gentle:'舒缓观察',unknown:'未测时长',youtube:'YouTube',
+  question:'提问',contrast:'反差',steps:'步骤',demo:'演示',warm_journal:'温暖日记',bold_headline:'大字分步',
+  kinetic_pop:'动感弹字',bili_explainer:'横屏讲解',global_shorts:'英文快剪',office_lofi:'职场轻拍',
+  pet_warm:'温暖原声',tech_pulse:'电子脉冲',global_upbeat:'流行鼓点'};
+ const show=x=>x?(labels[x]||lab(x)):'—';
+ const feeds=report.sources||[], patterns=Object.entries(report.patterns||{}), accounts=Object.entries(report.accounts||{});
+ const success=feeds.filter(x=>x.status==='ok').length;
+ const figures=Object.entries(report.performance||{}).map(([p,x])=>[lab(p),x.posts,num(x.views),
+  num(x.likes),num(x.saves),x.completion_rate==null?'—':num(x.completion_rate)+'%']);
+ const samples=patterns.map(([name,x])=>{
+  const [source,lane]=name.split('/');
+  const reason=x.fallback_reason||x.reason;
+  return [show(source),lab(lane),show(x.status),show(x.origin),show(reason),num(x.views),show(x.formula),show(x.opening),
+   x.duration?num(x.duration)+' 秒 · '+show(x.pacing):'—',x.pain_point,x.emotion,show(x.template_tag)]
+ });
+ const picks=accounts.map(([p,x])=>[lab(p),x.topic,x.keywords.join(' · '),x.hook,x.topic_reason]);
+ const recipes=accounts.filter(([,x])=>x.visual_recipe).map(([p,x])=>{
+  const r=x.visual_recipe;
+  return [lab(p),show(r.template_id),show(r.pacing),show(r.bgm_mood),r.reason,
+   details('动作清单',dim(r.template_id),dim(r.transitions.join(' · ')),dim(r.camera_moves.join(' · ')))]
+ });
+ return section('前置数据分析与视觉选型报告',
+  row(tag(time(report.observed_at)),tag('热榜成功 '+success+' / '+feeds.length,success?'good':'warn'),
+   tag('同赛道样本 '+patterns.filter(([,x])=>x.views||x.status==='native_ready').length),
+   tag(report.cache_hit?'近十分钟缓存':'本次复盘')),
+  dim('热点关键词 · '+((report.keywords||[]).join(' / ')||'暂无匹配，使用编辑建议')),
+  feeds.length?table(['热点源','渠道','状态','采集数','相关数','受限说明'],
+   feeds.map(x=>[show(x.source),show(x.provider),show(x.status),x.count,x.matched,show(x.error)])):empty('本次未联网采集'),
+  details('同赛道样本与开场钩子',dim('播放至少一万次的公开视频按时长划分，90 秒内归为短视频。痛点、情绪与适配模板为编辑推断。'),
+   table(['平台','方向','状态','依据','限制或回退原因','播放','标题','开场','时长与节奏','痛点','情绪','适配模板'],samples)),
+  details('各账号表现 · 近 30 天',dim('每篇取最新一次观测。曝光、点赞、收藏为已测总数，完播率为已测作品均值，横线表示未测。'),
+   table(['账号','作品数','曝光','点赞','收藏','完播率'],figures)),
+  details('本周选题与开场',table(['账号','选题','关键词','开场钩子','推荐理由'],picks)),
+  table(['视频账号','视觉模板','节奏','配乐','选型依据','转场与运镜'],recipes))
+}
 function trendPanel(t){
  if(!t)return empty('这个历史版本尚未记录趋势采集。');
  const wording={new:'新出现',rising:'升温',cooling:'降温',steady:'平稳',question:'设问',contrast:'对照',
@@ -282,6 +325,7 @@ function strategy(data){
   body.replaceChildren(section('错峰排期 · 北京时间',table(['星期','时间','账号','支柱','选题','角度'],schedule)),
    grid(box(el('h2','','支柱占比'),...Object.entries(v.pillar_mix).map(([k,n])=>cell(lab(k),tag(n+'%','good')))),
     box(el('h2','','风格与标题'),...Object.entries(v.styles).map(([k,x])=>cell(lab(k),dim(x.content_style+' · '+x.title_pattern))))),
+   analysisPanel(v.pre_analysis_report),
    trendPanel(v.trend_intelligence),
    section('选题与切入角度',table(['支柱','选题','角度'],v.topic_pool.map(x=>[lab(x.pillar),x.topic,x.angle]))),
    section('A/B 实验',table(['假设','方案 A','方案 B','指标'],v.experiments.map(x=>[x.hypothesis,x.a,x.b,x.metric]))))

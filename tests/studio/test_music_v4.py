@@ -41,9 +41,11 @@ class MusicRotationTests(unittest.TestCase):
         sources = []
         for i in range(16):
             record, resource = root/f"metadata{i}", root/f"resource{i}"
-            record.write_text(f"sample {i}", encoding="utf-8")
+            mood = tuple(music._STYLES)[i // 4]
+            record.write_text(json.dumps(dict(title=f"sample {i}", category=mood,
+                                              style=sorted(music._STYLES[mood])[0])))
             resource.write_bytes(f"offline-only fixture {i}".encode())
-            sources.append(dict(audio_path=str(resource), record_path=str(record)))
+            sources.append(dict(category=mood, audio_path=str(resource), record_path=str(record)))
         self.settings.write_text(json.dumps({"audio_plan_resolver": dict(
             sources=sources, license_grants={}, native_quality_script="", native_quality_sha256="",
         )}), encoding="utf-8")
@@ -93,3 +95,14 @@ class MusicRotationTests(unittest.TestCase):
             (self.library/"library.json").write_text(json.dumps(tracks), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "invalid_track_inventory"):
                 music.select_track(self.config, "tiktok", "next-job")
+
+    def test_genre_mismatch_or_missing_catalog_category_is_rejected(self):
+        source = json.loads(self.settings.read_text())["audio_plan_resolver"]["sources"][0]
+        f = Path(source["record_path"])
+        f.write_text(json.dumps({"category": "tech_pulse", "style": "soft_piano"}))
+        with mock.patch.object(music, "resolve_audio_plan", side_effect=_fixture_result):
+            with self.assertRaisesRegex(ValueError, "invalid_music_style"):
+                music.install_library(self.config)
+        with self.assertRaisesRegex(ValueError, "invalid_track_inventory"):
+            music._validate_inventory([])
+        self.assertFalse((self.library/"library.json").exists())

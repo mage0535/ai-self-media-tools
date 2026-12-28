@@ -1,4 +1,4 @@
-"""Pure-stdlib JSON-RPC 2.0 MCP server exposing Studio v4.0 workflows."""
+"""Pure-stdlib JSON-RPC 2.0 MCP server exposing Studio v4.1 workflows."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from .publishers import check_wechat_token_health, push_platform_draft
 from .sources import fetch_public_trends, generate_topic_brief, scan_kmm_notes
 from .video import VIDEO_PLATFORMS
 
-SERVER_INFO = {"name": "ai-self-media-studio", "version": "4.0.0"}
+SERVER_INFO = {"name": "ai-self-media-studio", "version": "4.1.0"}
 PROTOCOL_VERSION = "2024-11-05"
 
 

@@ -28,16 +28,16 @@ _TREND_CACHE: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
 _TREND_TTL_S = 600.0
 
 _PILLAR_KEYWORDS: dict[str, tuple[str, ...]] = {
-    "manufacturing_ai": ("制造", "工厂", "产线", "工业", "质检", "rag", "排产", "设备", "vision", "qc", "plc", "mes", "erp", "预测性维护"),
-    "enterprise_admin_ai": ("办公", "行政", "邮件", "日程", "周报", "纪要", "excel", "表格", "合同", "审批", "文档", "飞书", "企微", "meeting", "office", "sop"),
-    "opensource_automation": ("github", "开源", "mcp", "cli", "python", "playwright", "docker", "automation", "claude", "codex", "obsidian", "workflow", "esp32", "rk3576", "agent", "llm", "hermes", "ffmpeg", "ocr", "机器人"),
+    "manufacturing_ai": ("生活", "拍照", "清单", "整理", "冰箱", "菜单", "扫码", "图片", "识别", "收纳", "旅行"),
+    "enterprise_admin_ai": ("办公", "行政", "邮件", "日程", "周报", "纪要", "excel", "表格", "合同", "审批", "文档", "飞书", "企微", "meeting", "office", "发票"),
+    "opensource_automation": ("ai", "智能助手", "开源", "python", "automation", "claude", "deepseek", "chatgpt", "摘要", "pdf", "ocr", "机器人"),
     "douyin_pet": ("猫", "狗", "宠物", "萌宠", "养猫", "养狗", "pet", "cat", "dog"),
 }
 
 _DEFAULT_MOCK_TRENDS: list[dict[str, Any]] = [
-    {"title": "MCP Server 工程化实践：用极简 Stdio-HTTP 代理隔离开源工具与生产密钥", "url": "https://modelcontextprotocol.io/docs/concepts/architecture", "source": "offline:curated_tech", "score": 92, "summary": "对比直接在主进程加载重型依赖与通过轻量本地 HTTP 服务 + Stdio 代理暴露 MCP 工具的稳定性、内存占用与故障隔离边界。", "tags": ["MCP", "Agent", "架构实践"]},
-    {"title": "AI 辅助企业行政办公实战：周报自动汇总与邮件日程分级的零泄密 SOP", "url": "https://github.com/trending", "source": "offline:enterprise_admin", "score": 89, "summary": "拆解如何用规则预分类 + LLM 结构化摘要 + 前置脱敏网关，稳定处理企业日常收件箱与周报整理流程。", "tags": ["企业办公", "SOP", "效率工具"]},
-    {"title": "制造业视觉质检落地真相：为什么先上 CPU 规则预筛比盲目微调大模型更省钱", "url": "https://github.com/Breakthrough/PySceneDetect", "source": "offline:industry_case", "score": 86, "summary": "结合黑屏率、静帧率、OCR 文字检测等确定性前置过滤，减少无效多模态推理调用并提升召回稳定性。", "tags": ["视觉质检", "工程实践", "降本增效"]},
+    {"title": "想查一份长文档，怎样让 AI 列出原文页码", "url": "", "source": "offline:curated_tech", "score": 92, "summary": "用两页模拟通知演示如何核对原话。", "tags": ["AI", "文档"]},
+    {"title": "开完会总漏掉下一步？用一张表记清三件事", "url": "", "source": "offline:enterprise_admin", "score": 89, "summary": "从三条虚构发言整理任务和日期。", "tags": ["会议", "办公"]},
+    {"title": "出门怕忘带东西？拍张照片请 AI 帮你列清单", "url": "", "source": "offline:daily_life", "score": 86, "summary": "拍好桌面，再手动补上镜头外的物品。", "tags": ["生活", "清单"]},
 ]
 
 
@@ -60,7 +60,7 @@ def http_fetch(url: str, *, timeout: float, allow_loopback: bool = False,
             payload = result.read(max_bytes + 1)
     except urllib.error.HTTPError as error:
         error.close()
-        raise OSError("public source unavailable") from None
+        raise OSError(error.code, "public source unavailable") from None
     if len(payload) > max_bytes:
         raise ValueError("public response too large")
     return payload
@@ -182,7 +182,7 @@ def _fetch_hackernews(*, timeout: float, limit: int) -> list[dict[str, Any]]:
     return items
 
 
-def _fetch_github_ai(*, timeout: float, limit: int, query: str = "mcp+OR+ai-agent+OR+obsidian+OR+automation") -> list[dict[str, Any]]:
+def _fetch_github_ai(*, timeout: float, limit: int, query: str = "ocr+OR+pdf+OR+productivity") -> list[dict[str, Any]]:
     url = f"https://api.github.com/search/repositories?q={urllib.parse.quote(query, safe='+')}&sort=stars&order=desc&per_page={max(1, min(limit, 10))}"
     payload = json.loads(http_fetch(url, timeout=timeout).decode("utf-8"))
     return [
@@ -199,7 +199,7 @@ def _fetch_github_ai(*, timeout: float, limit: int, query: str = "mcp+OR+ai-agen
     ][:limit]
 
 
-def fetch_github_pain_points(*, timeout: float = 15.0, limit: int = 5, query: str = "is:issue is:open comments:>8 (mcp OR rag OR workflow OR obsidian)") -> list[dict[str, Any]]:
+def fetch_github_pain_points(*, timeout: float = 15.0, limit: int = 5, query: str = "is:issue is:open comments:>8 (pdf OR ocr OR spreadsheet)") -> list[dict[str, Any]]:
     url = f"https://api.github.com/search/issues?q={urllib.parse.quote(query, safe=':><()')}&sort=comments&order=desc&per_page={max(1, min(limit, 10))}"
     payload = json.loads(http_fetch(url, timeout=timeout).decode("utf-8"))
     return [
@@ -258,6 +258,59 @@ def _fetch_rss_feed(feed_url: str, *, timeout: float, limit: int) -> list[dict[s
     return items
 
 
+# These public feeds are independent. A failed site must never poison another site.
+_BOARDS = {
+    "zhihu": "https://www.zhihu.com/api/v3/feed/topstory/hot-lists/total?limit=50",
+    "bilibili": "https://api.bilibili.com/x/web-interface/ranking/v2?rid=0&type=all",
+    "douyin": "https://www.iesdouyin.com/web/api/v2/hotsearch/billboard/word/",
+    "weibo": "https://weibo.com/ajax/side/hotSearch",
+    "toutiao": "https://www.toutiao.com/hot-event/hot-board/?origin=toutiao_pc",
+    "ithome": "https://www.ithome.com/rss/",
+}
+
+
+def _board(name, timeout, dailyhot_base_url):
+    """Use DailyHot when configured, otherwise the publisher's own public interface."""
+    if dailyhot_base_url and name != "bilibili":
+        data = json.loads(http_fetch(dailyhot_base_url.rstrip("/") + "/" + name,
+                                     timeout=timeout, allow_loopback=True))
+        rows = data["data"]
+        provider = "dailyhot"
+    elif name == "ithome":
+        rows = _fetch_rss_feed(_BOARDS[name], timeout=timeout, limit=100)
+        provider = "rss"
+    else:
+        data = json.loads(http_fetch(_BOARDS[name], timeout=timeout))
+        if name == "bilibili":
+            rows = data["data"]["list"]
+        elif name == "weibo":
+            rows = data["data"]["realtime"]
+        elif name == "douyin":
+            rows = data["word_list"]
+        else:
+            rows = data["data"]
+        provider = "public"
+    if not isinstance(rows, list):
+        raise ValueError("invalid_board")
+    results = []
+    for rank, entry in enumerate(rows[:100], 1):
+        if not isinstance(entry, dict):
+            continue
+        target = entry.get("target")
+        title = (entry.get("title") or entry.get("Title") or entry.get("word")
+                 or (target.get("title") if isinstance(target, dict) else None))
+        if not isinstance(title, str) or not title.strip():
+            continue
+        item = {"title": title.strip()[:150], "score": max(20, 100 - rank + 1),
+                "source": f"{provider}:{name}", "board": name}
+        if name == "bilibili":
+            stat = entry.get("stat")
+            item.update(id=entry.get("bvid"), view_count=stat.get("view") if isinstance(stat, dict) else None,
+                        duration=entry.get("duration"))
+        results.append(item)
+    return results
+
+
 def fetch_public_trends(
     *,
     sources: list[str] | tuple[str, ...] = ("chinese_tech", "github_issues", "github", "hackernews"),
@@ -294,6 +347,8 @@ def fetch_public_trends(
 
     raw_results: list[tuple[str, list[dict[str, Any]] | None, str]] = []
     tasks: list[tuple[str, Any]] = [(str(s).strip().casefold(), fetchers[str(s).strip().casefold()]) for s in sources if str(s).strip().casefold() in fetchers]
+    if "hotboards" in sources:
+        tasks.extend((name, lambda n=name: _board(n, timeout, dailyhot_base_url)) for name in _BOARDS)
     tasks.extend((f"rss_{i}", (lambda u=u: _fetch_rss_feed(u, timeout=timeout, limit=limit_per_source)))
                  for i, u in enumerate(validated_rss, start=1))
 
@@ -306,7 +361,9 @@ def fetch_public_trends(
                 raw_results.append((name, rows, ""))
             except (OSError, ValueError, TypeError, KeyError, AttributeError, ET.ParseError) as exc:
                 _LOG.warning("trend source %s degraded: %s", name, type(exc).__name__)
-                raw_results.append((name, None, type(exc).__name__))
+                code = getattr(exc, "errno", None)
+                reason = f"http_{code}" if code in (401, 403, 412, 429) else type(exc).__name__
+                raw_results.append((name, None, reason))
 
     items: list[dict[str, Any]] = []
     seen_urls: set[str] = set()
@@ -318,17 +375,21 @@ def fetch_public_trends(
         added = 0
         for row in rows:
             key = str(row.get("url") or "").strip() or row.get("title", "")
-            if key and key not in seen_urls:
+            if key and (name in _BOARDS or key not in seen_urls):
                 seen_urls.add(key)
-                items.append(row)
+                feed = name
+                if name == "chinese_tech":
+                    feed = "dailyhot" if row["source"].startswith("dailyhot:") else "v2ex"
+                items.append({**row, "feed": feed})
                 added += 1
         if name == "chinese_tech":
             if dailyhot_base_url and not any(item.get("source", "").startswith("dailyhot:") for item in rows):
                 statuses.append({"source": "dailyhot", "status": "degraded", "count": 0})
             name = "dailyhot" if any(item.get("source", "").startswith("dailyhot:") for item in rows) else "v2ex"
-        statuses.append({"source": name, "status": "ok" if rows else "empty", "count": added})
+        statuses.append({"source": name, "status": "ok" if rows else "empty", "count": added,
+                         "provider": rows[0]["source"].split(":")[0] if rows else ""})
 
-    out = {"items": items, "source_status": statuses, "cache_hit": False}
+    out = {"items": items, "source_status": sorted(statuses, key=lambda row: row["source"]), "cache_hit": False}
     if use_cache and any(s["status"] == "ok" for s in statuses):
         with _TREND_CACHE_LOCK:
             _TREND_CACHE[cache_key] = (time.monotonic(), out)
@@ -351,9 +412,9 @@ def suggest_search_queries(topic: str, pillar: str) -> list[str]:
     tokens = re.findall(r"[A-Za-z][A-Za-z0-9._+-]{1,}|[\u4e00-\u9fff]{2,8}", topic)
     core = " ".join(tokens[:4]) if tokens else topic[:16]
     extras = {
-        "manufacturing_ai": ["产线落地避坑", "AI质检成本"],
+        "manufacturing_ai": ["拍照识别漏项", "生活清单核对"],
         "enterprise_admin_ai": ["企业办公AI模板", "周报纪要脱敏"],
-        "opensource_automation": ["开源工具实测", "配置避坑清单"],
+        "opensource_automation": ["AI 工具实测", "新手常见错误"],
         "douyin_pet": ["科学养宠避坑", "猫狗日常护理"],
     }.get(pillar, ["实操复盘", "避坑清单"])
     return [core[:24], f"{tokens[0]} {extras[0]}" if tokens else extras[0], f"{tokens[0]} {extras[1]}" if tokens else extras[1]]

@@ -82,7 +82,7 @@ class FinalGatesTests(unittest.TestCase):
             files.append(path)
             reviews.append({**_judgment(), "section": heading, "kind": kind, "path": str(path),
                             "model": "gpt-6.2-sol", "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
-        return {"platform": platform, "body": text, "title": "核对查询计划", "cover": self.cover(platform),
+        return {"platform": platform, "body": text, "title": "核对重复订单", "cover": self.cover(platform),
                 "images": files, "bundle": {"assets": {platform: {"illustrations": reviews}}}, "offline_only": True}
 
     def test_three_articles_need_full_depth_and_matched_images(self):

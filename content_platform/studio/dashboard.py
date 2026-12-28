@@ -165,7 +165,8 @@ class Dashboard:
             return metrics_dashboard(self.ledger)
         if path == "strategy":
             from .strategy import current_strategy, strategy_history
-            return {"current": current_strategy(self.config, self.ledger),
+            current = current_strategy(self.config, self.ledger)
+            return {"current": current, "pre_analysis_report": current.get("pre_analysis_report"),
                     "history": strategy_history(self.config, self.ledger)}
         if path == "jobs":
             return {"items": jobs.list_jobs(self.ledger)}

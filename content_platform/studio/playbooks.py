@@ -23,30 +23,49 @@ def _video(start, end, voice, bgm, style, landscape=False):
                 style=style, kind="video")
 
 
+ACCOUNT_SEEDS = {
+    "juejin": ("AI 列的待办靠不靠谱？用几行 Python 查漏项", "用三条模拟记录核对任务和日期，再手工确认异常"),
+    "zhihu": ("为什么 AI 写的周报很漂亮，却说不清做了什么？", "对照同一组模拟记录，区分已完成和还在等回复的事"),
+    "wechat": ("开完会总漏事？让 AI 把原话变成待办清单", "把任务、负责人和日期分别对回原话，缺的先留空"),
+    "xiaohongshu": ("用 AI 读长 PDF，怎么知道它没看错？", "找原文、查页码、看上下文，少走翻页的弯路"),
+    "bilibili": ("AI 读长文会漏掉什么？拿一张活动通知试试", "把例外条件藏进模拟通知，示范怎样核对 AI 摘要"),
+    "douyin_ai": ("AI 把待办写成已完成？周报这样改", "把三条便签分成已完成、进行中、待确认"),
+    "douyin_pet": ("猫咪总爱蹭纸袋，怎么陪它玩更安心", "先剪掉提手、留好出口，再观察猫咪愿不愿意靠近"),
+    "shipinhao": ("群里改了三次时间，怎么用 AI 找到最后的安排", "核对最后一次明确答复，再把未确认的提议单列"),
+    "kuaishou": ("冰箱剩菜太多？拍照让 AI 帮你列菜单", "只展示食材，核对识别结果，再补上人数和厨具"),
+    "youtube_shorts": ("Turn a Messy Desk Into a Packing List With AI", "Try a photo checklist and catch what the camera missed"),
+    "tiktok": ("Can AI Fix a Chaotic Grocery List?", "Group groceries by aisle and check the odd item before shopping"),
+}
+
 PLAYBOOKS = {
-    "juejin": _article(1280, 720, "硬核技术实战，交代复现环境、命令、可验证输出与边界"),
-    "zhihu": _article(1280, 720, "开篇直接给出结论，以可溯源引用和对比表检验论点，分析反例"),
-    "wechat": _article(900, 383, "杂志式排版，用一个真实场景串起层次分明的短段与核对清单", 2600),
+    "juejin": _article(1280, 720, "轻实用 AI 工具教程，用日常小任务演示可运行的短代码、复现步骤、输出及局限"),
+    "zhihu": _article(1280, 720, "从普通人的困惑切入，开篇回答问题，用真实出处、生活类比和对比表讲清例外"),
+    "wechat": _article(900, 383, "杂志式排版，从职场里的一个小麻烦讲起，给出照做步骤和核对清单", 2600),
     "xiaohongshu": dict(width=1080, height=1440, language="zh", min_images=5, max_images=7,
-                       style="中文实操笔记，摄影封面大字钩子，每张卡演示一步", kind="cards"),
-    "bilibili": _video(60, 120, "zh-CN-YunyangNeural", "tech_pulse", "中文深度拆解，三连与弹幕交流", True),
-    "douyin_ai": _video(35, 60, "zh-CN-YunxiNeural", "tech_pulse", "暗调科技摄影，节奏男声，真实 AI 实操"),
-    "douyin_pet": _video(30, 50, "zh-CN-XiaoxiaoNeural", "pet_warm", "暖光宠物实景，温暖女声，执业兽医免责"),
-    "shipinhao": _video(45, 75, "zh-CN-YunyangNeural", "office_lofi", "沉稳职场声线，办公摄影与易读大字幕"),
-    "kuaishou": _video(30, 55, "zh-CN-YunjianNeural", "tech_pulse", "直接演示，高对比摄影与明快转场"),
+                       style="给新手的日常省事笔记，摄影封面讲明好处，一张卡解决一个小问题", kind="cards"),
+    "bilibili": _video(60, 120, "zh-CN-YunyangNeural", "tech_pulse", "中文横屏科普，从常见误会出发，拆解可复做的生活小实验，三连与弹幕交流", True),
+    "douyin_ai": _video(35, 60, "zh-CN-YunxiNeural", "tech_pulse", "普通人一学就会的 AI 用法与易错点，暗调摄影，节奏男声"),
+    "douyin_pet": _video(30, 50, "zh-CN-XiaoxiaoNeural", "pet_warm", "新手养宠的日常观察与陪伴，暖光实景，温暖女声，执业兽医免责"),
+    "shipinhao": _video(45, 75, "zh-CN-YunyangNeural", "office_lofi", "上班族当天能照做的办公妙招，沉稳职场声线，办公摄影与易读大字幕"),
+    "kuaishou": _video(30, 55, "zh-CN-YunjianNeural", "tech_pulse", "用家里常见物品直接演示生活妙招，高对比摄影与明快转场"),
     "youtube_shorts": _video(30, 55, "en-US-AndrewMultilingualNeural", "global_upbeat",
-                             "US English, practical demo, polished cinematic tech photography"),
+                             "Everyday AI tips for first-time users, conversational US English and a simple visual test"),
     "tiktok": _video(25, 45, "en-US-AriaNeural", "global_upbeat",
-                     "Fast conversational US English, kinetic cuts, high contrast photography"),
+                     "Quick everyday hacks for curious beginners, plain US English, kinetic cuts and vivid photography"),
 }
 
 
 def get_playbook(platform: str) -> dict:
     if platform == "master":
-        return _article(1280, 720, "完整技术母稿，事实可复核，明确示例与实测的区别", 3000, 2200)
+        return _article(1280, 720, "零基础读者能跟做的完整科普母稿，事实可复核，明确示例与实测的区别", 3000, 2200)
     if platform not in PLAYBOOKS:
         raise ValueError("unknown_studio_account")
-    return dict(PLAYBOOKS[platform])
+    return dict(PLAYBOOKS[platform], audience=(
+        "AI 工具实操初学者" if platform == "juejin" else
+        "Curious beginners with no technical background" if platform in ENGLISH else
+        "初次养宠的普通家庭" if platform == "douyin_pet" else
+        "没有技术背景的普通读者和上班族"
+    ))
 
 
 def check_lane(platform: str, topic: str) -> dict:
@@ -78,7 +97,7 @@ def validate_script(platform: str, topic: str, lines: list[str]) -> dict:
             raise ValueError("vet_disclaimer_missing")
     beats = [dict(beat_id=str(i), content_job="hook" if i == 0 else "cta" if i == len(lines)-1 else "demo",
                   claim=line, evidence=line, viewer_result=lines[min(i+1, len(lines)-1)]) for i, line in enumerate(lines)]
-    contract = dict(audience=book["style"], repeated_task=topic, ai_intervention="storyboard, imagery and narration",
+    contract = dict(audience=book["audience"], repeated_task=topic, ai_intervention="storyboard, imagery and narration",
                     verifiable_result=lines[-2], human_handoff="review the rendered pack before manual upload",
                     viewer_promise=lines[1], beats=beats, account=lane,
                     hook=dict(scene=topic, conflict=lines[0], consequence=lines[1], watch_reason=lines[-2]),

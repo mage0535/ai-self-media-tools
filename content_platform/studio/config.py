@@ -20,10 +20,10 @@ SUPPORTED_PILLARS = (
     "douyin_pet",
 )
 PILLAR_LABELS = {
-    "manufacturing_ai": "制造业与企业级 AI 落地工程实践",
-    "enterprise_admin_ai": "AI 辅助企业行政办公（含脱敏模板）",
-    "opensource_automation": "开源效率工具与自动化实操避坑",
-    "douyin_pet": "萌宠科普知识短视频",
+    "manufacturing_ai": "普通人的 AI 生活实测与科普",
+    "enterprise_admin_ai": "职场提效与日常办公（先脱敏再示范）",
+    "opensource_automation": "零基础 AI 工具实操与避坑",
+    "douyin_pet": "暖心萌宠观察与科学养宠",
 }
 
 
@@ -86,6 +86,7 @@ class StudioConfig:
     tts_engine: str = "auto"
     http_host: str = "127.0.0.1"
     http_port: int = 18862
+    extra_bind_host: str = ""
     auth_token_file: Path | None = None
     max_concurrent: int = 4
     draft_only: bool = True
@@ -247,6 +248,7 @@ def load_studio_config(
         tts_engine=str(src.get("STUDIO_TTS_ENGINE", "auto")).strip().casefold() or "auto",
         http_host=str(src.get("STUDIO_HTTP_HOST", "127.0.0.1")).strip() or "127.0.0.1",
         http_port=port,
+        extra_bind_host=str(src.get("STUDIO_EXTRA_BIND_HOST", "") or "").strip(),
         auth_token_file=_opt_path(str(src.get("STUDIO_AUTH_TOKEN_FILE", ""))),
         max_concurrent=max_conc,
         draft_only=_env_bool(src, "STUDIO_DRAFT_ONLY", True),

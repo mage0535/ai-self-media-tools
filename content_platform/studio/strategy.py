@@ -12,6 +12,7 @@ from .gates import EnterprisePIIGate
 from .ledger import _CST, StudioLedger, _now_iso
 from .llm import StudioLLMClient
 from .metrics import metrics_dashboard, sync_metrics
+from .playbooks import ACCOUNT_SEEDS, ENGLISH, check_lane
 from .runtime import assert_in_workspace, atomic_write_text, extract_json_object
 
 DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
@@ -24,29 +25,36 @@ _SLOTS = (
     (6, "16:20", "tiktok"),
 )
 PLATFORMS = tuple(platform for _, _, platform in _SLOTS)
+_ACCOUNT_LANE = {
+    "wechat": "enterprise_admin_ai", "zhihu": "enterprise_admin_ai", "shipinhao": "enterprise_admin_ai",
+    "douyin_ai": "enterprise_admin_ai", "douyin_pet": "douyin_pet",
+    "juejin": "opensource_automation", "bilibili": "opensource_automation", "xiaohongshu": "opensource_automation",
+    "kuaishou": "manufacturing_ai", "youtube_shorts": "manufacturing_ai", "tiktok": "manufacturing_ai",
+}
 _SEEDS = {
     "enterprise_admin_ai": [
-        ("用合成数据整理会议纪要", "把结论、责任和未决问题拆成可复核的表格"),
-        ("采购申请表的 AI 脱敏检查", "从空白模板演示字段最小化与人工复核"),
+        ("报销总漏发票？请 AI 先帮你核对这张清单", "把三笔虚构花费和两张发票对上号"),
+        ("邮件太长看不懂？请 AI 只列出需要你答复的事", "核对寄件人真正提出的问题，再决定怎么回复"),
+        ("Excel 两张表对不上？用 AI 找出漏掉的一行", "用三行模拟记录核对日期和金额"),
     ],
     "opensource_automation": [
-        ("用公开样例验证 AI 输出的 JSON", "从一个缺字段的反例开始，展示校验和重试"),
-        ("用开源工具定位慢查询", "比较索引建立前后的执行计划"),
+        ("手机截图攒了一堆？让 AI 帮忙按用途分类", "先用三张无隐私的截图试试分类效果"),
+        ("让 AI 读 PDF，怎样检查它有没有编造答案", "从同一份公开通知找出时间、地点和例外"),
     ],
     "manufacturing_ai": [
-        ("用模拟工单验证分类规则", "比较置信度阈值与人工复核队列"),
-        ("设备巡检记录如何去重", "用两条近似记录解释误合并风险"),
+        ("拍照识别容易看错什么？拿三件日用品试试", "对照反光、遮挡和清晰照片的结果"),
+        ("买菜总漏东西？让 AI 按货架整理购物清单", "先把重复条目圈出来，再核对数量"),
     ],
     "douyin_pet": [
-        ("怎样记录猫咪的日常活动", "用观察日记区分个体习惯和偶发行为"),
-        ("为猫咪布置安静的休息区", "比较动线、光照与躲藏空间"),
+        ("猫咪爱躲在纸箱里，怎样给它留个安心角落", "远远观察它会选哪个安静位置"),
+        ("狗狗散步总要停下闻一闻，主人该等多久", "从一次日常散步观察它在什么地方停下来"),
     ],
 }
 _DEFAULT_STYLE = {
-    "enterprise_admin_ai": ("模板拆解", "办公场景与验收清单"),
-    "manufacturing_ai": ("工程复盘", "故障现象与排查步骤"),
-    "opensource_automation": ("实操演示", "问题与可复现解法"),
-    "douyin_pet": ("观察日记", "生活场景提问"),
+    "enterprise_admin_ai": ("办公小窍门", "常见麻烦与解决步骤"),
+    "manufacturing_ai": ("日常实测", "生活场景与对照"),
+    "opensource_automation": ("动手演示", "先看结果再试一次"),
+    "douyin_pet": ("观察日记", "暖心生活提问"),
 }
 _EDITABLE = {"calendar", "pillar_mix", "topic_pool", "styles", "experiments"}
 
@@ -70,19 +78,27 @@ def _mix(weights: dict[str, float]) -> dict[str, int]:
     return result
 
 
-def _calendar(plan: dict) -> dict:
+def _calendar(plan: dict, *, by_account=False) -> dict:
     calendar = {weekday: [] for weekday in DAYS}
     used = dict.fromkeys(SUPPORTED_PILLARS, 0)
     candidates = [p for p in SUPPORTED_PILLARS if p != "douyin_pet"]
     mix = plan["pillar_mix"]
     for day, slot, platform in _SLOTS:
-        if platform == "douyin_pet":
-            pillar = "douyin_pet"
+        if by_account:
+            pillar = _ACCOUNT_LANE[platform]
+        elif platform == "douyin_pet" or platform in ENGLISH or platform == "juejin":
+            pillar = _ACCOUNT_LANE[platform]
         else:
             index = 1 + sum(used[p] for p in candidates)
             pillar = max(candidates, key=lambda p: index * mix[p] - used[p] * (100 - mix["douyin_pet"]))
-        topics = [item for item in plan["topic_pool"] if item["pillar"] == pillar]
-        topic = topics[used[pillar] % len(topics)]
+        topics = [item for item in plan["topic_pool"] if item["pillar"] == pillar
+                  and item["topic"].isascii() == (platform in ENGLISH)]
+        if by_account or not topics or platform in ENGLISH or platform == "juejin":
+            preferred, angle = ACCOUNT_SEEDS[platform]
+            topic = next((t for t in topics if t["topic"] == preferred),
+                         {"pillar": pillar, "topic": preferred, "angle": angle})
+        else:
+            topic = topics[used[pillar] % len(topics)]
         used[pillar] += 1
         calendar[DAYS[day]].append({"platform": platform, "time": slot, **topic, **plan["styles"][pillar]})
     return calendar
@@ -93,17 +109,19 @@ def _baseline(week: str, stats: dict, gate: EnterprisePIIGate) -> dict:
     for group in reversed(stats["groups"]):
         if group["pillar"] in styles and group["score"] > 0:
             for dim in ("content_style", "title_pattern"):
-                if group[dim] != "unknown" and _safe_text(group[dim], gate):
+                if group[dim] != "unknown" and _safe_text(group[dim], gate) and not trends.excluded(group[dim]):
                     styles[group["pillar"]][dim] = group[dim]
     # Rotate seed angles even in a week without any newly measured posts.
     offset = date.fromisoformat(week).isocalendar().week % 2
     pool = [{"pillar": k, "topic": topic, "angle": angle} for k, pairs in _SEEDS.items()
             for topic, angle in pairs[offset:] + pairs[:offset]]
+    pool.extend({"pillar": _ACCOUNT_LANE[platform], "topic": topic, "angle": angle}
+                for platform, (topic, angle) in ACCOUNT_SEEDS.items())
     return {
         "week_start": week, "source": "rules", "posts_reviewed": stats["posts"],
         "pillar_weights": stats["pillar_weights"], "pillar_mix": _mix(stats["pillar_weights"]),
         "rationale": "近30天每篇只取最近一次观测，按相对平均互动分调整基础配比，保留四类选题。" if stats["posts"]
-                     else "暂无近30天作品观测，采用行政办公30%、开源实操30%、制造业25%、萌宠15%的起始配置。",
+                     else "暂无近30天作品观测，采用职场办公30%、AI 实操30%、生活实测25%、萌宠15%的起始配置。",
         "styles": styles, "topic_pool": pool,
         "experiments": [{"hypothesis": "同平台同支柱下，步骤型标题是否得到更多收藏",
                          "a": "问题型标题", "b": "步骤型标题", "metric": "saves"}],
@@ -180,7 +198,7 @@ def _validate_editorial(plan: dict, gate: EnterprisePIIGate) -> None:
         raise ValueError("empty_calendar")
 
 
-def _enrich(config: StudioConfig, ledger: StudioLedger, plan: dict, gate: EnterprisePIIGate) -> dict:
+def _enrich(config: StudioConfig, ledger: StudioLedger, plan: dict, gate: EnterprisePIIGate, radar: dict) -> dict:
     """Send only aggregated evidence and public defaults. No paths, user titles or article text."""
     try:
         client = StudioLLMClient(config)
@@ -188,10 +206,13 @@ def _enrich(config: StudioConfig, ledger: StudioLedger, plan: dict, gate: Enterp
             return plan
         client.routes = [dict(r, timeout=min(45, r["timeout"])) for r in client.routes[:3]]
         result = client.complete(
-            system_prompt="你是周刊编辑。基于统计权重生成本周可核实的中文实操选题和 A/B 对照实验。不得包含隐私、发布指令或承诺收益。只返回一个 JSON 对象。",
+            system_prompt="你面向零基础读者。基于统计权重设计本周可核实的办公、生活、AI 工具和萌宠选题及 A/B 对照实验。禁止底层工程话题和专业术语。英文题保持原生英文。不得包含隐私、发布指令或承诺收益。只返回一个 JSON 对象。",
             user_prompt=json.dumps({
                 "week_start": plan["week_start"], "pillar_mix": plan["pillar_mix"],
                 "posts": plan["posts_reviewed"], "pillars": PILLAR_LABELS,
+                "热门关键词": [row["terms"] for row in radar["heat"][:10]],
+                "同赛道样本": {key: [v.get("formula"), v.get("pacing")] for key, v in radar["videos"].items()
+                              if v.get("views")},
                 "要求": "严格按以下字段和类型返回，所有支柱均需覆盖，每个支柱至少一个主题，保留英文键名。",
                 "schema": {"topic_pool": plan["topic_pool"], "experiments": plan["experiments"],
                            "styles": {k: dict(content_style=v[0], title_pattern=v[1]) for k, v in _DEFAULT_STYLE.items()}},
@@ -205,6 +226,11 @@ def _enrich(config: StudioConfig, ledger: StudioLedger, plan: dict, gate: Enterp
                 return plan
             candidate = {**plan, **{k: proposal[k] for k in ("topic_pool", "styles", "experiments")}}
             _validate_editorial(candidate, gate)
+            if any(trends.excluded(item["topic"] + item["angle"]) for item in candidate["topic_pool"]):
+                return plan
+            for item in candidate["topic_pool"]:
+                if item["pillar"] == "douyin_pet":
+                    check_lane("douyin_pet", item["topic"])
             return {**candidate, "source": "ai"}
     except (ValueError, OSError, KeyError, TypeError, AttributeError, RuntimeError):
         pass
@@ -292,14 +318,14 @@ def review_week(
         sync_metrics(config, ledger)
     stats = metrics_dashboard(ledger)
     gate = EnterprisePIIGate(config.pii_blocklist_file)
+    radar = trends.collect(config, (current or {}).get("trend_intelligence"), offline_only=offline_only or _bootstrap)
     plan = _baseline(week, stats, gate)
     if use_llm and not offline_only:
-        plan = _enrich(config, ledger, plan, gate)
+        plan = _enrich(config, ledger, plan, gate, radar)
     if _bootstrap:
         plan["source"] = "initial"
-    plan["calendar"] = _calendar(plan)
-    radar = trends.collect(config, (current or {}).get("trend_intelligence"), offline_only=offline_only or _bootstrap)
-    trends.apply(plan, radar)
+    plan["calendar"] = _calendar(plan, by_account=True)
+    trends.apply(plan, radar, performance=ledger.account_performance(PLATFORMS))
     return _store(config, ledger, plan, expected=(current or {}).get("version", 0), automatic=automatic)
 
 
@@ -313,9 +339,15 @@ def save_strategy(config: StudioConfig, ledger: StudioLedger, strategy: dict[str
     plan = {**current, **{k: v for k, v in strategy.items() if k in _EDITABLE},
             "source": "manual", "rationale": "运营人员调整，保留本周复盘时的样本数与权重。"}
     _validate_editorial(plan, EnterprisePIIGate(config.pii_blocklist_file))
-    if plan["calendar"] == current["calendar"] and any(plan[k] != current[k] for k in ("pillar_mix", "styles", "topic_pool")):
-        plan["calendar"] = _calendar(plan)
+    if plan["calendar"] == current["calendar"]:
+        if any(plan[k] != current[k] for k in ("pillar_mix", "topic_pool")):
+            plan["calendar"] = _calendar(plan)
+        elif plan["styles"] != current["styles"]:
+            plan["calendar"] = {day: [{**slot, **plan["styles"][slot["pillar"]]} for slot in slots]
+                                for day, slots in current["calendar"].items()}
     # Recompute hints when an operator changes a topic. Keep the selected schedule and version.
     radar = current.get("trend_intelligence") or trends.collect(config, offline_only=True)
-    trends.apply(plan, radar, preserve_topics=True)
+    previous = current.get("pre_analysis_report", {}).get("performance")
+    trends.apply(plan, radar, preserve_topics=True,
+                 performance=previous if previous is not None else ledger.account_performance(PLATFORMS))
     return _store(config, ledger, plan, expected=current["version"], automatic=False)

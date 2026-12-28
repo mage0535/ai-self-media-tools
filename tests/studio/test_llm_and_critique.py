@@ -85,7 +85,7 @@ class LLMAndCritiqueTests(unittest.TestCase):
             "mermaid_diagram": "A[ESP32拾音] --> B[网关流式鉴权] --> C[RK3576本地推理]",
             "master_draft": (
                 "# 从 ESP32 到 RK3576：桌面 AI 终端硬件分阶选型\n\n"
-                "先把结论说清楚：入门验证语音链路优先轻量 MCU；需要本地视觉或离线模型再切换带 NPU 的核心板。\n\n"
+                "想试试做语音助手，怎么省下买错板子的钱？先试着收音，等确定要断网识图时再升级。\n\n"
                 "参考源码与文档：https://github.com/espressif/esp-idf 。\n"
                 "实测按两步拆解成本：1) 麦克风拾音与音频缓存；2) 服务侧异步识别与状态反馈。\n\n"
                 "实际部署时最容易踩的坑是把拾音、网络重连和重推理全塞进一颗芯片。"
@@ -99,19 +99,19 @@ class LLMAndCritiqueTests(unittest.TestCase):
             ),
             "zhihu": (
                 "# 先看选型边界：什么时候用 ESP32，什么时候上 RK3576？\n\n"
-                "| 阶段 | 推荐平台 | 适用边界 | 依据 |\n|---|---|---|---|\n"
+                "在家做语音助手，该选哪种板子？先看要用它做什么。\n\n| 阶段 | 推荐平台 | 适用边界 | 依据 |\n|---|---|---|---|\n"
                 "| 语音交互原型 | ESP32-S3 | 网络可达且延迟可接受 | https://github.com/espressif/esp-idf |\n\n"
                 "一句话建议：先验证真实使用频次，再决定是否增加端侧 NPU 物料投入。"
             ),
             "wechat_md": (
                 "# 做桌面 AI 硬件原型，先别急着买最贵的板子\n\n"
-                "很多团队做硬件调研时容易陷入参数焦虑。结合 https://github.com/espressif/esp-idf 社区实操经验，"
+                "第一次买板子，看不懂参数怎么办？先写下你要试的功能。结合 https://github.com/espressif/esp-idf 社区实操经验，"
                 "拆成「轻量拾音前端 + 独立算力网关」两段验证，往往能明显减少返工。\n\n"
                 "建议在采购清单阶段就写清供电、散热和离线降级策略，避免样机做完才发现续航和接口不匹配。"
             ),
             "xiaohongshu": {
                 "titles": ["ESP32选型避坑", "桌面AI硬件分阶清单", "别盲目买高配板卡"],
-                "body": "整理自个人 ESP32 与 RK3576 硬件调研笔记。先跑通拾音与联网边界，再按真实场景升级本地算力节点，参考 espressif 官方文档。",
+                "body": "怕买了开发板却用不上？先试试麦克风能不能收音，再根据实际用途决定是否升级，参考 espressif 官方文档。",
                 "tags": ["#ESP32", "#嵌入式", "#硬件选型"],
                 "cards": [
                     {"title": "先定职责再选芯片", "bullets": ["MCU只负责拾音与状态灯", "重推理放到网关或NPU"]},
@@ -204,13 +204,13 @@ class LLMAndCritiqueTests(unittest.TestCase):
             "mermaid_diagram": "flowchart LR\n  A[ESP32拾音] --> B[网关鉴权] --> C[RK3576推理]",
             "master_draft": (
                 "# ESP32 与 RK3576 的两阶段架构拆分\n\n"
-                "先看实测边界：用轻量 MCU 专注音频采样与串口重连，把多模态识别与长上下文调度留给网关或 RK3576 NPU。\n\n"
+                "语音助手总听不清？先让便宜的小板子收音，确认声音清楚后再把录音送去识别。\n\n"
                 "参考依据：https://github.com/espressif/esp-idf ，验证命令 `idf.py monitor` 可直接定位供电跌落与断连重拨。\n\n"
                 "![核心架构图](./diagram.png)\n"
             ),
             "xiaohongshu": {
                 "titles": ["ESP32与RK3576分阶", "实战复盘：ESP32选型", "端侧AI硬件避坑清单"],
-                "body": "实测笔记整理自 https://github.com/espressif/esp-idf 调研，先立职责边界再采购开发板。",
+                "body": "开发板怎么挑？先写下你的语音助手要会做哪些事，再对照文档选。参考 https://github.com/espressif/esp-idf",
                 "tags": ["#ESP32", "#RK3576", "#嵌入式AI"],
                 "cards": [
                     {"index": 1, "kind": "cover", "kicker": "实操笔记", "headline": "端侧硬件分阶选型", "subtitle": "轻重算力分层拆解", "highlights": ["拾音和网关解耦", "断网先保基本可用", "按实际负载升NPU"], "chips": ["ESP32", "RK3576"], "footer": "一手实操"},
@@ -221,8 +221,8 @@ class LLMAndCritiqueTests(unittest.TestCase):
         }
         stage2_json = {
             "juejin": "# ESP32与RK3576两阶段解耦\n\n参考 https://github.com/espressif/esp-idf ，执行 `idf.py size-components` 核对内存。\n\n![架构图](./diagram.png)\n",
-            "zhihu": "# 什么时候用ESP32，什么时候上RK3576？\n\n| 场景 | 选型 | 前提 |\n|---|---|---|\n| 语音唤醒 | ESP32-S3 | 有网关 |\n\n来源：https://github.com/espressif/esp-idf\n",
-            "wechat_md": "# 硬件原型先别买贵板子\n\n> [!TIP] 先验证音频链路再加 NPU。\n\n来源：https://github.com/espressif/esp-idf\n",
+            "zhihu": "# 什么时候用ESP32，什么时候上RK3576？\n\n只想试试语音唤醒，需要买大板子吗？先确认家里能否联网。\n\n| 场景 | 选型 | 前提 |\n|---|---|---|\n| 语音唤醒 | ESP32-S3 | 有网关 |\n\n来源：https://github.com/espressif/esp-idf\n",
+            "wechat_md": "# 硬件原型先别买贵板子\n\n> [!TIP] 想省钱？试试现有的板子能不能听清你的话，再决定是否升级。\n\n来源：https://github.com/espressif/esp-idf\n",
         }
 
         class _TwoStageHandler(BaseHTTPRequestHandler):

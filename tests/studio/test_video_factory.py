@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from content_platform.studio.config import load_studio_config
+from content_platform.studio.playbooks import ACCOUNT_SEEDS
 from content_platform.studio.video import build_video_pack
 from content_platform.video_qc_prescreen import detect_image_text_signal, prescreen_video
 
@@ -17,7 +18,7 @@ class VideoFactoryTests(unittest.TestCase):
     def test_pet_video_pack_storyboard_safety_gate_and_offline_isolation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cfg = load_studio_config(workspace_dir=Path(tmp) / "ws", env={})
-            result = build_video_pack(cfg, topic="猫咪躲进纸箱时要不要抱出来", offline_only=True)
+            result = build_video_pack(cfg, topic=ACCOUNT_SEEDS["douyin_pet"][0], offline_only=True)
             self.assertTrue(result["gates"]["passed"])
             self.assertIn("执业兽医", result["script"])
             self.assertTrue(Path(result["script_path"]).is_file())

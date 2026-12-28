@@ -156,6 +156,7 @@ def inventory(root: Path, movie: Path) -> dict[str, str]:
 
 def final_video_check(config, pack):
     """Re-open the exact files destined for manual archiving. Missing or changed proof blocks handoff."""
+    from .cinema_render import validate_recipe
     from .jianying import parse_srt_cues
     from .playbooks import CJK, get_playbook, validate_script
     from .runtime import assert_in_workspace
@@ -183,7 +184,7 @@ def final_video_check(config, pack):
             if Path(key) != expected:
                 failures.append("media_path_mismatch")
                 break
-        for k in ("cinema", "body_visual", "transitions", "renderer", "voice", "bgm", "platform", "qc", "probe"):
+        for k in ("cinema", "body_visual", "transitions", "visual_recipe", "renderer", "voice", "bgm", "platform", "qc", "probe"):
             if record[k] != pack[k]:
                 failures.append(k + "_mismatch")
         if not record["qc"] or any(x is not True for x in record["qc"].values()):
@@ -203,6 +204,13 @@ def final_video_check(config, pack):
                 or not all(record["bgm"].get(k) for k in ("license", "sha256", "source", "fit_reason", "id"))):
             failures.append("invalid_music")
         shots = record["scene_manifest"]["scenes"]
+        recipe = record["visual_recipe"]
+        validate_recipe(recipe, spec)
+        cuts, moves = recipe["transitions"], recipe["camera_moves"]
+        if (recipe != pack["video"]["visual_recipe"] or recipe["bgm_mood"] != record["bgm"]["category"]
+                or record["transitions"] != [cuts[i % len(cuts)] for i in range(len(shots) - 1)]
+                or [s["motion"]["background"] for s in shots] != [moves[i % len(moves)] for i in range(len(shots))]):
+            failures.append("visual_recipe_mismatch")
         lines = [s["narration"] for s in shots]
         if not validate_script(platform, pack["topic"], lines).get("passed"):
             failures.append("script_contract")

@@ -1,8 +1,10 @@
-"""Loopback Studio MCP service and authenticated operations console."""
+"""Loopback and optional private-overlay Studio MCP service and authenticated operations console."""
 
 from __future__ import annotations
 
+import errno
 import hmac
+import logging
 import ipaddress
 import json
 import os
@@ -51,6 +53,16 @@ def _bind_host(host: str) -> str:
     return str(address)
 
 
+def _extra_host(value: str) -> str:
+    """Permit only loopback and the RFC 6598 shared address block."""
+    if "%" in value:
+        raise ValueError("scoped address not permitted")
+    address = ipaddress.ip_address(value)
+    if not (address.is_loopback or address in ipaddress.ip_network("100.64.0.0/10")):
+        raise ValueError("additional Studio listener requires loopback or RFC 6598")
+    return str(address)
+
+
 class _Sessions:
     """Opaque session identifiers scoped to this server, never accepted on MCP routes."""
 
@@ -80,7 +92,10 @@ class _Sessions:
 def make_studio_http_server(config: StudioConfig | None = None) -> ThreadingHTTPServer:
     cfg = config or load_studio_config()
     host = _bind_host(cfg.http_host)
+    extra = _extra_host(cfg.extra_bind_host) if cfg.extra_bind_host else None
     expected_token = _load_expected_token(cfg)
+    if extra and not expected_token:
+        raise ValueError("additional listener requires authentication")
     req_sem = threading.Semaphore(cfg.max_concurrent)
     sessions = _Sessions()
     ledger = StudioLedger(assert_not_in_kmm_dir(cfg.db_path, cfg), persistent=True)
@@ -147,9 +162,15 @@ def make_studio_http_server(config: StudioConfig | None = None) -> ThreadingHTTP
             return dashboard_route and sessions.valid(self._key())
 
         def _safe_write(self) -> bool:
-            origin = self.headers.get("Origin")
+            address, port = self.server.server_address[:2]
             host_header = self.headers.get("Host", "")
-            if origin and origin not in {f"http://{host_header}", f"https://{host_header}"}:
+            valid = {f"[{address}]:{port}" if ":" in address else f"{address}:{port}"}
+            if ipaddress.ip_address(address).is_loopback:
+                valid.add(f"localhost:{port}")
+            if len(self.headers.get_all("Host", [])) != 1 or host_header not in valid:
+                return False
+            origins = self.headers.get_all("Origin", [])
+            if origins and origins != [f"http://{host_header}"]:
                 return False
             if self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
                 return False
@@ -162,9 +183,6 @@ def make_studio_http_server(config: StudioConfig | None = None) -> ThreadingHTTP
                 self._send(200, mime, data)
                 return
             if post:
-                if not self._safe_write():
-                    self._error(403, "same-origin request required")
-                    return
                 data = self._read_json()
                 if path in {"login", "logout"}:
                     sessions.discard(self._key())
@@ -192,6 +210,9 @@ def make_studio_http_server(config: StudioConfig | None = None) -> ThreadingHTTP
                 return
             if not authorized:
                 self._error(401, "unauthorized")
+                return
+            if post and not self._safe_write():
+                self._error(403, "same-origin request required")
                 return
             if is_api:
                 self._dashboard(path[len(_API):], post)
@@ -246,6 +267,41 @@ def make_studio_http_server(config: StudioConfig | None = None) -> ThreadingHTTP
 
     class _StudioHTTPServer(ThreadingHTTPServer):
         address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
+        overlay = None
+
+        def _listen_extra(self):
+            # A VPN interface may appear after system startup. The local
+            # transport stays usable during join, reconnect and bind retries.
+            class Overlay(ThreadingHTTPServer):
+                address_family = socket.AF_INET6 if ":" in extra else socket.AF_INET
+
+            while not self.stopped.is_set():
+                try:
+                    with Overlay((extra, self.server_address[1]), StudioHandler) as listener:
+                        listener.studio_ledger = ledger
+                        listener.timeout = .25
+                        self.overlay = listener
+                        while not self.stopped.is_set():
+                            listener.handle_request()
+                except OSError as exc:
+                    reason = "address not ready" if exc.errno == errno.EADDRNOTAVAIL else "bind failed"
+                    logging.getLogger(__name__).warning("Studio secondary listener %s, retrying", reason)
+                    self.stopped.wait(15)
+                finally:
+                    self.overlay = None
+
+        def serve_forever(self, poll_interval=.5):
+            worker = None
+            if extra and extra != host:
+                self.stopped = threading.Event()
+                worker = threading.Thread(target=self._listen_extra, name="studio-overlay", daemon=True)
+                worker.start()
+            try:
+                super().serve_forever(poll_interval)
+            finally:
+                if worker:
+                    self.stopped.set()
+                    worker.join()
 
         def server_close(self) -> None:
             try:

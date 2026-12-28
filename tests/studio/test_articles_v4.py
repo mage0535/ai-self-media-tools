@@ -26,37 +26,37 @@ def _png(number, width=960, height=540):
 
 
 def _article(name):
-    intro = f"# {name}的查询计划核查\n\n"
+    intro = f"# {name}的订单复核\n\n订了两次，怎么找出多出来的那一笔？\n\n"
     sections = []
     for i in range(5):
         section = f"## 对照第{i + 1}组输出\n\n"
         for j in range(7 if name == "母稿" else 6):
             section += (
-                f"观察{name}第{i + 1}组第{j + 1}次查询的返回顺序，记录筛选条件和输入规模。"
-                "检查样例。" + "只比较相同环境下的排序和覆盖索引，不能从计划估算实际执行时间。"
-                "重新核对列名。\n\n"
+                f"观察{name}第{i + 1}组第{j + 1}次整理的订单，分别写下日期、金额和编号。"
+                "对照原始小票。两件商品即便价格一样，店铺和下单日期也可能不同。"
+                "先核对再删除。\n\n"
             )
         sections.append(section)
     return intro + "".join(sections) + "```sql\nSELECT 1;\n```\n\n| 维度 | 实例 |\n| --- | --- |\n| 排序 | 倒序 |\n| 数量 | 五行 |\n\nhttps://www.sqlite.org/eqp.html"
 
 
 def _plan():
-    return dict(architecture=2, steps=["筛选样本", "读取索引", "核对结果"], pictures=[
+    return dict(architecture=2, steps=["筛选样本", "对照小票", "核对结果"], pictures=[
         {"section": 4, "prompt": "Arrange two trays of sampled invoice slips in a brass filing cabinet with one row withdrawn.",
          "caption": "在筛选结果里定位订单"},
-        {"section": 1, "prompt": "Split view showing an unsorted stack of records on the left and indexed compartments on the right.",
-         "caption": "无序样本与建立索引后的查找路径对比"},
+        {"section": 1, "prompt": "Split view showing an unsorted stack of records on the left and sorted compartments on the right.",
+         "caption": "随手堆放与按日期整理后的小票对比"},
     ])
 
 
 def _spec():
     return {
-        "titles": ["怎样看查询计划", "检查排序步骤", "从索引定位订单"],
-        "body": "1. 检查输入在两个方案中是否一致。\n2. 对照排序字段核对两遍结果。\n3. 确认所选索引确实生效。",
-        "steps": ["筛选订单", "建立索引", "比对返回值"], "tags": ["#索引"],
-        "cards": [dict(kind=kind, index=i + 1, headline="如何看查询计划", kicker="技术笔记", footer="对照样本",
-                       subtitle="检查索引命中", bullets=[f"核对第{n}个样本" for n in range(ct)],
-                       left_title="索引前", right_title="索引后")
+        "titles": ["怎样检查重复订单", "检查排序步骤", "用小票核对订单"],
+        "body": "订单重复了，怎么查？\n1. 检查两张小票上的商品是否一致。\n2. 按时间先后排好订单。\n3. 核对小票和订单上的编号。",
+        "steps": ["筛选订单", "找出小票", "对照编号"], "tags": ["#购物"],
+        "cards": [dict(kind=kind, index=i + 1, headline="如何检查重复订单", kicker="生活笔记", footer="对照样本",
+                       subtitle="对照小票编号", bullets=[f"核对第{n}个样本" for n in range(ct)],
+                       left_title="整理前", right_title="整理后")
                   for i, (kind, ct) in enumerate(zip(("cover", "steps", "diagram", "comparison", "checklist"),
                                                      (0, 3, 2, 4, 3)))],
     }
@@ -64,7 +64,7 @@ def _spec():
 
 def _judgment(passed=True):
     return dict(model="gpt-6.2-sol", passed=passed, image_observed=True, reason="观察到样例对照", score=0.94 if passed else 0.35,
-                observed_subject="索引与记录", topic_relation="说明索引和原始记录间的关系")
+                observed_subject="小票与订单", topic_relation="说明小票和订单之间的关系")
 
 
 class ArticleTests(TestCase):
@@ -98,7 +98,7 @@ class ArticleTests(TestCase):
 
     def _compose(self, platform, *raw):
         self.complete.side_effect = [LLMResponse(r, "test", "fixture") for r in raw]
-        return composer.compose_master_and_adaptations(self.cfg, topic="查询计划对比", platforms=[platform], use_llm=True)
+        return composer.compose_master_and_adaptations(self.cfg, topic="怎么核对重复订单", platforms=[platform], use_llm=True)
 
     def test_rewrite_single_account_and_all_assets_are_bound(self):
         result = self._compose("wechat", "内容不足", _article("母稿"), _article("读者"), json.dumps(_plan()))

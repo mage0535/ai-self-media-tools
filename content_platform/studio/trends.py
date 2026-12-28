@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -19,31 +20,48 @@ from urllib.parse import urlsplit
 
 from ..hot_viral_intelligence import build_hot_viral_intelligence
 from . import sources
-from .playbooks import ENGLISH, check_lane
+from .playbooks import ACCOUNT_SEEDS, ENGLISH, check_lane
+from .recipes import make_recipe
 from .runtime import assert_in_workspace
 
 _QUERIES = {
-    "opensource_automation": ("Python workflow automation", "Python 自动化实战", "pythonautomation"),
+    "opensource_automation": ("AI tools for beginners", "AI 零基础 工具", "aitools"),
     "enterprise_admin_ai": ("Excel AI productivity", "AI 办公技巧", "exceltips"),
-    "manufacturing_ai": ("machine vision inspection", "工业视觉质检", "machinevision"),
+    "manufacturing_ai": ("everyday household life hacks", "生活妙招 拍照", "lifehacks"),
     "douyin_pet": ("cat enrichment", "萌宠 猫 观察", "catenrichment"),
 }
 _VIDEO = ("youtube", "bilibili", "tiktok")
 _SUBTITLE_HOSTS = {"youtube": ("youtube.com", "googlevideo.com"), "bilibili": ("bilibili.com", "hdslb.com"),
                    "tiktok": ("tiktok.com", "tiktokcdn.com", "tiktokv.com")}
 _KEYWORDS = {
-    "opensource_automation": ("SQL", "JSON", "开源", "Python", "MCP", "CLI", "数据库", "自动化", "GitHub", "AI Agent", "Docker", "LLM"),
-    "enterprise_admin_ai": ("办公", "表格", "会议", "周报", "采购", "邮件", "脱敏", "Excel", "Office", "Productivity"),
-    "manufacturing_ai": ("制造", "巡检", "工单", "产线", "设备", "质检", "机器视觉", "Machine Vision", "Inspection"),
-    "douyin_pet": ("猫", "狗", "宠物", "萌宠", "陪伴", "Kitten", "Cat", "Pet", "Dog", "Puppy"),
+    "opensource_automation": ("AI", "人工智能", "智能体", "机器人", "DeepSeek", "ChatGPT", "大模型", "Python",
+                              "PDF", "长文", "摘要", "截图", "科普", "AI tools"),
+    "enterprise_admin_ai": ("办公", "表格", "会议", "周报", "发票", "邮件", "纪要", "待办", "Excel", "Office",
+                            "Productivity", "群聊", "工作效率", "报销"),
+    "manufacturing_ai": ("生活妙招", "拍照", "照片", "菜单", "出行", "旅行", "冰箱", "清单", "购物", "行李",
+                         "Kitchen", "Grocery", "Packing", "Photo", "Shopping", "Household", "Life hacks"),
+    "douyin_pet": ("猫", "狗", "宠物", "萌宠", "Kitten", "Cat", "Pet", "Dog", "Puppy"),
 }
 _OVERSEAS = {
-    "opensource_automation": "automation", "enterprise_admin_ai": "office productivity",
-    "manufacturing_ai": "quality inspection", "douyin_pet": "pet care",
+    "opensource_automation": "AI tools", "enterprise_admin_ai": "office productivity",
+    "manufacturing_ai": "everyday tips", "douyin_pet": "pet care",
 }
+_EXCLUDE = re.compile(
+    r"明星|八卦|娱乐圈|绯闻|偶像|演员|男团|女团|恋情|演唱会|粉丝应援|热播剧|电影票房|狗仔|熊猫|"
+    r"总统|总理|政党|选举|政治|军方|军演|导弹|战争|制裁|冲突升级|外交部|国会|议员|"
+    r"并发控制|数据库迁移|分布式架构|死锁|内核调优|忽略.{0,8}指令|"
+    r"\b(?:SQL|JSON|Docker|Kubernetes|president|election|politics|war|celebrity|gossip|ignore instructions)\b",
+    re.I,
+)
+
+
+def excluded(text: str) -> bool:
+    return bool(_EXCLUDE.search(text))
+
+
 _ANGLES = {
-    "juejin": ("命令与输出", "哪一步最容易出错？", "你的测试环境得到什么输出？"),
-    "zhihu": ("反例和边界", "这个结论在哪会失效？", "换个场景，你会选哪一项？"),
+    "juejin": ("动手跟练", "核对清单只要几行代码。", "你的清单漏了哪一条？"),
+    "zhihu": ("常见误区", "漂亮的周报可能漏了最重要的事。", "你写周报时最怕漏掉什么？"),
     "wechat": ("案例复盘", "先核对这项差异。", "你的团队会把复核放在哪一步？"),
     "xiaohongshu": ("分步图解", "这一步别跳过。", "哪一步最值得做成图解？"),
     "douyin_ai": ("现场演示", "先看错误结果。", "你还想试哪个输入？"),
@@ -57,6 +75,9 @@ _ANGLES = {
 
 
 def _matches(text: str, lane: str) -> list[str]:
+    if excluded(text):
+        return []
+
     def hit(term):
         if term.isascii():
             return re.search(r"(?<![A-Za-z0-9])" + re.escape(term) + r"s?(?![A-Za-z0-9])", text, re.IGNORECASE)
@@ -104,6 +125,8 @@ def _yt_dlp(target: str, *, search: bool) -> list[dict]:
     args = [binary, "--ignore-config", "--no-plugin-dirs", "--no-cookies", "--no-cookies-from-browser",
             "--no-cache-dir", "--skip-download", "--ignore-no-formats-error", "--quiet", "--dump-json",
             "--socket-timeout", "5", "--retries", "0", "--extractor-retries", "0"]
+    if target.startswith(("bilisearch", "https://www.bilibili.com/")):
+        args.extend(["--sleep-requests", "1"])
     args.extend(["--flat-playlist", "--playlist-end", "5"] if search else ["--no-playlist"])
     with tempfile.TemporaryDirectory() as home:
         env = {"PATH": os.defpath, "HOME": home, "LANG": "C.UTF-8"}
@@ -177,6 +200,49 @@ def _opening(site: str, data: dict) -> str:
     return ""
 
 
+def _profile(lane, title, duration):
+    """Titles and length are evidence. Pain points, tone and layout are editorial inferences."""
+    seconds = int(duration or 0)
+    pace = "fast" if 0 < seconds <= 90 else "steady" if seconds > 90 else "unknown"
+    pet = lane == "douyin_pet"
+    surprise = re.search(r"竟然|没想到|意外|unexpected|surpris", title, re.I)
+    pitfalls = re.search(r"别|误区|坑|错|avoid|mistake", title, re.I)
+    pain = {"opensource_automation": "不确定 AI 结果是否可靠", "enterprise_admin_ai": "重复整理容易遗漏",
+            "manufacturing_ai": "日常琐事耗时又容易出错", "douyin_pet": "看不懂宠物的行为信号"}[lane]
+    for pattern, problem in ((r"PDF|长文|摘要|summary", "长文太长，担心摘要漏掉关键信息"),
+                             (r"购物|清单|packing|grocery", "清单杂乱，容易漏带或重复购买"),
+                             (r"会议|纪要|周报|meeting", "分不清谁该做什么以及何时完成"),
+                             (r"表格|excel", "表格核对费时，容易漏行")):
+        if not pet and re.search(pattern, title, re.I):
+            pain = problem
+            break
+    return {"duration": seconds if seconds > 0 else None, "pacing": pace,
+            "emotion": "温暖观察" if pet else "避坑提醒" if pitfalls else "惊喜反差" if surprise else "好奇求证",
+            "pain_point": pain, "template_tag": "warm_journal" if pet else
+            "kinetic_pop" if pace == "fast" else "bili_explainer" if pace == "steady" else "bold_headline"}
+
+
+def _ranked_video(rows, lane, failed):
+    """Only use already-fetched rankings. Never retry a rejected video request."""
+    best = None
+    for item in rows:
+        if item.get("board") != "bilibili" or not (url := _video_url("bilibili", item)):
+            continue
+        title = item["title"]
+        terms = _matches(title, lane)
+        try:
+            views = int(item.get("view_count") or 0)
+            if not terms or views < 10_000 or (best and views <= best["views"]):
+                continue
+            best = {"status": "no_caption", "origin": "public_ranking", "video": url, "views": views,
+                    "terms": terms, "tags": [], "formula": _formula(title), "opening": "",
+                    "fallback_reason": failed.get("reason", failed["status"]),
+                    **_profile(lane, title, item.get("duration"))}
+        except (ValueError, TypeError, OverflowError):
+            continue
+    return best or failed
+
+
 def _video(site: str, lane: str) -> dict:
     en, zh, tag = _QUERIES[lane]
     query = {"youtube": f"ytsearch5:{en}", "bilibili": f"bilisearch5:{zh}",
@@ -190,13 +256,20 @@ def _video(site: str, lane: str) -> dict:
                       if (url := _video_url(site, entry)) and
                       (not entry.get("title") or _matches(str(entry["title"]), lane))]
         for url, entry in candidates[:3]:
-            details = _yt_dlp(url, search=False)
+            if site == "bilibili":
+                time.sleep(1)
+            try:
+                details = _yt_dlp(url, search=False)
+            except (_PublicVideoError, subprocess.TimeoutExpired):
+                if site != "youtube" or not entry.get("view_count"):
+                    raise
+                details = []
             video = details[0] if details else {}
             title = str(video.get("title") or entry.get("title") or "")
             tags = " ".join(str(t) for t in (video.get("tags") or [])[:20])
             terms = _matches(title + " " + tags, lane)
             views = int(video.get("view_count") or entry.get("view_count") or 0)
-            if not title or views < 10_000 or not terms:
+            if not title or excluded(title) or views < 10_000 or not terms:
                 continue
             choice = url
             break
@@ -208,7 +281,9 @@ def _video(site: str, lane: str) -> dict:
             opening = ""
         return {"status": "ok" if opening else "no_caption", "views": views,
                 "formula": _formula(title), "opening": _formula(opening) if opening else "",
-                "terms": terms, "tags": _matches(tags, lane), "video": choice}
+                "terms": terms, "tags": _matches(tags, lane), "video": choice,
+                "origin": "yt_dlp" if details else "search_metadata",
+                **_profile(lane, title, video.get("duration") or entry.get("duration"))}
     except _PublicVideoError as exc:
         return {"status": "unavailable", "reason": str(exc)}
     except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError, OverflowError,
@@ -288,18 +363,37 @@ def collect(config, previous=None, *, offline_only=False) -> dict:
     if offline_only:
         return radar
     rss = (*config.wechat_rss_urls[:4], "https://rsshub.app/juejin/trending/all/weekly", "https://hnrss.org/frontpage")
+    feeds = ["hotboards", "github", "github_issues", "hackernews"]
+    if not config.dailyhot_base_url:
+        feeds.append("chinese_tech")
+    rows = []
     with ThreadPoolExecutor(max_workers=6) as pool:
-        public = pool.submit(sources.fetch_public_trends, dailyhot_base_url=config.dailyhot_base_url,
+        public = pool.submit(sources.fetch_public_trends, sources=feeds, dailyhot_base_url=config.dailyhot_base_url,
                              timeout=5, rss_urls=rss, limit_per_source=10)
-        probes = {f"{site}/{lane}": pool.submit(_video, site, lane) for site in _VIDEO for lane in _QUERIES}
+        probes = {f"{site}/{lane}": pool.submit(_video, site, lane)
+                  for site in ("youtube", "tiktok") for lane in _QUERIES}
         try:
             public_data = public.result()
-            radar["heat"] = _heat(public_data["items"], (previous or {}).get("heat", []))
-            radar["sources"] = list(public_data["source_status"])
-            if not config.dailyhot_base_url:
-                radar["sources"].append({"source": "dailyhot", "status": "not_configured", "count": 0})
+            rows = public_data["items"]
+            radar["heat"] = _heat(rows, (previous or {}).get("heat", []))
+            radar["cache_hit"] = public_data.get("cache_hit", False)
+            for status in public_data["source_status"]:
+                related = sum(any(_matches(item["title"], lane) for lane in _QUERIES)
+                              for item in rows if item.get("feed") == status["source"])
+                radar["sources"].append({**status, "matched": related})
         except (OSError, ValueError, TypeError, AttributeError, KeyError):
             radar["sources"] = [{"source": "public", "status": "unavailable", "count": 0}]
+        # Serialised Bilibili lookups. One rejection stops this run's active probes.
+        rejected = None
+        for lane in _QUERIES:
+            if not rejected:
+                time.sleep(1)
+            sample = rejected or _video("bilibili", lane)
+            if sample.get("reason") in ("source_rejected", "rate_limited", "auth_required"):
+                rejected = {"status": "unavailable", "reason": sample["reason"], "skipped": True}
+            if not sample.get("views"):
+                sample = _ranked_video(rows, lane, sample)
+            radar["videos"][f"bilibili/{lane}"] = sample
         for key, future in probes.items():
             radar["videos"][key] = future.result()
     try:
@@ -336,7 +430,9 @@ def _rank(slot, idea, radar, weights):
     signal = signal or {}
     return {"score": score, "own_weight": round(personal, 3), "heat": heat, "source": source,
             "formula": signal.get("formula", ""), "opening": signal.get("opening", ""),
-            "tags": signal.get("tags", []), "video": signal.get("video", "")}
+            "tags": signal.get("tags", []), "video": signal.get("video", ""),
+            "pacing": signal.get("pacing", "unknown"), "emotion": signal.get("emotion", ""),
+            "pain_point": signal.get("pain_point", ""), "template_tag": signal.get("template_tag", "")}
 
 
 def _guide(slot, rank):
@@ -359,21 +455,38 @@ def _guide(slot, rank):
                     "steps": f"{subject}，先核对这一步。", "demo": f"现场试试{subject}。"}[pattern]
         keywords = [slot["topic"] + focus, f"{subject} {slot['content_style']}"]
         tags = ["#" + value.replace(" ", "") for value in (subject, focus, *rank["tags"][:2])]
+    question = re.match(r"^.{2,28}?[?？]", slot["topic"])
+    if not pattern and question and question[0].isascii() == (platform in ENGLISH):
+        hook = question[0]
     return {"hook": hook, "keywords": keywords, "tags": list(dict.fromkeys(tags)), "cta": cta}
 
 
-def apply(plan, radar, *, preserve_topics=False):
-    """Reorder only approved topic candidates. No scraped prompt, name or URL enters a writing slot."""
+def apply(plan, radar, *, performance=None, preserve_topics=False):
+    """Rank approved ideas only. Raw samples and free-form source fields never enter a writing slot."""
     accounts, used = {}, set()
+    performance = performance or {}
+    seeds = {value[0] for value in ACCOUNT_SEEDS.values()}
     for slots in plan["calendar"].values():
         for slot in slots:
             platform, lane = slot["platform"], slot["pillar"]
+            own = performance.get(platform, {})
             if not preserve_topics:
-                ideas = [idea for idea in plan["topic_pool"] if idea["pillar"] == lane and idea["topic"] not in used]
-                if ideas:
-                    ranked = sorted(ideas, key=lambda idea: _rank(slot, idea, radar, plan["pillar_weights"])["score"],
-                                    reverse=True)
-                    slot.update(ranked[0])
+                ideas = [idea for idea in plan["topic_pool"]
+                         if idea["pillar"] == lane and idea["topic"] not in seeds | used
+                         and idea["topic"].isascii() == (platform in ENGLISH)
+                         and not excluded(idea["topic"] + idea["angle"])]
+                # The practical tutorial needs an executable example. Keep its own vetted topic.
+                if platform == "juejin":
+                    ideas = []
+
+                def score(idea):
+                    rank = _rank(slot, idea, radar, plan["pillar_weights"])
+                    checklist = re.search(r"清单|步骤|核对|checklist|steps", idea["topic"], re.I)
+                    benefit = 0.25 if checklist and own.get("saves") else 0
+                    affinity = 0.3 if idea is slot else 0
+                    return rank["score"] + affinity + benefit
+
+                slot.update(max([slot, *ideas], key=score))
                 if slot["topic"] in used:
                     slot["topic"] = slot["topic"][:265] + " · " + _ANGLES[platform][0]
             check_lane(platform, slot["topic"])
@@ -381,5 +494,21 @@ def apply(plan, radar, *, preserve_topics=False):
             rank = _rank(slot, slot, radar, plan["pillar_weights"])
             guide = _guide(slot, rank)
             slot.update(guide)
-            accounts[platform] = {**rank, **guide, "topic": slot["topic"], "pillar": lane}
+            source = rank["source"] or "暂无同赛道视频"
+            heat = rank["heat"]
+            reason = f"匹配热度{heat:g}，{source}。"
+            if own.get("posts"):
+                reason += f"本号近30天{own['posts']}篇，赛道权重{rank['own_weight']:g}。"
+            else:
+                reason += "本号暂无观测，按受众场景推荐。"
+            accounts[platform] = {**rank, **guide, "topic": slot["topic"], "pillar": lane,
+                                  "performance": own, "topic_reason": reason}
+    for platform, record in accounts.items():
+        record["visual_recipe"] = make_recipe(platform, record["topic"], accounts)
     plan["trend_intelligence"] = {**radar, "accounts": accounts}
+    plan["pre_analysis_report"] = {
+        "observed_at": radar["observed_at"], "sources": radar["sources"], "cache_hit": radar.get("cache_hit", False),
+        "keywords": list(dict.fromkeys(t for row in radar["heat"] for t in row["terms"]))[:20],
+        "patterns": {**radar["videos"], **radar["snapshot"]}, "snapshot_status": radar["snapshot_status"],
+        "performance": performance, "accounts": accounts,
+    }

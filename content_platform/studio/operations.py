@@ -105,6 +105,7 @@ def _deliver_video(config, ledger, pack, topic, platform, sync_onedrive):
     pack.update(archive(config, ledger, job_id=jid, platform=platform, topic=topic,
                         title=pack["paste_summary"]["title"], date=pack["date"], status=pack["status"],
                         gates=score, summary=pack["paste_summary"], files=files, sync=sync_onedrive,
+                        visual_recipe=pack["visual_recipe"],
                         checks={**pack["qc"], "cover_score": pack["poster"]["score"],
                                 "renderer": pack["renderer"], "voice": pack["voice"], "bgm": pack["bgm"],
                                 "transitions": pack["transitions"], "probe": pack["probe"]}))
@@ -183,7 +184,8 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True) -> di
                 else:
                     result = push_platform_draft(platform, bundle, config, ledger=ledger)
             item.update(job_id=jid, gates=_annotate(ledger, jid, slot))
-            item.update({k: result[k] for k in ("status", "draft_url", "paste_summary", "archive_status", "error") if k in result})
+            item.update({k: result[k] for k in ("status", "draft_url", "paste_summary", "archive_status", "error",
+                                                  "visual_recipe") if k in result})
             item["ok"] = bool(result.get("ok") and result.get("archive_status") == "verified")
         except Exception as exc:
             _LOG.warning("workflow failed account=%s error=%s", platform, type(exc).__name__)

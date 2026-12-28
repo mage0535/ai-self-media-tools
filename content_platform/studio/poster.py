@@ -146,7 +146,7 @@ def _brief(config, platform, topic, title, subtitle):
     result = StudioLLMClient(config).complete(
         system_prompt="Art-direct one premium editorial photograph. Return JSON with scene (English, concrete "
         "subject first, vibrant midtones, bright directional light, no inscriptions, 40 words, striking physical props for abstract topics, no text), headline and deck. "
-        "Condense the supplied title to a powerful precise headline. No hype, quotes or invented claims. "
+        "Give beginners one concrete problem or benefit in familiar words. Keep the headline precise. No hype, quotes or invented claims. "
         "Use at most 7 Chinese characters or 3 idiomatic English words for headline, 16 characters or 6 words for deck. "
         "Use the supplied language. No terminal punctuation.",
         user_prompt=json.dumps([book["language"], platform, topic, title, subtitle], ensure_ascii=False), expect_json=True)
@@ -183,8 +183,6 @@ def _html(platform, bg, headline, deck, attempt, label_override=""):
              "youtube_shorts": "FIELD NOTES", "xiaohongshu": "FIELD NOTES"}.get(platform, "STUDIO LAB")
     if label_override:
         label = html.escape(label_override)
-    elif "sqlite" in headline.casefold():
-        label = "SQLITE   /   QUERY LAB"
     return f"""<!doctype html><meta charset="utf-8"><style>
     *{{box-sizing:border-box;margin:0}}body{{overflow:hidden;color:#fff;font-family:Arial,'Noto Sans CJK SC',sans-serif;
     background:linear-gradient(rgba(74,90,108,.12),rgba(74,90,108,.12)),radial-gradient(ellipse,transparent 52%,#13294026),linear-gradient({gradient}),
@@ -272,21 +270,11 @@ def create_poster(config, platform, title, subtitle, topic, output: Path, *, pre
             raise ValueError("poster_review_rejected")
         advice = attempts[-1]["advice"]
     obj = _brief(config, platform, topic, title, subtitle)
-    if "sqlite" in topic.casefold() and "索引" in topic:
-        obj["scene"] = {
-            "bilibili": "Precision CNC machined titanium index plates, one amber illuminated plate raised out of an array of plain blue glass plates, macro studio photograph, tactile edges, brilliant blue rim light on graphite",
-            "juejin": "Index cards in an antique oak card catalogue drawer, single vivid orange divider protruding between pristine blank cream cards, selective focus, closeup, morning sidelight",
-            "zhihu": "A single glowing gold glass tile next to highly ordered parallel file dividers of clear blue glass, dark polished studio desk, elegant industrial design",
-            "wechat": "Vintage mahogany sorting cabinet with tiny brass pulls, one open drawer filled with unmarked cream paper cards, warm light from a tall library window",
-            "xiaohongshu": "Stack of pastel turquoise paper index cards with a single orange tab raised, overhead studio photography, clean minimal desk, apricot window light and strong diagonal shadows",
-        }.get(platform, obj["scene"])
     subject = obj["scene"] + (", tight hero subject in the lower middle, top third open and calm" if book["height"] > book["width"]
                               else ", tight hero subject far right, generous negative space left, detailed midtones")
     for attempt in range(len(attempts), 3):
         art = background(config, platform, topic, subject + ". " + advice + " Never print words, signs or lettering.", output.with_suffix(f".art{attempt}.png"),
                          skip_stock=bool(attempt))
-        if "sqlite" in topic.casefold():
-            art["label"] = "SQLITE   /   QUERY LAB"
         headline, deck = obj["headline"], obj["deck"]
         quality = _compose(platform, art, headline, deck, output, attempt)
         digest = _sha(output)

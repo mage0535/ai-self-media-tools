@@ -409,6 +409,26 @@ class StudioLedger:
             ).fetchone()
         return row is not None
 
+    def account_performance(self, platforms) -> dict[str, dict]:
+        """Latest observation per work in 30 Beijing calendar days. Unmeasured is distinct from zero."""
+        now = datetime.now(_CST)
+        cutoff = (now - timedelta(days=29)).replace(hour=0, minute=0, second=0, microsecond=0)
+        bounds = [d.astimezone(timezone.utc).isoformat(timespec="seconds") for d in (cutoff, now)]
+        with self._tx() as db:
+            rows = db.execute("""SELECT platform, observed, views, likes, saves, completion_rate
+                                FROM studio_metrics WHERE recorded_at BETWEEN ? AND ?""", bounds).fetchall()
+        result = {}
+        for platform in platforms:
+            items = [r for r in rows if r["platform"] == platform]
+            summary = {"posts": len(items)}
+            for key in ("views", "likes", "saves", "completion_rate"):
+                values = [r[key] for r in items if key in r["observed"].split(",") and r[key] is not None]
+                summary[key] = None if not values else (
+                    round(sum(values) / len(values), 2) if key == "completion_rate" else sum(values))
+                summary[key + "_samples"] = len(values)
+            result[platform] = summary
+        return result
+
     def compute_pillar_weights(self, *, days: int = 30) -> dict[str, float]:
         cutoff = (datetime.now(timezone.utc) - timedelta(days=max(1, days))).isoformat(timespec="seconds")
         with self._tx() as conn:

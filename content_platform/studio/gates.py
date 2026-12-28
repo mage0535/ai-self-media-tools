@@ -361,6 +361,68 @@ class PetSafetyGate:
         return GateResult(name="pet_safety", passed=passed, score=score, findings=findings, hints=hints)
 
 
+class PlainLanguageGate:
+    """Require a useful opening and flag dense, unexplained engineering vocabulary."""
+
+    _jargon = re.compile(
+        r"覆盖索引|联合索引|(?:查询|执行)计划|B\s*[+＋]\s*树|回表|事务隔离|(?:反)?序列化|容器编排|"
+        r"慢查询|全表扫描|分库分表|数据库分片|读写分离|幂等性?|JSON[\s_-]*Schema|"
+        r"\b(?:covering index|query plan|execution plan|table lookup|transaction isolation|"
+        r"container orchestration|serialization|deserialization|full table scan|B\+ tree)\b", re.I,
+    )
+    _explanation = re.compile(
+        r"^[”’\"'」】]*\s*(?:[，,:：。]\s*)?(?:[（(]|就?像|好比|比作|可以理解为|相当于|也就是|"
+        r"简单说|说白了|指的是|意思是|就是|think of|is like|means|works like)\s*"
+        r"([^。！？.!?()\n（）]{5,60})", re.I,
+    )
+    _benefit = re.compile(
+        r"为什么|怎么|怎样|如何|能不能|要不要|谁来|哪[里个些]|原来|竟然|总[爱是]|经常|每次都|还[在要得]|"
+        r"犯愁|头疼|困扰|麻烦|太多|[搞写弄看算填听记排发认]错|漏[了掉写看事项记填]|"
+        r"忘[了记]|来不及|找不到|不知[道该]|不小心|看不懂|分不清|搞不清|怕|"
+        r"节省|省[下时事力心钱去]|少[花跑做走写用漏等]|避免|防止|一眼|学会|搞定|只需|告别|不用再|还没|"
+        r"每天记录|快速[查找整]|(?:[一二三四五两\d]+)(?:步|招|分钟|秒)(?:就|能|看|搞|学|教|理|做|弄|写|读|找)|"
+        r"\b(?:why|how|can you|ever|forget|forgot|missing|missed|lost|tired|waste|struggle|messy|"
+        r"stuck|confused|want|need|save|skip|fix|avoid|faster|easier|stop|turn .{1,14} into)\b", re.I,
+    )
+
+    def _unknown(self, text: str) -> list[int]:
+        positions = []
+        for match in self._jargon.finditer(text):
+            gloss = self._explanation.match(text[match.end():match.end()+80])
+            if not gloss or self._jargon.search(gloss[1]):
+                positions.append(match.start())
+        return positions
+
+    def audit_cards(self, spec: dict) -> GateResult:
+        cards = spec["cards"]
+        lines = [str(value) for card in cards for value in card.values()]
+        lines.extend(spec.get("steps", []))
+        return self.audit("\n".join(lines), platform="xiaohongshu", opening=spec["body"],
+                          titles=[c.get("headline", "") for c in cards])
+
+    def audit(self, text: str, *, platform: str = "wechat", opening: str | None = None,
+              titles: list[str] | tuple[str, ...] = ()) -> GateResult:
+        if platform == "juejin":
+            return GateResult("plain_language", True, 100)
+        # Heading text, filenames, tracking URLs and the disclosure cannot stand in for a spoken or written lead.
+        lead = text if opening is None else opening
+        lead = re.sub(r"(?m)^#{1,6}[ \t]+.*$|!\[[^\]]*\]\([^)]+\)|https?://\S+", "", lead)
+        lead = re.sub(r"[\s*_>\x60]+", " ", lead).strip()
+        findings, hints = [], []
+        if not self._benefit.search(lead[:30]) and not re.search(r"[\w\u3400-\u9fff].{3,}[?？]", lead[:30]):
+            findings.append({"kind": "missing_opening_hook"})
+            hints.append("正文或第一句旁白前30字直接写具体困扰、好奇的问题或读者能得到的好处。")
+        prose = re.sub(r"https?://\S+|!\[[^\]]*\]\([^)]+\)", "", text)
+        unknown = self._unknown(prose)
+        hard_opening = any(pos < 30 for pos in self._unknown(lead[:110]))
+        # Two opaque terms within 100 characters are already a cluster. Long articles may not dilute a hard opening.
+        if (any(self._jargon.search(t) for t in titles) or hard_opening
+                or any(b - a < 100 for a, b in zip(unknown, unknown[1:]))):
+            findings.append({"kind": "unexplained_jargon", "occurrences": len(unknown)})
+            hints.append("标题改用日常说法，删去工程黑话，必要术语紧接生活类比，再用人话分步示范。")
+        return GateResult("plain_language", not findings, 0 if findings else 100, findings, hints)
+
+
 def run_all_gates(
     text: str,
     *,
@@ -372,6 +434,7 @@ def run_all_gates(
     auto_fix_disclosures: bool = True,
     min_chars: int = 80,
     titles: list[str] | tuple[str, ...] = (),
+    opening: str | None = None,
 ) -> GateReport:
     """Run PII, Anti-Slop v2, Platform Compliance, GB 45438-2025, and optional Pet Safety gates."""
     pii_gate = EnterprisePIIGate(blocklist_file=blocklist_file, extra_terms=extra_blocklist)
@@ -394,6 +457,11 @@ def run_all_gates(
         "platform_compliance": plat_gate.audit(working),
         "ai_compliance": compliance_gate.audit_text(working),
     }
+    from .playbooks import PLAYBOOKS
+    if platform == "master" or (platform in PLAYBOOKS and platform != "juejin"):
+        results["plain_language"] = PlainLanguageGate().audit(
+            working, platform=platform, opening=opening, titles=titles,
+        )
     if pillar == "douyin_pet" or platform == "douyin_pet":
         results["pet_safety"] = pet_gate.audit(working)
 
@@ -534,6 +602,8 @@ def audit_xhs_delivery(config, *, bundle, spec, cards, offline_only=False):
     report = run_all_gates(spec["body"], platform=platform, min_chars=30, auto_fix_disclosures=False,
                            blocklist_file=config.pii_blocklist_file, titles=spec["titles"])
     errors = []
+    language = PlainLanguageGate().audit_cards(spec)
+    _merge(report, "card_language", [i["kind"] for i in language.findings], hints=language.hints)
     if not book["min_images"] <= len(cards) == len(spec["cards"]) <= book["max_images"]:
         errors.append("card_count")
     try:
@@ -556,6 +626,10 @@ def final_video_check(config, pack):
     from .cinema_review import final_video_check as review
 
     result = review(config, pack)
+    if not PlainLanguageGate().audit(pack.get("script") or "", platform=pack.get("platform"),
+                                     titles=[(pack.get("paste_summary") or {}).get("title") or pack.get("title") or ""]).passed:
+        result["failures"].append("plain_language")
+        result["passed"] = False
     try:
         _cover(config, pack["platform"], Path(pack["cover_path"]))
     except (KeyError, TypeError, OSError, ValueError):

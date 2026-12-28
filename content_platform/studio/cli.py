@@ -21,6 +21,7 @@ from .operations import video_delivery
 from .podcast import build_podcast_overview
 from .publishers import check_wechat_token_health, push_platform_draft
 from .sources import fetch_public_trends, generate_topic_brief, scan_kmm_notes
+from .playbooks import ACCOUNT_SEEDS
 from .video import VIDEO_PLATFORMS, build_video_pack
 
 
@@ -28,13 +29,13 @@ def run_demo(output_dir: Path | str, *, render_video: bool = True) -> dict[str, 
     """Zero-cookie, zero-API-key end-to-end demo producing full 4-platform + XHS PNG + video QC bundle."""
     out = Path(output_dir).expanduser().resolve()
     sample_kmm = out / "_sample_readonly_kmm"
-    sample_note = sample_kmm / "专业技术" / "MCP代理架构笔记" / "MCP代理架构笔记.md"
+    sample_note = sample_kmm / "专业技术" / "周报核对" / "周报核对.md"
     sample_note.parent.mkdir(parents=True, exist_ok=True)
     if not sample_note.exists():
         sample_note.write_text(
-            "# MCP Stdio-HTTP 代理架构笔记\n\n"
-            "- 核心出处：https://modelcontextprotocol.io/docs/concepts/architecture\n"
-            "- 要点：用 localhost HTTP 守护进程托管重逻辑，再用 50 行纯标准库 Stdio 代理接入多宿主客户端。\n",
+            "# 周报怎么区分已完成和待确认？\n\n"
+            "- 模拟便签：海报已交付，文案还在改，场地等回复。\n"
+            "- 先圈出每一条记录的动词，再把任务分到已完成、进行中和待确认。\n",
             encoding="utf-8",
         )
 
@@ -53,7 +54,7 @@ def run_demo(output_dir: Path | str, *, render_video: bool = True) -> dict[str, 
         )
         deliveries = {plat: push_platform_draft(plat, bundle, cfg, dry_run=True, sync_xhs=False, ledger=ledger, offline_only=True) for plat in ("juejin", "zhihu", "wechat", "xiaohongshu")}
         video = build_video_pack(
-            cfg, topic="猫咪躲进纸箱时要不要抱出来", pet_profile_id="tuanzi_orange_cat",
+            cfg, topic=ACCOUNT_SEEDS["douyin_pet"][0], pet_profile_id="tuanzi_orange_cat",
             render_video=render_video, use_edge_tts=False, offline_only=True, fetch_stock=False, export_jianying=True, run_qc=False,
         )
         # A script-timing preview only. No synthetic media may enter the live handoff.

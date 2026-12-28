@@ -51,9 +51,9 @@ def _direction(request, config, title, text):
     brief = (
         "根据文章的关键段落选择三个不同小节。用 JSON 返回一幅架构图和两幅英文插图指令。"
         "architecture 是适合画流程的小节编号，steps 是4个中文短语，每个不超过8个汉字，禁用英文语句和代码。"
-        "pictures 第一幅优先选择含代码或命令的技术小节，第二幅优先选择有对比表或前后差异的另一小节。"
+        "pictures 第一幅选择能演示具体操作的小节，第二幅优先选择有对比表或前后差异的另一小节。"
         "各小节附原文片段索引，选能解释机制的2至3条原文编号放在 evidence 数组。"
-        "有 SQL 时选能显示索引列顺序与查询条件的关键语句，有对比表时选表头和两行数据。"
+        "用日常实物呈现操作前后的变化；有对比表时选表头和两行数据。"
         "背景主体放在画面右侧三分之一，左侧留空供排版。"
         "每个 prompt 用30至70个英文单词，清楚指定主体、位置关系、该小节独有的可视证据和光线。"
         "不要画文字、数字、标签、可读屏幕、水印或无关装饰。caption 为准确概括图意的中文短句。"
@@ -93,7 +93,7 @@ def _direction(request, config, title, text):
                 f"为《{title}》纠正架构图小节冲突或节点过长。两幅已选插图占用小节 {ids}，严禁复用。"
                 "从下列剩余小节选择一个能解释流程的编号，重新提炼该节的原文。"
                 "只返回 JSON，architecture 为所选整数编号，steps 为4个中文动宾短语，每个最多8个字。"
-                "禁止长英文、SQL、额外字段。可选小节：" + json.dumps(available, ensure_ascii=False)
+                "禁止长英文、代码、额外字段。可选小节：" + json.dumps(available, ensure_ascii=False)
             )
             continue
         visual = json.dumps(spec, ensure_ascii=False)

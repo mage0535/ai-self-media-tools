@@ -18,6 +18,7 @@ from .gates import EnterprisePIIGate, PlatformComplianceGate, run_all_gates
 from .jianying import export_jianying_draft
 from .media import synthesize_tts_segments
 from .playbooks import check_lane, get_playbook, validate_script
+from .recipes import resolve_recipe
 from .runtime import assert_in_workspace, atomic_write_text, get_logger, slugify
 
 _LOG = get_logger("video")
@@ -74,7 +75,7 @@ def _music(config, account, spec, job_id):
 
     track = select_track(config, account, job_id)
     path = Path(track["path"])
-    data = {k: track.get(k) for k in ("category", "id", "sha256", "source", "license", "fit_reason")}
+    data = {k: track.get(k) for k in ("category", "style", "id", "sha256", "source", "license", "fit_reason")}
     if not all(data.values()) or digest(path) != data["sha256"] or data["category"] != spec["bgm"]:
         raise ValueError("bgm_contract_failed")
     if any(str(v).startswith(("/", "\\")) or "?" in str(v) for v in data.values()):
@@ -95,6 +96,7 @@ def _gate(config, account, story):
         "\n".join([*lines, disclosure]), platform=account,
         pillar="douyin_pet" if account == "douyin_pet" else "opensource_automation",
         blocklist_file=config.pii_blocklist_file, auto_redact_pii=False, auto_fix_disclosures=False, titles=[headline],
+        opening=script,
     ).to_dict()
     report.pop("redacted_text", None)
     for g in report["gates"].values():
@@ -144,6 +146,9 @@ def build_video_pack(
     stage = "account_lane"
     try:
         check_lane(platform, topic)
+        stage = "visual_recipe"
+        recipe = resolve_recipe(config, platform, topic)
+        pack["visual_recipe"] = recipe
         stage = "storyboard"
         story = plan(config, platform, topic, spec, False if offline_only else use_llm, pack["finops"], guidance)
         scenes = story["scenes"]
@@ -191,7 +196,7 @@ def build_video_pack(
                 return _stop(pack, "speech_failed")
             pack["tts"] = {"engine": speech["engine"], "voice": spec["voice"], "rate": pace,
                            "seconds": [round(c["duration_s"], 3) for c in cues]}
-            captions = timeline(spec, scenes, cues, platform)
+            captions = timeline(spec, scenes, cues, platform, recipe=recipe)
             stage = "poster"
             cover = root / "cover.png"
             if previous_cover:
@@ -210,9 +215,11 @@ def build_video_pack(
             pack["frame_paths"] = [str(p) for p in visuals]
             stage = "bgm"
             track_path, bgm = _music(config, platform, spec, uuid.uuid4().hex)
+            if bgm["category"] != recipe["bgm_mood"]:
+                raise ValueError("music_recipe_mismatch")
             pack["bgm"] = bgm
             stage = "render"
-            movie = render(root, spec, platform, scenes, visuals, pieces, track_path, captions)
+            movie = render(root, spec, platform, scenes, visuals, pieces, track_path, captions, recipe=recipe)
         srt = root/"captions.srt"
         mix = root/"mix.wav"
         pack["tts"]["path"] = str(mix)
@@ -249,7 +256,8 @@ def _finish_pack(pack, caption_count):
     pack["qc"]["three_tracks"] = (
         draft["video_tracks"] == len(visuals) and draft["audio_tracks"] == 1 and draft["subtitle_cues"] == caption_count
     )
-    evidence = {k: pack[k] for k in ("platform", "voice", "renderer", "transitions", "bgm", "cinema", "body_visual",
+    evidence = {k: pack[k] for k in ("platform", "voice", "renderer", "transitions", "visual_recipe",
+                                     "bgm", "cinema", "body_visual",
                                      "probe", "scene_manifest", "evidence", "qc")}
     evidence["files"] = inventory(root, Path(movie["path"]))
     evidence.update(poster_score=poster["score"], audio=movie["audio"], fallback_reason=movie["fallback_reason"])
@@ -261,6 +269,7 @@ def _finish_pack(pack, caption_count):
         return _stop(pack, "failed:" + ",".join(rejected))
     receipt = dict(platform=platform, status="manual_pack_ready", mode="manual-handoff",
                    gate_passed=True, ok=True, gate_score=report["overall_score"], qc=pack["qc"],
+                   visual_recipe=pack["visual_recipe"], renderer=pack["renderer"], bgm=bgm,
                    files=[Path(movie["path"]).name, cover.name, card.name, srt.name, "script.md", "evidence/", "jianying_draft/", "cinema_evidence.json"])
     receipt_path = atomic_write_text(root/"receipt.json", json.dumps(receipt, ensure_ascii=False, indent=2))
     pack.update(receipt, receipt_path=str(receipt_path))

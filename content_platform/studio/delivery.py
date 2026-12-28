@@ -56,7 +56,7 @@ def remember(ledger: StudioLedger, detail: dict) -> None:
 def archive(config: StudioConfig, ledger: StudioLedger, *, job_id: str, platform: str,
             topic: str, title: str, status: str, gates: list[dict], files: dict[str, Path],
             date: str = "", external_id: str = "", summary: dict | None = None,
-            sync: bool = True, checks: dict | None = None) -> dict:
+            sync: bool = True, checks: dict | None = None, visual_recipe: dict | None = None) -> dict:
     from .video import VIDEO_PLATFORMS
 
     if platform not in (*DRAFTS, XHS, *VIDEO_PLATFORMS) or not re.fullmatch(r"[\w-]+", job_id):
@@ -100,10 +100,16 @@ def archive(config: StudioConfig, ledger: StudioLedger, *, job_id: str, platform
                        "draft_id": external_id, "created_at": datetime.now(CST).isoformat(timespec="seconds"), "draft_url": draft_link(platform, external_id),
                        "gates": gates, "qc": checks or {}, "paste_summary": summary or {}, "files": sorted(files),
                        "sha256": {k: _hash(folder / k) for k in files}}
+            if visual_recipe is not None:
+                receipt["visual_recipe"] = visual_recipe
+                if checks and "bgm" in checks:
+                    receipt["bgm"] = checks["bgm"]
             atomic_write_text(receipt_file, json.dumps(receipt, ensure_ascii=False, indent=2))
         receipt = json.loads(receipt_file.read_text(encoding="utf-8"))
         if (receipt["job_id"] != job_id or receipt["draft_id"] != external_id or receipt["platform"] != platform
-                or receipt["status"] != status or receipt["title"] != title):
+                or receipt["status"] != status or receipt["title"] != title
+                or receipt.get("visual_recipe") != visual_recipe
+                or (visual_recipe is not None and receipt.get("bgm") != (checks or {}).get("bgm"))):
             raise PolicyViolationError("archive identity mismatch")
         paths = {f.relative_to(folder).as_posix() for f in folder.rglob("*") if f.is_file()}
         if paths != set(files) | {"receipt.json"} or sorted(files) != receipt["files"]:
