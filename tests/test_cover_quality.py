@@ -169,7 +169,20 @@ def test_media_evidence_writer_binds_generated_cover_sha(tmp_path: Path):
     assert evidence["title"] == "VERIFY FIRST"
 
 
-def test_current_render_attempt15_cover_is_blocked():
+def test_high_complexity_cover_is_blocked(tmp_path):
+    """Run on a reproducible dense texture and also on the private incident capture when available."""
+    import random
+
+    cover = tmp_path / "busy.png"
+    Image.frombytes("L", (1080, 1920), random.Random(15).randbytes(1080 * 1920)).convert("RGB").save(cover)
+    synthetic = validate_cover(cover, _evidence(cover))
+    assert synthetic["passed"] is False
+    assert "cover_visual_complexity_too_high" in synthetic["failures"]
+    if ATTEMPT15.is_dir():
+        _check_incident_capture()
+
+
+def _check_incident_capture():
     result = validate_cover(ATTEMPT15 / "cover.png", ATTEMPT15 / "cover_evidence.json")
     assert result["passed"] is False
     assert result["status"] == "fail"

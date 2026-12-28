@@ -35,6 +35,16 @@ _XHS_FORMAT = (
     '封面需有有用且具体的短钩子和 subtitle（不超过22字）。'
     '其余四页的 bullets 依次是3条实操动作、2条读图提示、4条对照项（先两个误区再两个修正）、3条核查项。'
     '每条不超过30字，均围绕当前主题，避免重复。对照页还需要 left_title 与 right_title。'
+    '顶层 steps 是独立的流程节点列表，和卡片要点数无关。正文使用换行的 1. 2. 3. 编号步骤。'
+    '下列模板中的方括号长度固定，只替换示例文字，不增删要点。'
+    '{"titles":["题一","题二","题三"],"body":"笔记","tags":["标签一","标签二","标签三"],'
+    '"steps":["起点","中间","结果"],"cards":['
+    '{"kind":"cover","kicker":"栏","headline":"主标题","subtitle":"副标题","footer":"注"},'
+    '{"kind":"steps","kicker":"栏","headline":"操作","bullets":["动作一","动作二","动作三"],"footer":"注"},'
+    '{"kind":"diagram","kicker":"栏","headline":"流程","bullets":["提示一","提示二"],"footer":"注"},'
+    '{"kind":"comparison","kicker":"栏","headline":"对照","left_title":"误区","right_title":"修正",'
+    '"bullets":["误区一","误区二","修正一","修正二"],"footer":"注"},'
+    '{"kind":"checklist","kicker":"栏","headline":"复核","bullets":["检查一","检查二","检查三"],"footer":"注"}]}'
 )
 
 
@@ -130,7 +140,7 @@ def _rewrite(request, config, platform, pillar, topic, material, previous_bodies
     prompt = (
         f"围绕「{topic}」为 {platform} 独立创作。{book['style']}。{_STYLE[platform]}"
         f"正文必须 {minimum} 到 {maximum} 字，目标约 {(minimum + maximum) // 2} 个汉字。"
-        "标点、空白、网址不计字数。用 # 标题 开头，七个内容完整的 ## 小节，每节写足三段，每段约125汉字，"
+        "标点、空白、网址不计字数。用 # 标题 开头，七个内容完整的 ## 小节，每节三段，每段约110汉字，"
         "至少一组可执行代码、对比表或逐项排查清单。小节标题简短，切勿复用原文段落。"
         "直接返回 Markdown，不加外层围栏、HTML、图片或图片占位符。"
         f"\n参考资料：\n{material}"
@@ -169,7 +179,11 @@ def _rewrite(request, config, platform, pillar, topic, material, previous_bodies
         count = report["gates"]["depth"]["chars"]
         expand = (count < minimum and report["gates"]["depth"]["sections"] > 0
                   and all(v["passed"] for k, v in report["gates"].items() if k != "depth"))
-        feedback = "\n请重写不合格稿件。质检指出：" + "；".join(hints[:10]) + "\n上版正文：\n" + body[:4300]
+        feedback = "\n请重写不合格稿件。质检指出：" + "；".join(hints[:10])
+        if count > maximum:
+            feedback += f"必须压缩到{(minimum+maximum)//2}字，删除重复论据和次要段落。"
+        if not failures:
+            feedback += "\n上版正文：\n" + body[:4300]
     return "", "", report
 
 
@@ -207,7 +221,11 @@ def _xhs(request, config, pillar, topic, master):
         raw = request(f"围绕「{topic}」制作小红书图文。{get_playbook(XHS)['style']}。{_XHS_FORMAT}\n{master}" + feedback, structured=True)
         data = extract_json_object(raw)
         if not _check_xhs(data):
-            feedback = "\n上次卡片字段、数量或文字长度不合规。逐一核对，不要缺少顶层 steps、卡片 kicker 或 footer。"
+            feedback = "\n上次卡片字段、数量或文字长度不合规。确保有顶层 steps、卡片 kicker 和 footer。"
+            if isinstance(data, dict) and isinstance(data.get("cards"), list):
+                counts = [len(c["bullets"]) if isinstance(c, dict) and isinstance(c.get("bullets"), list)
+                          else 0 for c in data["cards"]]
+                feedback += f"上版五页的要点数为 {counts}，必须严格改成 [0,3,2,4,3]。合并同类步骤。"
             continue
         report = _review(config, XHS, pillar, data["body"], data["titles"])
         data["body"] = report["redacted_text"]
@@ -268,7 +286,11 @@ def produce_articles(config, store, bundle_dir: Path, *, topic, pillar, summary,
         master = ""
     if master:
         atomic_write_text(bundle_dir / "master_draft.md", f"# {master_title}\n\n{master}")
-        material = f"{master_title}\n{master}\n证据与限制：\n{evidence[:2400]}"
+        # Use the master as a source outline. Passing its prose verbatim encouraged near-copies.
+        outline = "\n".join(h for _, h in _chapter_starts(master))
+        details = "\n".join(re.findall(r"(?ms)^```.*?^```|^\|[^\n]+\|$|https?://[^\s]+", master))[:1800]
+        material = (f"母稿分析范围（禁止照搬章节顺序）\n{master_title}\n{outline}\n"
+                    f"可用示例及链接\n{details}\n证据与限制\n{evidence[:3000]}")
 
         def draft(platform):
             if platform == XHS:

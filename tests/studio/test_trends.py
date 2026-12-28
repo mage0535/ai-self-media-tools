@@ -25,6 +25,16 @@ class TrendsTests(unittest.TestCase):
         self.ledger = StudioLedger(self.config.db_path)
         self.addCleanup(self.ledger.close)
 
+    def test_public_probe_local_proxy_filter(self):
+        for url in ("https://name@localhost:5000", "http://example.org:5000", "http://localhost:5000/account"):
+            with patch.dict(trends.os.environ, {"HTTPS_PROXY": url}, clear=True):
+                self.assertFalse(trends._public_proxy())
+        url = "http://localhost:5000"
+        with patch.dict(trends.os.environ, {"HTTPS_PROXY": url}, clear=True):
+            self.assertEqual(trends._public_proxy(), {"HTTP_PROXY": url, "HTTPS_PROXY": url})
+        self.assertEqual(trends._video_url("bilibili", {"id": "123"}), "https://www.bilibili.com/video/av123")
+
+    @patch.dict(trends.os.environ, {}, clear=True)
     def test_public_probe_isolated_from_browser_and_configuration(self):
         tool = self.root / "yt-dlp"
         tool.touch()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import math
 import os
@@ -73,6 +74,27 @@ def _formula(text: str) -> str:
     return "demo"
 
 
+def _public_proxy() -> dict[str, str]:
+    """Forward only a password-free local egress listener, never the parent environment."""
+    for key in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
+        url = os.environ.get(key, "")
+        try:
+            parsed = urlsplit(url)
+            if (parsed.scheme not in {"http", "https"} or parsed.username is not None
+                    or parsed.password is not None or not parsed.port or parsed.query or parsed.fragment
+                    or parsed.path not in ("", "/") or not parsed.hostname):
+                continue
+            if parsed.hostname == "localhost" or ipaddress.ip_address(parsed.hostname).is_loopback:
+                return {"HTTP_PROXY": url, "HTTPS_PROXY": url}
+        except ValueError:
+            continue
+    return {}
+
+
+class _PublicVideoError(RuntimeError):
+    """Only fixed diagnostics. Do not propagate command output or media addresses."""
+
+
 def _yt_dlp(target: str, *, search: bool) -> list[dict]:
     """Skip user configuration, plugins, profiles, media downloads and stderr."""
     installed = Path(sys.executable).with_name("yt-dlp")
@@ -80,14 +102,26 @@ def _yt_dlp(target: str, *, search: bool) -> list[dict]:
     if not binary:
         raise FileNotFoundError("yt-dlp")
     args = [binary, "--ignore-config", "--no-plugin-dirs", "--no-cookies", "--no-cookies-from-browser",
-            "--no-cache-dir", "--skip-download", "--no-warnings", "--quiet", "--dump-json",
+            "--no-cache-dir", "--skip-download", "--ignore-no-formats-error", "--quiet", "--dump-json",
             "--socket-timeout", "5", "--retries", "0", "--extractor-retries", "0"]
     args.extend(["--flat-playlist", "--playlist-end", "5"] if search else ["--no-playlist"])
     with tempfile.TemporaryDirectory() as home:
+        env = {"PATH": os.defpath, "HOME": home, "LANG": "C.UTF-8"}
+        if target.startswith(("ytsearch", "https://www.youtube.com/", "https://www.tiktok.com/")):
+            env.update(_public_proxy())
         proc = subprocess.run([*args, "--", target], cwd=home, timeout=15, capture_output=True,
-                              env={"PATH": os.defpath, "HOME": home, "LANG": "C.UTF-8"}, check=False)
+                              env=env, check=False)
     if proc.returncode and not proc.stdout:
-        raise RuntimeError("public video fetch failed")
+        error = (proc.stderr or b"").lower()
+        for marker, code in ((b"http error 412", "source_rejected"), (b"http error 429", "rate_limited"),
+                             (b"unable to extract tag id", "tag_extractor_unavailable"),
+                             (b"certificate verify failed", "tls_error"), (b"sign in", "auth_required"),
+                             (b"connection reset", "connection_reset"), (b"network is unreachable", "network_unreachable")):
+            if marker in error:
+                raise _PublicVideoError(code)
+        if target.startswith("https://www.tiktok.com/tag/") and b"unable to extract" in error:
+            raise _PublicVideoError("tag_extractor_unavailable")
+        raise _PublicVideoError("public_video_unavailable")
     return [row for line in proc.stdout.splitlines() if line.strip() and isinstance(row := json.loads(line), dict)]
 
 
@@ -95,6 +129,8 @@ def _video_url(site: str, video: dict) -> str:
     identity = str(video.get("id", ""))
     if site == "youtube" and re.fullmatch(r"[-\w]{11}", identity, re.ASCII):
         return "https://www.youtube.com/watch?v=" + identity
+    if site == "bilibili" and re.fullmatch(r"[0-9]{1,20}", identity):
+        return "https://www.bilibili.com/video/av" + identity
     if site == "bilibili" and re.fullmatch(r"BV[A-Za-z0-9]{10}|av\d+", identity):
         return "https://www.bilibili.com/video/" + identity
     if site == "tiktok":
@@ -148,20 +184,24 @@ def _video(site: str, lane: str) -> dict:
     try:
         entries = _yt_dlp(query, search=True)
         entries.sort(key=lambda v: int(v.get("view_count") or 0), reverse=True)
-        choice = next((_video_url(site, row) for row in entries
-                       if _video_url(site, row) and _matches(str(row.get("title") or ""), lane)), "")
-        if not choice:
-            return {"status": "no_match"}
-        videos = _yt_dlp(choice, search=False)
-        if not videos:
-            return {"status": "empty"}
-        video = videos[0]
-        views = int(video.get("view_count") or 0)
-        title = str(video.get("title") or "")
-        tags = " ".join(str(t) for t in (video.get("tags") or [])[:20])
-        terms = _matches(title + " " + tags, lane)
-        if views < 10_000 or not terms:
-            return {"status": "below_threshold"}
+        # Bilibili's flat search records contain only numeric aid and URL. Resolve metadata
+        # before filtering by lane. Cap detail lookups, and never retry a rejected request.
+        candidates = [(url, entry) for entry in entries
+                      if (url := _video_url(site, entry)) and
+                      (not entry.get("title") or _matches(str(entry["title"]), lane))]
+        for url, entry in candidates[:3]:
+            details = _yt_dlp(url, search=False)
+            video = details[0] if details else {}
+            title = str(video.get("title") or entry.get("title") or "")
+            tags = " ".join(str(t) for t in (video.get("tags") or [])[:20])
+            terms = _matches(title + " " + tags, lane)
+            views = int(video.get("view_count") or entry.get("view_count") or 0)
+            if not title or views < 10_000 or not terms:
+                continue
+            choice = url
+            break
+        else:
+            return {"status": "below_threshold" if candidates else "no_match"}
         try:
             opening = _opening(site, video)
         except (OSError, ValueError, TypeError, AttributeError, KeyError):
@@ -169,6 +209,8 @@ def _video(site: str, lane: str) -> dict:
         return {"status": "ok" if opening else "no_caption", "views": views,
                 "formula": _formula(title), "opening": _formula(opening) if opening else "",
                 "terms": terms, "tags": _matches(tags, lane), "video": choice}
+    except _PublicVideoError as exc:
+        return {"status": "unavailable", "reason": str(exc)}
     except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError, OverflowError,
             subprocess.TimeoutExpired) as exc:
         return {"status": "unavailable", "reason": type(exc).__name__}
@@ -253,7 +295,9 @@ def collect(config, previous=None, *, offline_only=False) -> dict:
         try:
             public_data = public.result()
             radar["heat"] = _heat(public_data["items"], (previous or {}).get("heat", []))
-            radar["sources"] = public_data["source_status"]
+            radar["sources"] = list(public_data["source_status"])
+            if not config.dailyhot_base_url:
+                radar["sources"].append({"source": "dailyhot", "status": "not_configured", "count": 0})
         except (OSError, ValueError, TypeError, AttributeError, KeyError):
             radar["sources"] = [{"source": "public", "status": "unavailable", "count": 0}]
         for key, future in probes.items():

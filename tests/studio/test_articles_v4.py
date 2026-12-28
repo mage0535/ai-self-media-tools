@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from PIL import Image, ImageDraw
 
-from content_platform.studio import articles_visuals, cards, composer, diagrams, draft_media, gates, poster
+from content_platform.studio import article_panels, articles_visuals, cards, composer, diagrams, draft_media, gates, poster
 from content_platform.studio.config import PolicyViolationError, load_studio_config
 from content_platform.studio.llm import LLMResponse
 from content_platform.studio.media import inject_png_text_metadata
@@ -76,6 +76,8 @@ class ArticleTests(TestCase):
         self.images = self.enterContext(patch.object(poster, "background", side_effect=self._photo))
         self.review = self.enterContext(patch.object(poster, "review_relevance", return_value=_judgment()))
         self.enterContext(patch.object(diagrams, "render_html_batch", return_value=[_png(1)]))
+        self.render = self.enterContext(patch.object(article_panels, "render_html_batch",
+                                        side_effect=lambda items: [_png(self.render.call_count + 9, 1600, 900)]))
         client = self.enterContext(patch.object(composer, "StudioLLMClient"))
         self.complete = client.return_value.complete
 
@@ -157,9 +159,24 @@ class ArticleTests(TestCase):
         self.assertFalse(blocked["gate_passed"])
         self.assertFalse(blocked["offline_only"])
 
+    def test_technical_panel_uses_verbatim_source_and_escapes_markup(self):
+        source = "```sql\nCREATE INDEX by_key ON t(a, b);\nSELECT b FROM t WHERE a < 5;\n```\n"
+        entry = {"extracts": article_panels.extracts(source)}
+        rows = article_panels.select(entry, ["捏造结论", 2], False)
+        self.assertTrue(all(t in source for _, t in rows))
+        photo = self.cfg.workspace_dir / "photo.png"
+        photo.write_bytes(_png(3))
+        article_panels.render_panel(photo, photo.with_name("panel.png"), "范围查询", rows, False)
+        markup = self.render.call_args.args[0][0][0]
+        self.assertIn("CREATE INDEX by_key ON t(a, b);", markup)
+        self.assertIn("WHERE a &lt; 5;", markup)
+        self.assertNotIn("捏造", markup)
+
     def test_mismatch_regenerates_and_missing_observation_blocks(self):
         self.review.side_effect = [_judgment(), _judgment(False), _judgment(), _judgment()]
-        first = self._compose("juejin", _article("母稿"), _article("技术"), json.dumps(_plan()))
+        first = self._compose("juejin", _article("母稿"), _article("技术"), json.dumps(_plan()),
+                              json.dumps({"evidence": [2, 3]}))
+        self.assertIn("观察到样例对照", self.complete.call_args_list[-1].kwargs["user_prompt"])
         self.assertTrue(first["gate_passed"])
         self.assertEqual(self.images.call_count, 3)
         self.review.side_effect = [_judgment(), {"passed": True, "score": 1.0}, {"passed": True, "score": 1.0}]
