@@ -6,12 +6,14 @@ import http.client
 import io
 import json
 import math
+import os
 import re
 import subprocess
 import tempfile
 import time
 import uuid
 from collections.abc import Callable
+from fractions import Fraction
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -23,6 +25,25 @@ from .runtime import assert_in_workspace, is_loopback_host
 _TEMPLATES = Path(__file__).with_name("workflows")
 _VIDEO = "i2v_action_clip"
 _LIMIT = 16 * 1024 * 1024
+WAN_SIZE = (480, 832)
+WAN_FRAMES = 65
+WAN_FPS = 16
+
+
+def wan_steps():
+    value = os.environ.get("STUDIO_WAN_STEPS", "4")
+    if value not in {"4", "6"}:
+        raise ValueError("invalid_wan_steps")
+    return int(value)
+
+
+def wan_stream(stream, expected):
+    return (stream["codec_type"] == "video" and stream["codec_name"] == "h264"
+            and expected in (WAN_SIZE, WAN_SIZE[::-1])
+            and (stream["width"], stream["height"]) == expected
+            and int(stream["nb_frames"]) == int(stream["nb_read_frames"]) == WAN_FRAMES
+            and Fraction(stream["avg_frame_rate"]) == Fraction(stream["r_frame_rate"]) == WAN_FPS
+            and abs(float(stream["duration"]) - WAN_FRAMES / WAN_FPS) < .001)
 
 
 def _graph(kind, prompt, *, wide, seed, prefix, image="", negative_prompt=""):
@@ -39,6 +60,13 @@ def _graph(kind, prompt, *, wide, seed, prefix, image="", negative_prompt=""):
     if kind == _VIDEO:
         if not image:
             raise ValueError("missing_motion_input")
+        if ((size["width"], size["height"]) != (WAN_SIZE[::-1] if wide else WAN_SIZE)
+                or size["length"] != WAN_FRAMES or graph["17"]["inputs"]["fps"] != WAN_FPS):
+            raise ValueError("invalid_wan_template")
+        # The low-noise expert continues the same schedule without adding new noise.
+        steps = wan_steps()
+        graph["8"]["inputs"].update(steps=steps, start_at_step=0, end_at_step=steps // 2)
+        graph["16"]["inputs"].update(steps=steps, start_at_step=steps // 2, end_at_step=steps)
         graph["4"]["inputs"]["image"] = image
         graph["8"]["inputs"]["noise_seed"] = seed
         if negative_prompt:
@@ -76,9 +104,7 @@ def _check_movie(path, expected, timeout):
          "-count_frames", "-show_streams", "-of", "json", str(path)],
         capture_output=True, timeout=timeout, check=True)
     stream, = json.loads(result.stdout)["streams"]
-    if (result.stderr or stream["codec_type"] != "video" or stream["codec_name"] != "h264"
-            or (stream["width"], stream["height"]) != expected or int(stream["nb_read_frames"]) != 81
-            or not 5 <= float(stream["duration"]) <= 5.1):
+    if result.stderr or not wan_stream(stream, expected):
         raise ValueError("invalid_comfy_video")
 
 

@@ -28,13 +28,17 @@ class KeyframeRelevanceTests(TestCase):
             verdict = dict(score=score, image_observed=observed, observed_subject="cup",
                            topic_relation="A cup on the desk.", reason="The subject is clearly visible.")
             # Stub only the vision transport. Use the actual 0..1 validator and relevance gate.
-            with patch.object(poster, "_visual", return_value=verdict):
-                frames = video._keyframes(gpu.config, root, "tiktok", "Cup", [scene], gpu)
+            with patch.object(poster, "_visual", return_value=verdict), patch.object(video.director, "check_start_pose", return_value=True):
+                frame = video._action_frame(gpu.config, root, "tiktok", "Cup", [scene], gpu, 0, 0, {}, 1)
             self.assertEqual(scene["relevance"], score)
             with patch.object(shoot, "review_motion", return_value={"passed": True, "score": 9}):
-                self.assertEqual(shoot.directed_clips(gpu, pack, frames), (1, 9))
+                pack["scenes"].append(dict(scene, scene=2))
+                film = shoot.Film(pack, None)
+                film.frames[0] = frame
+                self.assertFalse(shoot._attempt(gpu, film, 0, 0, ""))
+                self.assertEqual(film.accepted[0][1]["score"], 9)
             gpu.motion.assert_called_once()
-            self.assertEqual(gpu.motion.call_args.args[1], frames[0])
+            self.assertEqual(gpu.motion.call_args.args[1], frame)
 
     def test_qualified_frames_reach_i2v(self):
         for score in (.85, 1.0):
@@ -42,7 +46,7 @@ class KeyframeRelevanceTests(TestCase):
                 self.exercise(score)
 
     def test_lower_scores_invalid_scale_and_unobserved_frames_are_rejected(self):
-        for score, error in ((.84, "unverified_keyframe"), (8.5, "score_out_of_range_or_nonfinite")):
+        for score, error in ((.84, "keyframe_relevance_low"), (8.5, "score_out_of_range_or_nonfinite")):
             with self.subTest(score=score), self.assertRaisesRegex(ValueError, error):
                 self.exercise(score)
         with self.assertRaisesRegex(ValueError, "actual_pixels_not_observed"):

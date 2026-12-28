@@ -1,64 +1,156 @@
-"""Generate a complete motion set before attaching any clip to the edit."""
-import math
-import subprocess
+"""Schedule two physical actions per film. No duration-driven continuation."""
+from __future__ import annotations
+
+import time
+from collections import deque
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from .cinema_render import motion_seconds
-from .director import motion_for_part
+from . import gpu_worker
 from .gates import EnterprisePIIGate, PlatformComplianceGate
-from .motion_review import review_motion
-from .runtime import atomic_write_bytes
+from .motion_review import _digest, review_motion
 
 
-def _next_frame(clip):
-    # At 16 fps the last frame starts 62.5 ms before EOF. Reverse only the
-    # decoded tail so the continuation gets the exact last frame at native size.
-    result = subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-xerror", "-sseof", "-0.5",
-                             "-i", str(clip), "-vf", "reverse", "-frames:v", "1",
-                             "-c:v", "png", "-f", "image2pipe", "-"],
-                            timeout=15, check=True, capture_output=True)
-    if not result.stdout.startswith(b"\x89PNG"):
-        raise ValueError("missing_end_frame")
-    return atomic_write_bytes(clip.with_suffix(".end.png"), result.stdout)
+@dataclass
+class Film:
+    pack: dict
+    draw: object
+    frames: dict = field(default_factory=dict)
+    accepted: dict = field(default_factory=dict)
+    seconds: float = 0
+    images: int = 0
+    error: str = ""
+    complete: bool = False
+
+    def __post_init__(self):
+        self.actions = [i for i, scene in enumerate(self.pack["scenes"]) if scene["i2v"]]
+        if len(self.actions) != 2:
+            raise ValueError("motion_quota")
+        self.root = Path(self.pack["pack_dir"]) / "motion"
+        self.root.mkdir()
+
+    def result(self):
+        if self.error or len(self.accepted) != 2:
+            raise ValueError(self.error or "motion_rejected")
+        for i, (path, proof) in self.accepted.items():
+            self.pack["scenes"][i].update(motion_paths=[str(path)], motion_reviews=[proof])
+        return 2, min(p["score"] for _, p in self.accepted.values())
 
 
-def directed_clips(gpu, pack, frames):
-    scenes, recipe = pack["scenes"], pack["visual_recipe"]
-    folder = Path(pack["pack_dir"]) / "motion"
-    folder.mkdir()
-    pending = []
-    for i, (scene, keyframe) in enumerate(zip(scenes, frames, strict=True)):
-        if not scene["i2v"]:
-            continue
-        count = math.ceil(motion_seconds(scenes, recipe, i) / 5)
-        source = keyframe
-        clips, reviews = [], []
-        for part in range(count):
-            path = folder / f"shot_{i + 1:02d}_{part + 1:02d}.mp4"
-            initial = motion_for_part(scene, part, count)
-            direction = initial
-            for attempt in range(3):
-                gpu.motion(direction, source, path, wide=pack["aspect"] == "16:9",
-                           seed=(i + 1) * 10000 + part * 10 + attempt,
-                           negative_prompt=scene["negative_prompt"])
-                proof = review_motion(gpu.config, path, {**scene, "motion_prompt": direction})
-                if proof["passed"] and 8.5 <= proof["score"] <= 10:
-                    proof["retries"] = attempt
-                    proof.pop("feedback", None)
-                    reviews.append(proof)
-                    clips.append(str(path))
-                    break
-                feedback = proof.get("feedback", "")
-                if (not feedback or not EnterprisePIIGate(gpu.config.pii_blocklist_file).audit(feedback).passed
-                        or not PlatformComplianceGate().audit(feedback).passed):
-                    raise ValueError("motion_rejected")
-                direction = initial + " Correct the physical action only: " + feedback[:240]
+def _attempt(gpu, film, index, number, feedback):
+    scene = film.pack["scenes"][index]
+    source = film.frames[index]
+    path = film.root / f"shot_{index+1:02d}_take_{number:02d}.mp4"
+    direction = scene["motion_prompt"]
+    if feedback:
+        direction += " Correct this same action only: " + feedback
+    def verify_source():
+        if (scene.get("start_pose_verified") is not True or source.resolve() != source
+                or _digest(source) != scene.get("start_frame_sha256")):
+            raise ValueError("unverified_keyframe")
+
+    verify_source()
+    gpu.motion(direction, source, path, wide=film.pack["aspect"] == "16:9",
+               seed=(index+1)*10000 + number, negative_prompt=scene["negative_prompt"])
+    verify_source()
+    # Never append generation feedback to the frozen review brief. Reuse the
+    # exact artifact for a transport retry. An actual veto cannot be resampled.
+    proof = review_motion(gpu.config, path, scene)
+    if proof.get("error") == "motion_review_unavailable":
+        proof = review_motion(gpu.config, path, scene)
+    if proof.get("error"):
+        raise ValueError("motion_review_failed")
+    if proof["passed"] is True and 8.5 <= proof["score"] <= 10:
+        proof["retries"] = number
+        proof.pop("feedback", None)
+        film.accepted[index] = path, proof
+        return ""
+    tip = proof.get("feedback")
+    if (not isinstance(tip, str) or not tip.strip()
+            or not EnterprisePIIGate(gpu.config.pii_blocklist_file).audit(tip).passed
+            or not PlatformComplianceGate().audit(tip).passed):
+        raise ValueError("motion_rejected")
+    return tip[:240]
+
+
+def run_rounds(gpu, films):
+    """Reserve the first pass for every account before spending global retries."""
+    actions = [(film, film.actions[slot]) for slot in range(2) for film in films]
+    missing = {(id(f), i) for f, i in actions}
+    pending = missing.copy()
+    retries = 4
+    budget = gpu_worker.RenderBudget(gpu)
+
+    def execute(kind, film, index, number, feedback):
+        nonlocal retries
+        key = (id(film), index)
+        if number:
+            if not retries or number > 2:
+                film.error = "motion_rejected" if kind == "motion" else "keyframe_pose_rejected"
+                return
+            retries -= 1
+        live = {id(f) for f in films if not f.error}
+        def needed(items):
+            return sum(owner in live for owner, _ in items)
+
+        if not budget.admit(needed(missing), needed(pending), kind, extra=bool(number)):
+            # Do not let an optional redraw consume another account's first pass.
+            if number and budget.admit(needed(missing), needed(pending), kind, extra=False):
+                film.error = "gpu_budget_exhausted"
+                return
+            raise gpu_worker.Unavailable("gpu_budget_exhausted")
+        start = time.monotonic()
+        count = gpu.images
+        try:
+            if kind == "image":
+                missing.discard(key)
+                try:
+                    frame = film.draw(gpu, index, number, film.frames)
+                except ValueError as exc:
+                    if str(exc) == "keyframe_relevance_low":
+                        return "relevance"
+                    raise
+                if frame is None:
+                    return "pose"
+                film.frames[index] = frame
             else:
-                raise ValueError("motion_rejected")
-            if part + 1 < count:
-                source = _next_frame(path)
-        pending.append((scene, clips, reviews))
-    score = min(r["score"] for _, _, results in pending for r in results)
-    for scene, paths, reviews in pending:
-        scene.update(motion_paths=paths, motion_reviews=reviews)
-    return len(pending), score
+                pending.discard(key)
+                return _attempt(gpu, film, index, number, feedback)
+        except gpu_worker.Unavailable:
+            raise
+        except Exception as exc:
+            code = str(exc) if isinstance(exc, ValueError) else ""
+            film.error = code if code in {"motion_review_failed", "motion_rejected", "keyframe_pose_rejected",
+                                           "unverified_keyframe", "empty_keyframe"} else "motion_unavailable"
+        finally:
+            elapsed = time.monotonic() - start
+            budget.record(kind, elapsed)
+            film.seconds += elapsed
+            film.images += gpu.images - count
+
+    try:
+        if not gpu.client:
+            raise gpu_worker.Unavailable(gpu.reason or "motion_unavailable")
+        used = {}
+        for kind in ("image", "motion"):
+            queue = deque((film, index, 0, "") for film, index in actions)
+            while queue:
+                film, index, number, feedback = queue.popleft()
+                if film.error:
+                    continue
+                key = id(film), index
+                if number:
+                    if used.get(key, 0) >= 2:
+                        film.error = "keyframe_pose_rejected" if kind == "image" else "motion_rejected"
+                        continue
+                    used[key] = used.get(key, 0) + 1
+                note = execute(kind, film, index, number, feedback)
+                if note:
+                    queue.append((film, index, number+1, note))
+    except gpu_worker.Unavailable as exc:
+        for film in films:
+            if not film.error and len(film.accepted) != 2:
+                film.error = gpu.reason or str(exc)
+    finally:
+        for film in films:
+            film.complete = True

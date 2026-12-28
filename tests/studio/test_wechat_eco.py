@@ -19,6 +19,8 @@ class WechatFollowTests(unittest.TestCase):
         space = tempfile.TemporaryDirectory()
         self.addCleanup(space.cleanup)
         root = Path(space.name)
+        # These tests isolate upload and pixel integrity. Decoding is exercised separately.
+        self.enterContext(patch.object(draft_media, "_qr_target", return_value="fixture-destination"))
         self.card = root / "portrait.jpg"
         poster = Image.new("RGB", (380, 560), "white")
         ImageDraw.Draw(poster).ellipse((70, 180, 300, 410), fill="navy")
@@ -162,6 +164,24 @@ class WechatFollowTests(unittest.TestCase):
         self.assertEqual(result["external_id"], "wechat:sample")
         self.assertEqual(self.calls, ["token", "draft/add", "draft/get", "draft/get"])
         wait.assert_called_once()
+
+    @patch.object(publishers.time, "sleep")
+    def test_saved_handle_recovers_by_readback_without_a_second_write(self, wait):
+        saved = {}
+
+        def checkpoint(identifier, urls, **fields):
+            saved.update(id=identifier, urls=urls, **fields)
+
+        args = self.cfg, "操作核查", self.html, self.text, self.cover, self.images
+        with patch.object(publishers, "verify_remote", side_effect=ConnectionError()):
+            first = publishers._push_wechat_live_draft(*args, checkpoint=checkpoint)
+        self.assertFalse(first["ok"])
+        self.assertEqual(saved["id"], "wechat:sample")
+        restored = publishers._push_wechat_live_draft(*args, resume=saved)
+        self.assertEqual(restored["status"], "draft_saved")
+        self.assertEqual(self.calls.count("draft/add"), 1)
+        self.assertEqual(self.calls.count("draft/get"), 3)
+        self.assertEqual(len(self.uploads), 5)
 
     def test_wide_card_upload_uses_a_private_display_copy_and_preserves_exact_comparison(self):
         fixture = Image.new("RGB", (1088, 1694), "white")

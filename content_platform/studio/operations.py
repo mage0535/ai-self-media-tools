@@ -124,7 +124,7 @@ def video_delivery(config, ledger, *, topic, platform="douyin_pet", sync_onedriv
 def _deliver_video(config, ledger, pack, topic, platform, sync_onedrive):
     if (pack.get("ok") and getattr(config, "require_wan_motion", False)
             and (pack.get("render_backend") != "digital_24g_wan22"
-                 or type(pack.get("i2v_shots_count")) is not int or pack["i2v_shots_count"] <= 0
+                 or type(pack.get("i2v_shots_count")) is not int or pack["i2v_shots_count"] != 2
                  or type(pack.get("vlm_motion_score")) not in (int, float)
                  or not 8.5 <= pack["vlm_motion_score"] <= 10)):
         pack.update(ok=False, gate_passed=False, gate_score=0, status="blocked", error="wan_motion_required",
@@ -197,6 +197,77 @@ def _annotate(ledger, job_id, slot):
     return []
 
 
+def _preflight(config, platforms):
+    """Read-only checks. Never create a draft, a remote folder or a GPU lease here."""
+    import os
+    import shutil
+    import subprocess
+
+    from PIL import Image
+    from . import publishers
+    from .cinema_render import official_qr
+    from .comfy_client import wan_steps
+    from .config import delivery_remote
+    from .draft_media import _qr_target
+    from .ledger import collect_cookie_warnings
+    from .poster import vision_route
+
+    if not config.draft_only or config.xiaohongshu_publish_mode != "manual-handoff":
+        return "delivery_policy"
+    try:
+        wan_steps()
+    except ValueError:
+        return "invalid_wan_steps"
+    try:
+        if "wechat" in platforms:
+            if not publishers._wechat_qr_hash(config):
+                return "channels_code_missing"
+            with Image.open(config.shipinhao_qr_file) as original:
+                if not _qr_target(original):
+                    return "channels_code_unreadable"
+    except Exception:
+        return "channels_code_unreadable"
+    try:
+        if "shipinhao" in platforms and not _qr_target(official_qr(config.wechat_mp_qr_file)):
+            return "official_code_unreadable"
+    except Exception:
+        return "official_code_unreadable"
+    if not config.workspace_dir.is_dir() or not os.access(config.workspace_dir, os.W_OK):
+        return "workspace_unavailable"
+    package = Path(os.getenv("STUDIO_REMOTION_DIR") or Path(__file__).resolve().parents[2] / "remotion_studio")
+    browser = shutil.which("chromium") or shutil.which("google-chrome") or os.getenv("STUDIO_CHROMIUM")
+    if (not browser or not os.access(browser, os.X_OK)
+            or not os.access(package / "node_modules/.bin/remotion", os.X_OK)
+            or not (package / "index.jsx").is_file()):
+        return "remotion_unavailable"
+    try:
+        vision_route(config)
+    except (ValueError, TypeError, KeyError):
+        return "vision_unavailable"
+    if not all(shutil.which(name) for name in ("ffprobe", "ffmpeg", "rclone", "node")):
+        return "delivery_dependencies"
+    if platforms.intersection({"zhihu", "juejin"}):
+        health = collect_cookie_warnings(config, include_all=True)
+        valid = {row["platform"] for row in health["items"] if row["days_left"] > 0}
+        for platform in platforms.intersection({"zhihu", "juejin"}):
+            if platform not in valid or not all(publishers._resolve_cookie_storage(config, platform)):
+                return "draft_access_unavailable"
+    if "wechat" in platforms and not publishers.check_wechat_token_health(config).get("ok"):
+        return "wechat_access_unavailable"
+    try:
+        remote = delivery_remote(config.rclone_remote)
+        if not remote:
+            return "archive_unavailable"
+        options = ["--config", str(config.rclone_config)] if config.rclone_config else []
+        probe = subprocess.run(["rclone", *options, "lsjson", remote, "--stat", "--retries", "1"],
+                               capture_output=True, timeout=30)
+        if probe.returncode or json.loads(probe.stdout).get("IsDir") is not True:
+            return "archive_unavailable"
+    except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
+        return "archive_unavailable"
+    return ""
+
+
 def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True) -> dict:
     if scope not in ("today", "all"):
         raise ValueError("unknown scope")
@@ -220,6 +291,18 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True) -> di
             idea = next(item for item in strategy["topic_pool"] if item["pillar"] == pillar)
             slots.append({**idea, **strategy["styles"][pillar], "platform": platform, "time": ""})
     deferred = config.gpu_mode == "auto"
+
+    strict_batch = deferred and scope == "all"
+    if scope == "all" and (deferred or getattr(config, "require_wan_motion", False)):
+        from dataclasses import replace
+        config = replace(config, require_wan_motion=True)
+        problem = (_preflight(config, {slot["platform"] for slot in slots})
+                   if deferred else "wan_motion_required")
+        if problem:
+            items = [dict(platform=s["platform"], time=s["time"], ok=False,
+                          status="blocked", error=problem) for s in slots]
+            return dict(ok=False, scope=scope, strategy_version=strategy["version"],
+                        total=len(items), succeeded=0, items=items, error=problem)
 
     def prepare_slot(slot):
         platform = slot["platform"]
@@ -256,6 +339,20 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True) -> di
         prepared = list(map(prepare_slot, slots))
     items = [entry[0] for entry in prepared]
     jobs = [entry for entry in prepared if entry[-1] is not None]
+    if strict_batch and (len(jobs) != len(items) or any(not job[-1].ready for job in jobs)):
+        # A rejected plan completes its generator without requesting a session.
+        # Close the other generators (and temporary audio) before returning.
+        for item, _, _, work in prepared:
+            if work is None:
+                continue
+            result = work.result or {}
+            item.update(status="blocked", error=result.get("error") or (
+                "batch_preflight_failed" if work.ready else "content_gate_failed"))
+            if result.get("storyboard_issues"):
+                item["storyboard_issues"] = result["storyboard_issues"]
+            work.close()
+        return dict(ok=False, scope=scope, strategy_version=strategy["version"],
+                    total=len(items), succeeded=0, items=items, error="batch_preflight_failed")
     if deferred:
         # A strict motion batch should spend its limited window on video first.
         # Preserve the calendar and reporting order, including on partial failure.

@@ -48,7 +48,8 @@ class StrictBatchTests(TestCase):
             events.append(("deliver", platform))
             return dict(job_id=platform, ok=True, archive_status="verified")
 
-        with (patch.object(operations, "build_video_pack",
+        with (patch.object(operations, "_preflight", return_value=""),
+              patch.object(operations, "build_video_pack",
                            side_effect=lambda cfg, **kw: production.Production(stages(kw["platform"]))),
               patch.object(operations, "compose_master_and_adaptations",
                            side_effect=lambda cfg, **kw: production.Production(stages(kw["platforms"][0]))),
@@ -76,8 +77,9 @@ class StrictBatchTests(TestCase):
             with (self.subTest(reason=reason),
                   patch.object(video, "synthesize_tts_segments", return_value=(speech, cues)),
                   patch.object(video, "_backgrounds") as fallback, patch.object(video, "render") as render,
-                  patch.object(video, "_keyframes", return_value=[]),
-                  patch.object(shoot, "directed_clips", side_effect=ValueError("motion_rejected")),
+                  patch.object(video, "_music", return_value=(None, {"category":"tech_pulse", "bgm_match_reason":"ok"})),
+                  patch.object(video, "_action_frame", side_effect=ValueError("motion_rejected")),
+                  patch.object(shoot, "review_motion", return_value={"passed": False}),
                   patch.object(poster, "create_poster") as cover):
                 def art(*args, **kwargs):
                     args[-1].touch()
@@ -86,7 +88,8 @@ class StrictBatchTests(TestCase):
                 cover.side_effect = art
                 work = video.build_video_pack(self.cfg, platform="douyin_ai", topic=topic, _defer=True)
                 self.assertTrue(work.ready)
-                work.generate(SimpleNamespace(client=available, reason="" if available else reason, images=0))
+                work.generate(SimpleNamespace(client=available, reason="" if available else reason, images=0,
+                                                  motion=lambda *a, **kw: None, config=self.cfg))
                 pack = work.finish()
                 self.assertFalse(pack["ok"])
                 self.assertFalse(pack["gate_passed"])

@@ -89,6 +89,9 @@ class ArticleTests(TestCase):
         output.write_bytes(_png(0, book["width"], book["height"]))
         receipt = dict(path=str(output), passed=True, score=9.0, width=book["width"], height=book["height"],
                        platform=platform, model="gpt-6.2-sol", attempts=[{"score": 9.0}], image_observed=True,
+                       relevant=True, title_readable=True, score_passed=True,
+                       checks=dict(score_passed=True, image_observed=True, relevant=True, title_readable=True,
+                                   local_quality_passed=True, review_available=True),
                        quality={"passed": True, "failures": []},
                        dimensions=dict.fromkeys(("composition", "lighting", "typography", "integrity"), 9.0),
                        sha256=hashlib.sha256(output.read_bytes()).hexdigest())

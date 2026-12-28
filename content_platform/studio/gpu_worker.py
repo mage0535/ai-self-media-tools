@@ -105,6 +105,39 @@ def _foreign(directory, own):
     return False
 
 
+class RenderBudget:
+    """Keep time for admission release and every pending first pass.
+
+    Cold estimates are planning values, never a substitute for the watchdog.
+    Samples include review, transfer and controller checks, not just sampling.
+    """
+    def __init__(self, session):
+        self.session = session
+        self.observed = {"image": [], "motion": []}
+
+    def record(self, kind, elapsed):
+        self.observed[kind].append(elapsed)
+
+    def estimate(self, kind):
+        samples = self.observed[kind]
+        if not samples:
+            return 42 if kind == "image" else 95
+        if len(samples) == 1:
+            # The first job includes a cold model load. Do not bill this
+            # one-off delay to thirteen more jobs before a warm observation.
+            return min(samples[0], 42 if kind == "image" else 95)
+        warm = samples[1:][-6:]
+        return max(1, sum(warm) / len(warm))
+
+    def admit(self, frames, motions, kind, *, extra):
+        if not isinstance(self.session, Session):
+            return True
+        needed = frames * self.estimate("image") + motions * self.estimate("motion")
+        if extra:
+            needed += self.estimate(kind)
+        return self.session._live() >= needed + 60
+
+
 class Session:
     def __init__(self, config):
         self.config = config
@@ -142,7 +175,8 @@ class Session:
             self.acquired = time.time()
             self.deadline = self.started + budget
             payload = dict(owner="studio", pid=os.getpid(), lease_id=self.lease_id,
-                           started_at=self.acquired, deadline=self.acquired + budget)
+                           started_at=self.acquired, deadline=self.acquired + budget,
+                           monotonic_deadline=self.deadline)
             stream.truncate(0)
             stream.write(json.dumps(payload).encode())
             stream.flush()
@@ -248,7 +282,12 @@ class Session:
     def _render(self, render, *args, **kwargs):
         try:
             result = render(*args, **kwargs)
-        except Exception:
+        except Exception as exc:
+            if isinstance(exc, RuntimeError) and str(exc) in (
+                    "comfy_render_failed", "unsupported_comfy_version", "comfy_prompt_rejected"):
+                self.reason = "motion_unavailable"
+                self.stop.set()
+                raise Unavailable(self.reason) from None
             if time.monotonic() >= self.deadline:
                 self.reason = "gpu_batch_timeout_capped"
                 self.stop.set()
@@ -309,7 +348,9 @@ class Session:
                 self._control("reserve", {b"exclusive"}, timeout=min(left, 150))
                 self.check()
                 from .comfy_client import ComfyClient
-                self.client = ComfyClient(cfg, deadline=self.deadline, cancelled=self.stop.is_set,
+                # Stop issuing remote work before the physical lease deadline.
+                reserve = min(60, budget * .2)
+                self.client = ComfyClient(cfg, deadline=self.deadline - reserve, cancelled=self.stop.is_set,
                                           on_uncertain=self._uncertain)
                 return
             self.stop.wait(2)

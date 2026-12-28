@@ -1,10 +1,10 @@
 # AI Self-Media Tools
 
-[English](README.en.md) | 当前版本 `5.0.1` | [连续开发与交接文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md) · [Continuous Dev (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md)
+[English](README.en.md) | 当前版本 `5.0.2` | [连续开发与交接文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md) · [Continuous Dev (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md)
 
-Studio v5.0.1 为 11 个账号分别生成图文或视频。通过 MCP 和私有管理台查看选题、执行排期、审核内容并核对交付。工作区使用 SQLite 记录策略版本、任务和回执。
+Studio v5.0.2 为 11 个账号分别生成图文或视频。通过 MCP 和私有管理台查看选题、执行排期、审核内容并核对交付。工作区使用 SQLite 记录策略版本、任务和回执。
 
-## Studio v5.0.1 快速入口
+## Studio v5.0.2 快速入口
 
 - 本地先运行下方测试，再阅读 [操作指南](skills/studio-ops/SKILL.md) 和 [双语交接说明](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)。离线样例只能用来验证流程，不能用于正式交付。
 - `python -m content_platform.studio.cli strategy` 查看当前排期。周一自动复盘结合自有表现、公开热度和同赛道样本。竞品采集禁止使用发布账号会话。
@@ -14,14 +14,14 @@ Studio v5.0.1 为 11 个账号分别生成图文或视频。通过 MCP 和私有
 
 ## 共享显卡与动态视频
 
-v5.0.1 保留 16 个 MCP 工具、七套账号模板、微信互导和题材选曲。共享显卡默认关闭。启用 `STUDIO_GPU_MODE=auto` 前，所有使用同一卡的入口必须遵守同一个 `STUDIO_GPU_ADMISSION_LOCK` 文件锁。关机监控仍需独立租约。
+v5.0.2 保留 16 个 MCP 工具、七套账号模板、微信互导和题材选曲。共享显卡默认关闭。启用 `STUDIO_GPU_MODE=auto` 前，所有使用同一卡的入口必须遵守同一个 `STUDIO_GPU_ADMISSION_LOCK` 文件锁。关机监控仍需独立租约。
 
 - 单批从取得锁开始最多 45 分钟，较短的预算优先。控制器在目标盘可用空间低于 5 GiB 时拒绝写入。结束、异常和超时均应清理本批临时制品，释放锁与租约，另行核实关机。
-- 真实动态验收只为该次工作流设置 `STUDIO_REQUIRE_WAN_MOTION=true`。用 `studio_run_workflow` 提交一次 `scope=all`，跟踪原编号。视频未取得经审片的真实动作镜头就阻断交付。常规模式仍允许按原门禁制作备用版本。
+- 开启共享算力后，`scope=all` 强制每号两镜，不接受静态回退。OpenMausBot 实测前先核对权限与两张可独立解码的互导图码。`channels_code_unreadable` 表示视频号目标未确认，禁止直接重投。部署和离线回归不代表真实生成验收通过。
 - 如另获整批重试授权，先为草稿平台换题。仅在新进程用 `STUDIO_EXCLUDE_DRAFT_JOBS` 指定上一批已有草稿或回执不明的图文任务号，多个编号用逗号分开。上传前核对原件、意图、标题和正文。旧稿无法验证、标题相同或正文五字符片段重合达到较短稿的 80% 时停止该平台写入。保留两次记录，分别核账。
 - “本月 GPU 算力”按北京时间合并已确认的开关机区间，每小时按 2.05 元估算。使用 `STUDIO_GPU_BILLING_PATH` 接入私有记录。缺失、未闭合或无效记录须先核查，实际费用以供应方账单为准。
 
-- 导演按五幕拆分关键帧与动作指令。每个动态片段均需首、中、尾三帧审查。任一维度低于 8.5 分时不得采用该片段。
+- 七号共 14 个动作区段。先生成首帧，再按账号轮转两轮。默认 `STUDIO_WAN_STEPS=4`，6 仅用于对照。每段 65 帧、16 fps，原生分辨率审查第 0、32、64 帧，三项均须至少 8.5，布尔项全部通过。全批最多重绘四次，每镜不超过两次。
 - 在管理台总览和交付详情核对实际渲染后端、动态镜头数、审片分、降级原因和分摊费用估算。只有 `digital_24g_wan22` 标识经审片的动态制作。回退成片仍须通过原有全部门禁。
 - 参阅[部署与验收说明](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)配置独立 Linux 服务、核对模型许可和真实开关机记录。离线测试不能证明目标机器已完成 ComfyUI 出片或自动关机。
 
@@ -95,7 +95,7 @@ python -m content_platform.studio.cli serve
 
 ## 旧版工具箱参考
 
-以下通用工具、渠道表、绑定与夜间任务示例保留旧版开发背景，部分发布模式已过时。Studio v5.0.1 应按上方 11 账号表及操作指南执行，禁止调用旧版自动发布或上传脚本。
+以下通用工具、渠道表、绑定与夜间任务示例保留旧版开发背景，部分发布模式已过时。Studio v5.0.2 应按上方 11 账号表及操作指南执行，禁止调用旧版自动发布或上传脚本。
 
 ## 适合解决什么问题
 

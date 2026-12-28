@@ -193,6 +193,7 @@ const gpuReason={off:'算力卡已停用',budget:'未分配算力预算',not_con
  gpu_batch_timeout_capped:'达到单批算力时长上限',disk_low:'算力卡可用空间不足 5 GiB',
  admission_busy:'数字人或其他批次正在使用显卡',admission_lost:'已失去显卡独占权限',
  gpu_cleanup_failed:'算力卡临时文件清理失败',control_release:'算力卡释放状态待确认',
+ gpu_budget_exhausted:'剩余时间不足，已保留清理时间',keyframe_pose_rejected:'起始姿态未通过',
  t2i_unavailable:'GPU 生图不可用',comfy_cancel_unconfirmed:'尚未确认推理任务已取消'};
 const gpuNote='按分摊工作时长估算，每小时 ¥2.05，不含空闲关机等待。实际费用以云账单为准。';
 function gpuStats(data){

@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import uuid
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -112,11 +113,13 @@ def export_jianying_draft(
             # uses its spoken interval, so the handle never extends the timeline.
             probe = subprocess.run(
                 ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-select_streams", "v:0",
-                 "-show_entries", "stream=width,height,duration", "-of", "json", str(root / path)],
+                 "-show_entries", "stream=width,height,duration,avg_frame_rate,nb_frames", "-of", "json", str(root / path)],
                 capture_output=True, timeout=20, check=True)
             stream, = json.loads(probe.stdout)["streams"]
             available = round(float(stream["duration"]) * 1_000_000)
-            if available + 1 < duration or (stream["width"], stream["height"]) != (width, height):
+            if (available + 1 < duration or (stream["width"], stream["height"]) != (width, height)
+                    or Fraction(stream["avg_frame_rate"]) != fps
+                    or abs(int(stream["nb_frames"]) * 1_000_000 / fps - available) > 1):
                 raise ValueError("incompatible draft video")
         materials["videos"].append({
             "id": material_id, "type": kind, "path": path, "width": width, "height": height,

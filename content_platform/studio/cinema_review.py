@@ -98,9 +98,55 @@ def _action_evidence(scene, index):
             for j, proof in enumerate(scene["motion_reviews"])]
 
 
+def _visible_tail(master, source, scene, account):
+    """Check the last Wan frame against the finished master after grading, transitions and graphics."""
+    import io
+    from fractions import Fraction
+    from PIL import Image, ImageChops, ImageStat
+    from .cinema_render import FPS, _GRADES, _fit_action
+    from .comfy_client import WAN_FRAMES
+
+    window = scene["motion_window"]
+    index = round(scene["start_s"] * FPS) + window["tail_frame"]
+    # Regions inside each template's subject aperture, clear of caption and title bars.
+    left, top, right, bottom = {
+        "bilibili": (.37, .22, .90, .68), "douyin_pet": (.14, .22, .86, .56),
+        "shipinhao": (.13, .29, .87, .45), "douyin_ai": (.12, .45, .88, .59),
+        "youtube_shorts": (.12, .32, .88, .52),
+    }.get(account, (.12, .35, .88, .56))
+    probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                            "stream=avg_frame_rate,r_frame_rate,width,height", "-of", "json", str(master)],
+                           capture_output=True, timeout=20, check=True)
+    info, = json.loads(probe.stdout)["streams"]
+    if Fraction(info["avg_frame_rate"]) != FPS or Fraction(info["r_frame_rate"]) != FPS:
+        raise ValueError("master_tail_timing")
+    width, height = info["width"], info["height"]
+    roi = (round(width*left), round(height*top), round(width*right), round(height*bottom))
+
+    def crop(path, frame, filters=""):
+        decoded = subprocess.run(
+            ["ffmpeg", "-v", "error", "-nostdin", "-xerror", "-threads", "2", "-protocol_whitelist", "file",
+             "-f", "mov", "-i", str(path), "-filter_threads", "1",
+             "-vf", f"trim=start_frame={frame}:end_frame={frame+1},setpts=PTS-STARTPTS{filters}",
+             "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-"],
+            check=True, capture_output=True, timeout=60)
+        with Image.open(io.BytesIO(decoded.stdout), formats=("PNG",)) as image:
+            if image.size != (width, height):
+                raise ValueError("master_tail_decode")
+            return image.crop(roi).convert("RGB")
+
+    filters = f",{_fit_action(width, height)},format=yuv444p,{_GRADES[account]},format=yuv420p"
+    expected = crop(source, WAN_FRAMES - 1, filters)
+    displayed = crop(master, index)
+    error = sum(ImageStat.Stat(ImageChops.difference(expected, displayed)).mean) / 3
+    if error > 12 or ImageStat.Stat(displayed.convert("L")).stddev[0] < 4:
+        raise ValueError("master_tail_not_visible")
+    return dict(source_frame=WAN_FRAMES-1, master_frame=index, mean_error=round(error, 3), visible=True)
+
+
 def _verify_action_clips(root, pack, record, draft):
     """Bind accepted sources, their contact sheets, and the edited JianYing assets to the master."""
-    from .cinema_render import motion_seconds
+    from .cinema_render import FPS, motion_seconds, motion_window
     from .motion_review import approved_clips, motion_indices
 
     platform = pack["platform"]
@@ -115,14 +161,23 @@ def _verify_action_clips(root, pack, record, draft):
     if not indices:
         return True
     expected = len(scenes) + int(platform == "shipinhao")
-    if len(shots) != len(scenes) or len(segments) != expected or len(materials) != expected:
+    if (len(shots) != len(scenes) or len(segments) != expected or len(materials) != expected
+            or draft["fps"] != FPS or abs(draft["duration"] - scenes[-1]["end_s"] * 1e6) > 1):
         return False
     used = set()
     for i in indices:
         scene, shot, media, segment = scenes[i], shots[i], materials[i], segments[i]
+        keyframe = Path(pack["frame_paths"][i])
+        if (scene.get("start_pose_verified") is not True or keyframe.parent != root / "keyframes"
+                or keyframe.resolve() != keyframe or not keyframe.is_file()
+                or digest(keyframe) != scene.get("start_frame_sha256")):
+            return False
         sources = approved_clips(root, scene, platform == "bilibili")
         duration = motion_seconds(scenes, record["visual_recipe"], i)
-        if (len(sources) != math.ceil(duration / 5) or shot["narration"] != scene["narration"]
+        if (len(sources) != 1 or shot["narration"] != scene["narration"]
+                or scene["motion_window"] != motion_window(scene, record["visual_recipe"], i)
+                or shot["motion"]["window"] != scene["motion_window"]
+                or shot["motion"]["tail"] != _visible_tail(pack["video"]["path"], sources[0], scene, platform)
                 or shot["motion"]["clips"] != _action_evidence(scene, i)):
             return False
         for clip in shot["motion"]["clips"]:
@@ -136,6 +191,8 @@ def _verify_action_clips(root, pack, record, draft):
                 or ref != Path(f"assets/scene_{i+1:02d}.mp4")
                 or record["files"].get("jianying_draft/" + ref.as_posix()) != shot["asset"]["sha256"]
                 or segment["material_id"] != media["id"] or segment["speed"] != 1
+                or segment["source_timerange"] != {"start": 0, "duration": segment["target_timerange"]["duration"]}
+                or abs(segment["target_timerange"]["start"] - scene["start_s"] * 1e6) > 1
                 or abs(segment["target_timerange"]["duration"] - scene["duration_s"] * 1e6) > 1
                 or abs(media["duration"] - duration * 1e6) > 1):
             return False
@@ -160,7 +217,11 @@ def review(platform, spec, scenes, visuals, movie, bgm, title):
                              transition=movie["transitions"][i-1] if i else "opening")
         row["asset"].update(sha256=digest(path), provider=shot["source"])
         if shot.get("motion_edit"):
-            row["motion"].update(subject="wan22_action", clips=_action_evidence(shot, i))
+            from .motion_review import approved_clips
+            source, = approved_clips(Path(movie["path"]).parent, shot, platform == "bilibili")
+            tail = _visible_tail(movie["path"], source, shot, platform)
+            row["motion"].update(subject="wan22_action", clips=_action_evidence(shot, i),
+                                 window=shot["motion_window"], tail=tail)
             row["asset"].update(provider="digital_24g_wan22", kind="video")
         row["audio"].update(start_seconds=shot["speech_start"], end_seconds=shot["speech_end"],
                             duration_seconds=shot["speech_end"] - shot["speech_start"])

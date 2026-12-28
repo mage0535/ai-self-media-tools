@@ -7,6 +7,15 @@ from unittest.mock import patch
 from content_platform.studio import production, shoot, operations, gpu_worker
 
 
+def checked_frame(pack, root):
+    def draw(gpu, index, attempt, frames):
+        path = Path(root) / f"{index}.png"
+        path.write_bytes(bytes([index]))
+        pack["scenes"][index].update(start_pose_verified=True, start_frame_sha256=shoot._digest(path))
+        return path
+    return draw
+
+
 class BatchTests(TestCase):
     def test_gpu_stages_are_bounded_by_one_lease_before_delivery(self):
         events = []
@@ -66,14 +75,20 @@ class BatchTests(TestCase):
         import tempfile
         from unittest.mock import Mock
         with tempfile.TemporaryDirectory() as tmp:
-            gpu = Mock(config=SimpleNamespace(pii_blocklist_file=None))
+            gpu = Mock(config=SimpleNamespace(pii_blocklist_file=None), images=0, reason="")
             scene = dict(scene=1, i2v=True, motion_prompt="She taps the screen.", negative_prompt="no distortion")
-            pack = dict(scenes=[scene], pack_dir=tmp, visual_recipe={}, aspect="9:16")
-            with patch.object(shoot, "motion_seconds", return_value=4.0), patch.object(
-                    shoot, "review_motion", return_value={"passed": False, "feedback": "Keep fingers steady."}):
+            pack = dict(scenes=[scene, dict(scene, scene=2)], pack_dir=tmp, visual_recipe={}, aspect="9:16")
+            film = shoot.Film(pack, checked_frame(pack, tmp))
+            with patch.object(shoot, "review_motion", side_effect=[
+                    {"passed": False, "feedback": "Keep fingers steady."}, {"passed": True, "score": 9},
+                    {"passed": False, "feedback": "Keep fingers steady."},
+                    {"passed": False, "feedback": "Keep fingers steady."}]):
+                shoot.run_rounds(gpu, [film])
                 with self.assertRaisesRegex(ValueError, "motion_rejected"):
-                    shoot.directed_clips(gpu, pack, [Path(tmp) / "frame.png"])
-            self.assertEqual(gpu.motion.call_count, 3)
+                    film.result()
+            self.assertEqual(gpu.motion.call_count, 4)
+            self.assertEqual(sum(c.args[0].startswith("She taps") and "01_take" in c.args[2].name
+                                 for c in gpu.motion.call_args_list), 3)
             self.assertIn("Keep fingers steady", gpu.motion.call_args.args[0])
             self.assertNotIn("motion_paths", scene)
 
@@ -81,13 +96,15 @@ class BatchTests(TestCase):
         import tempfile
         from unittest.mock import Mock
         with tempfile.TemporaryDirectory() as tmp:
-            gpu = Mock(config=SimpleNamespace(pii_blocklist_file=None))
+            gpu = Mock(config=SimpleNamespace(pii_blocklist_file=None), images=0, reason="")
             scenes = [dict(scene=i+1, i2v=True, motion_prompt="Tap.", negative_prompt="no distortion") for i in range(2)]
             pack = dict(scenes=scenes, pack_dir=tmp, visual_recipe={}, aspect="16:9")
-            with patch.object(shoot, "motion_seconds", return_value=3.0), patch.object(
-                    shoot, "review_motion", side_effect=[{"passed": True, "score": 9}, {"passed": False}]):
+            film = shoot.Film(pack, checked_frame(pack, tmp))
+            with patch.object(shoot, "review_motion", side_effect=[
+                    {"passed": True, "score": 9}, {"passed": False}]):
+                shoot.run_rounds(gpu, [film])
                 with self.assertRaisesRegex(ValueError, "motion_rejected"):
-                    shoot.directed_clips(gpu, pack, [Path(tmp)/"image.png"] * 2)
+                    film.result()
             self.assertTrue(all("motion_paths" not in s for s in scenes))
 
     def test_workflow_releases_before_draft_and_video_delivery(self):

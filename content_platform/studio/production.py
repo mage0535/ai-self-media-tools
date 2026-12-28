@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 
 from .gpu_worker import Session, batch_session
+from .shoot import Film, run_rounds
 
 
 class Production:
@@ -13,17 +14,20 @@ class Production:
         self.result = None
         self.error = None
         self.gpu_reason = ""
+        self.request = None
         self.ready = self._advance(None)
 
     def _advance(self, value):
         try:
-            self.stages.send(value)
+            self.request = self.stages.send(value)
             return True
         except StopIteration as end:
             self.result = end.value
             return False
 
     def generate(self, session):
+        if isinstance(self.request, Film) and not self.request.complete:
+            run_rounds(session, [self.request])
         if isinstance(session, Session) and session.stop.is_set():
             # Further titles skip GPU submission and use their normal blocked/fallback stage.
             session.client = None
@@ -39,7 +43,7 @@ class Production:
             self.ready = self._advance(None)
             if self.ready:
                 raise RuntimeError("unexpected_production_stage")
-        if self.gpu_reason and isinstance(self.result, dict):
+        if self.gpu_reason and isinstance(self.result, dict) and not self.result.get("i2v_shots_count"):
             self.result["gpu_fallback_reason"] = self.gpu_reason
         return self.result
 
@@ -61,12 +65,22 @@ def _run_stage(task, method, *args):
 def run_batch(config, tasks):
     try:
         waiting = [task for task in tasks if task.ready]
+        films = [task.request for task in waiting if isinstance(task.request, Film)]
+        if films:
+            # Article and carousel illustration use the existing non-card routes.
+            # They are outside the lease, including when the card is unavailable.
+            others = [task for task in waiting if not isinstance(task.request, Film)]
+            for task in others:
+                _run_stage(task, Production.generate, Session(config))
+            waiting = [task for task in waiting if isinstance(task.request, Film)]
         if waiting:
             with batch_session(config) as gpu:
+                if films:
+                    run_rounds(gpu, films)
                 for task in waiting:
                     _run_stage(task, Production.generate, gpu)
         # Compositing, music, scoring and local exports never hold the lease.
-        with ThreadPoolExecutor(max_workers=min(4, max(1, config.max_concurrent))) as pool:
+        with ThreadPoolExecutor(max_workers=min(2, max(1, config.max_concurrent))) as pool:
             return list(pool.map(lambda task: _run_stage(task, Production.finish), tasks))
     finally:
         for task in tasks:

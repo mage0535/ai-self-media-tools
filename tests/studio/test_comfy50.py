@@ -1,6 +1,7 @@
 """Isolated HTTP and media checks for Studio's private ComfyUI client."""
 import io
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -42,15 +43,14 @@ class ComfyTests(unittest.TestCase):
                 with self.subTest(kind=kind, wide=wide):
                     graph, size = _graph(kind, "orange cat", seed=23, wide=wide, prefix="scene",
                                          image="ref.png", negative_prompt="shaking")
-                    self.assertEqual(size[0] * (9 if wide else 16), size[1] * (16 if wide else 9))
                     self.assertEqual(graph["5"]["inputs"]["text"], "orange cat")
                     for node in graph.values():
                         for edge in node["inputs"].values():
                             if isinstance(edge, list):
                                 self.assertIn(edge[0], graph)
                     if kind == "i2v_action_clip":
-                        self.assertEqual(size, (1280, 720) if wide else (720, 1280))
-                        self.assertEqual(graph["7"]["inputs"]["length"], 81)
+                        self.assertEqual(size, (832, 480) if wide else (480, 832))
+                        self.assertEqual(graph["7"]["inputs"]["length"], 65)
                         self.assertEqual(graph["17"]["inputs"]["fps"], 16)
                         self.assertIn("shaking", graph["6"]["inputs"]["text"])
                         self.assertEqual(graph["4"]["inputs"]["image"], "ref.png")
@@ -65,10 +65,26 @@ class ComfyTests(unittest.TestCase):
                         self.assertEqual(graph["16"]["inputs"]["latent_image"], ["8", 0])
                         self.assertEqual(graph["8"]["inputs"]["end_at_step"], graph["16"]["inputs"]["start_at_step"])
                     else:
+                        self.assertEqual(size[0] * (9 if wide else 16), size[1] * (16 if wide else 9))
                         self.assertEqual(graph["7"]["class_type"], "VAEEncode")
                         self.assertLess(graph["8"]["inputs"]["denoise"], 1)
                         self.assertEqual(graph["11"]["inputs"]["image"], "ref.png")
                         self.assertEqual(graph["8"]["inputs"]["steps"], 20 if kind == "t2i_poster" else 8)
+
+    def test_wan_sampling_schedule_is_shared_by_both_experts(self):
+        kwargs = dict(seed=23, wide=True, prefix="one", image="ref.png")
+        for steps in (4, 6):
+            with patch.dict(os.environ, STUDIO_WAN_STEPS=str(steps)):
+                graph, _ = _graph("i2v_action_clip", "turn the page", **kwargs)
+                for node, start, stop in (("8", 0, steps//2), ("16", steps//2, steps)):
+                    values = graph[node]["inputs"]
+                    self.assertEqual((values["steps"], values["start_at_step"], values["end_at_step"]),
+                                     (steps, start, stop))
+                    self.assertEqual((values["cfg"], values["sampler_name"], values["scheduler"]), (1, "euler", "simple"))
+                    self.assertEqual(graph[values["model"][0]]["inputs"]["shift"], 5)
+                self.assertEqual(graph["9"]["class_type"], "VAEDecodeTiled")
+        with patch.dict(os.environ, STUDIO_WAN_STEPS="5"), self.assertRaisesRegex(ValueError, "invalid_wan_steps"):
+            _graph("i2v_action_clip", "turn the page", **kwargs)
 
     def test_private_endpoint_and_workspace_only(self):
         for bad in ("", "http://example.org:1234", "http://localhost", "http://localhost:1234/redirect",
@@ -241,11 +257,11 @@ class ComfyTests(unittest.TestCase):
             self.assertEqual(any(c[0].startswith("/view") for c in calls), not wrong)
 
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg required")
-    def test_real_720p_container_validation(self):
+    def test_65_frame_container_validation(self):
         self.dest.write_bytes(png((1280, 720)))
         fixture = self.root / "fixture.mp4"
-        subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=16",
-                        "-frames:v", "81", "-c:v", "libx264", "-preset", "ultrafast", "-threads", "2", str(fixture)],
+        subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=832x480:rate=16",
+                        "-frames:v", "65", "-c:v", "libx264", "-preset", "ultrafast", "-threads", "2", str(fixture)],
                        check=True, timeout=30)
         calls = self.serve(fixture.read_bytes())
         out = self.root / "clip.mp4"

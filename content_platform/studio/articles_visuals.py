@@ -200,6 +200,8 @@ def illustrate(request, config, root, platform, title, topic, body, *, previous=
             or receipt.get("passed") is not True or not 8.5 <= float(receipt.get("score") or 0) <= 10
             or Path(receipt["path"]).resolve() != cover or not AIComplianceGate.verify_media_metadata_preserved(cover)["ok"]):
         raise ValueError("cover_rejected")
+    if platform == "zhihu" and poster.zhihu_cover_checks(receipt) != poster.zhihu_cover_checks(json.loads(proof.read_bytes())):
+        raise ValueError("zhihu_cover_review_changed")
     seen = {_pixels(cover, (book["width"], book["height"]))}
     evidence = {"cover": dict(receipt, path=str(cover), sha256=_DIGEST(cover.read_bytes())), "illustrations": []}
     diagram = _prepare_diagram(request, config, folder, topic, steps, section, seen)

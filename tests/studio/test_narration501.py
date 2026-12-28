@@ -93,7 +93,9 @@ class NarrationTests(TestCase):
         for platform, first, second, pace in (("kuaishou", 21, 24, "-12%"),
                                                 ("youtube_shorts", 65, 58, "+12%")):
             with self.subTest(platform=platform), patch.object(video, "synthesize_tts_segments",
-                    side_effect=[speech(first), speech(second)]) as synth:
+                    side_effect=[speech(first), speech(second)]) as synth, patch.object(
+                        video, "_music", return_value=(None, {"category": get_playbook(platform)["bgm"],
+                                                             "bgm_match_reason": "fixture"})):
                 work = video.build_video_pack(self.cfg, platform=platform, topic=ACCOUNT_SEEDS[platform][0], _defer=True)
                 self.addCleanup(work.close)
                 self.assertTrue(work.ready)

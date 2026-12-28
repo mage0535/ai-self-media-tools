@@ -12,11 +12,13 @@ import tempfile
 from pathlib import Path
 
 from .cinema_script import ACCOUNTS
+from .comfy_client import WAN_FPS, WAN_FRAMES
 from .gates import AIComplianceGate, PlatformComplianceGate, WECHAT_ECOSYSTEM_CTA, WECHAT_ECOSYSTEM_TEXT
 from .recipes import TEMPLATES, resolve_recipe
 from .runtime import atomic_write_text
 
 FPS = 24
+_ACTION_FRAMES = math.ceil(WAN_FRAMES * FPS / WAN_FPS)
 OUTRO_SECONDS = 2.75
 QR_SIDE = 640
 _MOVES = ("push_in", "pan_right", "pull_out", "pan_left", "drift_up", "push_in")
@@ -104,18 +106,45 @@ def timeline(spec, scenes, voice_cues, platform, *, recipe=None):
     speed = raw / (target - silence)
     if not 0.82 <= speed <= 1.24:
         raise ValueError("speech_duration_out_of_range")
+    # A short narration may leave less than one action. Keep both slots out of
+    # incoming transitions and reserve every decoded frame before GPU admission.
+    action = {i for i, scene in enumerate(scenes) if scene.get("i2v")}
+    if action and action != {0, len(scenes) - 2}:
+        raise ValueError("motion_plan_incomplete")
+    minimums = {i: (_ACTION_FRAMES / FPS + (_PACE[recipe["pacing"]][0] if i else 0)) for i in action}
+
+    def length_at(rate):
+        return sum(max(minimums.get(i, 0), cue["duration_s"] / rate
+                       + (0 if i else lead) + (tail if i == len(scenes)-1 else gap))
+                   for i, cue in enumerate(voice_cues))
+
+    if length_at(speed) > spec["max_seconds"] - .8:
+        lo, hi = speed, 1.24
+        if length_at(hi) > spec["max_seconds"] - .8 + 1e-6:
+            raise ValueError("speech_duration_out_of_range")
+        for _ in range(20):
+            mid = (lo + hi) / 2
+            if length_at(mid) > spec["max_seconds"] - .8:
+                lo = mid
+            else:
+                hi = mid
+        speed = hi
     captions, cursor = [], 0
     for i, (scene, cue) in enumerate(zip(scenes, voice_cues)):
         start = cursor + (lead if not i else 0)
         length = cue["duration_s"] / speed
         stop = start + length
         end = math.ceil((stop + (tail if i == len(scenes)-1 else gap)) * FPS) / FPS
+        if i in minimums:
+            end = max(end, round((cursor + minimums[i]) * FPS) / FPS)
         if platform == "shipinhao" and i == len(scenes) - 1:
             # Both 12 fps graphics and the 24 fps master switch on the same exact frame.
             end = math.ceil(end * 12) / 12
             scene["outro_duration_s"] = OUTRO_SECONDS
         scene.update(start_s=cursor, end_s=end, duration_s=end - cursor, speech_start=start,
                      speech_end=stop, movement=moves[i % len(moves)], speed=speed)
+        if i in minimums:
+            scene["motion_window"] = motion_window(scene, recipe, i)
         phrases = split_caption(scene["narration"], english, spec["width"] > spec["height"])
         weights = [max(1, len(re.sub(r"\W+", "", p))) for p in phrases]
         words = [(float(t), re.sub(r"\W+", "", word)) for t, word in cue.get("words", [])]
@@ -365,14 +394,14 @@ _GRADES = {
                   "crop=1080:920:0:500,pad=1080:1920:0:290:color=0xF8E8CF",
     "shipinhao": "eq=brightness=.035:saturation=.9,crop=1080:688:0:616,pad=1080:1920:0:284:color=0xF7F3E9",
     "kuaishou": "eq=contrast=1.08:saturation=1.32,colorbalance=rs=.04",
-    "bilibili": "eq=contrast=1.04:saturation=1.1,scale=1168:658,pad=1920:1080:630:162:color=0x091C2E",
+    "bilibili": "eq=contrast=1.04:saturation=1.1,scale=1168:657,pad=1920:1080:630:162:color=0x091C2E",
     "youtube_shorts": "eq=brightness=.025:saturation=.93,colorbalance=gs=.012:bs=.015",
     "tiktok": "eq=contrast=1.1:saturation=1.2,colorbalance=rs=.04:bs=.045",
 }
 
 
 def motion_seconds(scenes, recipe, index):
-    """Use the measured narration grid, including the outgoing overlap but never the QR card."""
+    """Editable scene length including cut handles, never the number of Wan requests."""
     scene = scenes[index]
     fade = _PACE[recipe["pacing"]][0] if index+1 < len(scenes) else 0
     seconds = scene["duration_s"] - scene.get("outro_duration_s", 0) + fade
@@ -381,21 +410,52 @@ def motion_seconds(scenes, recipe, index):
     return round(seconds * FPS) / FPS
 
 
-def _join_motion(paths, seconds, width, height, dest):
-    # Use five seconds of real action per clip. An 81st frame at 16 fps bridges to
-    # the next generation. Do not loop, stretch or freeze the clip to fill a gap.
-    frames = round(seconds * FPS)
-    if len(paths) != math.ceil(seconds / 5):
+def motion_window(scene, recipe, index):
+    """Place the complete action inside the visible scene, leaving xfade handles outside."""
+    first = round(_PACE[recipe["pacing"]][0] * FPS) if index else 0
+    last = round((scene["duration_s"] - scene.get("outro_duration_s", 0)) * FPS) - _ACTION_FRAMES
+    if last < first:
         raise ValueError("motion_coverage")
-    args = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-xerror"]
-    filters = []
-    for i, path in enumerate(paths):
-        args.extend(["-protocol_whitelist", "file", "-f", "mov", "-threads", "1", "-i", str(path)])
-        filters.append(f"[{i}:v]setpts=PTS-STARTPTS,fps={FPS},trim=end_frame={5*FPS},"
-                       f"setsar=1,format=yuv420p[v{i}]")
-    labels = "".join(f"[v{i}]" for i in range(len(paths)))
-    filters.append(f"{labels}concat=n={len(paths)}:v=1:a=0,trim=end_frame={frames},"
-                   f"scale={width}:{height}:flags=lanczos,setsar=1[out]")
+    offset = first
+    cue = scene.get("anchor")
+    if index and cue and cue in scene["narration"]:
+        centre = (scene["narration"].index(cue) + len(cue)/2) / len(scene["narration"])
+        local = scene["speech_start"] - scene["start_s"] + centre * (scene["speech_end"] - scene["speech_start"])
+        offset = max(first, min(last, round(local * FPS - _ACTION_FRAMES/2)))
+    return {"start_frame": offset, "frames": _ACTION_FRAMES, "fps": FPS,
+            "tail_frame": offset + (WAN_FRAMES - 1) * FPS // WAN_FPS}
+
+
+def _fit_action(width, height):
+    return (f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,"
+            f"crop={width}:{height}:(iw-ow)/2:(ih-oh)/2,setsar=1,format=yuv420p")
+
+
+def _join_motion(paths, seconds, width, height, dest, *, offset=0):
+    """Conform one reviewed source to the master. Extra narration uses separate detail pans."""
+    frames = round(seconds * FPS)
+    after = frames - offset - _ACTION_FRAMES
+    if len(paths) != 1 or offset < 0 or after < 0:
+        raise ValueError("motion_coverage")
+    args = ["ffmpeg", "-v", "error", "-nostdin", "-y", "-xerror",
+            "-protocol_whitelist", "file", "-f", "mov", "-threads", "1", "-i", str(paths[0])]
+    # The optional lead and detail are stills from the inspected first/last frames,
+    # never loops, slowed-down clips or additional actions. All type is drawn later.
+    tracks = []
+    if offset:
+        tracks.append(("lead", f"trim=end_frame=1,setpts=PTS-STARTPTS,"
+                       f"zoompan=z='1+0.06*(1-on/{max(1, offset-1)})':x='iw/2-iw/zoom/2':"
+                       f"y='ih/2-ih/zoom/2':d={offset}:s={width}x{height}:fps={FPS}"))
+    tracks.append(("action", f"setpts=PTS-STARTPTS,fps={FPS}:round=up"))
+    if after:
+        tracks.append(("detail", f"trim=start_frame={WAN_FRAMES-1}:end_frame={WAN_FRAMES},setpts=PTS-STARTPTS,"
+                       f"zoompan=z='1+0.10*on/{after}':x='iw/2-iw/zoom/2':"
+                       f"y='ih/2-ih/zoom/2':d={after}:s={width}x{height}:fps={FPS}"))
+    branches = "".join(f"[{name}]" for name, _ in tracks)
+    filters = [f"[0:v]{_fit_action(width, height)},split={len(tracks)}{branches}"]
+    filters += [f"[{name}]{graph},setsar=1[{name}_out]" for name, graph in tracks]
+    labels = "".join(f"[{name}_out]" for name, _ in tracks)
+    filters.append(f"{labels}concat=n={len(tracks)}:v=1:a=0[out]")
     args.extend(["-filter_complex_threads", "2", "-filter_complex", ";".join(filters), "-map", "[out]",
                  "-an", "-c:v", "libx264", "-crf", "15", "-preset", "veryfast", "-threads:v", "3",
                  "-r", str(FPS), str(dest)])
@@ -426,7 +486,12 @@ def _prepare_motion(root, scenes, spec, recipe):
                 raise ValueError("motion_evidence_path")
             evidence.parent.mkdir(exist_ok=True)
             shutil.copyfile(src.with_suffix(".triptych.png"), evidence)
-        _join_motion(paths, motion_seconds(scenes, recipe, i), spec["width"], spec["height"], dest)
+        window = motion_window(scene, recipe, i)
+        if window != scene.get("motion_window", window):
+            raise ValueError("motion_window_changed")
+        scene["motion_window"] = window
+        _join_motion(paths, motion_seconds(scenes, recipe, i), spec["width"], spec["height"], dest,
+                     offset=window["start_frame"])
         scene["motion_edit"] = str(dest)
 
 

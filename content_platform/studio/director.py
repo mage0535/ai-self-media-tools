@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 from copy import deepcopy
+from pathlib import Path
 
 from .gates import PlainLanguageGate, PlatformComplianceGate
 from .playbooks import ENGLISH, check_invitation
@@ -28,29 +29,32 @@ _PROFILES = {
     "tiktok": ("woman", "brown high ponytail", "magenta jacket", "daylight loft",
                "bright directional light", "magenta and cobalt", "punchy street photography"),
 }
-_FULL_MOTION = {"douyin_pet", "kuaishou", "youtube_shorts", "tiktok"}
-_CAMERA = {
-    "hook": ("Close-up", "quick push-in"),
-    "pain": ("Medium shot", "handheld follow"),
-    "solution": ("Over-the-shoulder", "gentle pan"),
-    "payoff": ("Close-up", "slow dolly-in"),
-    "cta": ("Medium shot", "gentle pull-back"),
-}
+_CAMERA = {"hook": "Close-up", "pain": "Medium shot", "solution": "Over-the-shoulder",
+           "payoff": "Close-up", "cta": "Medium shot"}
 _NEGATIVE = "extra fingers, extra limbs, melting face, morphing, unstable anatomy, flicker, captions, letters, watermark"
-# These are visual descriptions only. Words, UI and numbers are added in the overlay.
+# Block visual text, dialogue and changes of identity. Reading and writing can
+# be silent physical gestures with the surface facing away from the camera.
 _FORBIDDEN = re.compile(
-    r"\b(text|letters?|captions?|logos?|subtitles?|signage|watermarks?|titles?|labels?|words?|"
-    r"typography|inscriptions?|written|slogans?|write|spells?|reads?|says?|narration|ignore|"
-    r"change[sd]? (?:outfit|clothes)|wearing|dressed|hairstyle|costume|signs?|billboard|"
-    r"dialogue|lettering|watermarked|banner|font|quotes?|showing a message|cartoon bubble|"
-    r"hair|haired|outfit|hairstyles?|wig|tattoo|morphs?|changes? (?:identity|face|coat|color))\b", re.I,
+    r"\b(?:text|letters?|captions?|logos?|subtitles?|signage|watermarks?|titles?|labels?|words?|"
+    r"typography|inscriptions?|written|slogans?|spells?|narration|ignore|billboards?|"
+    r"dialogue|lettering|watermarked|banners?|fonts?|quotes?|showing a message|(?:cartoon|speech) bubble|"
+    r"readable|legible|printed|numbers?|digits?|symbols?|subtitling|"
+    r"(?:signs?|screen|poster|paper|board|page|display|card|note|shirt) +(?:reads?|reading|says?|saying)|"
+    r"writ(?:es?|ing) (?!with\b|on\b|in\b|using\b|by hand\b|"
+    r"(?:(?:an?|the) )?(?:note|check|list|message|reminder)\b)[a-z']+|"
+    r"says?(?! (?:goodbye|hello|yes|no) (?:with|by|through)\b)|"
+    r"face[- ]?(?:swap\w*|chang\w*|replac\w*)|(?:swap\w*|replac\w*) (?:\w+ ){0,2}faces?|"
+    r"identity[- ](?:shift\w*|swap\w*|chang\w*)|morph\w*|"
+    r"(?:new|different|another) (?:\w+ ){0,2}(?:actor|worker|presenter|host|face|outfit|suit|clothes|hair)|"
+    r"(?:change[sd]?|changing|switch\w*) (?:\w+ ){0,2}(?:outfit|clothes|identity|face|coat|color|hair|hairstyle))\b",
+    re.I,
 )
 _ACTION = re.compile(
     r"\b(?:tap|turn|point|slide|push|pull|lift|lower|tilt|pick|move|press|flip|hold|place|set|open|"
     r"close|take|raise|drop|unfold|fold|nod|smile|frown|pause|reach|stretch|touch|sniff|step|walk|"
     r"lean|glance|look|grip|curl|roll|pair|zip|trace|stack|spread|sweep|spin|tuck|sort|pack|unzip|"
     r"circle|shift|pinch|tug|separate|align|rotate|guide|jump|paw|rub|shake|carry|"
-    r"blink|kneel|remove|scoop|squeeze|pour|stir|cut|swipe|scan|arrange|cover|draw|wrap|run|"
+    r"read|write|sign|wave|kneel|remove|scoop|squeeze|pour|stir|cut|swipe|scan|arrange|cover|draw|wrap|run|"
     r"brush|tie|bite|drag|reveal|swing|check|swap|count|dig|wipe|test)(?:s|es)?\b", re.I,
 )
 
@@ -91,25 +95,53 @@ def instructions(platform: str, *, embedded_anchor: bool = False) -> str:
         f"Begin narration with a direct question of at most {limit} ending in a question mark. "
         f"Act out the practical problem, show {solution}, then compare the result and show relief. "
         "Close with a question specific to this account and example. "
-        f"{anchor}For each scene add action (three short English sentences, one successive visible physical "
-        "action per sentence, "
-        "each in simple present tense illustrating the phrase. Describe the same continuous event). "
+        f"{anchor}Each action must be a single short English sentence with ONE large visible physical movement "
+        "from the initial pose to a specific, stable target. Show a distinct halfway state, no extra gestures, "
+        "blinking or camera moves. Use a simple present-tense physical verb. "
+        "The first and penultimate scenes each need at least four seconds of narration for a full movement. "
         "In prompt describe the initial still pose and its concrete prop in English. "
         "Repeat the prop noun verbatim in action with a visible verb such as taps, lifts, turns, opens or points. "
         "Use the provided cast and location without restating appearance. Describe visuals only. "
-        "Never request writing, labels, captions, symbols, readable displays or dialogue in either direction. "
+        "Never request readable writing, labels, captions, symbols, displays with text or dialogue. "
         "Use English letters, spaces, commas, apostrophes, hyphens and periods only for prompt and action."
     )
 
 
-def _direction(scene: dict, act: str, bible: dict, full_motion: bool) -> dict:
+class StoryboardError(ValueError):
+    """Only developer-defined field paths and reason codes may reach a correction request."""
+
+    def __init__(self, code: str, field: str, reason: str):
+        super().__init__(f"{code} {field} {reason}")
+        self.storyboard_issues = []
+
+
+def _has_motion(clause: str) -> bool:
+    if _ACTION.search(clause):
+        return True
+    # Detect a second gesture ("while turning", "after waving", "and nodding")
+    # without treating descriptions such as "while wearing a jacket" as motion.
+    match = re.match(r"\s*(?:[a-z]+ly +)?([a-z]+)ing\b", clause.lower())
+    if not match:
+        return False
+    stem = match[1]
+    return bool(_ACTION.fullmatch(stem) or _ACTION.fullmatch(stem + "e")
+                or (stem[-1:] == stem[-2:-1] and _ACTION.fullmatch(stem[:-1])))
+
+
+def _direction(scene: dict, act: str, bible: dict, index: int) -> dict:
     pose, action, anchor = scene.get("prompt"), scene["action"], scene.get("anchor")
+    prefix = f"scenes[{index}]"
     if not isinstance(anchor, str) or not 2 <= len(anchor.strip()) <= 56 or anchor not in scene["narration"]:
-        raise ValueError("missing_narration_anchor")
-    for part in (pose, action):
-        if (not isinstance(part, str) or not re.fullmatch(r"[a-zA-Z][a-zA-Z ',.-]{9,359}", part)
-                or _FORBIDDEN.search(part)):
-            raise ValueError("unsafe_visual_direction")
+        raise StoryboardError("missing_narration_anchor", prefix + ".anchor", "use_exact_spoken_phrase_length_2_to_56")
+    for field, part in (("prompt", pose), ("action", action)):
+        if not isinstance(part, str) or not re.fullmatch(r"[a-zA-Z][a-zA-Z ',.-]{9,359}", part):
+            raise StoryboardError("unsafe_visual_direction", prefix + "." + field, "english_visual_phrase_length_10_to_360")
+        if _FORBIDDEN.search(part):
+            raise StoryboardError("unsafe_visual_direction", prefix + "." + field, "remove_text_dialogue_or_identity_change")
+    clauses = re.split(r",|\b(?:and|while|before|after)\b", action, flags=re.I)
+    if (re.search(r"\.\s*[a-z]|\b(?:then|afterwards|blinks?|winks?|twitch\w*|perks? up|ear flick\w*)\b", action, re.I)
+            or sum(_has_motion(clause) for clause in clauses) > 1):
+        raise StoryboardError("single_motion_required", prefix + ".action", "one_sustained_action_one_sentence")
     # Require a visible gesture and an object shared with the initial pose.
     # The three-frame review checks the actual outcome against the narration.
     def nouns(text):
@@ -119,56 +151,54 @@ def _direction(scene: dict, act: str, bible: dict, full_motion: bool) -> dict:
     shared -= nouns("the and with from into she him his her their that this over next then near under "
                     "adult woman man person host cook owner shopper traveler presenter worker cat dog")
     if not _ACTION.search(action) or not shared:
-        raise ValueError("motion_not_grounded")
-    scale, move = _CAMERA[act]
+        raise StoryboardError("motion_not_grounded", prefix + ".action", "repeat_prop_and_use_visible_verb")
+    scale = _CAMERA[act]
     actor = ", ".join(f"{v} years old" if k == "age" else v for k, v in bible["character"].items())
     keyframe = (
         f"{scale}. {actor}. {pose.rstrip('.')}. {bible['setting']}, {bible['lighting']}, "
         f"{bible['palette']}. {bible['camera']}. {bible['style']}. "
         "Keep the subject in the middle third and the lower quarter clear. Blank surfaces, no typography."
     )
-    beat = "In the first three seconds: " if act == "hook" else ""
-    detail = "Soft reflected light shifts across nearby surfaces"
-    if re.search(r"\b(?:paper|tunnel|tickets?|notes?|tabs?)\b", pose, re.I):
-        detail = "Loose paper edges flutter slightly"
-    elif "basket" in pose:
-        detail = "The basket handle sways and settles"
-    elif "pouch" in pose or "backpack" in pose:
-        detail = "Soft fabric creases under the fingers"
+    beat = "Show the conflict within the first three seconds. " if act == "hook" else ""
     motion = (
-        f"{beat}{action.rstrip('.')}. Camera: {move}. {detail}. "
-        "Preserve the same subject and setting. No extra fingers, no melting face, no morphing, "
-        "stable anatomy, smooth 24fps physics."
+        f"Frame 0: {pose.rstrip('.')}. One clear action: {action.rstrip('.')}. "
+        "Frame 32: halfway through that same movement, visibly displaced from the start. "
+        "Frame 64: the target pose is fully visible and steady for the final half second. "
+        f"{beat}Camera locked. Preserve the same subject, setting and anatomy. Smooth continuous motion at 16 fps."
     )
-    return dict(scene, act=act, i2v=full_motion or act in {"hook", "pain", "payoff"},
+    return dict(scene, act=act, i2v=act in {"hook", "payoff"},
                 keyframe_prompt=keyframe, motion_prompt=motion, negative_prompt=_NEGATIVE,
                 **({"hook_seconds": 3.0} if act == "hook" else {}))
 
 
+def check_start_pose(config, scene: dict, path: Path) -> bool:
+    """Only a valid negative verdict merits redrawing. Audit failures propagate."""
+    from . import poster
+    from .runtime import assert_in_workspace
+
+    path = Path(path)
+    if not path.is_file() or assert_in_workspace(path, config) != path:
+        raise ValueError("invalid_pose_source")
+    original = poster._sha(path)
+    reply = poster._visual(config, path, (
+        "Check the initial still before animation. Report JSON booleans image_observed, pose_matches "
+        "(subject posture, orientation and framing, e.g. a full side profile cannot show both eyes), "
+        "prop_matches (correct object in its starting position), room_to_move (sufficient unobstructed "
+        "space in frame), target_pending (the requested movement has not already finished). "
+        "Reject unclear or contradictory evidence. Judge only the start, not whether motion is already visible."
+    ), json.dumps({"frame_0": scene["prompt"], "action": scene["action"]}, ensure_ascii=False))
+    fields = ("pose_matches", "prop_matches", "room_to_move", "target_pending")
+    if (not isinstance(reply, dict) or reply.get("image_observed") is not True
+            or any(type(reply.get(k)) is not bool for k in fields) or poster._sha(path) != original):
+        raise ValueError("invalid_pose_evidence")
+    return all(reply[k] for k in fields)
+
+
 def motion_for_part(scene: dict, index: int, total: int) -> str:
-    """Direct successive five-second clips without asking the actor to restart the scene."""
-    if type(index) is not int or type(total) is not int or not 0 <= index < total:
+    """Each dynamic scene has exactly one physical clip, regardless of voice duration."""
+    if type(index) is not int or type(total) is not int or index != 0 or total != 1:
         raise ValueError("invalid_motion_part")
-    original = scene["motion_prompt"]
-    if total == 1:
-        return original
-    beats = [part.strip() for part in scene["action"].split(".") if part.strip()]
-    if not beats:
-        raise ValueError("missing_action")
-    # Distribute complete actions across the measured voice track. For a long utterance
-    # an action may cross a clip boundary, but it must not repeat from its starting pose.
-    start = index * len(beats) // total
-    end = (index + 1) * len(beats) // total
-    action = ". ".join(beats[start:max(start + 1, end)])
-    continuing = index > 0 and (index - 1) * len(beats) // total == start
-    if continuing:
-        action = "Follow through on the ongoing movement without restarting it: " + action
-    elif start == end:
-        action = "Begin this movement slowly and leave it in progress: " + action
-    if index:
-        action = "Continue from the provided last frame. " + action
-        original = original.removeprefix("In the first three seconds: ")
-    return original.replace(scene["action"].rstrip("."), action, 1)
+    return scene["motion_prompt"]
 
 
 def _digest(story: dict, platform: str) -> str:
@@ -181,7 +211,8 @@ def _digest(story: dict, platform: str) -> str:
 
 def validate(story: dict, platform: str) -> None:
     """Verify the CPU-approved cast, words and shots before rendering or export."""
-    if story.get("director_digest") != _digest(story, platform):
+    if (story.get("director_digest") != _digest(story, platform)
+            or [s.get("act") for s in story["scenes"] if s.get("i2v")] != ["hook", "payoff"]):
         raise ValueError("director_plan_changed")
 
 
@@ -211,8 +242,8 @@ def direct(story: dict, platform: str) -> dict:
         raise ValueError("repeated_motion")
     bible = bible_for(platform, story.get("topic", story["title"]))
     acts = ["hook", "pain"] + ["solution"] * (len(scenes)-4) + ["payoff", "cta"]
-    directed = [_direction(scene, act, bible, platform in _FULL_MOTION)
-                for scene, act in zip(scenes, acts, strict=True)]
+    directed = [_direction(scene, act, bible, i)
+                for i, (scene, act) in enumerate(zip(scenes, acts, strict=True))]
     visuals = "\n".join(s[k] for s in scenes for k in ("prompt", "action"))
     if not PlatformComplianceGate().audit(visuals, platform=platform).passed:
         raise ValueError("unsafe_visual_direction")

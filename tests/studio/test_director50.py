@@ -36,9 +36,7 @@ class DirectorPlanTests(unittest.TestCase):
                 self.assertIn("first three seconds", shots[0]["motion_prompt"])
                 self.assertTrue(all("hook_seconds" not in s for s in shots[1:]))
                 self.assertRegex(shots[-1]["narration"], "[?？]")
-                full = platform in ("douyin_pet", "kuaishou", "youtube_shorts", "tiktok")
-                self.assertEqual([s["act"] for s in shots if s["i2v"]],
-                                 acts if full else ["hook", "pain", "payoff"])
+                self.assertEqual([s["act"] for s in shots if s["i2v"]], ["hook", "payoff"])
                 self.assertEqual(len({s["action"] for s in shots}), len(shots))
                 bible = story["bible"]
                 for shot in shots:
@@ -53,27 +51,16 @@ class DirectorPlanTests(unittest.TestCase):
                     self.assertIn(shot["anchor"], shot["narration"])
                     self.assertIn(shot["action"], motion)
                     self.assertNotIn(shot["action"], frame)
-                    self.assertIn("Camera", motion)
-                    self.assertIn("smooth 24fps physics", motion)
+                    self.assertIn("Camera locked", motion)
+                    self.assertIn("16 fps", motion)
                     self.assertIn("extra fingers", shot["negative_prompt"])
                     self.assertIn("morphing", shot["negative_prompt"])
 
-    def test_split_uses_successive_actions_without_replaying_the_hook(self):
+    def test_prevent_hidden_clip_multiplication_for_long_narration(self):
         story = editorial("bilibili")
         hook = story["scenes"][0]
         self.assertEqual(director.motion_for_part(hook, 0, 1), hook["motion_prompt"])
-        parts = [director.motion_for_part(hook, i, 4) for i in range(4)]
-        for i, beat in enumerate(("raises both tickets", "slides the tickets apart", "turns one ticket",
-                                  "points at the corner")):
-            self.assertIn(beat, parts[i])
-            self.assertIn("smooth 24fps physics", parts[i])
-            self.assertEqual("first three seconds" in parts[i], i == 0)
-            self.assertEqual("last frame" in parts[i], i != 0)
-            self.assertEqual(sum(beat in part for part in parts), 1)
-        extra = director.motion_for_part(hook, 1, 5)
-        self.assertIn("without restarting", extra)
-        self.assertNotIn("first three seconds", extra)
-        for index, count in ((-1, 2), (3, 3), (0, 0), (True, 2), (0, 2.5)):
+        for index, count in ((0, 2), (1, 5), (-1, 2), (3, 3), (0, 0), (False, 1), (0, True), (0, 2.5)):
             with self.assertRaises(ValueError):
                 director.motion_for_part(hook, index, count)
         director.validate(story, "bilibili")
@@ -99,7 +86,7 @@ class DirectorPlanTests(unittest.TestCase):
     def test_pet_lane_does_not_force_ai_or_the_wrong_species(self):
         pet = editorial("douyin_pet")
         self.assertIn("orange tabby", pet["bible"]["character"]["species"])
-        self.assertIn("sniffs the rim", pet["scenes"][3]["motion_prompt"])
+        self.assertIn("steps away from the tunnel", pet["scenes"][3]["motion_prompt"])
         self.assertNotIn("AI", "".join(s["narration"] for s in pet["scenes"]))
         self.assertIn("执业兽医", pet["scenes"][-1]["narration"])
         self.assertEqual(director.bible_for("douyin_pet", "怎么陪狗狗玩")["character"]["species"], "corgi")
@@ -131,7 +118,7 @@ class DirectorPlanTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, error):
                     director.direct(story, "shipinhao")
 
-    def test_all_editorial_motion_clips_have_complete_successive_physical_directions(self):
+    def test_fourteen_single_moves_with_immutable_start_mid_and_end(self):
         total = 0
         for platform in cinema_script.ACCOUNTS:
             for shot in editorial(platform)["scenes"]:
@@ -139,13 +126,14 @@ class DirectorPlanTests(unittest.TestCase):
                     continue
                 total += 1
                 actions = [a.strip() for a in shot["action"].split(".") if a.strip()]
-                self.assertGreaterEqual(len(actions), 3)
-                for count in (2, 3, 4, 5):
-                    clips = [director.motion_for_part(shot, index, count) for index in range(count)]
-                    self.assertEqual(len(clips), len(set(clips)))
-                    for action in actions:
-                        self.assertIn(action, " ".join(clips))
-        self.assertEqual(total, 29)
+                self.assertEqual(len(actions), 1)
+                prompt = director.motion_for_part(shot, 0, 1)
+                self.assertEqual(prompt.count(shot["action"]), 1)
+                self.assertIn("Frame 0: " + shot["prompt"], prompt)
+                self.assertIn("Frame 32: halfway", prompt)
+                self.assertIn("Frame 64: the target pose", prompt)
+                self.assertNotRegex(prompt, r"(?i)blink|ears|reflected light|handheld|pan |flutter")
+        self.assertEqual(total, 14)
 
     def test_generated_story_uses_its_own_prop_before_leasing_and_checks_private_terms(self):
         data = draft("youtube_shorts")

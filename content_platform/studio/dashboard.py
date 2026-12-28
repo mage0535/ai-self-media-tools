@@ -146,7 +146,7 @@ def _render_stats(row):
         "heartbeat_interrupted", "control_preflight", "control_state", "control_reserve", "control_start",
         "control_ready", "control_check", "control_release", "gpu_unavailable", "motion_review_failed",
         "gpu_batch_timeout_capped", "disk_low", "admission_busy", "admission_lost", "gpu_cleanup_failed",
-        "motion_rejected", "motion_unavailable", "t2i_unavailable", "comfy_cancel_unconfirmed",
+        "motion_rejected", "motion_unavailable", "gpu_budget_exhausted", "keyframe_pose_rejected", "t2i_unavailable", "comfy_cancel_unconfirmed",
     }:
         data["gpu_fallback_reason"] = "gpu_unavailable" if reason else ""
     if refused:

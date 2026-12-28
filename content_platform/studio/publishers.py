@@ -19,6 +19,9 @@ from .cards import render_xhs_carousel
 from .config import PolicyViolationError, StudioConfig, load_env_key_values
 from .delivery import (
     archive,
+    _intent_key,
+    _prior_packet,
+    draft_link,
     confirm_draft,
     draft_exclusion_reason,
     gate_summary,
@@ -190,7 +193,7 @@ def _juejin_read_images(browser, storage, did, markdown, urls):
             route.abort()
 
     try:
-        ctx.route("**/article_draft/**", readonly)
+        ctx.route("**/*", readonly)
         page = ctx.new_page()
         page.on("response", capture)
         target = "https://juejin.cn/editor/drafts/" + did
@@ -212,7 +215,7 @@ def _juejin_read_images(browser, storage, did, markdown, urls):
 
 
 def _push_juejin_live_draft(title: str, markdown: str, cookie_str: str, storage: dict,
-                            cover_img: Path, images: list[Path]) -> dict:
+                            cover_img: Path, images: list[Path], *, checkpoint=None, resume=None) -> dict:
     def api(action: str, body: dict) -> dict:
         raw = http_fetch(
             f"https://api.juejin.cn/content_api/v1/article_draft/{action}",
@@ -225,24 +228,32 @@ def _push_juejin_live_draft(title: str, markdown: str, cookie_str: str, storage:
 
     sent, external_id = False, ""
     try:
-        urls = run_in_browser(lambda browser: _juejin_uploads(browser, storage, [cover_img, *images]), timeout=210)
+        if resume is not None:
+            external_id, urls = resume["id"], resume["urls"]
+            did = external_id.split(":")[1]
+            sent = True
+        else:
+            urls = run_in_browser(lambda browser: _juejin_uploads(browser, storage, [cover_img, *images]), timeout=210)
         if len({cdn_key("juejin", u) for u in urls}) != 1 + len(images):
             return _failure("juejin incomplete image upload", sent=False)
         md = replace_images("juejin", markdown, images, urls[1:])
-        brief = re.sub(r"\s+", " ", MARKDOWN_IMAGE.sub("", md)).strip()[:100]
-        payload = {"title": title[:100], "mark_content": md, "brief_content": brief, "category_id": "1",
-                   "tag_ids": ["6809640405535096840"], "edit_type": 10, "cover_image": urls[0]}
-        sent = True
-        created = api("create", payload)
-        did = str((created.get("data") or {}).get("id") or "")
-        if created.get("err_no") != 0 or not did.isdecimal():
-            return _failure("juejin draft creation unconfirmed", sent=True)
-        external_id = f"juejin:{did}"
+        if resume is None:
+            brief = re.sub(r"\s+", " ", MARKDOWN_IMAGE.sub("", md)).strip()[:100]
+            payload = {"title": title[:100], "mark_content": md, "brief_content": brief, "category_id": "1",
+                       "tag_ids": ["6809640405535096840"], "edit_type": 10, "cover_image": urls[0]}
+            sent = True
+            created = api("create", payload)
+            did = str((created.get("data") or {}).get("id") or "")
+            if created.get("err_no") != 0 or not did.isdecimal():
+                return _failure("juejin draft creation unconfirmed", sent=True)
+            external_id = f"juejin:{did}"
+            if checkpoint:
+                checkpoint(external_id, urls)
         detail = api("detail", {"draft_id": did})
         article = (detail.get("data") or {}).get("article_draft") or {}
         actual = str(article.get("mark_content") or "")
         cover_url = str(article.get("cover_image") or "")
-        if (detail.get("err_no") != 0 or str(article.get("id")) != did or article.get("title") != payload["title"]
+        if (detail.get("err_no") != 0 or str(article.get("id")) != did or article.get("title") != title[:100]
                 or _juejin_markdown(actual) != _juejin_markdown(md)
                 or cdn_key("juejin", cover_url) != cdn_key("juejin", urls[0])):
             return _failure("juejin draft readback mismatch", sent=True, external_id=external_id)
@@ -333,7 +344,8 @@ def _upload_follow_card(url: str, source: Path, proxy: str) -> dict[str, Any]:
 
 
 def _push_wechat_live_draft(config: StudioConfig, title: str, html_content: str, summary_text: str,
-                            cover_img: Path, images: list[Path], *, expected_qr_hash: str | None = None) -> dict:
+                            cover_img: Path, images: list[Path], *, expected_qr_hash: str | None = None,
+                            checkpoint=None, resume=None, copy=None) -> dict:
     from .templates import wechat_article_only, wechat_follow_card
 
     proxy = config.wechat_proxy
@@ -346,42 +358,56 @@ def _push_wechat_live_draft(config: StudioConfig, title: str, html_content: str,
         qr_hash = _wechat_qr_hash(config)
         if expected_qr_hash is not None and expected_qr_hash != qr_hash:
             return _failure("follow card changed before upload", sent=False)
-        query = _wechat_query(config)
-        material = _wechat_upload(_WECHAT_API + "material/add_material" + query + "&type=image", cover_img, proxy)
-        tid = material.get("media_id")
-        if not tid:
-            return _failure("wechat add_material failed", sent=False)
-        upload = _WECHAT_API + "media/uploadimg" + query
-        urls = [_wechat_upload(upload, img, proxy).get("url", "") for img in images]
-        body = replace_images("wechat", rich, images, urls)
-        qr_url = ""
         if qr_hash:
-            qr_result = _upload_follow_card(upload, config.shipinhao_qr_file, proxy)
-            qr_url = qr_result.get("url", "")
-            if (qr_result.get("errcode") or not qr_url
-                    or cdn_key("wechat", qr_url) in {cdn_key("wechat", url) for url in urls}
-                    or _wechat_qr_hash(config) != qr_hash):
-                return _failure("wechat follow card upload failed", sent=False)
-        body += wechat_follow_card(qr_url=qr_url)
-        article = {"title": title[:64], "author": "工程实测笔记", "thumb_media_id": tid, "content": body,
-                   "digest": re.sub(r"\s+", " ", MARKDOWN_IMAGE.sub("", summary_text)).strip()[:54],
-                   "need_open_comment": 1, "only_fans_can_comment": 0}
-        stage = "save"
-        sent = True
-        mid = _wechat_post(config, query, "draft/add", {"articles": [article]}).get("media_id")
-        if not isinstance(mid, str) or not re.fullmatch(r"[\w-]+", mid):
-            return _failure("wechat draft/add unconfirmed", sent=True)
-        external_id = f"wechat:{mid}"
+            from .draft_media import _qr_target
+            with Image.open(config.shipinhao_qr_file) as source:
+                _qr_target(source)
+        query = _wechat_query(config)
+        if resume is not None:
+            external_id, urls, tid = resume["id"], resume["urls"], resume["thumb"]
+            sent = True
+            mid = external_id.split(":")[1]
+            qr_url = resume["card"]
+            material = {"url": resume["cover"]}
+            body = replace_images("wechat", rich, images, urls) + wechat_follow_card(qr_url=qr_url)
+        else:
+            material = _wechat_upload(_WECHAT_API + "material/add_material" + query + "&type=image", cover_img, proxy)
+            tid = material.get("media_id")
+            if not tid:
+                return _failure("wechat add_material failed", sent=False)
+            upload = _WECHAT_API + "media/uploadimg" + query
+            urls = [_wechat_upload(upload, img, proxy).get("url", "") for img in images]
+            body = replace_images("wechat", rich, images, urls)
+            qr_url = ""
+            if qr_hash:
+                qr_result = _upload_follow_card(upload, config.shipinhao_qr_file, proxy)
+                qr_url = qr_result.get("url", "")
+                if (qr_result.get("errcode") or not qr_url
+                        or cdn_key("wechat", qr_url) in {cdn_key("wechat", url) for url in urls}
+                        or _wechat_qr_hash(config) != qr_hash):
+                    return _failure("wechat follow card upload failed", sent=False)
+            body += wechat_follow_card(qr_url=qr_url)
+            article = {"title": title[:64], "author": "工程实测笔记", "thumb_media_id": tid, "content": body,
+                       "digest": re.sub(r"\s+", " ", MARKDOWN_IMAGE.sub("", summary_text)).strip()[:54],
+                       "need_open_comment": 1, "only_fans_can_comment": 0}
+            stage = "save"
+            sent = True
+            mid = _wechat_post(config, query, "draft/add", {"articles": [article]}).get("media_id")
+            if not isinstance(mid, str) or not re.fullmatch(r"[\w-]+", mid):
+                return _failure("wechat draft/add unconfirmed", sent=True)
+            external_id = f"wechat:{mid}"
+            if checkpoint:
+                checkpoint(external_id, urls, thumb=tid, card=qr_url, cover=material.get("url") or "")
         # Once saved, only repeat GET-by-ID and media reads. A network fault
         # on the last image must never cause a second draft/add.
         for attempt in range(2):
             try:
                 stage = "readback"
                 news = _wechat_post(config, query, "draft/get", {"media_id": mid}).get("news_item", [])
-                if len(news) != 1 or news[0].get("title") != article["title"] or news[0].get("thumb_media_id") != tid:
+                if len(news) != 1 or news[0].get("title") != title[:64] or news[0].get("thumb_media_id") != tid:
                     return _failure("wechat draft readback mismatch", sent=True, external_id=external_id)
                 content = news[0]["content"]
-                visible, actual = html_parts(content)
+                visible, actual = html_parts(content, check_visibility=True)
                 if re.sub(r"\s+", "", visible) != re.sub(r"\s+", "", html_parts(body)[0]):
                     return _failure("wechat draft changed", sent=True, external_id=external_id)
                 # The footer cannot count towards the article's minimum text or three illustrations.
@@ -395,7 +421,7 @@ def _push_wechat_live_draft(config: StudioConfig, title: str, html_content: str,
                 stage = "article_media"
                 cover_url = news[0].get("thumb_url") or material.get("url", "")
                 proof = verify_remote("wechat", visible=html_parts(rich)[0], actual=actual, expected=urls, images=images,
-                                      cover=cover_img, cover_url=cover_url)
+                                      cover=cover_img, cover_url=cover_url, copy=copy)
                 return _saved(external_id, {**proof, **card})
             except (OSError, http.client.HTTPException, ValueError) as exc:
                 # Only re-read a saved article. Some CDN replicas lag behind
@@ -408,6 +434,15 @@ def _push_wechat_live_draft(config: StudioConfig, title: str, html_content: str,
                                 "remote image differs from the reviewed original": "pixels",
                                 "invalid draft image geometry": "geometry",
                                 "incomplete draft readback": "incomplete",
+                                "draft hash anomaly": "hash_anomaly",
+                                "draft OCR unavailable": "ocr_unavailable",
+                                "draft title differs": "ocr_title",
+                                "draft cover title differs": "ocr_cover",
+                                "draft diagram copy differs": "ocr_diagram",
+                                "draft numeric copy differs": "ocr_numbers",
+                                "draft expected number absent": "ocr_missing",
+                                "local structure differs": "local_structure",
+                                "local edges differ": "local_edges",
                                 "duplicate remote draft media": "duplicate"}.get(str(exc), "invalid")
                         stage += "_" + code
                     raise
@@ -426,6 +461,8 @@ def _zhihu_readback(browser, storage: dict, editor_url: str, title: str, markdow
     """Read from a new context. The writer's open DOM and local storage are not proof of a saved draft."""
     fresh = browser.new_context(storage_state=storage, locale="zh-CN", service_workers="block")
     try:
+        fresh.route("**/*", lambda route: route.continue_() if route.request.method in ("GET", "HEAD", "OPTIONS")
+                    else route.abort())
         page = fresh.new_page()
         hits, snapshots = {}, []
         article_id = editor_url.split("/")[-2]
@@ -457,9 +494,13 @@ def _zhihu_readback(browser, storage: dict, editor_url: str, title: str, markdow
         for caption in body.locator("figcaption").all_inner_texts():
             if caption.strip():
                 visible = visible.replace(caption, "", 1)
-        plain = re.sub(r"[^\u4e00-\u9fff]", "", MARKDOWN_IMAGE.sub("", markdown))
+        source = MARKDOWN_IMAGE.sub("", markdown)
+        plain = re.sub(r"[^\u4e00-\u9fff]", "", source)
         rendered = re.sub(r"[^\u4e00-\u9fff]", "", visible)
-        if not plain or plain != rendered:
+        # Markdown link targets are not visible article content.
+        numeric = r"[+-]?\d+(?:[.,]\d+)*"
+        displayed = re.sub(r"\[([^\]]+)\]\(https?://[^)]+\)", r"\1", source)
+        if not plain or plain != rendered or re.findall(numeric, displayed) != re.findall(numeric, visible):
             raise ValueError("zhihu content readback mismatch")
         actual = body.locator("img").evaluate_all(
             "imgs => imgs.map(i => i.dataset.original || i.dataset.actualsrc || i.currentSrc || i.src)")
@@ -513,7 +554,17 @@ def _zhihu_media_only(route):
         route.abort()
 
 
-def _push_zhihu_live_draft(title: str, markdown: str, storage: dict, cover_img: Path, images: list[Path]) -> dict:
+def _push_zhihu_live_draft(title: str, markdown: str, storage: dict, cover_img: Path, images: list[Path],
+                           *, checkpoint=None, resume=None) -> dict:
+    if resume is not None:
+        editor_url = resume["id"]
+        try:
+            proof = run_in_browser(lambda browser: _zhihu_readback(
+                browser, storage, editor_url, title, markdown, resume["urls"], images, cover_img), timeout=105)
+            return _saved(editor_url, proof)
+        except Exception as exc:
+            return _failure(f"zhihu readback: {type(exc).__name__}", sent=True, external_id=editor_url)
+
     try:
         from content_platform.zhihu_publisher import ZhihuPublisher
     except ImportError:
@@ -589,7 +640,11 @@ def _push_zhihu_live_draft(title: str, markdown: str, storage: dict, cover_img: 
                 candidate = page.url.split("?")[0]
                 if re.fullmatch(r"https://zhuanlan\.zhihu\.com/p/\d+/edit", candidate):
                     editor_url = candidate
-            ctx.close()
+            try:
+                if checkpoint and editor_url and "urls" in locals() and len(urls) == len(images):
+                    checkpoint(editor_url, urls)
+            finally:
+                ctx.close()
         proof = _zhihu_readback(browser, storage, editor_url, title, markdown, urls, images, cover_img)
         return _saved(editor_url, proof)
 
@@ -599,10 +654,124 @@ def _push_zhihu_live_draft(title: str, markdown: str, storage: dict, cover_img: 
         # The editor can autosave on the first image upload, even before a stable ID becomes available.
         return _failure(f"zhihu draft: {type(exc).__name__}", sent=True, external_id=editor_url)
 
+
+def _valid_draft_id(platform, identifier):
+    return bool(isinstance(identifier, str) and draft_link(platform, identifier)
+                and (platform != "wechat" or re.fullmatch(r"wechat:[\w-]+", identifier)))
+
+
+def _pending_draft(store, key, platform, packet, job_id, record=None):
+    """Persist only the handle and unsigned slot references, never editor sessions or query strings."""
+    assets = digest(json.dumps(packet["asset_hashes"], sort_keys=True).encode())
+
+    def validate(data):
+        if not _valid_draft_id(platform, data["id"]):
+            raise ValueError("invalid draft identity")
+
+        def clean(url):
+            cdn_key(platform, url)
+            parsed = urllib.parse.urlsplit(url)
+            return parsed._replace(query="", fragment="").geturl()
+
+        data["urls"] = [clean(url) for url in data["urls"]]
+        if len(data["urls"]) != len(packet["inline_image_paths"]) + int(platform == "juejin"):
+            raise ValueError("invalid draft slots")
+        if platform == "wechat":
+            if not data["thumb"] or bool(data["card"]) != bool(packet["asset_hashes"].get("cross_promo_qr")):
+                raise ValueError("invalid draft reference")
+            for field in ("cover", "card"):
+                if data[field]:
+                    data[field] = clean(data[field])
+        return data
+
+    with store._tx() as db:
+        def table(name):
+            return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone()
+
+        def blocked(identifier=""):
+            identifier = identifier if _valid_draft_id(platform, identifier) else ""
+            return _failure("prior draft lacks independent slot evidence", sent=True, external_id=identifier)
+
+        intent = db.execute("""SELECT fingerprint,job_id,external_id FROM studio_draft_intents
+                               WHERE fingerprint=? AND platform=?""", (key, platform)).fetchone() if table("studio_draft_intents") else None
+        if record is not None:
+            if not intent or intent["job_id"] != job_id or intent["external_id"] is not None:
+                raise ValueError("unbound draft reference")
+            db.execute("""CREATE TABLE IF NOT EXISTS studio_draft_pending (
+                fingerprint TEXT PRIMARY KEY, assets TEXT NOT NULL, reference TEXT NOT NULL)""")
+            db.execute("INSERT INTO studio_draft_pending VALUES (?,?,?)",
+                       (key, assets, json.dumps(validate(record))))
+            return None
+        prior = db.execute("""SELECT DISTINCT external_id FROM studio_deliveries WHERE job_id=? AND platform=?
+                              AND status IN ('unconfirmed','draft_saved')""",
+                           (job_id, platform)).fetchall()
+        if len(prior) > 1:
+            return blocked()
+        known = prior[0][0] if prior else ""
+        if not intent:
+            if prior or (table("studio_draft_intents") and db.execute(
+                    "SELECT 1 FROM studio_draft_intents WHERE job_id=? AND platform=?", (job_id, platform)).fetchone()):
+                return blocked(known)
+            return None
+        if intent["external_id"]:
+            if not _valid_draft_id(platform, intent["external_id"]) or (known and known != intent["external_id"]):
+                return blocked()
+            return None
+        if job_id != intent["job_id"] or not table("studio_draft_pending"):
+            return blocked(known)
+        row = db.execute("SELECT reference FROM studio_draft_pending WHERE fingerprint=? AND assets=?",
+                         (key, assets)).fetchone()
+        if not row:
+            return blocked(known)
+        try:
+            data = validate(json.loads(row[0]))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            return blocked(known)
+        if known and known != data["id"]:
+            return blocked()
+        return data
+
+
+def _wechat_copy(assets):
+    if not assets:
+        return None
+    cover = assets["cover"]
+    return [{"headline": cover["headline"], "title_box": cover["quality"]["title_box"]},
+            *[{"diagram": True} if item["kind"] == "architecture" else
+              {"section": item["section"], "excerpts": item["excerpts"]} for item in assets["illustrations"]]]
+
+
+def _image_evidence(proof, packet, images):
+    slots = proof.get("image_checks")
+    if not isinstance(slots, list) or len(slots) not in {len(images) + 1, 2 * len(images) + 1}:
+        return False
+    inline = [packet["asset_hashes"].get(f"wechat/{p.name}") for p in images]
+    expected = [packet["asset_hashes"]["cover.png"], *inline]
+    if len(slots) > len(expected):
+        expected.extend(inline)
+    for item, source in zip(slots, expected, strict=True):
+        if (not isinstance(item, dict) or not source or item.get("source") != source
+                or item.get("structure_verified") is not True or item.get("ocr_verified") is not True
+                or type(item.get("numbers")) is not int or item["numbers"] < 0
+                or not re.fullmatch(r"[a-f0-9]{64}", item.get("remote") or "")
+                or any(type(item.get(k)) is not int or not 0 <= item[k] <= 10 for k in ("phash", "dhash"))):
+            return False
+        maximum = max(item["phash"], item["dhash"])
+        if item.get("group") != ("candidate" if maximum <= 4 else "inspect"):
+            return False
+    if len(set(item["remote"] for item in slots[:len(images)+1])) != len(images)+1:
+        return False
+    return True
+
+
 def _push_reviewed(config, store, *, platform, packet, pkt_path, files, bundle, checks, scores) -> dict:
     """Send only the reviewed packet. Reuse an ID only with evidence for these exact assets."""
     job_id, title = bundle["job_id"], packet["title"]
-    if reason := draft_exclusion_reason(config, store, platform, packet):
+    candidate = _intent_key(platform, packet)
+    resume = _pending_draft(store, candidate, platform, packet, job_id) if packet.get("asset_hashes") else None
+    if resume and resume.get("status") == "unconfirmed":
+        return {"platform": platform, **resume}
+    if not resume and (reason := draft_exclusion_reason(config, store, platform, packet)):
         return {"ok": False, "platform": platform, "status": "blocked", "error": reason}
     if platform in {"juejin", "zhihu"}:
         cstr, storage = _resolve_cookie_storage(config, platform)
@@ -620,7 +789,23 @@ def _push_reviewed(config, store, *, platform, packet, pkt_path, files, bundle, 
     images = [Path(path) for path in packet["inline_image_paths"]]
     cover = files["cover.png"]
     qr_hash = packet["asset_hashes"].get("cross_promo_qr", "")
-    key, prior_id = reserve_draft(store, platform, packet, job_id)
+    try:
+        copy = _wechat_copy(bundle.get("assets", {}).get("wechat")) if platform == "wechat" else None
+    except (KeyError, ValueError, TypeError, AttributeError):
+        return {"platform": platform, "status": "blocked", "ok": False, "error": "missing_ocr_evidence"}
+
+    def changed():
+        hashes = packet["asset_hashes"]
+        return any(path.is_symlink() or not path.is_file() or digest(path.read_bytes()) != hashes.get(name)
+                   for name, path in files.items())
+
+    if changed():
+        return {"platform": platform, "status": "blocked", "ok": False, "error": "changed_draft_assets"}
+    key, prior_id = (candidate, "") if resume else reserve_draft(store, platform, packet, job_id)
+
+    def checkpoint(identifier, urls, **fields):
+        _pending_draft(store, key, platform, packet, job_id, dict(id=identifier, urls=urls, **fields))
+
     if not key:
         proof = saved_proof(store, platform, packet, prior_id) if prior_id else {}
         if not proof:
@@ -629,26 +814,38 @@ def _push_reviewed(config, store, *, platform, packet, pkt_path, files, bundle, 
         mode, live = "draft-reused", _saved(prior_id, proof)
     elif platform == "juejin":
         mode = "juejin-draft-api"
-        live = _push_juejin_live_draft(title, packet["markdown"], cstr, storage, cover, images)
+        live = _push_juejin_live_draft(title, packet["markdown"], cstr, storage, cover, images,
+                                       checkpoint=checkpoint, resume=resume)
     elif platform == "zhihu":
         mode = "zhihu-playwright-draft"
-        live = _push_zhihu_live_draft(title, packet["markdown"], storage, cover, images)
+        live = _push_zhihu_live_draft(title, packet["markdown"], storage, cover, images,
+                                      checkpoint=checkpoint, resume=resume)
     else:
         mode = "wechat-draft-api"
         live = _push_wechat_live_draft(config, title, packet["html"], packet["markdown"], cover, images,
-                                       expected_qr_hash=qr_hash)
+                                       expected_qr_hash=qr_hash, checkpoint=checkpoint, resume=resume, copy=copy)
+    if resume:
+        mode = "draft-readback"
+        if live.get("external_id") != resume["id"] or live.get("unsent"):
+            live = _failure("draft readback unconfirmed", sent=True, external_id=resume["id"])
 
     proof, identifier = live.get("readback") or {}, live.get("external_id", "")
+    if identifier and not _valid_draft_id(platform, identifier):
+        live, identifier = _failure("invalid draft reference", sent=True), ""
     if key and live.get("unsent") and not identifier:
         release_unsent(store, key)
     if live.get("ok") or live.get("status") == "draft_saved":
-        if (not live.get("ok") or live.get("status") != "draft_saved" or not identifier
+        if (not live.get("ok") or live.get("status") != "draft_saved" or not _valid_draft_id(platform, identifier)
                 or proof.get("verified") is not True or proof.get("cover_verified") is not True
                 or (platform == "wechat" and proof.get("cross_promo_qr_embedded", False) is not bool(qr_hash))
+                or (copy and not _image_evidence(proof, packet, images))
                 or (qr_hash and (proof.get("cross_promo_qr_at_end") is not True
+                                 or proof.get("qr_destination_verified") is not True
                                  or not re.fullmatch(r"[a-f0-9]{64}", proof.get("cross_promo_qr_pixels_sha256") or "")))
                 or proof.get("body_chars", 0) < 1800 or proof.get("remote_images") != len(images) or len(images) < 3):
             live = _failure("incomplete draft readback", sent=True, external_id=identifier)
+        elif changed():
+            live = _failure("local files changed during upload", sent=True, external_id=identifier)
         elif key:
             confirm_draft(store, key, identifier, packet=packet, readback=proof)
     store.record_delivery(job_id=job_id, platform=platform, mode=mode, status=live["status"], external_id=identifier,
@@ -657,7 +854,7 @@ def _push_reviewed(config, store, *, platform, packet, pkt_path, files, bundle, 
     if live["ok"]:
         if not gates.acceptance(platform, files, scores, proof=proof.get("verified"))["passed"]:
             return {**result, "ok": False, "error": "acceptance_failed", "archive_status": "blocked"}
-        if any(digest(path.read_bytes()) != packet["asset_hashes"][name] for name, path in files.items()):
+        if changed():
             return {**result, "ok": False, "error": "local files changed during upload", "archive_status": "blocked"}
         result.update(archive(config, store, platform=platform, job_id=job_id, title=title, topic=bundle["topic"],
                               date=bundle.get("date"), status="draft_saved", gates=scores, files=files,
@@ -671,7 +868,11 @@ def _cover_checks(cover: Path) -> dict:
     if (review.get("passed") is not True or not 8.5 <= score <= 10
             or review.get("sha256") != digest(cover.read_bytes())):
         raise PolicyViolationError("unverified cover")
-    return {"cover_score": score, "cover_size": [int(review["width"]), int(review["height"])]}
+    checks = {"cover_score": score, "cover_size": [int(review["width"]), int(review["height"])]}
+    if cover.parent.name == "zhihu":
+        from .poster import zhihu_cover_checks
+        checks["cover_checks"] = zhihu_cover_checks(review)
+    return checks
 
 
 def push_platform_draft(
@@ -819,12 +1020,30 @@ def push_platform_draft(
             if qr_hash := _wechat_qr_hash(config):
                 # Bind the receipt to this card without copying its private path or bytes.
                 packet["asset_hashes"]["cross_promo_qr"] = qr_hash
+            elif not preview:
+                return blocked("missing_wechat_follow_card")
         except (OSError, ValueError, RuntimeError, Image.DecompressionBombError):
             return blocked("invalid_wechat_follow_card")
     pkt_path = assert_in_workspace(root / f"{plat}_draft_packet.json", config)
-    if config.exclude_draft_jobs and pkt_path.exists():
-        return {"ok": False, "platform": plat, "status": "blocked", "error": "draft_packet_exists"}
-    atomic_write_text(pkt_path, json.dumps(packet, ensure_ascii=False, indent=2))
+    if pkt_path.exists():
+        # Do not overwrite the independent evidence used by a previous saved or uncertain intent.
+        with store._tx() as db:
+            protected = db.execute("""SELECT 1 FROM studio_deliveries WHERE job_id=? AND platform=?
+                                     AND status IN ('draft_saved','unconfirmed')""", (job_id, plat)).fetchone()
+            if not protected and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='studio_draft_intents'").fetchone():
+                protected = db.execute("SELECT 1 FROM studio_draft_intents WHERE job_id=? AND platform=?",
+                                       (job_id, plat)).fetchone()
+        if config.exclude_draft_jobs or protected:
+            try:
+                prior = _prior_packet(config, dict(artifact_path=pkt_path, bundle_dir=root), plat)
+            except (OSError, ValueError, TypeError, RuntimeError):
+                prior = None
+            if prior != packet or not protected:
+                return {"ok": False, "platform": plat, "status": "blocked", "error": "draft_packet_exists"}
+        else:
+            atomic_write_text(pkt_path, json.dumps(packet, ensure_ascii=False, indent=2))
+    else:
+        atomic_write_text(pkt_path, json.dumps(packet, ensure_ascii=False, indent=2))
     if preview:
         return {"ok": True, "platform": plat, "mode": "draft-packet", "status": "draft_packet_ready",
                 "dry_run": True, "packet_path": str(pkt_path)}

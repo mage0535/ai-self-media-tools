@@ -150,6 +150,7 @@ class FinalGatesTests(unittest.TestCase):
             return {"passed": True, "failures": []}
 
         scores = {"passed": True, "model": "gpt-6.2-sol", "image_observed": True, "score": 9, "advice": "",
+                  "score_passed": True, "relevant": True, "title_readable": True, "invalid_fields": [],
                   "dimensions": dict.fromkeys(("composition", "lighting", "typography", "integrity"), 9)}
         brief = {"scene": "A desk by a window", "headline": "观察光线", "deck": "窗边对照"}
         with (patch.object(poster, "_brief", return_value=brief),

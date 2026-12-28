@@ -1,6 +1,25 @@
-# AI Self-Media Tools · Studio v2 → v5.0.1 Continuous Development & Handover Guide (English)
+# AI Self-Media Tools · Studio v2 → v5.0.2 Continuous Development & Handover Guide (English)
 
 [中文版本](CONTINUOUS_DEVELOPMENT_STUDIO.zh.md) · [Documentation Index](index.md) · [Legacy Dev Log (v1.x)](CONTINUOUS_DEVELOPMENT.md) · [Main README](../README.en.md)
+
+## Studio v5.0.2 deployed, awaiting owner acceptance in OpenMausBot
+
+This rollout covers offline tests, installation and read-only connectivity checks. Live speed, quality, cost and completion across all 11 accounts are unmeasured. Previous clips belong to earlier runs. See the [design review and budget examples in Chinese](REVIEW_STUDIO_5_0_2.zh.md). The following rules supersede the historical notes.
+
+### Before a run
+
+- Keep exclusive admission and renewable leases. With shared compute enabled, the full workflow requires two real actions per video. Validate draft access, delivery tools, both source codes, cloud storage, scripts, narration timing and music rights before admission. An unreadable Channels code blocks the run with `channels_code_unreadable`. Use a standard QR for the owned destination that can be independently decoded.
+- Identify each invalid field and its reason. Allow one focused revision and run all checks again. Freeze the approved action and starting pose. Never insert private model responses in diagnostics.
+- Use the opening and penultimate scene of each account, exactly 14 physical segments. Regular illustrations and other backgrounds use separate routes. Prepare all starting images before two rounds of motion across accounts. At most four redraws are shared across starting poses and motion, at most two per segment. Recompute remaining time from observations. Keep the 2,700 second cap and the 5 GiB floor. Reconcile interrupted jobs against the original lease and directory ownership before new inference.
+- Wan 2.2 I2V-A14B uses FP8 experts, LightX2V, Euler/simple, CFG 1, shift 5 and tiled decoding. Default `STUDIO_WAN_STEPS=4` splits 2+2. Reserve 6 (3+3) for controlled comparisons. Use 65 frames at 16 fps, 480×832 or 832×480, aspect-preserving scale and centered crop. Keep 98 frames at 24 fps for each action and native 1080p graphics.
+- Verify starting pose and digest, native frames 0/32/64 and uniform samples. Require all three scores ≥8.5 and every boolean. Apply feedback only to generation. Retry review transport on the same artifact. Check actual terminal-frame visibility after transitions and alignment of all three editable tracks.
+- WeChat uses the larger 64-bit hash distance for triage. At most 4 is a candidate, 5–10 needs extra scrutiny, above 10 fails. Require correct origin, order, geometry, local structure, critical text and numbers, and decoded destinations. Preserve all independent Zhihu cover verdicts. Reconcile uncertain drafts by original handle only, with no duplicate write.
+
+### Owner acceptance
+
+Verify both codes, draft permissions, topics and prior exclusions. Submit `studio_run_workflow` once from OpenMausBot with `{"scope":"all","use_llm":true}`. Poll the original ID with `studio_job_status`. Require three independently verified drafts, one carousel and seven manual video packages, two approved actions per film, complete three-track exports and cloud readback. Verify cleanup, zero leases, idle shutdown and actual billing separately. Never publish automatically.
+
+---
 
 ## Studio v5.0.1 handover
 

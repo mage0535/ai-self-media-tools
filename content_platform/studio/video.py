@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import re
 import tempfile
-import time
 from . import director, gpu_worker, production
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -73,33 +72,40 @@ def _backgrounds(config, root, account, topic, scenes):
     return [path for path, _ in results]
 
 
-def _keyframes(config, root, platform, topic, scenes, gpu):
-    """Keep one visual reference throughout, and check every generated frame."""
+def _action_frame(config, root, platform, topic, scenes, gpu, index, attempt, frames, seed):
+    """Verify the real starting pose before admitting an expensive action."""
     from PIL import Image, ImageStat
     from .poster import review_relevance
 
+    scene = scenes[index]
     folder = root / "keyframes"
-    folder.mkdir()
-    frames, hashes = [], set()
-    seed = int(uuid.uuid4().hex[:8], 16)
-    for i, scene in enumerate(scenes):
-        dst = folder / f"scene_{i + 1:02d}.png"
-        gpu.keyframe(scene["keyframe_prompt"], dst, wide=platform == "bilibili",
-                     reference=frames[0] if frames else None, seed=seed)
-        if dst.resolve() != dst or dst.is_symlink():
-            raise ValueError("keyframe_location")
-        with Image.open(dst) as image:
-            if min(image.size) < 720 or max(ImageStat.Stat(image.convert("RGB").resize((160,160))).stddev) < 12:
-                raise ValueError("empty_keyframe")
-        key = digest(dst)
-        review = review_relevance(config, dst, topic, scene["narration"])
-        # Semantic fit is a fraction. Poster and motion scores use a separate ten-point scale.
-        if key in hashes or not review["passed"] or not .85 <= review["score"] <= 1:
-            raise ValueError("unverified_keyframe")
-        hashes.add(key)
-        frames.append(dst)
-        scene.update(source="z_image_turbo", relevance=review["score"])
-    return frames
+    folder.mkdir(exist_ok=True)
+    dst = folder / f"scene_{index+1:02d}_take_{attempt:02d}.png"
+    reference = next(iter(frames.values()), None)
+    gpu.keyframe(scene["keyframe_prompt"], dst, wide=platform == "bilibili",
+                 reference=reference, seed=seed + attempt)
+    if dst.resolve() != dst or dst.is_symlink():
+        raise ValueError("keyframe_location")
+    with Image.open(dst) as image:
+        if min(image.size) < 720 or max(ImageStat.Stat(image.convert("RGB").resize((160,160))).stddev) < 12:
+            raise ValueError("empty_keyframe")
+    key = digest(dst)
+    review = review_relevance(config, dst, topic, scene["narration"])
+    if type(review.get("score")) not in (int, float) or not 0 <= review["score"] <= 1:
+        raise ValueError("unverified_keyframe")
+    if review["score"] < .85:
+        raise ValueError("keyframe_relevance_low")
+    if review["passed"] is not True:
+        raise ValueError("unverified_keyframe")
+    if key in {digest(path) for path in frames.values()}:
+        return None
+    if director.check_start_pose(config, scene, dst) is not True:
+        return None
+    if key != digest(dst):
+        raise ValueError("unverified_keyframe")
+    scene.update(source="z_image_turbo", relevance=review["score"], start_pose_verified=True,
+                 start_frame_sha256=key, start_frame_attempt=attempt)
+    return dst
 
 
 def _music(config, account, spec, job_id, topic, script):
@@ -210,6 +216,8 @@ def _video_stages(
         story = plan(config, platform, topic, spec, False if offline_only else use_llm, pack["finops"], guidance)
         director.validate(story, platform)
         pack.update(bible=story["bible"], director_digest=story["director_digest"])
+        if story.get("storyboard_issues"):
+            pack["storyboard_issues"] = story["storyboard_issues"]
         scenes = story["scenes"]
         if not private.audit("\n".join(s[k] for s in scenes for k in ("prompt", "keyframe_prompt", "motion_prompt"))).passed:
             return _stop(pack, "visual_prompt_rejected")
@@ -268,21 +276,41 @@ def _video_stages(
                     # take's measured timings and word boundaries for the final mix.
                     raw = sum(c["duration_s"] for c in cues)
                     pace = "-12%" if raw < spec["min_seconds"] else "+12%"
-            gpu = yield
-            started, baseline = time.monotonic(), gpu.images
-            reason = gpu.reason
+            from .comfy_client import wan_steps
+            from .shoot import Film
             require_motion = getattr(config, "require_wan_motion", False)
-            if not gpu.client:
-                if require_motion:
-                    return _missing_motion(pack, root, reason)
-                yield
-            stage = "poster"
-            cover = root / "cover.png"
+            stage = "preflight"
+            director.validate(story, platform)
+            if require_motion:
+                wan_steps()
             if previous_cover:
                 old = assert_in_workspace(previous_cover, config)
                 if (old.parent.parent != root.parent or old.name != "cover.png"
                         or (old.parent / "script.md").read_bytes() != script_path.read_bytes()):
                     raise ValueError("different_video_brief")
+            track_path, bgm = _music(config, platform, spec, uuid.uuid4().hex, topic, script)
+            if bgm["category"] != recipe["bgm_mood"]:
+                raise ValueError("music_recipe_mismatch")
+            pack.update(bgm=bgm, bgm_match_reason=bgm["bgm_match_reason"])
+            seed = int(uuid.uuid4().hex[:8], 16)
+
+            def draw(session, index, attempt, frames):
+                return _action_frame(config, root, platform, topic, scenes, session, index, attempt, frames, seed)
+
+            film = Film(pack, draw)
+            gpu = yield film
+            shots, score = 0, None
+            reason = film.error or (gpu.reason if len(film.accepted) != 2 else "")
+            if not reason:
+                shots, score = film.result()
+            if require_motion and shots != 2:
+                return _missing_motion(pack, root, reason, film.seconds, film.images)
+            pack.update(gpu_worker.metrics(film.seconds, shots=shots, score=score, reason=reason, images=film.images))
+            yield
+            # The lease has ended. Covers and demonstrations must not consume
+            # time reserved for other accounts' mandatory actions.
+            stage = "poster"
+            cover = root / "cover.png"
             poster = create_poster(config, platform, title, story["subtitle"], topic, cover,
                                    **({"previous": previous_cover} if previous_cover else {}))
             pack.update(poster=poster, cover_path=str(cover))
@@ -290,36 +318,14 @@ def _video_stages(
                     or cover.is_symlink() or Path(poster["path"]).resolve() != cover):
                 return _stop(pack, "poster_rejected")
             stage = "backgrounds"
-            shots, score, visuals = 0, None, None
-            if gpu.client:
-                from .shoot import directed_clips
-                try:
-                    director.validate(story, platform)
-                    visuals = _keyframes(config, root, platform, topic, scenes, gpu)
-                    shots, score = directed_clips(gpu, pack, visuals)
-                except Exception as exc:
-                    reason = gpu.reason or ("motion_rejected" if isinstance(exc, ValueError) and
-                                            str(exc) == "motion_rejected" else "motion_unavailable")
-                image_count = gpu.images - baseline
-                seconds = time.monotonic() - started
-                if require_motion and (not shots or gpu.reason in (
-                        "gpu_batch_timeout_capped", "disk_low", "admission_lost")):
-                    return _missing_motion(pack, root, gpu.reason or reason, seconds, image_count)
-                yield
-            else:
-                image_count = seconds = 0
-            if visuals is None:
-                visuals = _backgrounds(config, root, platform, topic, scenes)
-            # A video without approved motion remains a v4.2 edit even with GPU stills.
-            record = gpu_worker.metrics(seconds, shots=shots, score=score, reason=reason)
-            record["gpu_images_count"] = image_count
-            pack.update(record)
+            chosen = dict(film.frames) if shots else {}
+            other = [i for i in range(len(scenes)) if i not in chosen]
+            stills = _backgrounds(config, root, platform, topic, [scenes[i] for i in other])
+            chosen.update(zip(other, stills, strict=True))
+            visuals = [chosen[i] for i in range(len(scenes))]
+            if len({digest(p) for p in visuals}) != len(visuals):
+                raise ValueError("duplicate_backgrounds")
             pack["frame_paths"] = [str(p) for p in visuals]
-            stage = "bgm"
-            track_path, bgm = _music(config, platform, spec, uuid.uuid4().hex, topic, script)
-            if bgm["category"] != recipe["bgm_mood"]:
-                raise ValueError("music_recipe_mismatch")
-            pack.update(bgm=bgm, bgm_match_reason=bgm["bgm_match_reason"])
             stage = "render"
             movie = render(root, spec, platform, scenes, visuals, pieces, track_path, captions,
                            recipe=recipe, qr_file=config.wechat_mp_qr_file)
@@ -332,6 +338,9 @@ def _video_stages(
         return _finish_pack(pack, len(captions))
     except Exception as exc:
         code = str(exc) if isinstance(exc, ValueError) and re.fullmatch("[a-z_]{4,48}", str(exc)) else type(exc).__name__
+        if isinstance(exc, director.StoryboardError):
+            code = str(exc)
+            pack["storyboard_issues"] = exc.storyboard_issues
         _LOG.warning("Video pack blocked account=%s stage=%s type=%s", platform, stage, type(exc).__name__)
         return _stop(pack, f"{stage}:{code}")
 
