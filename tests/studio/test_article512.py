@@ -84,6 +84,28 @@ class CondenseTests(TestCase):
         self.assertEqual(len(attempts), 3)
         self.assertEqual(attempts[1], attempts[2])
 
+    def test_wechat_3523_keeps_overshort_edit_original_and_rechecks_the_rest(self):
+        body = self.mixed()
+        filler = "收到凭证后先核对订单号和金额" * 30
+        body = body.replace("## 核验", filler[:273] + "。\n\n## 核验")
+        self.assertEqual(gates.body_chars(body), 3523)
+        kept = []
+        def send(prompt, *, structured):
+            if "只精简下面" not in prompt:
+                self.assertIn("每段约95至105", prompt)
+                return "# 复核退款顺序\n\n" + body
+            self.assertIn("超出323字", prompt)
+            self.assertIn("第1段原", prompt)
+            rows = json.loads(prompt[prompt.index("["):])
+            kept.append(rows[-1])
+            return json.dumps(dict(sections=[r[:len(r)*3//5] + "。" for r in rows[:-1]] + [rows[-1][:22] + "。"]))
+        _, result, report = articles._rewrite(send, self.cfg, "wechat", "demo", "订单", "", [])
+        self.assertTrue(report["passed"])
+        self.assertEqual(len(kept), 1)
+        self.assertIn(kept[0], result)
+        self.assertIn("102 元", result)
+        self.assertLessEqual(gates.body_chars(result), 3200)
+
     def test_no_editable_prose_never_triggers_full_rewrite(self):
         body = "对不上小票怎么办？\n\n" + "".join(
             f"## 凭据第{i}组\n> " + "先保存凭据原件再核算费用。" * 80 + "\n\n" for i in range(4))

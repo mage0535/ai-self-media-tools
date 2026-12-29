@@ -208,7 +208,7 @@ def _prose_spans(text):
             yield row.start(), row.end(), line
 
 
-def _condense(request, text, count, book, retry=""):
+def _condense(request, text, count, book, retry="", *, platform=None):
     """Replace only whole paragraphs. An unusable edit never authorizes a full rewrite."""
     high = book["max_chars"]
     excess = count - high
@@ -224,10 +224,24 @@ def _condense(request, text, count, book, retry=""):
         return text
     target = max(floor, size - excess)
     chunks = [part for _, _, part in sorted(chosen)]
+    limits = ""
+    if platform == "wechat":
+        # Leave room for edits which cannot be accepted. Keep only the minimum
+        # set of whole edits required below, never truncate the article.
+        available = size - floor
+        wanted = min(available, excess + max(30, excess // 4))
+        cuts = []
+        for i, part in enumerate(chunks, 1):
+            length = gates.body_chars(part)
+            low = max(80, (length + 1) // 2)
+            reduction = round((length - low) * wanted / available) if available else 0
+            cuts.append(f"第{i}段原{length}字，目标{length-reduction}字，最少{low}字")
+        limits = ("为备选留余量，按以下分段目标精简，由程序选取达到总预算所需的段落。"
+                  + "；".join(cuts) + "。不能安全缩减的段落原样返回。")
     prompt = (f"全文实测{count}字，上限{high}字，超出{excess}字。只精简下面的{len(chunks)}段正文，依次返回等长数组。"
               f"这几段原有{size}字，合计目标{target}字。本轮压缩{size-target}字。每段至少保留原字数的一半且不少于80字。"
               "按汉字和连续英数字词计数，忽略标点。只去掉赘述，保留所有事实、数字、单位、操作步骤、限制与例外。"
-              f"{retry}不引入新断言或亲身经历。每段用完整句，不加标题、换行或链接。"
+              f"{limits}{retry}不引入新断言或亲身经历。每段用完整句，不加标题、换行或链接。"
               "仅输出 JSON 对象，sections 为按原序排列的纯正文字符串数组。"
               + json.dumps(chunks, ensure_ascii=False))
     data = extract_json_object(request(prompt, structured=True)) or {}
@@ -246,6 +260,10 @@ def _condense(request, text, count, book, retry=""):
             return text
         before, after = gates.body_chars(old), gates.body_chars(value)
         if not max(80, (before + 1) // 2) <= after <= before:
+            if platform == "wechat":
+                # Keep the original paragraph. Facts and structure still veto
+                # the entire batch above, and the complete article is re-audited.
+                continue
             return text
         if after < before:
             updates.append((before - after, start, end, value))
@@ -508,6 +526,10 @@ def _rewrite(request, config, platform, pillar, topic, material, previous_bodies
                       "不可改写网址或添加未列出的链接。")
     structure = ("正文需要八个完整的 ## 小节，每节三段，每段约100个汉字，分别讲场景、具体做法和可核对的结果。"
                  if platform == "master" else "再写七个内容完整的 ## 小节，每节三段，每段约110汉字，")
+    if platform == "wechat":
+        structure = ("全文只写七个 ## 小节，每节三段短文，每段约95至105个汉字，段间空行。"
+                     "小节标题、开场、引用块和结尾检查清单也计入总数，合计控制在300字内。"
+                     "第七节含结尾清单，不单独追加附录或重复总结。")
     prompt = (
         f"围绕「{topic}」为 {platform} 独立创作。{book['style']}。{_STYLE[platform]}"
         f"正文必须 {minimum} 到 {maximum} 字，目标约 {(minimum + maximum) // 2} 个汉字。"
@@ -525,7 +547,7 @@ def _rewrite(request, config, platform, pillar, topic, material, previous_bodies
         before_extension = None
         before_condense = (text, count) if condense else None
         if condense:
-            text = _condense(request, text, count, book, retry=retry)
+            text = _condense(request, text, count, book, retry=retry, platform=platform)
         elif replay is not None:
             title, text = replay
             hook_issue = gates.article_opening_issue(_split_lead(text)[0])
@@ -563,10 +585,13 @@ def _rewrite(request, config, platform, pillar, topic, material, previous_bodies
             if "comparison_or_citation_missing" in depth_issues:
                 failures.append("补充有表头、每列三条横线的分隔行、至少两行数据的 Markdown 对比表")
         _check(report, "native_editorial", failures)
+        count = report["gates"]["depth"]["chars"]
+        if platform == "wechat" and (before_condense or count > maximum):
+            progress.emit("article", platform=platform, state="length_check", attempt=attempt,
+                          body_chars=count, min_chars=minimum, max_chars=maximum)
         if report["passed"]:
             return title, body, report
         hints = [h for g in report["gates"].values() if not g["passed"] for h in g.get("hints", [])]
-        count = report["gates"]["depth"]["chars"]
         # A missing lead and short body can be repaired together. Never hide jargon or compliance errors.
         failed = {k for k, v in report["gates"].items() if not v["passed"]}
         findings = report["gates"].get("plain_language", {}).get("findings", [])
