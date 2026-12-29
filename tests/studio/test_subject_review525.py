@@ -48,6 +48,36 @@ class SubjectReviewTests(TestCase):
                         self.assertTrue(prompt.endswith(scene["keyframe_prompt"]))
                         self.assertNotRegex(prompt, r"\b(prop|object|grip)\b|unsafe sample")
 
+    def test_turn_head_has_no_hand_placement_target_but_open_palm_still_does(self):
+        path = self.root / "start.png"
+        path.write_bytes(b"fixture")
+        result = dict(image_observed=True, pose_matches=True, prop_matches=True,
+                      room_to_move=True, target_pending=True)
+        for platform, subject, verb, cue in (
+                ("douyin_ai", "person", "turn_head", "Idle hands"),
+                ("douyin_ai", "person", "open_palm", "visible empty hand"),
+                ("douyin_pet", "pet", "turn_head", "animal's starting head pose")):
+            pose = "Relaxed subject in soft daylight near a window"
+            motion, action, errors = director.compile_motion(
+                dict(prop_id=subject, action=verb), pose, platform, 0)
+            self.assertFalse(errors)
+            scene = director._direction(dict(prompt=pose, motion=motion, action=action,
+                                             narration="Check the source year.", anchor="source year"),
+                                        "hook", director.bible_for(platform, "Source year"), 0)
+            with self.subTest(verb=verb, subject=subject), patch.object(poster, "_visual", return_value=result) as vlm:
+                self.assertTrue(director.check_start_pose(self.cfg, scene, path))
+                instruction, brief = vlm.call_args.args[-2:]
+                self.assertNotIn("Hands outside the frame", brief)
+                self.assertNotIn("explicit hand constraint", instruction)
+                self.assertIn(cue, instruction)
+                self.assertEqual(json.loads(brief)["frame_0"], director.frame_brief(scene)["composition"].removeprefix(
+                    "Eye-level camera. "))
+                if verb == "turn_head" and subject == "person":
+                    self.assertIn("anatomical defects", instruction)
+                    self.assertIn("object handling", instruction)
+                vlm.return_value = dict(result, pose_matches=False, pose_reason="hand_position_mismatch")
+                self.assertFalse(director.check_start_pose(self.cfg, scene, path))
+
     def test_same_still_retry_and_subject_pose_rejection(self):
         scene = shot("person", "turn_head")
         gpu = Mock()

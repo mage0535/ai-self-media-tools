@@ -690,7 +690,7 @@ def _direction(scene: dict, act: str, bible: dict, index: int) -> dict:
         if scene["motion"]["action"] == "open_palm":
             framing += "Include the empty hand and torso. "
         elif "species" not in bible["character"]:
-            framing += "Hands outside the frame. "
+            framing += "Keep the face, neck and shoulder line clearly visible in a natural resting posture. "
     keyframe = (
         f"{scale}. {actor}. {pose.rstrip('.')}. {bible['setting']}, {bible['lighting']}, "
         f"{bible['palette']}. {bible['camera']}. {bible['style']}. "
@@ -816,9 +816,20 @@ def check_start_pose(config, scene: dict, path: Path, *, evidence=None) -> bool:
         "pose_matches (subject posture, orientation and framing, e.g. a full side profile cannot show both eyes), "
         "prop_matches (correct object in its starting position), room_to_move (sufficient unobstructed "
         "space in frame), target_pending (the requested movement has not already finished). ")
+    # Judge the moving body region. A wrist at the edge of a portrait
+    # is not a starting hand position for a head turn.
+    if not subject:
+        posture = "Check framing and the specified starting posture, including any explicit hand constraint. "
+    elif scene["motion"]["action"] == "open_palm":
+        posture = "Require the visible empty hand in its specified resting position before the gesture. "
+    elif scene["motion"]["prop_id"] == "person":
+        posture = ("Check framing, head orientation, gaze and upper body against the specified start. "
+                   "Idle hands may be visible, edge-cropped or outside the shot. Reject visible anatomical "
+                   "defects, object handling or any competing gesture. ")
+    else:
+        posture = "Check the animal's starting head pose and natural anatomy. Reject human interaction. "
     reply = poster._visual(config, path, (
-        f"Check the initial still before animation. Report JSON booleans image_observed, {requirements}"
-        "Check framing and the specified starting posture, including any explicit hand constraint. "
+        f"Check the initial still before animation. Report JSON booleans image_observed, {requirements}{posture}"
         "Do not invent finger positions. If pose_matches is false, include pose_reason with exactly "
         f"one value from {', '.join(POSE_REASONS)}. "
         "Reject unclear or contradictory evidence. Judge only the start, not whether motion is already visible."
