@@ -98,6 +98,18 @@ class ArticleBoundaries(unittest.TestCase):
             with self.assertRaises(ValueError):
                 publishers._check_zhihu_text(original, visible, body)
 
+    def test_zhihu_paired_text_fence_preserves_every_visible_word_and_number(self):
+        source = "请核对\n```text\ntext 输入 25.6\n```\n结束"
+        visible = "请核对\ntext 输入 25.6\n结束"
+        publishers._check_zhihu_text(source, visible, Mock())
+        for wrong in (visible.replace("text ", ""), visible.replace("25.6", "256"),
+                      visible.replace("输入", "输出"), visible + "text"):
+            with self.assertRaises(ValueError):
+                publishers._check_zhihu_text(source, wrong, Mock())
+        for wrong in (source.replace("\n```\n", "\n"), source.replace("```text", "text")):
+            with self.assertRaises(ValueError):
+                publishers._check_zhihu_text(wrong, visible, Mock())
+
     def test_readback_only_cannot_create_a_new_intent_or_sync(self):
         job = self.db.record_job(topic=self.topic, pillar="opensource_automation", status="prepared")
         cover = self.root / "cover.png"

@@ -488,6 +488,9 @@ def _check_zhihu_text(source, visible, body):
     from .articles import _citation_urls
 
     expected = _citation_urls(source)
+    # Zhihu displays the contents, but not the paired Markdown fence's
+    # "text" language hint. Never strip prose, code, digits or unmatched tags.
+    source = re.sub(r"(?m)^\x60{3}text[ \t]*\r?\n([^\x60]+?)^\x60{3}[ \t]*\r?$", r"\1", source)
     displayed = re.sub(r"\[([^\]]+)\]\(https?://[^)]+\)", r"\1", source)
     def words(text):
         return re.sub(r"[^\u3400-\u9fffA-Za-z0-9]", "", text)
