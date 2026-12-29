@@ -29,7 +29,7 @@ class Director506Tests(TestCase):
         self.shot("Side view, hands poised above the bare tabletop, soft daylight.")
         for exclusion in ("no text", "without logos", "no readable labels", "no watermark"):
             with self.subTest(exclusion=exclusion), self.assertRaisesRegex(director.StoryboardError, "remove_text"):
-                self.shot("Frontal view with a plain white sheet, " + exclusion)
+                self.shot("Frontal view with a plain white pouch, " + exclusion)
 
     def test_camera_notation_survives_normalization(self):
         raw = "  “３５mm（16：9）　 presenter’s  hands—still；left／right，　soft–light。”  "
@@ -66,7 +66,8 @@ class Director506Tests(TestCase):
             gpu.keyframe.side_effect = RuntimeError("mock_boundary")
             with self.assertRaisesRegex(RuntimeError, "mock_boundary"):
                 video._action_frame(cfg, root, self.platform, "", [shot], gpu, 0, 0, {}, 0)
-            self.assertEqual(gpu.keyframe.call_args.args[0], "Eye-level camera. " + frame)
+            self.assertEqual(gpu.keyframe.call_args.args[0], "Eye-level camera. " + frame
+                             + " Show the resting hand near the object, with the entire object visible and unmarked.")
             verdict = dict(image_observed=True, pose_matches=True, prop_matches=True, room_to_move=True,
                            target_pending=True)
             source = root / "fixture"
@@ -104,14 +105,14 @@ class Director506Tests(TestCase):
 
     def test_stationary_nouns_preserved_but_commands_and_gestures_still_fail(self):
         pose = "Side view, hands poised above the bare tabletop"
-        for location in ("the open floor", "the bag opening", "open palm", "in the open hand", "beside an open notebook",
-                         "the top of the stack", "close to the chest", "a stack of papers"):
+        for location in ("the open floor", "the bag opening", "open palm", "in the open hand", "beside an open box",
+                         "the top of the stack", "close to the chest", "a stack of towels"):
             with self.subTest(location=location):
                 shot = self.shot(pose, start_state=location)
                 self.assertIn(location, shot["keyframe_prompt"])
                 self.assertIn(location, shot["action"])
-        for command in ("opening the bag", "the bag opening then push", "open the floor", "open the notebook", "close the drawer", "stack the papers", "open palm then turn",
-                        "near the open hand waving", "close to the chest and spin", "the stack of papers turning",
+        for command in ("opening the bag", "the bag opening then push", "open the floor", "open the box", "close the drawer", "stack the towels", "open palm then turn",
+                        "near the open hand waving", "close to the chest and spin", "the stack of towels turning",
                         "lower the shelf", "close to the chest while lifting"):
             with self.subTest(command=command):
                 _, _, issues = director.compile_motion(dict(self.spec, start_state=command), pose, self.platform, 0)

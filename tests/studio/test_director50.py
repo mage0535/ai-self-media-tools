@@ -105,7 +105,7 @@ class DirectorPlanTests(unittest.TestCase):
             (4, "narration", "记得核对日期。", "specific_invitation"),
             (0, "anchor", "明天下午", "missing_narration_anchor"),
             (0, "action", "The worker lifts an apple from a basket", "motion_not_grounded"),
-            (0, "action", "The phone is on the desk", "motion_not_grounded"),
+            (0, "action", "The hourglass is on the desk", "motion_not_grounded"),
             (0, "prompt", "a phone showing a title in bold text", "unsafe_visual_direction"),
             (0, "prompt", "worker wearing a different suit", "unsafe_visual_direction"),
             (0, "action", "The worker taps the phone and says hello", "unsafe_visual_direction"),

@@ -112,6 +112,16 @@ def instructions(platform: str, *, embedded_anchor: bool = False) -> str:
                    "the left edge of the desk, shoulder height, the far shelf or the center of the table). "
                    "Of the visual fields, only motion.action contains a movement verb. The director adds "
                    "the prop and initial position to the still, then connects the locations with from and to. ")
+        anchor += (
+            "Choose naturally unmarked props first: ceramic_mug, wireless_mouse, desk_lamp, water_bottle, "
+            "charging_cable, plain_box, fruit or ceramic_bowl. For devices or bound objects use ONLY "
+            "closed_laptop, phone_back, tablet_back, dark_screen_phone, dark_screen_tablet, "
+            "closed_plain_folder or closed_blank_book. Keep that exact form throughout. "
+            "Exclude open books, pages, paper sheets, documents, contracts, reports, receipts, newspapers, "
+            "magazines, whiteboards, printed cards, illuminated displays and front-facing live screens "
+            "from every visual field. Put exact document comparisons in Remotion. "
+            "For the opening and penultimate scenes, speak the prop and motion together in one short clause "
+            "as a practical part of the topic. Keep that object consistent across the narration and motion. ")
         anchor += ("Use the same responsible adult owner and animal throughout, with the owner handling the prop. "
                    if platform == "douyin_pet" else "Use the same adult presenter throughout. ")
     return (
@@ -128,7 +138,7 @@ def instructions(platform: str, *, embedded_anchor: bool = False) -> str:
         + "Use the provided cast and location without restating appearance. "
         "In each prompt describe only the natural starting posture and lighting in English. "
         "The director sets eye-level framing. Example: Seated presenter, relaxed shoulders in soft daylight. "
-        "Photograph everyday physical objects, people or animals only. Keep device backs facing camera. "
+        "Photograph everyday physical objects, people or animals only. Use only the approved device orientation. "
         "Exact data, digital controls, diagrams and comparisons belong exclusively to vector overlays. "
         "Use positive descriptions only. Omit every exclusion or negative instruction, even during repairs. "
         "The renderer supplies its own exclusions. A negated forbidden term still fails validation."
@@ -200,6 +210,95 @@ def _position(text):
                                  "large", "small", "plain", "surface"})
 
 
+# Risky materials are admitted only in a fixed physical form. The cue is
+# compiled into frame zero, so generation, pose review and motion agree.
+_PROP_SHAPES = {
+    "closed_laptop": "Laptop lid shut, closed throughout, smooth blank cover facing camera.",
+    "closed_plain_folder": "Folder closed throughout, solid matte blank cover facing camera.",
+    "closed_blank_book": "Book closed throughout, plain hardback with a blank cover facing camera.",
+    **{device + "_back": "Only the smooth unmarked back visible, screen facing away from camera throughout."
+       for device in ("phone", "tablet")},
+    **{"dark_screen_" + device: "Screen off throughout, entirely dark, blank matte glass."
+       for device in ("phone", "tablet")},
+}
+_PRINT_RISK = re.compile(
+    r"\b(?:books?|note ?books?|textbooks?|journals?|binders?|hardcovers?|planners?|notepads?|pages?|paper(?! (?:bags?|tunnels?)\b)|papers|"
+    r"sheets?|documents?|contracts?|reports?|receipts?|invoices?|newspapers?|magazines?|white ?boards?|"
+    r"blackboards?|chalkboards?|cards?|posters?|newssheets?|forms?|check ?(?:lists?|sheets?)|memos?|"
+    r"notices?|notifications?|tickets?|sticky notes?|post its?|handouts?|brochures?|folders?|"
+    r"laptops?|(?:smart ?|cell ?|i)?phones?|mobile(?: devices?)?|e ?readers?|tablets?|ipads?|screens?|monitors?|displays?)\b", re.I)
+_SAFE_FORM = re.compile(
+    r"\b(?:closed (?:plain |blank )?(?:laptop|book|folder)|dark screen (?:phone|tablet)|"
+    r"(?:phone|tablet) (?:with (?:its |the )?)?back(?: facing (?:the )?camera)?|"
+    r"(?:phone|tablet) (?:with (?:its |the )?)?screen (?:off|facing away from (?:the )?camera))\b", re.I)
+
+
+def _unsafe_prop(value, *, identifier=False):
+    if not isinstance(value, str):
+        return False
+    words = re.sub("[^a-z]+", " ", clean_visual(value).lower()).strip()
+    if identifier:
+        return value not in _PROP_SHAPES and bool(_PRINT_RISK.search(words))
+    if _PRINT_RISK.search(_SAFE_FORM.sub(" ", words)):
+        return True
+    return bool(_SAFE_FORM.search(words) and re.search(
+        r"\b(?:opens?|opening|unfold\w*|lit|glowing|illuminated|powered on|face up|lid (?:is )?(?:up|raised))\b", words))
+
+
+# Match a spoken gesture within one clause. The narration can still discuss
+# a digital report or chart elsewhere in the line.
+_PROP_NAMES = {
+    "mouse": "鼠标", "cup": "杯", "mug": "杯", "bottle": "瓶",
+    "box": "盒|箱", "lamp": "灯", "bowl": "碗", "fruit": "水果|苹果|橙子|香蕉",
+    "phone": "手机", "tablet": "平板", "laptop": "电脑", "book": "书", "folder": "文件夹",
+    "cable": "线材|充电线|数据线|电线", "pouch": "收纳袋|小袋", "bag": "袋|包",
+    "towel": "毛巾", "zipper": "拉链", "cushion": "垫", "mat": "垫", "ball": "球",
+    "toy": "玩具", "apple": "苹果", "pen": "笔", "block": "积木|木块", "tunnel": "隧道", "drive": "u盘|硬盘",
+}
+_GESTURES = (
+    ("lift hoist raise", r"拿起|提起|抬起|举起|举高|捧起|拎起|向上提|抬高|托起", r"lift|hoist|raise|rais|pick up"),
+    ("lower", "放下|降低|放低|往下放", "lower|put down"),
+    ("push", "推", "push"),
+    ("pull drag", "拉|拽|拖", "pull|drag"),
+    ("move slide shift guide sweep", "移|滑|挪|推|拨|扫|拖", "mov(?:e|ing)|slid(?:e|ing)|shift|guide|sweep|push|drag"),
+    ("turn rotate spin tilt roll swing", "转|倾|滚|摆", "turn|rotate|spin|tilt|roll|swing"),
+    ("carry", "搬|捧|抱|拿", "carry|bring"),
+    ("unfold", "展开", "unfold"),
+)
+
+
+def check_prop_cue(motion, narration, index, *, required=True):
+    """Require positive action/object evidence for animated shots before acquiring a lease."""
+    noun = motion["prop_id"].removesuffix("_back").split("_")[-1].removesuffix("s")
+    action = motion["action"]
+    matched = False
+    for clause in re.split(r"[，。！？；、,.!?;]", narration.casefold()):
+        if re.search(r"不要|别|禁止|无需|没有|\b(?:never|not|avoid|don['’]t)\b", clause):
+            continue
+        if re.search(r"亮屏|点亮.{0,4}屏|(?:打开|翻开|展开).{0,4}(?:书|笔记本|电脑|合同|文件夹)|"
+                     r"(?:拿起|举起|捧起|抬起).{0,5}(?:纸(?!袋)|小票|报纸|书页)|"
+                     r"\b(?:lit screen|open (?:book|laptop)|(?:lift|raise|pick up) (?:the |a )?(?:paper|sheet))\b",
+                     clause):
+            matched, required = False, True
+            break
+        for verbs, zh, en in _GESTURES:
+            verb = re.search(r"\b(?:" + en + r")(?:s|es|ing|ed)?\b", clause)
+            if verb:
+                obj = re.split(r"\b(?:to|under|above|beside|past|towards?|onto|behind|near|across|from)\b",
+                               clause[verb.end():], maxsplit=1)[0]
+                named = re.search(r"\b" + re.escape(noun) + r"s?\b", obj)
+            elif re.search(zh, clause):
+                named = re.search(_PROP_NAMES.get(noun, r"(?!)"), clause)
+            else:
+                continue
+            if named and action in verbs.split():
+                matched = True
+            if named or re.search(r"拿起|举起|捧起|抬起|放下|\b(?:lift|raise|pick up|push)\b", clause):
+                required = True
+    if required and not matched:
+        raise StoryboardError("physical_cue_mismatch", f"scenes[{index}].narration", "match_spoken_gesture")
+
+
 def _initial_pose(pose, motion):
     """Use exactly the same frame zero for still generation, pose review and animation."""
     if not motion:
@@ -208,11 +307,16 @@ def _initial_pose(pose, motion):
     start = motion["start_state"]
     # Preserve already grounded briefs byte-for-byte for checkpoint verification.
     if all(re.search(r"\b" + re.escape(term) + r"\b", pose, re.I) for term in (prop, start)):
-        return pose
+        return _lock_shape(pose, motion)
     anchored = re.match(r"(?:above|at|below|beside|by|in|inside|near|on|over|under|against|between|"
                         r"behind|outside|next to)\b", start, re.I)
     place = start if anchored else "at " + start
-    return f"{pose.rstrip('.')}. Initial placement, the {prop} {place}"
+    return _lock_shape(f"{pose.rstrip('.')}. Initial placement, the {prop} {place}", motion)
+
+
+def _lock_shape(pose, motion):
+    cue = _PROP_SHAPES.get(motion["prop_id"])
+    return f"{pose.rstrip('.')}. {cue}" if cue and cue not in pose else pose
 
 
 def _placed_subject(pose):
@@ -267,10 +371,14 @@ def compile_motion(raw, pose, platform, index):
             words = value.replace("_", " ")
             if _EXTREME_VIEW.search(words) and re.search(r"\b(?:view|shot|angle|camera|perspective)\b", words, re.I):
                 error(field, "remove_camera_from_motion")
+        if _unsafe_prop(value, identifier=field == "prop_id"):
+            error(field, "use_unmarked_physical_prop")
         if requires_vector(motion[field]):
             error(field, "physical_object_only_vector_layer_handles_graphics")
     if isinstance(pose, str) and _EXTREME_VIEW.search(clean_visual(pose)):
         errors.append(StoryboardError("invalid_pose", f"scenes[{index}].prompt", "use_eye_level_pose"))
+    if _unsafe_prop(pose):
+        errors.append(StoryboardError("invalid_pose", f"scenes[{index}].prompt", "remove_print_or_display"))
     if requires_vector(pose):
         errors.append(StoryboardError("invalid_pose", f"scenes[{index}].prompt", "physical_scene_only"))
     if isinstance(verb, str):
@@ -291,6 +399,9 @@ def compile_motion(raw, pose, platform, index):
             error("prop_id", "prop_conflicts_with_pose")
     if not isinstance(verb, str) or verb not in _VERBS:
         error("action", "choose_single_supported_action")
+    elif isinstance(prop, str) and prop in _PROP_SHAPES and (verb == "unfold" or
+            prop.endswith("_back") and verb in {"turn", "spin", "rotate", "roll"}):
+        error("action", "keep_safe_face_visible")
     for key in ("start_state", "end_state"):
         state = motion[key]
         if isinstance(state, str):
@@ -360,6 +471,8 @@ def check_visual(field, part, prefix):
         reason = ""
     if reason:
         raise StoryboardError("unsafe_visual_direction", prefix + "." + field, reason)
+    if _unsafe_prop(part):
+        raise StoryboardError("unsafe_visual_direction", prefix + "." + field, "remove_print_or_display")
     if _FORBIDDEN.search(part) or _FORBIDDEN.search(re.sub(r"[.,;:() -]+", " ", part)):
         raise StoryboardError("unsafe_visual_direction", prefix + "." + field, "remove_text_dialogue_or_identity_change")
 
@@ -442,7 +555,7 @@ _GRAPHICS = re.compile(
 
 
 def requires_vector(value):
-    return isinstance(value, str) and bool(_GRAPHICS.search(value.replace("_", " ")))
+    return isinstance(value, str) and bool(_GRAPHICS.search(_SAFE_FORM.sub(" ", value.replace("_", " "))))
 
 
 def for_render(story, platform, mode):
@@ -457,6 +570,8 @@ def for_render(story, platform, mode):
     indices = planned_indices(platform, scenes, mode)
     for index, scene in enumerate(scenes):
         scene["i2v"] = index in indices
+        if scene.get("motion"):
+            check_prop_cue(scene["motion"], scene["narration"], index, required=index in indices)
         if any(requires_vector(x) for x in (scene.get("prompt"), scene.get("prop"),
                 *((scene.get("motion") or {}).get(k) for k in ("prop_id", "start_state", "end_state")))):
             raise ValueError("vector_layer_only")
@@ -471,19 +586,15 @@ def frame_brief(scene):
     motion = scene.get("motion") or {}
     prop = motion.get("prop_id", "")
     composition = "Eye-level camera. " + scene["keyframe_prompt"]
-    # Add distinguishing physical features, never a request for lettering or a screen UI.
-    parts = set(prop.split("_"))
-    cue = ""
     if requires_vector(prop):
         raise ValueError("vector_layer_only")
-    elif parts & {"phone", "smartphone", "mobile", "cellphone"}:
-        cue = "A prominent phone in clear focus, thin edge, rounded corners and a visible side button."
-    elif parts & {"checklist", "checksheet"} or "check_list" in prop:
-        cue = "A prominent checklist with a neat column of empty square boxes beside wide blank rows."
-    elif parts & {"notice", "notification", "memo"}:
-        cue = "A prominent paper notice with a distinct header color band, inset border and blank panels."
-    if cue:
-        composition = f"{cue} {composition} Still before movement, hands at rest. No marks or pseudo-writing."
+    if _unsafe_prop(prop, identifier=True) or _unsafe_prop(scene.get("prompt")):
+        raise ValueError("unsafe_physical_prop")
+    if prop:
+        composition = _lock_shape(composition, motion)
+        if "phone" in prop:
+            composition += " Thin edge, rounded corners and a visible side button."
+        composition += " Show the resting hand near the object, with the entire object visible and unmarked."
     return dict(composition=composition, prop_id=prop, start_state=motion.get("start_state", ""),
                 next_action=scene.get("action") or scene["motion_prompt"])
 

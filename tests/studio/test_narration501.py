@@ -69,7 +69,7 @@ class NarrationTests(TestCase):
         lines = {
             "kuaishou": ["晚饭怎么搭？先拍食材。", "看黄瓜。", "告诉 AI 只有一口炒锅。",
                          "试试番茄炒蛋。", "你家冰箱还有啥？"],
-            "youtube_shorts": ["Forgotten the cable?", "Move private papers.", "Ask AI about each device.",
+            "youtube_shorts": ["Forgotten the cable?", "Lift the towel.", "Ask AI about each device.",
                                "Open it and check.", "Match each cable. What did you forget?"],
         }
         for platform, short in lines.items():

@@ -16,7 +16,7 @@ ACCOUNTS = {
     "bilibili": ("生活实验桌", "TRY IT OUT", "#82E0FF", "landscape studio tutorial, eye-level demonstration on a blue workbench, crisp side light, subject in center"),
     "douyin_ai": ("办公实验桌", "AI IN PRACTICE", "#45F5D2", "dark graphite technology studio, electric cyan rim lights, isometric product render, deep blacks"),
     "douyin_pet": ("萌宠观察室", "PAW JOURNAL", "#FFC67B", "bright hand-painted storybook gouache, soft apricot watercolor washes, round silhouettes, sunny safe home"),
-    "shipinhao": ("职场手账", "WORK NOTES", "#B8E5C3", "high-key workplace editorial on ivory paper, diffused window light, matte sage accents, centered subject"),
+    "shipinhao": ("职场手账", "WORK NOTES", "#B8E5C3", "high-key workplace editorial against an ivory backdrop, diffused window light, matte sage accents, centered subject"),
     "kuaishou": ("手机就能拍", "HANDS ON", "#FFB256", "saturated street-market colors, real everyday home, candid mobile photography, golden daylight"),
     "youtube_shorts": ("DAILY SHORTCUTS", "FIELD TEST", "#FFD676", "minimal clean tech product photography, airy white background, cool mint accents, generous negative space"),
     "tiktok": ("TRY THIS", "FRAME BY FRAME", "#84F0F0", "playful ultra-wide action photography, punchy magenta and cobalt, flash-lit lifestyle, dynamic perspective"),
@@ -44,42 +44,42 @@ _COMPARISONS = {
 _BRIEFS = {
     ACCOUNT_SEEDS["bilibili"][0]: (
         "bilibili", "谁不能直接进场？", "拿一张活动通知考考 AI", ["生活实验", "阅读技巧", "AI助手"], [
-            ("会白跑一趟吗", "有票就能进场吗？AI 说带上票就行，你敢直接出门吗？先想想，如果这张票是朋友转给你的，通知里又刚好有一行小字，专门写给接收转赠票的人呢？",
-             "the host holding two paper tickets low on the table beside a model of a tall closed gate",
-             "能进场", "The host raises both paper tickets from table level to the closed gate"),
+            ("会白跑一趟吗", "有票就能进场吗？AI 说带上票就行，你敢直接出门吗？拿两块木片当票。假如票是朋友转的，通知里又刚好有一行小字，专门写给接收转赠票的人呢？",
+             "the host holding two plain wooden tokens low on the table beside a tall model gate",
+             "能进场", "The host raises both wooden tokens from table level to the gate"),
             ("写张模拟通知", "两个人拿着同一场活动的票，却不能走同一个门。拿张便签，跟我写一份模拟通知。周六下午两点开场，请带电子票从南门入场。另起一行，写上转赠票须先到北门换纸票。最后再加一句，场内禁止饮食。",
-             "the host with two tickets on a notepad between two miniature gates",
-             "不能走同一个门", "The host slides one ticket from the notepad toward the far gate"),
+             "the host beside two wooden tokens on a tray between two miniature gates",
+             "不能走同一个门", "The host slides one token from the tray toward the far gate"),
             ("只问一句试试", "把这段话给 AI，先问一句，怎么进场？假如回答只有下午两点，带电子票走南门，先别打勾。咱们拿两张票，分别走一遍，看谁会卡在门口。",
-             "the host holding a phone above two ticket stubs",
-             "拿两张票", "The host separates the two ticket stubs to opposite sides of the phone"),
+             "the host with two wooden tokens together in the middle of the table",
+             "拿两张票", "The host separates the two tokens to opposite sides of the table"),
             ("换个人再读", "第一张是自己买的，直接从南门进。第二张是朋友转的，得先去北门。看，时间和地点看着都对，少了转赠这个条件，第二个人就得多跑一趟。",
-             "the host leaning over two tickets on a tabletop model with two gates",
-             "第一张", "The host moves one ticket from the near gate to the far gate"),
+             "the host beside two plain wooden tokens on a tabletop model with two gates",
+             "第一张", "The host moves one token from the near gate to the far gate"),
             ("把条件问出来", "咱们换个问法。请分别告诉我，自己买票和接收转赠票的人，第一站去哪儿？把对应原句贴在旁边。现在一对，一人直接进场，另一人先去换票，总算不用白跑了。要是没写北门几点开始换票，就说通知没写。",
-             "the host with his thumb on a partly open notebook beside two paper tickets",
-             "先去换票", "The host opens the notebook flat beside both tickets"),
+             "the host with a blue wooden token near a miniature gate and a plain wooden bowl",
+             "先去换票", "The host places the blue token into the bowl"),
             ("拿原话核对", "回到原文，圈出转赠和须先，再逐字核对。要是第一遍它就答对了，也把那句原话找出来。你还会拿哪条规定来考它？弹幕出个题，觉得有用就来个三连。",
-             "the host poised with a blue highlighter above a folded notice",
-             "圈出", "The host moves the blue highlighter across the folded notice"),
+             "the host with a blue pointer over two wooden tokens",
+             "圈出", "The host traces a circle around both tokens with the blue pointer"),
         ]),
     ACCOUNT_SEEDS["douyin_ai"][0]: (
         "douyin_ai", "周报别抢跑", "三个动作词，分清进度", ["周报", "办公技巧", "AI助手"], [
-            ("谁说做完了", "项目真完成了？初稿刚发出去，AI 就在周报里写项目完成了。拿三张模拟便签试试。",
-             "the presenter beside a laptop, fingers on a half-finished sketch lying beside three notes",
-             "完成了", "The presenter lifts the unfinished sketch from the laptop to eye level"),
+            ("谁说做完了", "项目真完成了？初稿刚发出去，AI 就在周报里写项目完成了。拿起一块积木代表一张便签。",
+             "the seated presenter with three plain wooden blocks on a desk",
+             "完成了", "The presenter lifts one wooden block from the desk to eye level"),
             ("先圈动词", "看这三张。第一张，海报已交付。第二张，文案还在改。第三张，问了场地，等回复。",
-             "the presenter with a pen poised above three colored notes",
-             "三张", "The presenter moves the pen from the first note to the last note"),
+             "the presenter with a plain pen above three colored blocks",
+             "三张", "The presenter moves the pen from the first block to the last block"),
             ("给它一句话", "把这三句给 AI，告诉它，按已完成、进行中、待确认分组，每件事保留原话。",
-             "the presenter seated at a compact keyboard alongside three notes",
-             "分组", "The presenter slides one note to the right edge of the keyboard"),
+             "the presenter seated beside three plain blocks and three empty trays",
+             "分组", "The presenter slides one block to the rightmost tray"),
             ("对照原话", "现在看第三张，问过场地和订好场地差得远。还没回信，就留在待确认里。",
-             "the presenter holding a yellow note beside a model venue and a separate empty tray",
-             "待确认", "The presenter slides the yellow note away from the venue model onto the empty tray"),
+             "the presenter holding a yellow block beside a model venue and a separate empty tray",
+             "待确认", "The presenter slides the yellow block away from the venue model onto the empty tray"),
             ("发前再读一遍", "发出去前，拿周报和便签逐条对一遍。你的周报里，哪个动词最容易让人误会？",
-             "the presenter holding a sheet next to three desk notes under an angled lamp",
-             "逐条对一遍", "The presenter lowers the sheet beside the three notes"),
+             "the presenter holding a plain pen above three blocks under an angled lamp",
+             "逐条对一遍", "The presenter lowers the pen beside the three blocks"),
         ]),
     ACCOUNT_SEEDS["douyin_pet"][0]: (
         "douyin_pet", "纸袋先检查", "猫咪想靠近时，给它留条路", ["养猫日常", "陪猫玩", "萌宠"], [
@@ -102,31 +102,31 @@ _BRIEFS = {
     ACCOUNT_SEEDS["shipinhao"][0]: (
         "shipinhao", "改了三次，几点见", "找出最后一句明确答复", ["群消息", "办公技巧", "AI助手"], [
             ("最晚一条算数吗", "到底几点见？群里改了三次时间。最后一句有人问，四点行吗，你会直接把日历改到四点吗？",
-             "the worker holding a phone above an open planner, pen poised over a blank square",
-             "到底几点见", "The worker lifts the pen far above the planner"),
+             "the worker seated beside a clear hourglass with white sand on the desk",
+             "到底几点见", "The worker lifts the hourglass from the desk to chest height"),
             ("只摘关键几句", "看个虚构的例子。小组碰头原定两点，负责人先改成两点半，接着改到三点，最后明确说，定在三点半。",
-             "the worker leaning toward a wooden clock beside three paper tabs",
-             "三点半", "The worker moves the final paper tab toward the clock"),
+             "the worker beside a clear hourglass and three plain wooden discs",
+             "三点半", "The worker moves the final disc toward the hourglass"),
             ("单列新提议", "这时候另一位同事问，四点行吗？请 AI 按顺序列出每次调整，写明是谁确认的，把还没人同意的提议单独列出来。",
-             "the worker with a phone and a loose paper tab beside a neat row of tabs",
-             "单独列出来", "The worker slides the loose tab away from the neat row"),
+             "the worker with a red disc beside a neat row of blue discs",
+             "单独列出来", "The worker slides the red disc away from the neat row"),
             ("拿原话复核", "对着原话看，负责人最后说的是三点半。四点还在等回复。要是没找到明确答复，先向负责人问清楚，再改日历。",
-             "the worker pointing at a phone far to the left of a plain clock with hands at half past three",
-             "三点半", "The worker shifts his pointing finger from the phone to the clock"),
+             "the worker with a clear hourglass on the far left of the table and a wooden disc on the right",
+             "三点半", "The worker slides the hourglass across the table toward the disc"),
             ("发前再问一句", "平时只摘必要的几句，去掉姓名和联系方式。发通知前，顺手核对日期和地点。你碰到过最容易看错的改期消息是哪句？",
-             "the worker with an open planner and a small calendar at a meeting table",
-             "核对日期", "The worker closes the open planner"),
+             "the worker holding a clear hourglass above a tray at a meeting table",
+             "核对日期", "The worker lowers the hourglass into the tray"),
         ]),
     ACCOUNT_SEEDS["kuaishou"][0]: (
         "kuaishou", "今晚吃什么", "拍完食材，记得再说两句", ["家常菜", "冰箱整理", "生活妙招"], [
             ("拍张食材照", "晚饭怎么搭？冰箱里菜太多。挑出确定新鲜的食材，平铺在桌上，只拍食材。",
-             "the cook leaning over fresh tomatoes and cucumbers with a phone on a stand",
-             "拍食材", "The cook slides the tomatoes apart beside the phone"),
+             "the cook beside fresh tomatoes and cucumbers and a phone with its back facing camera",
+             "拍食材", "The cook slides the tomatoes apart on the table"),
             ("先认菜", "把照片给 AI，先让它报菜名。黄瓜要是认成了丝瓜，咱先改过来。",
-             "the cook holding a long cucumber next to a phone",
-             "黄瓜", "The cook lifts the cucumber beside the phone"),
+             "the cook holding a long cucumber beside a ceramic bowl",
+             "黄瓜", "The cook lifts the cucumber beside the bowl"),
             ("说清家里有啥", "再告诉 AI 两件事，两个人吃，只有一口炒锅。就用桌上这几样，给我列个菜单。",
-             "the cook poised beside a single wok and two empty bowls, phone in hand",
+             "the cook poised beside a single wok and two empty bowls",
              "一口炒锅", "The cook slides the empty bowls next to the wok"),
             ("照着菜再看", "比如番茄炒蛋配拍黄瓜。要是菜单里多了虾仁，家里没有，就让它换掉。",
              "the cook with cucumber salad on the far left of a table and scrambled eggs on the far right",
@@ -137,16 +137,16 @@ _BRIEFS = {
         ]),
     ACCOUNT_SEEDS["youtube_shorts"][0]: (
         "youtube_shorts", "What Did You Forget?", "A photo packing list with one blind spot", ["PackingTips", "Travel", "EverydayAI"], [
-            ("Where is the cable?", "Forgotten the cable? Two chargers won’t help without it. Try this before you zip up your bag.",
+            ("Where is the cable?", "Forgotten the cable? Lift the cable pouch and check inside it before you zip up your bag.",
              "the traveler bent over an open backpack with an empty cable pouch resting between two loose chargers",
              "Forgotten the cable", "The traveler lifts the empty cable pouch to shoulder height"),
-            ("One clear photo", "Look how easily things can hide under a pile of papers. Lay out your gear. Move private papers away, then take a photo from above.",
-             "the traveler holding a phone high above headphones partly hidden under loose papers",
-             "Move private papers", "The traveler lifts the loose papers above the headphones"),
+            ("One clear photo", "See how easily things hide under a blue towel. Lift the towel first, then spread out your gear and take a clear photo of everything.",
+             "the traveler beside headphones partly hidden under a folded blue towel",
+             "Lift the towel", "The traveler lifts the towel above the headphones"),
             ("Ask AI to sort it", "Ask AI to list only what it sees. Then ask what each device might need, on a separate list.",
-             "the traveler holding a phone next to wireless headphones and a charger",
+             "the traveler beside wireless headphones and a plain charger",
              "each device", "The traveler turns the empty charger port toward the camera"),
-            ("Check the pocket", "A cable might already be in this pocket. A photo can't tell you that. Open it and check.",
+            ("Check the pocket", "Pull the zipper on this small pocket. A photo can't show a hidden cable. Open it and check.",
              "the traveler with fingertips on a small backpack pocket zipper",
              "Open it and check", "The traveler opens the backpack pocket to expose its entire interior"),
             ("Pack as you check", "Match each cable to its device, then check things off as you pack. What always slips your mind?",
@@ -162,7 +162,7 @@ _BRIEFS = {
              "the shopper beside a mixed basket with a salsa jar between milk and apples",
              "jar of salsa", "The shopper lifts the salsa jar above the basket"),
             ("Group by section", "Ask AI to group it by store section. Put produce first and frozen food last.",
-             "the shopper holding a phone above a basket beside bananas and frozen peas",
+             "the shopper with a basket beside bananas and frozen peas",
              "produce first", "The shopper places the bananas at the front of the basket"),
             ("Spot the odd jar", "Now check the salsa. Your store might keep it by the chips. Move it where you actually shop.",
              "the shopper with a salsa jar on the left of a shelf and tortilla chips on the right",
@@ -522,6 +522,11 @@ def _inspect(data, platform, english, strict, comparison, budget=None):
             # Diagnose intelligible speech even when its JSON layout needs repair.
             lines[i] = (_spoken_text(row) or "").strip()
             line = anchor = "cue"
+        if strict and motion and line != "cue":
+            try:
+                director.check_prop_cue(motion, line, i, required=i in (0, len(rows) - 2))
+            except director.StoryboardError as exc:
+                errors.append(exc)
         if strict and _copied_example(line):
             errors.append(director.StoryboardError("cadence_sample_copied", prefix + ".narration",
                                                    "write_original_for_topic"))
@@ -562,6 +567,10 @@ _REPAIR_NOTES = {
     "choose_single_supported_action": "Only one of: " + ", ".join(director._VERBS) + ". Prefer slide, lift or move.",
     "use_still_initial_pose": "Give a stationary natural posture and lighting only.",
     "remove_camera_from_motion": "Keep only a physical prop or a stationary location. The director sets framing.",
+    "match_spoken_gesture": "Match the frozen motion. Say the action and its actual object in ONE clause, in the spoken language. Retain this topic, pace and hook.",
+    "remove_print_or_display": "Describe natural posture and light only; leave props to motion and documents to the vector layer.",
+    "use_unmarked_physical_prop": "Use an unmarked physical object matching the line, e.g. wireless_mouse for sorting, or a stationary zone without paper or devices.",
+    "keep_safe_face_visible": "Slide or lift the closed object, keeping its approved surface visible throughout.",
     "use_eye_level_pose": "Remove camera directions. Use broad natural posture and light, e.g. a seated presenter in soft daylight.",
     "concrete_english_noun_required": "Use a short concrete lowercase noun, such as pouch or cable.",
     "name_ai_in_solution": "Missing AI in third spoken line. Say AI explicitly while explaining the solution.",
@@ -761,7 +770,7 @@ def _speech_target(spec, english, strict):
 def _speech_only(errors):
     # No additional calls for malformed JSON, visual, safety or metadata failures.
     return bool(errors) and all(
-        e.code in {"narration_length", "chart_narration_conflict", "cadence_sample_copied",
+        e.code in {"physical_cue_mismatch", "narration_length", "chart_narration_conflict", "cadence_sample_copied",
                    "opening_must_fit_hook", "plain_language_required",
                    "platform_cta_mismatch", "specific_invitation_required", "ai_solution_required"}
         and re.fullmatch(r"scenes\[\d+\]\.narration", e.field)
@@ -849,6 +858,18 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
         if platform == "douyin_pet":
             pose = "Kneeling owner beside a relaxed animal in warm daylight."
             movement = dict(prop_id="cushion", action="slide", start_state="the rug", end_state="the quiet corner")
+        if platform != "douyin_pet":
+            # Avoid seeding unrelated packing instructions into office narratives.
+            sample = ["short question and lead ", "physical cue", " practical check"] if english else [
+                "本题短问句和引入", "实物动作", "与本题有关的核验方法"]
+            movement = dict(prop_id="wireless_mouse", action="slide", start_state="the left side of the desk",
+                            end_state="the center of the desk")
+        if not english:
+            instructions += (
+                "首场和倒数第二场口播要说出实物和动作，把手势自然连到选题。动作与实物放在同一短句。"
+                "办公鼠标场景可用「滑动鼠标」配 wireless_mouse 和 slide，或「拿起鼠标」配 lift。"
+                "优先用鼠标、杯子、水瓶、台灯、充电线、盒子、陶瓷碗或水果。宠物场景可用垫子或玩具。"
+                "首场让手与实物同框，动作幅度明显，起终点分开。精准演示交给动画层。")
         example_fields = {"narration": sample}
         example = json.dumps({**example_fields, "prompt": pose, "motion": movement}, ensure_ascii=False)
         instructions += (
@@ -880,7 +901,7 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
             "or a natural animal action on the pet channel. Make the movement itself support the spoken idea. "
             "Limit each still to a natural physical setup. Office screens, tables, charts, control positions, "
             "sorting and labels are solely drawn by a separate vector layer. Never use diagram cards, comparison "
-            "sheets or bars as props. Narrate the method separately from the physical gesture."
+            "sheets or bars as props. For the hook and payoff, speak both the gesture and its object in the same clause, then explain the method."
         )
     request = json.dumps(dict(platform=platform, topic=topic, guidance=guidance, audience=spec.get("audience"),
                               bible=director.bible_for(platform, topic)), ensure_ascii=False)

@@ -155,14 +155,15 @@ class FrameContextTests(TestCase):
             frame.save(path)
         gpu = SimpleNamespace(keyframe=Mock(side_effect=render))
         for obj, platform, cue, place in [
-                ("notice", "bilibili", "header color band", "the blue workshop table"),
-                ("phone", "shipinhao", "rounded corners", "the desk surface"),
-                ("checklist", "douyin_ai", "empty square boxes", "the desk surface")]:
+                ("closed_plain_folder", "bilibili", "solid matte blank cover", "the blue workshop table"),
+                ("phone_back", "shipinhao", "rounded corners", "the desk surface"),
+                ("closed_blank_book", "douyin_ai", "plain hardback with a blank cover", "the desk surface")]:
             with self.subTest(obj=obj):
                 folder = root / platform
                 folder.mkdir()
-                scene = dict(i2v=True, keyframe_prompt=f"Initial placement, the {obj} at {place}.",
-                             action=f"The presenter lifts the {obj} from {place} to shoulder height.",
+                noun = obj.replace("_", " ")
+                scene = dict(i2v=True, keyframe_prompt=f"Initial placement, the {noun} at {place}.",
+                             action=f"The presenter lifts the {noun} from {place} to shoulder height.",
                              motion=dict(prop_id=obj, start_state=place), narration="A specific spoken example")
                 report = dict(image_observed=True, observed_subject=obj, score=.71, topic_relation="example",
                               reason="private model text")

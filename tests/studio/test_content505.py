@@ -22,7 +22,7 @@ def _plan():
     story = cinema_script.plan(None, platform, ACCOUNT_SEEDS[platform][0], get_playbook(platform), False, {})
     motions = [
         ("cable_pouch", "hoist", "the desk", "shoulder height"),
-        ("papers", "lift", "the headphones", "the high shelf"),
+        ("towel", "lift", "the headphones", "the high shelf"),
         ("charger", "turn", "the left side", "the right side"),
         ("zipper", "pull", "the far corner", "the near corner"),
         ("cables", "slide", "the floor", "the travel pouch"),
