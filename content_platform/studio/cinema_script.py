@@ -439,6 +439,26 @@ def _merge_corrections(original, reply, errors, supplements=None):
     return result
 
 
+def _subject_stills(platform):
+    """Director-owned, distinct frame-zero compositions. The action supplies orientation."""
+    if platform == "douyin_pet":
+        return (
+            "Calm animal resting on a soft rug in window light.",
+            "Quiet animal beside a cushion in gentle morning light.",
+            "Alert animal in a sunlit corner with a softly blurred background.",
+            "Relaxed animal nestled on a plain mat in warm side light.",
+            "Attentive animal beside a sofa in diffuse natural light.",
+        )
+    return (
+        "Seated presenter with relaxed shoulders in soft side light.",
+        "Thoughtful presenter beside a plain wall in diffuse daylight.",
+        "Standing presenter with relaxed shoulders in soft window light.",
+        "Attentive seated presenter with upright torso in gentle rim light.",
+        "Relaxed presenter against a softly blurred background in warm light.",
+        "Quiet presenter in a pool of natural light near the window.",
+    )
+
+
 def _inspect(data, platform, english, strict, comparison, budget=None, *, require_subject=False):
     """Collect independent errors in one pass, then run the complete director on the merged plan."""
     errors, shots, pairs, motions = [], [], [], []
@@ -493,6 +513,10 @@ def _inspect(data, platform, english, strict, comparison, budget=None, *, requir
                 errors.append(exc)
                 return False
 
+        # The model may omit the already specified composition. Never replace a supplied
+        # value: conflicting, empty or repeated directions must still fail their checks.
+        if strict and "prompt" not in row and director._subject(row.get("motion")):
+            row["prompt"] = _subject_stills(platform)[i]
         row["prompt"] = director.clean_visual(row.get("prompt"))
         visual_ok = inspect_direction("prompt")
         motion = None
@@ -577,7 +601,6 @@ def _inspect(data, platform, english, strict, comparison, budget=None, *, requir
 
 _REPAIR_NOTES = {
     "write_original_for_topic": "Write three original fragments about the requested topic and the audience's question.",
-    "subject_at_rest": "Give only a relaxed subject and light. Omit gaze, orientation, hands, action and props.",
     "remove_prop_choreography": "Speak the practical point without prop choreography. Preserve the topic, question and pacing.",
     "include_vet_disclaimer": "末场口播同时保留具体问句和安全提示，提示须明确包含执业兽医。",
     "choose_single_supported_action": "Choose only the assigned natural body movement.",
@@ -624,12 +647,15 @@ def _correction_input(config, request, data, errors, supplements=None):
                 if len(encoded) <= 500 and guard.audit(encoded).passed:
                     cues[prefix + key] = value
     notes = {}
+    platform = json.loads(request).get("platform")
     for error in errors:
         if error.reason == "use_subject_action":
             idx = int(error.field.split("[")[1].split("]")[0])
-            platform = json.loads(request)["platform"]
             subject = "pet" if platform == "douyin_pet" else "person"
             notes[error.field] = f"Use prop_id={subject}, action={director.subject_actions(platform)[idx]} only."
+        elif error.reason == "subject_at_rest":
+            idx = int(error.field.split("[")[1].split("]")[0])
+            notes[error.field] = "Use this stationary composition exactly: " + _subject_stills(platform)[idx]
         elif error.reason in _REPAIR_NOTES:
             notes[error.field] = (notes.get(error.field, "") + " " + _REPAIR_NOTES[error.reason]).strip()
         elif error.field.endswith(".prompt") and error.reason.startswith("length_"):
@@ -646,12 +672,13 @@ def _correction_input(config, request, data, errors, supplements=None):
                 encoded = json.dumps(value, ensure_ascii=False)
                 if value and len(encoded) <= 500 and guard.audit(encoded).passed:
                     cues[path] = value
-        actions = director.subject_actions(json.loads(request).get("platform"))
+        actions = director.subject_actions(platform)
         for e in errors:
             if e.code != "repeated_shot":
                 continue
             if e.field.endswith(".prompt"):
-                notes[e.field] = "Vary the natural resting pose and light while keeping the camera at eye level."
+                idx = int(e.field.split("[")[1].split("]")[0])
+                notes[e.field] = "Vary the natural resting pose at eye level. Use this distinct composition exactly: " + _subject_stills(platform)[idx]
             elif e.field.endswith(".motion"):
                 idx = int(e.field.split("[")[1].split("]")[0])
                 notes[e.field] = "Use the assigned subject action " + actions[idx] + " without object interaction."
@@ -659,7 +686,6 @@ def _correction_input(config, request, data, errors, supplements=None):
                 notes[e.field] = "Use a distinct action and trajectory consistent with this scene and the frozen shots."
     # Keep account-specific requirements visible even when the only original error
     # was structural. A corrected final line must still fit the same account.
-    platform = json.loads(request).get("platform")
     if isinstance(rows, list) and len(rows) in (5, 6):
         last = len(rows) - 1
         opening = "scenes[0].narration"
@@ -688,7 +714,7 @@ def _correction_input(config, request, data, errors, supplements=None):
                 if not re.search(r"[?？]", spoken):
                     absent.append("问号")
                 note = ("末场三段合起来必须保留本例的具体问题、问号、弹幕、三连。"
-                        "把问题放在第一段，第二段保留道具短语，第三段包含弹幕和三连两个原词。"
+                        "把问题放在第一段，第二段保留具体主题短语，第三段包含弹幕和三连两个原词。"
                         + ("上次缺少：" + "、".join(absent) if absent else "不能因修订丢失这些要素。"))
             notes[field] = (notes.get(field, "") + " " + note).strip()
     # Empty required fields are deliberately invalid. Echoing the repair schema
@@ -819,7 +845,7 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
     language = "natural US English only" if english else "conversational Mandarin Chinese"
     target = _speech_target(spec, english, strict)
     units = "English words" if english else "Chinese characters"
-    fields = ("headline, narration (array of exactly three strings), prompt, motion" if strict
+    fields = ("headline, narration (array of exactly three strings), motion" if strict
               else "headline, narration, prompt, anchor, action")
     if platform == "bilibili":
         invitation = ("Bilibili: scenes[4].narration must contain a specific question, a question mark and both "
@@ -846,7 +872,7 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
         f"{invitation} "
         f"Aim for {target} {units} of narration in total. Keep each headline under 12 Chinese characters or 22 Latin characters. "
         f"Return JSON only: title, subtitle, tags (3 strings), scenes (5 objects with {fields}). "
-        f"{comparison}Each prompt describes a distinct English-language visual composition illustrating this claim. "
+        f"{comparison}Each scene has a distinct English-language visual composition. "
         "No URLs, credentials, formatting codes, contact details, line breaks or braces in string values. "
         + director.instructions(platform, embedded_anchor=strict)
     )
@@ -875,18 +901,18 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
                        "首场短问后继续展开例子，第三场说明解法，末场必须保留与本例相关的问句和问号。"
                        "逐场数完再输出。示范只用于参考篇幅与结构，内容请根据本次选题另写。")
         pet = platform == "douyin_pet"
-        pose = ("A calm animal resting comfortably in warm natural daylight." if pet else
-                "Seated presenter with relaxed shoulders in soft side light.")
+        poses = json.dumps(_subject_stills(platform)[:5])
         sample = ["short question and lead ", "topic phrase", " practical check"] if english else [
             "本题短问句和引入", "本题关键词", "与本题有关的核验方法"]
         movement = dict(prop_id="pet" if pet else "person", action="turn_head")
         if not english:
             instructions += (
+                "第一场第一段从一个四到七字的短问句开始，先写问号再补例子，切勿照抄长选题作问句。"
+                "末场第一段先问一个具体问题且含问号。每场口播恰好三段，第二段只写主题短语。"
                 "口播讲清主题和做法，不念镜头指令，不编造推拉或举物情节。仅拍同一主体的单一自然动作。"
                 "首场从侧看自然转向镜头，不要在 prompt 描述视线、角度、方向、手势、道具或动作。"
                 "姿态起终点由导演自动编排。精准演示由动画层负责。")
-        example_fields = {"narration": sample}
-        example = json.dumps({**example_fields, "prompt": pose, "motion": movement}, ensure_ascii=False)
+        example = json.dumps({"narration": sample, "motion": movement}, ensure_ascii=False)
         instructions += (
             f" Count joined spoken narration only. {counting} Required total {low}-{high} {units}. "
             f"On every draft including repairs: {solution} "
@@ -898,12 +924,12 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
             f"Aim for {round(target / 5)} {units} per scene ({floor}-{ceiling} suggested). "
             f"This is the whole line across all three pieces, not per piece. {cadence} "
             "Spread the example, check and exception across the story. "
-            "Each prompt is ONE concise positive English still composition of 8-15 words (10-360 characters). "
-            "Describe broad natural posture and light only. Omit camera directions and precise hand or finger placement. "
-            "Do not specify gaze or direction. Use the assigned motion.action for each scene. "
-            "The director assigns framing, pose and trajectory. Vary the surroundings and light within the setting. "
-            "Never reuse a composition or movement. Omit negative clauses. "
-            f"Partial field layout only, invent original content for each scene: {example}. "
+            "Each still prompt is an 8-15 words English composition (10-360 characters) supplied by the director. "
+            f"These approved stationary prompts are already assigned in order: {poses}. "
+            "Omit the prompt field in your JSON. If included, copy the corresponding phrase exactly. "
+            "Never add posture changes, camera or gaze directions. Give only prop_id and action in motion. "
+            f"Use the following action order exactly: {', '.join(director.subject_actions(platform)[:5])}. "
+            f"Partial opening layout, invent original speech only: {example}. "
             "Follow this JSON layout even if guidance suggests another format. Verify all five narration "
             "arrays have exactly three strings before replying. "
             f"Last scene checklist: {invitation}"

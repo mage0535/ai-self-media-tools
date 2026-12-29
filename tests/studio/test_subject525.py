@@ -146,3 +146,20 @@ class Subjects(TestCase):
             with patch.object(poster, "_visual", return_value=dict(verdict, **{key: False})) as vlm:
                 self.assertFalse(director.check_start_pose(cfg, scene, image))
                 self.assertIn("living subject", vlm.call_args.args[2])
+
+    def test_directed_stills_stay_distinct_and_cannot_mask_bad_model_fields(self):
+        for account in cinema_script.ACCOUNTS:
+            rows = subject_plan(account)
+            for r in rows["scenes"]:
+                r.pop("prompt")
+            def check():
+                return cinema_script._inspect(rows, account, account in cinema_script.ENGLISH, True,
+                                              account in cinema_script._COMPARISONS, require_subject=True)
+            errors, parts = check()
+            self.assertFalse(errors, [(e.field, e.reason) for e in errors])
+            poses = [shot[2] for shot in parts[0]]
+            self.assertEqual(len(poses), len(set(poses)))
+            rows["scenes"][1]["prompt"] = poses[0]
+            self.assertIn("use_distinct_shot", {e.reason for e in check()[0]})
+            rows["scenes"][1]["prompt"] = "Woman leaning forward in high contrast cyan light."
+            self.assertIn("subject_at_rest", {e.reason for e in check()[0]})
