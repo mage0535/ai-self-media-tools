@@ -409,11 +409,12 @@ def _html(platform, bg, headline, deck, attempt, label_override=""):
         return f"""<!doctype html><meta charset="utf-8"><style>
         *{{box-sizing:border-box;margin:0}}
         body{{width:{w}px;height:{h}px;overflow:hidden;color:white;font-family:'Noto Sans CJK SC',sans-serif;
-        background:linear-gradient(90deg,#0b2038f5,#0b2038cf 50%,transparent 75%),
+        background:linear-gradient(160deg,rgba(29,80,103,.24),transparent 75%),
+        linear-gradient(90deg,#1c415cba,#20374ca8 42%,transparent 72%),
         url(data:image/png;base64,{encoded}) center/cover}}
         main{{width:47%;position:absolute;left:14%;top:50%;transform:translateY(-50%);white-space:nowrap}}
-        h1{{font-size:{size}px;font-weight:700;line-height:1.25;letter-spacing:.025em}}
-        p{{margin-top:18px;color:#ffe29d;font-size:37px;line-height:1.35;font-weight:600}}
+        h1{{font-size:{size}px;font-weight:700;line-height:1.25;letter-spacing:.025em;text-shadow:0 2px 10px #07172799}}
+        p{{margin-top:18px;color:#ffe9b4;font-size:37px;line-height:1.35;font-weight:600;text-shadow:0 2px 8px #071727cc}}
         </style><main><h1>{html.escape(headline)}</h1><p>{html.escape(deck)}</p></main>"""
     portrait = h > w
     warm = platform in ("douyin_pet", "xiaohongshu", "kuaishou")

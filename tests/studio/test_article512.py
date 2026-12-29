@@ -171,6 +171,7 @@ class WechatCoverTests(TestCase):
             Image.new("RGB", (900, 383), "white").save(path)
             layout = poster._html("wechat", path, "核对账单", "先核对实付金额", 0)
             self.assertNotIn("STUDIO LAB", layout)
+            self.assertNotIn("#0b2038f5", layout)
             self.assertFalse(cover_quality.lint_visual_template_css(layout))
             responses = [dict(image_observed=True, relevant=ok, title_readable=True,
                               dimensions=dict.fromkeys(poster._DIM, 9)) for ok in (False, True)]
