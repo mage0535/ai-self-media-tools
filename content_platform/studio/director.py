@@ -697,17 +697,16 @@ def _direction(scene: dict, act: str, bible: dict, index: int) -> dict:
         f"Keep the subject in the middle third and the lower quarter clear. {framing}Blank surfaces, no typography."
     )
     if subject and scene["motion"]["prop_id"] == "person" and scene["motion"]["action"] == "turn_head":
-        # Keep the destination out of the first beat. Stating eye contact
-        # twice before and after the midpoint made the turn finish too early.
+        # Let the gaze lead the turn. A fixed off-axis gaze at mid-shot can
+        # persist even after the face has turned toward the camera.
         motion = (
             f"Frame 0: {scene['motion']['start_state']}. Locked portrait, constant soft light. "
-            "The presenter watches something off to the left for a brief beat, then begins one "
-            "very slow, fluid head turn. Shoulders and torso stay still. "
-            "Frame 24: only halfway through the turn, nose still pointing diagonally left, "
-            "eyes open and still looking left. The head continues turning smoothly through the second half. "
-            "Only near the end, after 2.5 seconds, the face settles into the final pose. "
+            "The presenter turns smoothly toward the camera in one continuous movement. "
+            "Frame 24: the eyes lead the turn toward the center of the lens. "
+            "The face follows naturally and settles square to the camera. "
             f"Frame 48: {scene['motion']['end_state']}. "
-            "Hold the final pose for the last half second without reversing. "
+            "Both eyes look directly into the camera lens at the viewer. "
+            "Hold this direct gaze for the last half second without looking away or reversing. "
             "Preserve facial identity, anatomy, clothing, exposure and background. Static camera, 16 fps."
         )
     elif subject:

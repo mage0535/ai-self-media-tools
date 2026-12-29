@@ -132,6 +132,16 @@ def measure_phase(field):
         setattr(timing, field, getattr(timing, field) + time.monotonic() - start)
 
 
+def cleanup_reserve(session):
+    """The lease includes teardown. Power-off after release is budgeted separately."""
+    start = getattr(session, "started", None)
+    return 60 if start is None else min(60, (session.deadline - start) * .2)
+
+
+def work_deadline(session):
+    return session.deadline - cleanup_reserve(session)
+
+
 class RenderBudget:
     """Price remaining work independently from network spikes already spent."""
     def __init__(self, session):
@@ -173,7 +183,7 @@ class RenderBudget:
         needed = self.reserve(frames, motions)
         if extra:
             needed += self.estimate(kind)
-        return self.session._live() >= needed + 60
+        return self.session._live() - cleanup_reserve(self.session) >= needed
 
 
 class Session:
@@ -455,8 +465,7 @@ class Session:
                 self.check()
                 from .comfy_client import ComfyClient
                 # Stop issuing remote work before the physical lease deadline.
-                reserve = min(60, budget * .2)
-                self.client = ComfyClient(cfg, deadline=self.deadline - reserve,
+                self.client = ComfyClient(cfg, deadline=work_deadline(self),
                                           cancelled=lambda: self.stop.is_set() or self.closed,
                                           on_uncertain=self._uncertain, can_settle=lambda: not self.closed)
                 progress.emit("gpu", state="ready")
@@ -468,8 +477,7 @@ class Session:
     def _watch_deadline(self):
         # Reserve time inside the hard cap for controller teardown, even
         # when the foreground is blocked on an unrelated network call.
-        reserve = min(60, (self.deadline - self.started) * .2)
-        interrupted = self.stop.wait(max(0, self.deadline - reserve - time.monotonic()))
+        interrupted = self.stop.wait(max(0, work_deadline(self) - time.monotonic()))
         with self.close_lock:
             if not self.closed:
                 if not interrupted:

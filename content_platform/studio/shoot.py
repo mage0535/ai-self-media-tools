@@ -96,12 +96,13 @@ def _attempt(gpu, film, index, number, feedback, *, event=None, defer=False):
     if feedback:
         motion = scene.get("motion") or {}
         if motion.get("prop_id") == "person" and motion.get("action") == "turn_head":
-            # Emphasize the same intermediate pose on redraw. Neither this
-            # emphasis nor the reviewer's feedback changes the judging brief.
-            cue = ("Slow motion. A gradual turn, with half the rotation still to come at mid-shot. "
-                   if number == 1 else
-                   "Unhurried portrait. Linger in profile, eyes and nose angled left through the midpoint. "
-                   "Complete the remaining rotation late in the shot. ")
+            # Redraw cues affect generation only. Review the frozen scene.
+            if number == 1:
+                cue = "Finish the turn looking straight into the lens with both eyes. "
+            elif number == 2:
+                cue = "End fully front-facing. Both eyes settle on the center of the camera lens. "
+            else:
+                cue = "Final hold: face the viewer head-on, both eyes fixed on the lens until the last frame. "
             direction = cue + direction
         direction += " Correct this same action only: " + feedback
     def verify_source():
@@ -297,7 +298,11 @@ def run_rounds(gpu, films, *, pipeline=True):
             if not note:
                 return
             film, index, number, _ = item
-            if number < 2:
+            # Only a standalone daily portrait can use a third correction.
+            motion = film.pack["scenes"][index].get("motion") or {}
+            portrait = (kind == "motion" and len(actions) == 1 and film.pack.get("motion_mode") == "daily"
+                        and motion.get("prop_id") == "person" and motion.get("action") == "turn_head")
+            if number < (3 if portrait else 2):
                 redraw.append((film, index, number+1, note))
             elif isinstance(note, dict):
                 film.error = note["reason"]

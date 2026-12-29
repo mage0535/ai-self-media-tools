@@ -115,12 +115,13 @@ def _visual(config, image, instruction, context):
                    input=[dict(role="user", content=[dict(type="input_text", text=context[:1800]),
                                                      dict(type="input_image", image_url=pic)])])
     from . import control
-    from .gpu_worker import CURRENT, SHOT, measure_phase
-    deadline = getattr(CURRENT.get(), "deadline", 0)
+    from .gpu_worker import CURRENT, SHOT, measure_phase, work_deadline
+    session = CURRENT.get()
+    deadline = getattr(session, "deadline", 0)
     cutoff = time.monotonic() + 150
     if deadline:
         reserve = getattr(SHOT.get(), "reserved", 0)
-        cutoff = min(deadline - 60 - reserve, time.monotonic() + 40)
+        cutoff = min(work_deadline(session) - reserve, time.monotonic() + 40)
     body = json.dumps(payload).encode()
 
     def remaining(until):

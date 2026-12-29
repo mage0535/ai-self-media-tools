@@ -78,7 +78,7 @@ class SubjectReviewTests(TestCase):
                 vlm.return_value = dict(result, pose_matches=False, pose_reason="hand_position_mismatch")
                 self.assertFalse(director.check_start_pose(self.cfg, scene, path))
 
-    def test_turn_finishes_after_midpoint_and_redraw_keeps_the_frozen_brief(self):
+    def test_turn_targets_the_lens_and_redraw_keeps_the_frozen_brief(self):
         pose = "Relaxed presenter in soft daylight near a window"
         motion, action, errors = director.compile_motion(
             dict(prop_id="person", action="turn_head"), pose, "douyin_ai", 0)
@@ -91,20 +91,43 @@ class SubjectReviewTests(TestCase):
         middle, end = rest.split("Frame 48:")
         self.assertIn(motion["start_state"], initial)
         self.assertNotIn("eye contact", initial + middle)
-        self.assertIn("diagonally left", middle)
+        self.assertIn("eyes lead the turn toward the center of the lens", middle)
+        self.assertNotRegex(middle, "still looking left|diagonally left|only halfway")
         self.assertIn(motion["end_state"], end)
+        self.assertIn("Both eyes look directly into the camera lens", end)
+        self.assertIn("last half second without looking away or reversing", end)
         src = self.root / "start.png"
         src.write_bytes(b"fixture")
         scene.update(start_frame_sha256=shoot._digest(src), start_pose_verified=True)
         film = Mock(root=self.root, frames={0: src}, pack={"scenes": [scene], "aspect": "9:16"})
         gpu = Mock()
-        for n in range(3):
-            shoot._attempt(gpu, film, 0, n, "Turn smoothly." if n else "", defer=True)
+        original = motion_review._scene_hash(scene)
+        feedback = "Finish the head turn by looking directly into the lens and holding that gaze."
+        for n in range(4):
+            shoot._attempt(gpu, film, 0, n, feedback if n else "", defer=True)
         prompts = [c.args[0] for c in gpu.motion.call_args_list]
         self.assertEqual(prompts[0], direction)
-        self.assertEqual(len(set(prompts)), 3)
-        self.assertTrue(all(direction in p and "Turn smoothly." in p for p in prompts[1:]))
-        self.assertEqual(scene["motion_prompt"], direction)
+        self.assertEqual(len(set(prompts)), 4)
+        for prompt in prompts[1:]:
+            cue, rest = prompt.split(direction)
+            self.assertIn("lens", cue)
+            self.assertIn("both eyes", cue.lower())
+            self.assertNotRegex(cue, "midpoint|mid-shot|angled left")
+            self.assertIn(feedback, rest)
+        self.assertEqual(motion_review._scene_hash(scene), original)
+
+    def test_lens_correction_only_applies_to_human_head_turns(self):
+        src = self.root / "start.png"
+        src.write_bytes(b"fixture")
+        for subject, action in (("pet", "turn_head"), ("person", "look_down")):
+            with self.subTest(subject=subject, action=action):
+                scene = shot(subject, action)
+                scene.update(start_frame_sha256=shoot._digest(src), start_pose_verified=True, negative_prompt="")
+                film = Mock(root=self.root, frames={0: src}, pack={"scenes": [scene], "aspect": "9:16"})
+                gpu = Mock()
+                shoot._attempt(gpu, film, 0, 1, "Turn smoothly.", defer=True)
+                self.assertEqual(gpu.motion.call_args.args[0], scene["motion_prompt"] +
+                                 " Correct this same action only: Turn smoothly.")
 
     def test_same_still_retry_and_subject_pose_rejection(self):
         scene = shot("person", "turn_head")
