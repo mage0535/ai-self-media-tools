@@ -1,4 +1,5 @@
 """Surface contact, camera framing and field repair before the GPU lease."""
+import json
 from copy import deepcopy
 from unittest import TestCase
 
@@ -46,6 +47,28 @@ class SupportedMotionTests(TestCase):
         fixed = cinema_script._merge_corrections(broken, reply, errors)
         self.assertEqual(fixed, accepted)
         self.assertFalse(inspect(fixed))
+
+    def test_two_repeats_get_separate_routes_without_accepting_copies(self):
+        original = _plan()
+        data = deepcopy(original)
+        for i in (3, 4):
+            data["scenes"][i]["prompt"] = ("Relaxed traveler in soft light" if i == 3 else
+                                           "Seated traveler in warm daylight")
+            data["scenes"][i]["motion"] = deepcopy(data["scenes"][0]["motion"])
+
+        def inspect(plan):
+            return cinema_script._inspect(plan, "youtube_shorts", True, True, False)[0]
+
+        errors = inspect(data)
+        repeats = [e.field for e in errors if e.code == "repeated_shot"]
+        self.assertEqual(repeats, ["scenes[3].motion", "scenes[4].motion"])
+        request = json.loads(cinema_script._correction_input(
+            None, '{"platform":"youtube_shorts"}', data, errors))
+        notes = request["repair_notes"]
+        self.assertNotEqual(notes[repeats[0]], notes[repeats[1]])
+        self.assertEqual(request["fixed_fields"]["scenes[0].motion"], data["scenes"][0]["motion"])
+        self.assertTrue(inspect(cinema_script._merge_corrections(data, data, errors)))
+        self.assertFalse(inspect(cinema_script._merge_corrections(data, original, errors)))
 
     def test_both_generations_of_examples_are_blocked(self):
         for line in ("".join(cinema_script._EN_EXAMPLE),

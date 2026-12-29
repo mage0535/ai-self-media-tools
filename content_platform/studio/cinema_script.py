@@ -642,11 +642,21 @@ def _correction_input(config, request, data, errors, supplements=None):
                 encoded = json.dumps(value, ensure_ascii=False)
                 if value and len(encoded) <= 500 and guard.audit(encoded).passed:
                     cues[path] = value
+        routes = iter(("center to right", "far side to near side", "left to center",
+                       "right to left", "near side to far side", "center to left"))
         for e in errors:
-            if e.code == "repeated_shot":
-                notes[e.field] = ("Vary the natural resting pose and light while keeping the camera at eye level."
-                                  if e.field.endswith(".prompt") else
-                                  "Use a distinct action and trajectory consistent with this scene and the frozen shots.")
+            if e.code != "repeated_shot":
+                continue
+            if e.field.endswith(".prompt"):
+                notes[e.field] = "Vary the natural resting pose and light while keeping the camera at eye level."
+            elif e.field.endswith(".motion"):
+                notes[e.field] = (
+                    "The previous route duplicated another scene. Keep the spoken prop and gesture. "
+                    f"Try {next(routes)} on the same supporting surface if consistent with the line. "
+                    "Name the surface in both states. Compare against every fixed motion and every other "
+                    "repair. Change the actual path, not just the wording.")
+            else:
+                notes[e.field] = "Use a distinct action and trajectory consistent with this scene and the frozen shots."
     # Keep account-specific requirements visible even when the only original error
     # was structural. A corrected final line must still fit the same account.
     platform = json.loads(request).get("platform")
@@ -898,6 +908,10 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
             "For motion.action prefer slide, push or move. Use the listed verbs exclusively. "
             "The director assigns eye-level framing. Vary body posture and light across scenes. "
             "Give the prop a clear starting zone in motion.start_state. Never reuse a previous composition or movement. "
+            "Reserve the example's left-to-right push for the hook only. Assign a distinct route to each "
+            "remaining scene before drafting speech. Vary the prop where appropriate. For example, slide "
+            "from center to left, pull from far to near, shift from right to center, or rotate on the surface. "
+            "Write the supporting surface in both positions. Check that no two scenes repeat a movement. "
             "The renderer supplies all exclusions. Omit negative clauses entirely. "
             "Specify the single prop and distinct stationary start and end locations in motion. "
             f"Partial field layout only, invent original content for each scene: {example}. "
