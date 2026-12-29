@@ -1,4 +1,4 @@
-# AI Self-Media Tools · Studio v2 → v5.2.5 Continuous Development & Handover Guide (English)
+# AI Self-Media Tools · Studio v2 → v5.2.6 Continuous Development & Handover Guide (English)
 
 [中文版本](CONTINUOUS_DEVELOPMENT_STUDIO.zh.md) · [Documentation Index](index.md) · [Legacy Dev Log (v1.x)](CONTINUOUS_DEVELOPMENT.md) · [Main README](../README.en.md)
 
@@ -6,11 +6,11 @@ Use eye-level framing and specify the subject, starting pose, single action and 
 
 For new production, set `motion.prop_id` to `person` or `pet`. Prefer a natural head turn from a side view toward the camera, ending in a steady gaze. Each shot needs one clear action. Hand and object displacement are unnecessary. Do not reuse legacy directions to push or lift props. Narration explains the topic. Remotion adds charts, text and software interfaces.
 
-Each native Wan shot spans 49 frames at 16 fps (3.0625 seconds). Verify the starting pose at frame 0, an unmistakable intermediate pose at frame 24 and a stable final pose at frame 48. Also sample nine frames at six-frame intervals from frame 0. Check that the transition leaves the final action frame visible in the master. Reject visible reversal, deformation or camera motion over a static subject. Three samples cannot rule out a reversal between frames. Anatomy, action and continuity must each score at least 8.5. Every Boolean check must pass.
+Each native Wan shot spans 49 frames at 16 fps (3.0625 seconds). Verify the starting pose at frame 0. Only `person` and `pet` shots allow a natural ease-out. Shoulders may follow the movement. By frame 24, the subject must show clear progress toward the target or have nearly reached it. Legacy object shots still require a distinct intermediate position at frame 24. Frame 48 must show a stable final pose. Also sample nine frames at six-frame intervals from frame 0. Check that the transition leaves the final action frame visible in the master. Reject movement in the wrong direction, reversal, flicker, deformation, drift or camera motion over a static subject. Three samples cannot rule out a reversal between frames. Anatomy, action and continuity must each score at least 8.5. Every Boolean check must pass.
 
-Inspect the submitted image-to-video graph. At runtime, `_graph` sets `VAEDecodeTiled.temporal_size` to 64 to decode the 49 frames in one time window while retaining spatial tiling. The output still contains 49 frames. When investigating periodic flicker, compare a stationary background at frames 12, 24 and 36 with the preceding frame. Keep the review indices fixed. In a portrait turn, the face must still be at an angle halfway through and make eye contact only at the end. Redraws may change the generation prompt while the review brief stays fixed.
+Inspect the submitted image-to-video graph. At runtime, `_graph` sets `VAEDecodeTiled.temporal_size` to 64 to decode the 49 frames in one time window while retaining spatial tiling. The output still contains 49 frames. When investigating periodic flicker, compare a stationary background at frames 12, 24 and 36 with the preceding frame. Keep the review indices fixed. Redraws may change the generation prompt while the review brief stays fixed.
 
-## 5.2.5 Topic confirmation
+## 5.2.6 Topic confirmation
 
 1. In the owner's private Magic chat, “开始全平台自媒体” or “开始今日自媒体” requests a read-only list via `studio_strategy` with `action=preview`. Check each account, proposed topic, tier, source and alternative. Unranked calendar items stay unranked. This step creates no job, GPU lease or draft.
 2. Reply “确认开始制作” to accept the list or “把公众号和知乎换成选题 #8，其余确认开始制作” to change only the two named accounts. Substitutions require a currently approved revision, verified official sources and separate production authorization. Reject missing evidence, expired authorization, unscheduled targets and pet overrides without silently reverting to the original topics.
@@ -23,7 +23,7 @@ Inspect the submitted image-to-video graph. At runtime, `_graph` sets `VAEDecode
 - **Schedule video.** For a daily plan, reply “确认今晚制作” or “把公众号和知乎换成选题 #8，其余确认今晚制作”. Process the articles and Xiaohongshu package immediately without waking the GPU. The durable `scheduled_for_nightly` queue retains the confirmed date and selection. Admit one video batch between 02:00 and 02:14 Beijing time the next day, only when the avatar service and workflow queue are idle. Never start a missed batch during the day. Keep strict acceptance in one batch.
 - **Cancel and reconcile.** “取消今晚排单” withdraws unclaimed video work only. Explicitly cancel a running job by its workflow ID and retain existing drafts and receipts. At 08:30 Beijing time the next day, or when work finishes if later, check the summary for draft links, OneDrive paths, shot scores, power and cost. Leave open billing windows unconfirmed. Deliver only drafts and manual packages. Never publish automatically.
 
-### 5.2.5 video and topic checks
+### 5.2.6 video and topic checks
 
 | Mode | Required Wan shots per video | Total with all seven accounts |
 | --- | --- | --- |
@@ -104,7 +104,7 @@ Record the two runs separately. Neither counts as `single_11` or `resumed_11`. I
 - A new request needs a new originating message ID. The four chat commands take no recovery parameters. Authorized Studio MCP recovery uses `resume_from` with `scope=all`, the original mode and the same sources. For daily recovery, list only undelivered `accounts` with no external writes started. Never resume a strict run in daily mode. Revalidate the strategy, approvals, asset digests and gates. Recreate temporary narration without restoring in-flight inference.
 - Distinguish lease release from shutdown, shared reuse and unconfirmed cleanup. Attribute shared usage only to the observed lease interval. Correct only failed script fields and recheck the complete script. Unsupported first-person experiences remain blocked.
 
-## Studio 5.2.5 production entry and receipts
+## Studio 5.2.6 production entry and receipts
 
 1. Only the host may submit `studio_run_workflow` once per batch after explicit confirmation. Supply the reviewed scope, mode, plan digest and `use_llm=true`. A direct MCP call with `scope=all` still defaults to strict acceptance when `mode` is omitted. Research and internal previews do not authorize production. Limit delivery to three draft inboxes with readback and eight manual packages. Never auto-publish.
 2. Bind `client_request_id` to the confirmation message and use the returned 32-character `workflow_id` for `studio_job_status`. Recover a lost receipt by request ID. Use `active=true` or `recent=true` for read-only discovery. Never guess the newest job or resubmit on timeout. Stable IDs survive the ten-minute equivalence window. A 12-character `content_id` identifies a work, and `external_id` identifies a platform draft. Legacy `job_id` depends on context. Check `ok` and `error` for business errors such as `code=-32004`.
@@ -120,7 +120,7 @@ Accept only current, account-specific Studio receipts and gate evidence. Never s
 - Use the scheduled workflow for daily production. An external topic for `studio_generate_bundle` requires `topic_version` and `evidence_urls`. The `generate` command accepts `--topic-version` and repeated `--url` arguments. Compare current sources and review evidence before reusing any archive.
 - Require four inference steps and the shot count specified for the account and mode. Six-step experiments are offline only. Check music before mixing, review the actual handoff text and media, and bind each upload to its final review evidence.
 
-> The following sections preserve historical implementations and acceptance procedures. Use the 5.2.5 rules above for current shot counts, admission, review and confirmation.
+> The following sections preserve historical implementations and acceptance procedures. Use the 5.2.6 rules above for current shot counts, admission, review and confirmation.
 
 ## 5.0.3 historical notes
 

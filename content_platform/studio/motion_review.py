@@ -25,7 +25,7 @@ _INSTRUCTION = (
     "Use only the frozen main action as the motion target. "
     "Check for extra limbs or fingers, distorted faces, broken joints and unstable shapes. "
     "Score action on physical execution. Frame 0 must show the exact starting pose. "
-    "Frame 24 must show a distinct intermediate pose progressing toward the target. "
+    "{midpoint} "
     "Frame 48 must show the specified stable final pose. Reject visible reversal, return, "
     "drift, flicker, deformation, a static slide or a camera move over a frozen subject. Do not infer unseen motion. "
     "Remotion adds charts, text and software interfaces later. "
@@ -42,7 +42,8 @@ def _instruction(scene):
     motion = scene.get("motion") or {}
     subject = motion.get("prop_id")
     if subject not in ("person", "pet"):
-        return _INSTRUCTION + (
+        return _INSTRUCTION.format(
+            midpoint="Frame 24 must show a distinct intermediate pose progressing toward the target.") + (
             " Verify the exact initial prop placement, intermediate displacement relative to the set, "
             "and agreement with the spoken gesture and object. Surface moves require visible contact "
             "and a supported stop.")
@@ -56,7 +57,15 @@ def _instruction(scene):
                "Reject repeated waving, doubled hands and malformed fingers.")
     else:
         cue = "Track head orientation using the nose, jaw and gaze relative to the shoulders. A blink is insufficient."
-    return _INSTRUCTION + (
+    midpoint = (
+        "Frame 24 must show clear progress toward the target or a substantially completed movement. "
+        "Allow natural ease-out. A turn can reach the target by 1.5 seconds and settle into steady "
+        "eye contact by the end. Coherent shoulder or body follow-through that settles with the "
+        "same movement is natural. Neither early arrival nor that adjustment alone reduces action "
+        "or continuity. Require visible subject motion and a stable finish. Reject a substitute "
+        "gesture, overshoot and return, jerks, flicker, distorted hands or faces, and identity drift."
+    )
+    return _INSTRUCTION.format(midpoint=midpoint) + (
         " Judge the single natural subject movement. The spoken line gives context. Reject contradictions "
         "without requiring literal narration of the gesture. Object movement is not part of this shot. "
         "Reject added handling, unrelated gestures, pseudo-text, ghosting or abrupt pose changes. Limit feedback to this movement. " + cue)
@@ -148,7 +157,16 @@ def review_motion(config, path, scene):
         brief = _scene_hash(scene)
         pixels, info = _frames(path)
         strip = atomic_write_bytes(path.with_suffix(".triptych.png"), pixels)
+        motion = scene.get("motion") or {}
+        if motion.get("prop_id") in ("person", "pet"):
+            # The full generation prompt remains bound by _scene_hash. Its
+            # timing cues are not extra pose requirements for the reviewer.
+            direction = {k: motion[k] for k in ("prop_id", "action", "start_state", "end_state")}
+            if not all(isinstance(v, str) and v.strip() for v in direction.values()):
+                raise ValueError("motion_brief")
         context = json.dumps({"spoken_line": line, "direction": direction}, ensure_ascii=False)
+        if not pii.audit(context).passed:
+            raise ValueError("motion_brief")
         if len(context) > 1800:
             raise ValueError("motion_brief")
         try:

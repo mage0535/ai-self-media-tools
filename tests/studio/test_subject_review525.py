@@ -142,7 +142,13 @@ class SubjectReviewTests(TestCase):
                 proof = motion_review.review_motion(self.cfg, clip, scene)
                 self.assertTrue(proof["passed"])
                 instruction, brief = vision.call_args.args[-2:]
-                self.assertEqual(json.loads(brief)["direction"], scene["motion_prompt"])
+                self.assertEqual(json.loads(brief)["direction"], scene["motion"])
+                self.assertIn("natural ease-out", instruction)
+                self.assertIn("substantially completed", instruction)
+                self.assertNotIn("distinct intermediate pose", instruction)
+                for risk in ("reversal", "flicker", "jerks", "identity drift", "distorted hands",
+                             "static slide", "camera move", "stable finish"):
+                    self.assertIn(risk, instruction)
                 for word in ("Frame 0", "Frame 24", "Frame 48", token, "reversal", "contradictions"):
                     self.assertIn(word, instruction)
                 self.assertNotIn("prop placement", instruction)
@@ -158,3 +164,26 @@ class SubjectReviewTests(TestCase):
                 vision.return_value = accepted()
                 vision.return_value["dimensions"][key] = 8.49
                 self.assertFalse(motion_review.review_motion(self.cfg, clip, scene)["passed"])
+
+    def test_frozen_endpoints_without_generator_pacing_or_blank_targets(self):
+        clip = self.root / "turn.mp4"
+        clip.write_bytes(b"fixture")
+        scene = shot("person", "turn_head")
+        scene["motion_prompt"] = "Frame 24: only halfway. Shoulders stay still. Turn after 2.5 seconds."
+        with patch.object(motion_review, "_frames", return_value=(b"image", {})), \
+                patch.object(poster, "_visual", return_value=accepted()) as vision:
+            proof = motion_review.review_motion(self.cfg, clip, scene)
+            self.assertTrue(proof["passed"])
+            instruction, brief = vision.call_args.args[-2:]
+            self.assertIn("shoulder", instruction)
+            self.assertNotIn("only halfway", brief)
+            self.assertEqual(json.loads(brief)["direction"], scene["motion"])
+            self.assertNotEqual(motion_review._scene_hash(dict(scene, motion_prompt="Changed")),
+                                proof["scene_sha256"])
+            for field in ("action", "start_state", "end_state"):
+                invalid = dict(scene, motion={**scene["motion"], field: ""})
+                self.assertFalse(motion_review.review_motion(self.cfg, clip, invalid)["passed"])
+            vision.assert_called_once()
+            prop = dict(scene, motion=dict(prop_id="closed_plain_folder"))
+            self.assertIn("distinct intermediate pose", motion_review._instruction(prop))
+            self.assertNotIn("ease-out", motion_review._instruction(prop))
