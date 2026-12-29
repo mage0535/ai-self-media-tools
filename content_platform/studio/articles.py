@@ -13,6 +13,7 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from ..content_depth import claims_continuation
 from . import checkpoints, control, gates, gpu_worker, production, progress
 from .articles_visuals import illustrate
 from .playbooks import get_playbook
@@ -24,7 +25,7 @@ CHANNELS = ("juejin", "zhihu", "wechat", "xiaohongshu")
 XHS = "xiaohongshu"
 _ACCURACY_SOURCE = "https://help.openai.com/en/articles/8313428-does-chatgpt-tell-the-truth"
 _STYLE = {
-    "master": "以生活或办公里的一个小麻烦开头，用可跟做的例子讲清步骤、理由、预期结果、代价、例外和出处。独立成篇。",
+    "master": "以生活或办公里的一个小麻烦开头，用可跟做的例子讲清步骤、理由、预期结果、代价、例外和出处。独立成篇，本文闭合所有步骤，不预告下一篇或承诺后续内容。",
     "juejin": "面向工具使用初学者，选一个日常小任务，用可直接运行的简短代码块演示。给出脱敏输入、运行方法、预期输出、出错时怎样撤销和检查清单。",
     "zhihu": "首段用一个日常问题开头并直接回答，用生活类比讲清原因。必须给出 Markdown 对比表、反面论证和条件边界，逐条引用有出处的事实。",
     "wechat": "从上班族熟悉的一件难事写起。短段落讲清谁在什么场景下遇到了什么问题，读者怎样照着做。以引用块标出关键结论，结尾提供三项可操作排查清单。",
@@ -229,7 +230,25 @@ def _condense(request, text, count, book):
     return text
 
 
-def _extend(request, platform, title, text, material, count, *, hook_issue="", retry=""):
+_PROTECTED_PROSE = re.compile(r"[0-9#|<>~\[\]{}*]|https?://|`", re.I)
+
+
+def _series_sentence(text):
+    """Only patch one unambiguous prose sentence. Never touch evidence, code or the opening."""
+    parts = [s for s in re.split(r"(?<=[。！？!?\n])", text) if claims_continuation(s)]
+    if len(parts) != 1:
+        return ""
+    part = parts[0].strip()
+    if (not part or text.count(part) != 1 or text.startswith(part)
+            or _PROTECTED_PROSE.search(part)):
+        return ""
+    prefix = text[:text.index(part)]
+    if prefix.count("```") % 2 or prefix.count("~~~") % 2:
+        return ""
+    return part
+
+
+def _extend(request, platform, title, text, material, count, *, hook_issue="", retry="", series=""):
     """Ask only for missing analysis. Keep complete independent sections, preserving the ending."""
     book = get_playbook(platform)
     room = book["max_chars"] - count
@@ -251,28 +270,40 @@ def _extend(request, platform, title, text, material, count, *, hook_issue="", r
         return repaired, issue
     opening_instruction = (f"{_OPENING}{fix}首行只补写这一句开场，空一行再写新增小节。" if hook_issue else
                            "原文的开场由系统保留（4–28字的问号句或痛点、收益句），不要重复输出。")
-    # Aim for the middle of the remaining range, including headings. Avoid whole-article instructions.
-    target = (deficit + room) // 2
-    # Count short complete sections independently. A single verbose section
-    # cannot be truncated to fit the remaining allowance.
-    sections = min(9, max(2, (target + 179) // 180))
+    if series:
+        opening_instruction = (
+            f"没有已核准的连载计划。首行只给出替代“{series}”的一句当下可做的具体核验，"
+            "不能预告连载、添加新事实或改写其他段落。空一行再给新增小节。"
+        )
+    # Near the floor leave a small counting margin, not several redundant chapters.
+    needed = max(1, 3 - len({h for _, h in chapters}))
+    target = max(100 * needed, deficit + 50) if deficit <= 300 else (deficit + room) // 2
+    sections = min(9, max(needed, (target + 199) // 200))
     per_section = round(target / sections)
     prompt = (
-        f"对《{title}》的 {platform} 正文按质检意见补写。当前实测{count}字，至少还缺{deficit}字，最多可补{room}字。"
+        f"对《{title}》的 {platform} 正文按质检意见补写。当前实测{count}字，距离下限还差{deficit}字，最多可补{room}字。"
         f"{retry}{opening_instruction}"
         f"补写{sections}个独立分析小节，每节约{per_section}字，合计约{target}字，插入结尾前。"
         "小标题计入字数，标点、空白、网址不计，连续英文或数字各计一字。每节至少80字，分两段，各写一个具体细节，按小节逐项检查总数。"
         "原文的例子、表格和引用由系统保留，不补写新链接。每节解决一个原文尚未讲透的问题，逐项写明条件、"
         "具体做法和判断结果的依据。可补充初学者容易犯的错误、结果不一致时怎样找到原因、"
-        "只换一个条件再试有何不同、哪些情况需要停下或撤销。只写有资料支撑的新分析，不编造实测。"
+        "只换一个条件再试有何不同、哪些情况需要停下或撤销。只写有资料支撑的新分析，不编造实测，不承诺另文讲解。"
         "删掉重复结论和空泛建议。每节以独立的 ## 小标题 开始，不加序号。"
         "不要复述原文、前言、总结或免责声明，禁止图片与 HTML。只输出要求补写的 Markdown。"
         f"\n参考资料：\n{material}\n待补充原文：\n{text}"
     )
     extra = _markdown(request(prompt))
-    if hook_issue:
+    if hook_issue or series:
         previous = text
-        text, hook_issue = _repair_lead(text, extra.splitlines()[0] if extra else "")
+        first = extra.splitlines()[0].strip() if extra else ""
+        if series:
+            if (not 8 <= gates.body_chars(first) <= 100 or claims_continuation(first)
+                    or _PROTECTED_PROSE.search(first)
+                    or first in text):
+                return text, hook_issue
+            text = text.replace(series, first, 1)
+        else:
+            text, hook_issue = _repair_lead(text, first)
         room -= gates.body_chars(text) - gates.body_chars(previous)
         chapters = _chapter_starts(text)
     points = _chapter_starts(extra)
@@ -291,7 +322,7 @@ def _extend(request, platform, title, text, material, count, *, hook_issue="", r
         room -= size
         headings.add(heading)
         paragraphs.update(lines)
-        if room <= (book["max_chars"] - book["min_chars"]) // 2:
+        if room <= book["max_chars"] - book["min_chars"] and len(headings) >= 3:
             break
     at = chapters[-1][0] if len(chapters) >= 2 else len(text)
     if additions:
@@ -457,7 +488,7 @@ def _rewrite(request, config, platform, pillar, topic, material, previous_bodies
     )
     feedback = ""
     expand = condense = False
-    retry = ""
+    retry = series = ""
     for attempt in range(1, 2 if replay is not None else 4):
         control.check()
         before_extension = None
@@ -469,8 +500,9 @@ def _rewrite(request, config, platform, pillar, topic, material, previous_bodies
             hook_issue = gates.article_opening_issue(_split_lead(text)[0])
         elif expand:
             if count < minimum:
-                before_extension = text, count, hook_issue
-            text, hook_issue = _extend(request, platform, title, text, material, count, hook_issue=hook_issue, retry=retry)
+                before_extension = text, count, hook_issue, series
+            text, hook_issue = _extend(request, platform, title, text, material, count,
+                                       hook_issue=hook_issue, retry=retry, series=series)
         else:
             title, text, hook_issue = _draft_fields(request(prompt + feedback, structured=True), master=platform == "master")
         report = _review(config, platform, pillar, text, [title])
@@ -523,19 +555,28 @@ def _rewrite(request, config, platform, pillar, topic, material, previous_bodies
         # Depth also calls AntiSlopGate with a 1500-character floor. Only shortness can be expanded.
         if len(gates._without_disclosure(body).strip()) < 1500 and report["gates"]["anti_slop"]["passed"]:
             depth_codes.discard("anti_slop")
+        series = ""
+        if (not before_extension and platform == "master" and failed == {"depth"} and not hook_issue
+                and count < minimum and depth_codes == {"word_count", "continuation_without_series_plan"}):
+            series = _series_sentence(text)
         expand = ((hook_issue and not failed and count <= maximum)
                   or (failed == {"depth"} and count < minimum and report["gates"]["depth"]["sections"] > 0
-                      and depth_codes <= {"word_count", "sections"}))
+                      and (bool(series) or depth_codes <= {"word_count", "sections"})))
         reasons = "；".join(dict.fromkeys(filter(None, [hook_issue, *hints[:10]])))
         if before_extension and not expand:
             # A rejected addition must not replace the original draft or trigger a full rewrite.
-            text, count, hook_issue = before_extension
+            text, count, hook_issue, series = before_extension
             expand, condense = True, False
             retry = f"上次新增内容已舍弃，须修正：{reasons}。"
         elif expand:
             retry = ("上次没有可合入的完整新小节，请更换标题与内容。" if before_extension
                      and text == before_extension[0] else "")
         feedback = "\n请重写不合格稿件。质检指出：" + reasons
+        if "continuation_without_series_plan" in depth_codes:
+            feedback += "没有已核准的连载计划。将对未来文章的预告改为本文内可做的具体核验，不许承诺下次再讲。"
+        if count < minimum:
+            feedback += (f"上稿实测{count}字，距离下限还差{minimum-count}字。"
+                         "补足可核对的步骤和边界条件，不得重复、编造或填充。")
         if count > maximum:
             feedback += (f"上一稿实测{count}字，超出上限{count-maximum}字。必须压缩到{(minimum+maximum)//2}字，"
                          "减少每段冗余，保留事实、来源、步骤与限制。不要原样返回上一稿。")

@@ -11,6 +11,29 @@ from .gates import EnterprisePIIGate, PlatformComplianceGate
 from .motion_review import _digest, review_motion
 
 
+_REJECTIONS = {"keyframe_pose_rejected", "keyframe_relevance_low", "duplicate_keyframe"}
+
+
+class FrameRejected(ValueError):
+    """Only checked, negative evidence may request another frame."""
+
+    def __init__(self, code, checks=None):
+        if code not in _REJECTIONS:
+            raise ValueError("invalid_pose_evidence")
+        super().__init__(code)
+        self.checks = checks or {}
+
+
+_FRAME_FAILURES = {
+    "invalid_pose_source", "invalid_pose_evidence", "unverified_keyframe", "empty_keyframe",
+    "keyframe_location", "vision_deadline", "vision_result_missing", "vision_transport_rejected",
+    "oversized_vision_reply", "local_codex_vision_unavailable", "score_out_of_range_or_nonfinite",
+    "actual_pixels_not_observed", "pixel_observation_fields_missing", "pixel_observation_subject_items_invalid",
+} | {f"keyframe_{phase}_{cause}" for phase in ("relevance", "pose")
+     for cause in ("timeout", "connection", "incomplete", "http_408", "http_429", "http_500",
+                   "http_502", "http_503", "http_504")}
+
+
 @dataclass
 class Film:
     pack: dict
@@ -98,8 +121,8 @@ def run_rounds(gpu, films):
         nonlocal retries
         control.check()
         key = (id(film), index)
-        if number and (not retries or number > 2):
-            film.error = "motion_rejected" if kind == "motion" else "keyframe_pose_rejected"
+        if kind == "motion" and number and not retries:
+            film.error = "motion_rejected"
             return
         live = {id(f) for f in films if not f.error}
         def needed(items):
@@ -116,28 +139,29 @@ def run_rounds(gpu, films):
         (missing if kind == "image" else pending).discard(key)
         timing = gpu_worker.ShotTiming(budget.reserve(needed(missing), needed(pending)))
         stage = "keyframe" if kind == "image" else "motion"
-        if number:
+        if number and kind == "motion":
             retries -= 1
         event = dict(platform=film.pack.get("platform"), shot=film.actions.index(index) + 1, scene=index + 1,
                      attempt=number + 1, redraws_used=4 - retries, total=len(actions))
+        if kind == "image":
+            event["keyframe_redraws_used"] = number
         progress.emit(stage, state="started", **event)
         count = gpu.images
         start = time.monotonic()
         token = gpu_worker.SHOT.set(timing)
         try:
             if kind == "image":
-                try:
-                    frame = film.draw(gpu, index, number, film.frames)
-                    control.check()
-                except ValueError as exc:
-                    if str(exc) == "keyframe_relevance_low":
-                        return "relevance"
-                    raise
+                options = {"feedback": feedback} if isinstance(feedback, dict) else {}
+                frame = film.draw(gpu, index, number, film.frames, **options)
+                control.check()
                 if frame is None:
                     return "pose"
                 film.frames[index] = frame
             else:
                 return _attempt(gpu, film, index, number, feedback, event=event)
+        except FrameRejected as exc:
+            event.update(exc.checks, error=str(exc))
+            return {"reason": str(exc), **exc.checks}
         except control.Cancelled:
             event["error"] = "cancel_requested"
             raise
@@ -146,8 +170,11 @@ def run_rounds(gpu, films):
             raise
         except Exception as exc:
             code = str(exc) if isinstance(exc, ValueError) else ""
-            film.error = code if code in {"motion_review_failed", "motion_rejected", "keyframe_pose_rejected",
-                                           "unverified_keyframe", "empty_keyframe"} else "motion_unavailable"
+            known = code in {"motion_review_failed", "motion_rejected", "keyframe_pose_rejected", "unverified_keyframe"}
+            if kind == "image":
+                film.error = code if known or code in _FRAME_FAILURES else "keyframe_failed"
+            else:
+                film.error = code if known else "motion_unavailable"
         finally:
             gpu_worker.SHOT.reset(token)
             elapsed = time.monotonic() - start
@@ -161,28 +188,29 @@ def run_rounds(gpu, films):
             event.update({k: round(getattr(timing, k), 3) for k in gpu_worker.PHASES})
             if film.error:
                 event["error"] = film.error
-            state = "passed" if index in accepted else "failed" if "error" in event else "rejected"
+            failed = "error" in event and event["error"] not in _REJECTIONS
+            state = "passed" if index in accepted else "failed" if failed else "rejected"
             progress.emit(stage, state="cancelled" if event.get("error") == "cancel_requested" else state, **event)
 
     try:
         if not gpu.client:
             raise gpu_worker.Unavailable(gpu.reason or "motion_unavailable")
-        used = {}
         for kind in ("image", "motion"):
             queue = deque((film, index, 0, "") for film, index in actions)
             while queue:
                 film, index, number, feedback = queue.popleft()
                 if film.error:
                     continue
-                key = id(film), index
-                if number:
-                    if used.get(key, 0) >= 2:
-                        film.error = "keyframe_pose_rejected" if kind == "image" else "motion_rejected"
-                        continue
-                    used[key] = used.get(key, 0) + 1
                 note = execute(kind, film, index, number, feedback)
-                if note:
+                if not note:
+                    continue
+                # The two per-shot redraws start fresh when moving from stills to motion.
+                if number < 2:
                     queue.append((film, index, number+1, note))
+                elif isinstance(note, dict):
+                    film.error = note["reason"]
+                else:
+                    film.error = "keyframe_pose_rejected" if kind == "image" else "motion_rejected"
     except gpu_worker.Unavailable as exc:
         control.check()
         if gpu.client:

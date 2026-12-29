@@ -6,13 +6,17 @@ import asyncio
 import atexit
 import inspect
 import queue
+import random
 import shutil
 import struct
 import subprocess
 import threading
 import wave
 import zlib
+from collections import deque
 from collections.abc import Callable
+from concurrent.futures import Future
+from contextlib import aclosing, asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +28,53 @@ _TTS_ATTEMPT_SECONDS = 18
 # Leave room for a cancelled to_thread(ffprobe) call to finish its 10 s subprocess timeout.
 _TTS_BATCH_SECONDS = 64
 _TTS_RETRY_DELAY = 0.4
+_TTS_SLOTS = threading.BoundedSemaphore(2)
+_TTS_LOCK = threading.Lock()
+_TTS_WAITERS: deque[Future] = deque()
+
+
+@asynccontextmanager
+async def _tts_slot():
+    """FIFO handoff across independent event loops. Never leave a blocking acquire in a worker."""
+    ticket = Future()
+    with _TTS_LOCK:
+        if _TTS_SLOTS.acquire(blocking=False):
+            ticket.set_result(None)
+        else:
+            _TTS_WAITERS.append(ticket)
+    try:
+        # Cancellation can race a grant on another thread. Only the lock decides
+        # whether to remove a pending ticket or pass an already granted slot on.
+        await asyncio.shield(asyncio.wrap_future(ticket))
+        yield
+    finally:
+        with _TTS_LOCK:
+            if not ticket.done():
+                _TTS_WAITERS.remove(ticket)
+            elif _TTS_WAITERS:
+                _TTS_WAITERS.popleft().set_result(None)
+            else:
+                _TTS_SLOTS.release()
+
+
+def _tts_error(exc, phase):
+    """Expose a bounded code, never provider messages, URLs or narration."""
+    status = getattr(exc, "status", None)
+    if type(status) is int and 400 <= status < 600:
+        return f"tts_http_{status}"
+    if type(exc).__name__ == "ConnectionTimeoutError":
+        return "tts_connect_timeout"
+    if isinstance(exc, (TimeoutError, subprocess.TimeoutExpired)):
+        return f"tts_{phase}_timeout"
+    if phase == "probe":
+        return "tts_probe_failed"
+    if type(exc).__name__ == "NoAudioReceived" or phase == "empty":
+        return "tts_no_audio"
+    return "tts_stream_failed"
+
+
+def _tts_backoff(attempt):
+    return _TTS_RETRY_DELAY * (2 ** (attempt - 1)) * random.uniform(0.8, 1.2)
 
 
 _CJK_FONT_CANDIDATES = (
@@ -261,6 +312,7 @@ def synthesize_tts_segments(
     out_audio.parent.mkdir(parents=True, exist_ok=True)
     keep_files = False
     err = "offline_stub_requested"
+    issue = {}
     if use_edge_tts:
         seg_files: list[Path] = [out_audio.parent / f"_{out_audio.stem}_seg_{i:02d}.mp3" for i in range(1, len(segments) + 1)]
         list_file = out_audio.parent / f"_{out_audio.stem}_concat.txt"
@@ -270,7 +322,9 @@ def synthesize_tts_segments(
             marks: list[list[tuple[float, str]]] = [[] for _ in segments]
 
             async def _gen_all() -> list[float]:
-                sem = asyncio.Semaphore(4)
+                # Bound each account's outstanding requests so later accounts
+                # need not wait behind an entire storyboard or long podcast.
+                local = asyncio.Semaphore(2)
 
                 # The SDK can recover a dropped stream once, within the same hard attempt deadline.
                 supported = inspect.signature(edge_tts.Communicate).parameters
@@ -282,45 +336,71 @@ def synthesize_tts_segments(
                 if "boundary" in supported and keep_segments:
                     options["boundary"] = "WordBoundary"
 
-                async def _attempt(idx: int, txt: str, voice: str, default_dur: float) -> float:
+                async def _stream(idx: int, txt: str, voice: str, default_dur: float) -> float:
                     seg_mp3 = seg_files[idx]
                     comm = edge_tts.Communicate(txt, voice=voice, **options)
                     marks[idx].clear()
                     est_dur = default_dur
                     with seg_mp3.open("wb") as fh:
-                        async for chunk in comm.stream():
-                            if chunk["type"] == "audio":
-                                fh.write(chunk["data"])
-                            elif chunk["type"] == "WordBoundary":
-                                off = float(chunk.get("offset") or 0) / 10_000_000.0
-                                dur = float(chunk.get("duration") or 0) / 10_000_000.0
-                                marks[idx].append((off, str(chunk.get("text") or "")))
-                                est_dur = max(est_dur, off + dur + 0.18)
-                    if not seg_mp3.stat().st_size:
-                        raise ValueError("empty speech segment")
-                    probed = await asyncio.to_thread(probe_duration, seg_mp3)
-                    if keep_segments and probed <= 0:
-                        raise ValueError("empty or unreadable speech segment")
-                    return (probed or est_dur) if keep_segments else round(max(2.2, probed or est_dur), 2)
+                        async with aclosing(comm.stream()) as stream:
+                            async for chunk in stream:
+                                if chunk["type"] == "audio":
+                                    fh.write(chunk["data"])
+                                elif chunk["type"] == "WordBoundary":
+                                    off = float(chunk.get("offset") or 0) / 10_000_000.0
+                                    dur = float(chunk.get("duration") or 0) / 10_000_000.0
+                                    marks[idx].append((off, str(chunk.get("text") or "")))
+                                    est_dur = max(est_dur, off + dur + 0.18)
+                    return est_dur
 
                 async def _one(idx: int, txt: str, voice: str, default_dur: float) -> float:
                     for attempt in range(1, 4):
+                        phase = "stream"
                         try:
-                            async with sem:
-                                return await asyncio.wait_for(
-                                    _attempt(idx, txt, voice, default_dur), timeout=_TTS_ATTEMPT_SECONDS,
-                                )
+                            # Queueing counts against the take, never against a stream attempt.
+                            async with local, _tts_slot():
+                                await asyncio.to_thread(control.check)
+                                async with asyncio.timeout(_TTS_ATTEMPT_SECONDS) as clock:
+                                    est_dur = await _stream(idx, txt, voice, default_dur)
+                            if not seg_files[idx].stat().st_size:
+                                phase = "empty"
+                                raise ValueError("empty speech segment")
+                            phase = "probe"
+                            # Local probes share the attempt deadline but no network slot.
+                            async with asyncio.timeout_at(clock.when()):
+                                probed = await asyncio.to_thread(probe_duration, seg_files[idx])
+                            if keep_segments and probed <= 0:
+                                raise ValueError("empty or unreadable speech segment")
+                            return (probed or est_dur) if keep_segments else round(max(2.2, probed or est_dur), 2)
                         except Exception as exc:
                             seg_files[idx].unlink(missing_ok=True)
-                            _LOG.warning("Speech segment %d attempt %d/3 failed (%s)", idx + 1, attempt, type(exc).__name__)
+                            code = _tts_error(exc, phase)
+                            _LOG.warning("Speech segment %d attempt %d/3 failed (%s)", idx + 1, attempt, code)
                             if attempt == 3:
+                                if not issue:
+                                    issue.update(error=code, scene=idx + 1, attempt=attempt)
                                 raise
-                            await asyncio.sleep(_TTS_RETRY_DELAY * attempt)
+                            await asyncio.sleep(_tts_backoff(attempt))
 
-                return await asyncio.wait_for(
-                    asyncio.gather(*(_one(i, t, v, d) for i, (t, v, d) in enumerate(segments))),
-                    timeout=_TTS_BATCH_SECONDS,
-                )
+                tasks = [asyncio.create_task(_one(i, *part)) for i, part in enumerate(segments)]
+                group = asyncio.gather(*tasks)
+                budget = asyncio.timeout(_TTS_BATCH_SECONDS)
+                try:
+                    async with budget:
+                        while not group.done():
+                            await asyncio.wait([group], timeout=0.25)
+                            if not group.done():
+                                await asyncio.to_thread(control.check)
+                        return group.result()
+                except TimeoutError:
+                    if budget.expired():
+                        issue.update(error="tts_batch_timeout")
+                    raise
+                finally:
+                    # gather does not cancel siblings when a single segment fails.
+                    for task in tasks:
+                        task.cancel()
+                    await asyncio.gather(group, *tasks, return_exceptions=True)
 
             durations = asyncio.run(_gen_all())
             cues: list[dict[str, Any]] = []
@@ -348,9 +428,11 @@ def synthesize_tts_segments(
                 if proc.returncode == 0 and out_audio.is_file():
                     return {"ok": True, "engine": "edge-tts-concurrent", "path": str(out_audio)}, cues
             err = "edge_tts_concat_failed"
+            issue.update(error="tts_concat_failed")
         except Exception as exc:
-            _LOG.warning("edge-tts degraded to WAV fallback: %s", type(exc).__name__)
-            err = f"edge_tts_fallback:{type(exc).__name__}"
+            issue.setdefault("error", "tts_unavailable")
+            _LOG.warning("edge-tts degraded to WAV fallback: %s", issue["error"])
+            err = f"edge_tts_fallback:{issue['error']}"
         finally:
             if not keep_files:
                 for p in seg_files:
@@ -365,4 +447,7 @@ def synthesize_tts_segments(
         t += d
     wav_path = out_audio.with_suffix(".wav")
     write_silent_wav(wav_path, duration_s=max(2.0, t))
-    return {"ok": True, "engine": "silent_wav_fallback", "note": err, "path": str(wav_path)}, cues_fb
+    result = {"ok": True, "engine": "silent_wav_fallback", "note": err, "path": str(wav_path)}
+    if issue:
+        result["tts_issue"] = issue
+    return result, cues_fb

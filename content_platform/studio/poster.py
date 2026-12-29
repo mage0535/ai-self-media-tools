@@ -98,6 +98,13 @@ def http_fetch(url, *, data, headers, timeout):
         conn.close()
 
 
+class TransientVisionError(ValueError):
+    """Exhausted a retryable transport failure, distinct from a permanent rejection."""
+    def __init__(self, reason):
+        super().__init__("vision_transport_rejected")
+        self.reason = reason
+
+
 def _visual(config, image, instruction, context):
     route = vision_route(config)
     # Trust only the host's authenticated Responses broker. No publisher session or OAuth file access.
@@ -146,14 +153,18 @@ def _visual(config, image, instruction, context):
                 raw = request()
                 if not raw.lstrip().startswith(("data:", "event:")) or "response.completed" in raw:
                     break
+                reason = "incomplete"
             except urllib.error.HTTPError as exc:
                 _LOG.warning("vision transport status=%d attempt=%d", exc.code, attempt+1)
                 if exc.code not in (408, 429, 500, 502, 503, 504):
                     raise ValueError("vision_transport_rejected") from None
+                reason = "http_" + str(exc.code)
+            except TimeoutError:
+                reason = "timeout"
             except (OSError, http.client.HTTPException):
-                pass
+                reason = "connection"
             if attempt + 1 == attempts:
-                raise ValueError("vision_transport_rejected")
+                raise TransientVisionError(reason)
             delay = 3 * (attempt + 1)
             if remaining(cutoff) <= delay:
                 raise ValueError("vision_deadline")

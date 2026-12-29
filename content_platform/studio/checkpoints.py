@@ -70,11 +70,13 @@ def plan(slots, *, strategy, topic, sources, version, use_llm, mode, resume_from
                                    plan_hash=_sha(_encode(strategy).encode()), topic=topic,
                                    source_hash=_sha(_encode([sources, version]).encode()), use_llm=use_llm))
             if parent:
+                # A fresh preview may replace the topics just delivered by this parent.
+                # A daily repair never consumes the unrequested accounts' checkpoints.
+                if mode == "daily" and platform not in requested:
+                    continue
                 previous = parent[platform]
                 if previous["context"] != context:
                     raise ValueError("checkpoint_stale")
-                if mode == "daily" and platform not in requested:
-                    continue
                 raw = previous["payload"]
                 if raw:
                     if _sha((context + raw).encode()) != previous["digest"]:

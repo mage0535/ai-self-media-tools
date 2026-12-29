@@ -407,7 +407,7 @@ def _direction(scene: dict, act: str, bible: dict, index: int) -> dict:
                 **({"hook_seconds": 3.0} if act == "hook" else {}))
 
 
-def check_start_pose(config, scene: dict, path: Path) -> bool:
+def check_start_pose(config, scene: dict, path: Path, *, evidence=None) -> bool:
     """Only a valid negative verdict merits redrawing. Audit failures propagate."""
     from . import poster
     from .runtime import assert_in_workspace
@@ -428,6 +428,8 @@ def check_start_pose(config, scene: dict, path: Path) -> bool:
     if (not isinstance(reply, dict) or reply.get("image_observed") is not True
             or any(type(reply.get(k)) is not bool for k in fields) or poster._sha(path) != original):
         raise ValueError("invalid_pose_evidence")
+    if evidence is not None:
+        evidence.update({k: reply[k] for k in fields})
     return all(reply[k] for k in fields)
 
 

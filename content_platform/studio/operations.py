@@ -19,7 +19,7 @@ from .delivery import (
     remember,
 )
 from .metrics import import_metrics
-from . import checkpoints, control, gates, gpu_worker, production, progress
+from . import checkpoints, control, gates, gpu_worker, production, progress, topic_selection
 from .runtime import assert_in_workspace, get_logger
 
 _LOG = get_logger("studio.operations")
@@ -334,7 +334,15 @@ def _prepare_account(config, ledger, slot, strategy, *, deferred, use_llm, exter
                                                   topic_version=topic_version if override else "",
                                                   _calendar=not override, _defer=deferred)
         accepted = work.ready if deferred else bool(work.get("gate_passed") or work.get("ok"))
-        progress.emit("prepare", state="ready" if accepted else "blocked", platform=platform)
+        details = {}
+        if not accepted:
+            from .preparation import describe_failure
+
+            details = describe_failure(platform, (work.result if deferred else work) or {})
+            item.update(details)
+            if details.get("error"):
+                item["prepare_error"] = details["error"]
+        progress.emit("prepare", state="ready" if accepted else "blocked", platform=platform, **details)
         return item, slot, subject, work
     except Exception as exc:
         item.update(status="failed", error=type(exc).__name__)
@@ -342,37 +350,40 @@ def _prepare_account(config, ledger, slot, strategy, *, deferred, use_llm, exter
         return item, slot, subject, None
 
 def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evidence_urls=(), topic_version="",
-                 mode=None, resume_from=None, accounts=None) -> dict:
+                 mode=None, resume_from=None, accounts=None, plan_digest=None, account_overrides=None) -> dict:
     if scope not in ("today", "all"):
         raise ValueError("unknown scope")
     control.check()
     mode = mode or ("acceptance" if scope == "all" else "daily")
     if mode not in ("acceptance", "daily") or (scope != "all" and (mode != "daily" or resume_from or accounts)):
         raise ValueError("invalid workflow mode")
-    strategy = current_strategy(config, ledger)
-    calendar = strategy["calendar"]
-    weekday = DAYS[datetime.now(CST).weekday()]
-    if scope == "today":
-        slots = calendar[weekday]
-    else:
-        by_platform = {}
-        for day in DAYS:
-            for slot in calendar[day]:
-                by_platform.setdefault(slot["platform"], slot)
-        # A manual calendar may omit accounts. Use active topics for those too.
-        slots = []
-        for platform in (*DRAFTS, XHS, *VIDEO_PLATFORMS):
-            if platform in by_platform:
-                slots.append(by_platform[platform])
-                continue
-            pillar = "douyin_pet" if platform == "douyin_pet" else "opensource_automation"
-            idea = next(item for item in strategy["topic_pool"] if item["pillar"] == pillar)
-            slots.append({**idea, **strategy["styles"][pillar], "platform": platform, "time": ""})
+    topic = topic.strip()
+    external = bool(topic or evidence_urls or topic_version)
+    overrides = {}
+    try:
+        if plan_digest is not None or account_overrides is not None:
+            if account_overrides == {}:
+                raise topic_selection.SelectionError("invalid_account_overrides")
+            account_overrides = topic_selection.normalize(
+                plan_digest, {} if account_overrides is None else account_overrides, single=external)
+        strategy = topic_selection.active(config) if plan_digest else current_strategy(config, ledger)
+        started_on = datetime.now(CST).date()
+        calendar = topic_selection.slots_for(strategy, scope, started_on)
+        slots = calendar
+        if plan_digest:
+            confirmed, _ = topic_selection.selection(config, strategy, scope, started_on)
+            slots = confirmed
+            overrides = topic_selection.resolve(config, strategy, slots, scope, mode, plan_digest,
+                                                account_overrides, repair=accounts if resume_from else None)
+            # checkpoints.plan hashes each entire slot. Keep approvals bound without storing raw references.
+            slots = [dict(s, override_digest=topic_selection.digest(overrides[s["platform"]]))
+                     if s["platform"] in overrides else s for s in slots]
+    except topic_selection.SelectionError as exc:
+        progress.emit("preflight", state="blocked", error=str(exc))
+        return dict(ok=False, scope=scope, mode=mode, error=str(exc), items=[], succeeded=0)
     deferred = config.gpu_mode == "auto"
 
     strict_batch = deferred and mode == "acceptance"
-    topic = topic.strip()
-    external = bool(topic or evidence_urls or topic_version)
     progress.emit("preflight", state="started")
     problem = ""
     if not slots:
@@ -382,16 +393,18 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
         config = replace(config, require_wan_motion=True)
         zhihu_topic = topic if external else next(
             (s.get("topic", "") for s in slots if s["platform"] == "zhihu"), "")
+        zhihu_topic, proof, version = overrides.get("zhihu", (zhihu_topic, evidence_urls, topic_version))
         targets = set(accounts) if mode == "daily" and resume_from and accounts else {s["platform"] for s in slots}
         problem = (_preflight(config, targets, zhihu_topic=zhihu_topic,
-                              evidence_urls=evidence_urls, topic_version=topic_version, external=external)
+                              evidence_urls=proof, topic_version=version, external=external or "zhihu" in overrides)
                    if deferred else "wan_motion_required")
     else:
         from .articles import zhihu_source_ready
         if external:
             if not zhihu_source_ready(config, topic, evidence_urls, topic_version, external=True):
                 problem = "zhihu_evidence_required"
-        elif any(not zhihu_source_ready(config, s.get("topic", "")) for s in slots if s["platform"] == "zhihu"):
+        elif "zhihu" not in overrides and any(not zhihu_source_ready(config, s.get("topic", ""))
+                                               for s in slots if s["platform"] == "zhihu"):
             problem = "zhihu_evidence_required"
     if not problem and not deferred and mode == "acceptance":
         problem = "wan_motion_required"
@@ -420,8 +433,11 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
         control.account(slot["platform"], ok=False)
 
     def _prepare_slot(slot):
+        name = slot["platform"]
+        subject, proof, version = overrides.get(name, (topic, sources, topic_version))
         return _prepare_account(config, ledger, slot, strategy, deferred=deferred, use_llm=use_llm,
-                                external=external, topic=topic, sources=sources, topic_version=topic_version)
+                                external=external or name in overrides, topic=subject,
+                                sources=proof, topic_version=version)
 
     def prepare_slot(slot):
         control.check()
@@ -454,7 +470,21 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
         progress.emit("prepare", state="blocked", error="batch_preflight_failed")
         return dict(ok=False, scope=scope, strategy_version=strategy["version"],
                     total=len(items), succeeded=0, items=items, error="batch_preflight_failed")
-    def authorization_current():
+    def authorization_current(platform=None):
+        if plan_digest:
+            try:
+                latest = topic_selection.active(config)
+                # Recheck authorizations at the actual time but never let this job’s own
+                # output displace its approved replacements or switch dates mid-batch.
+                if topic_selection.slots_for(latest, scope, started_on) != calendar:
+                    return False
+                expected = {p: data for p, data in overrides.items() if platform in (None, p)}
+                requested = {p: account_overrides[p] for p in expected}
+                checked = topic_selection.resolve(config, latest, confirmed, scope, mode, plan_digest,
+                                                  requested, started_on=started_on)
+                return checked == expected
+            except topic_selection.SelectionError:
+                return False
         if not external:
             return True
         from .articles import zhihu_source_ready
@@ -463,11 +493,12 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
     if deferred and not authorization_current():
         for _, _, _, work in jobs:
             work.close()
-        progress.emit("prepare", state="blocked", error="zhihu_evidence_required")
+        reason = "confirmation_invalid" if plan_digest else "zhihu_evidence_required"
+        progress.emit("prepare", state="blocked", error=reason)
         for item in items:
-            item.update(status="blocked", error="zhihu_evidence_required")
+            item.update(status="blocked", error=reason)
         return dict(ok=False, scope=scope, strategy_version=strategy["version"], total=len(items),
-                    succeeded=0, items=items, error="zhihu_evidence_required")
+                    succeeded=0, items=items, error=reason)
     if deferred:
         # A strict motion batch should spend its limited window on video first.
         # Preserve the calendar and reporting order, including on partial failure.
@@ -515,8 +546,8 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
             progress.emit("delivery", state="blocked", platform=slot["platform"], error=work.error)
             continue
         platform = slot["platform"]
-        if not authorization_current():
-            item.update(status="blocked", error="zhihu_evidence_required")
+        if not authorization_current(platform):
+            item.update(status="blocked", error="confirmation_invalid" if plan_digest else "zhihu_evidence_required")
             progress.emit("delivery", state="blocked", platform=platform, error=item["error"])
             continue
         progress.emit("delivery", state="started", platform=platform)

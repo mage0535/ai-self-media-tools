@@ -1,8 +1,18 @@
 # AI Self-Media Tools
 
-[中文](README.md) | Current version `5.1.0` | [Continuous Dev Guide (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) · [连续开发文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)
+[中文](README.md) | Current version `5.1.1` | [Continuous Dev Guide (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) · [连续开发文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)
 
-Studio v5.1.0 produces platform-specific articles, carousels and videos for 11 accounts. Use MCP and a private dashboard to inspect topics, run schedules, review work and reconcile deliveries. A SQLite ledger tracks strategy versions, jobs and receipts.
+Studio v5.1.1 produces platform-specific articles, carousels and videos for 11 accounts. Use MCP and a private dashboard to inspect topics, run schedules, review work and reconcile deliveries. A SQLite ledger tracks strategy versions, jobs and receipts.
+
+## 5.1.1 Topic confirmation
+
+1. In the owner's private Magic chat, “开始全平台自媒体” or “开始今日自媒体” requests a read-only list via `studio_strategy` with `action=preview`. Check each account, proposed topic, tier, source and alternative. Unranked calendar items stay unranked. This step creates no job, GPU lease or draft.
+2. Reply “确认开始制作” to accept the list or “把公众号和知乎换成选题 #8，其余确认开始制作” to change only the two named accounts. Substitutions require a currently approved revision, verified official sources and separate production authorization. Reject missing evidence, expired authorization, unscheduled targets and pet overrides without silently reverting to the original topics.
+3. Only the latest unconsumed list is valid, for 30 minutes within one Beijing business date. The host sends `plan_digest` and optional `account_overrides` to the existing workflow tool. Check the returned 32-character workflow ID before reporting a start. A disconnected chat does not cancel production.
+4. Edge-TTS uses at most two simultaneous streams per process with exponential backoff and three attempts per segment. Queueing counts against the batch timeout. Real speech timing and silent fallback checks still apply. Inspect `prepare_error`, `body_chars`, `min_chars` and `max_chars` for length and unplanned continuation failures. Full article and video reviews remain mandatory.
+5. Compare each draft account with saved, unconfirmed and in-flight drafts. Replace collisions from the same offline recommendation lane. Validate Zhihu sources. Block unresolved slots. Recheck on enqueue and execution, then retain the confirmed day and revalidate permissions. Keep the full title and body check before saving. Preview again for daily repairs and select only undelivered accounts.
+6. The master requires 2,200–3,000 characters. WeChat requires 1,800–2,600 and Zhihu 1,800–2,800. Append complete sections for the shortfall within the original revision limit and review the entire text again. For transient still-review faults retry only the failed phase once on the same verified bytes. Log four pose checks. Use failed checks to guide a new seed without changing the review criteria. Allow two still redraws per shot independently of four motion redraws per batch and two per shot. Both consume the same 2,700-second window with mandatory work and cleanup reserved.
+7. A separate owner authorization for a numbered topic verifies the approved card and official sources. It starts no production. Request a fresh preview before confirming.
 
 ## Topic recommendations and morning brief in 5.1.0
 
@@ -35,11 +45,11 @@ Article leads must have 4–28 editorial units and at most 30 normalized charact
 - A new request needs a new originating message ID. The four chat commands take no recovery parameters. Authorized Studio MCP recovery uses `resume_from` with `scope=all`, the original mode and the same sources. For daily recovery, list only undelivered `accounts` with no external writes started. Never resume a strict run in daily mode. Revalidate the strategy, approvals, asset digests and gates. Recreate temporary narration without restoring in-flight inference.
 - Distinguish lease release from shutdown, shared reuse and unconfirmed cleanup. Attribute shared usage only to the observed lease interval. Correct only failed script fields and recheck the complete script. Unsupported first-person experiences remain blocked.
 
-## Studio 5.1.0 production entry and receipts
+## Studio 5.1.1 production entry and receipts
 
-1. For an authorized direct command, call `studio_run_workflow` once with the explicit `scope` and `mode` above and `use_llm=true`. Omit topic overrides. A direct MCP call with `scope=all` still defaults to strict acceptance when `mode` is omitted. Research and internal previews do not authorize production. Limit delivery to three draft inboxes with readback and eight manual packages. Never auto-publish.
-2. Persist the original `client_request_id` and use the returned 32-character `workflow_id` for `studio_job_status`. Recover a lost receipt by request ID. Use `active=true` or `recent=true` for read-only discovery. Never guess the newest job or resubmit on timeout. Stable IDs survive the ten-minute equivalence window. A 12-character `content_id` identifies a work, and `external_id` identifies a platform draft. Legacy `job_id` depends on context. Check `ok` and `error` for business errors such as `code=-32004`.
-3. Only an explicit topic override supplies `topic`, `topic_version` (e.g. `topic-8-v2`) and `evidence_urls`. Configure `STUDIO_APPROVED_TOPICS_DIR` and, in production, `STUDIO_APPROVED_TOPICS_DB`. A trusted approval service verifies official HTTPS articles and records separate production consent. Title, version, approval age and sources must match. Allow additional exact domains via private `STUDIO_TRUSTED_SOURCE_HOSTS`. Missing evidence stops work with `zhihu_evidence_required`. Keep the pet account on its own schedule.
+1. Only the host may submit `studio_run_workflow` once after explicit confirmation. Supply the reviewed scope, mode, plan digest and `use_llm=true`. A direct MCP call with `scope=all` still defaults to strict acceptance when `mode` is omitted. Research and internal previews do not authorize production. Limit delivery to three draft inboxes with readback and eight manual packages. Never auto-publish.
+2. Bind `client_request_id` to the confirmation message and use the returned 32-character `workflow_id` for `studio_job_status`. Recover a lost receipt by request ID. Use `active=true` or `recent=true` for read-only discovery. Never guess the newest job or resubmit on timeout. Stable IDs survive the ten-minute equivalence window. A 12-character `content_id` identifies a work, and `external_id` identifies a platform draft. Legacy `job_id` depends on context. Check `ok` and `error` for business errors such as `code=-32004`.
+3. Account-specific changes must never set global topic fields. Only a separately authorized global override supplies `topic`, `topic_version` (e.g. `topic-8-v2`) and `evidence_urls`. Configure `STUDIO_APPROVED_TOPICS_DIR` and, in production, `STUDIO_APPROVED_TOPICS_DB`. A trusted approval service verifies official HTTPS articles and records separate production consent. Title, version, approval age and sources must match. Allow additional exact domains via private `STUDIO_TRUSTED_SOURCE_HOSTS`. Missing evidence stops work with `zhihu_evidence_required`. Keep the pet account on its own schedule.
 4. Report only recorded `progress.events` by sequence and timestamp. Rendering, review, draft readback, manifest verification, lease release and power-off are distinct. Every 5 seconds the server checks closed metering windows for shutdown evidence. A busy ledger may skip an event so GPU teardown can proceed. Reconcile unknown receipts by their original identifiers.
 5. Normal delivery records local SHA-256 and verifies the remote manifest. Independently check downloaded contents with `python -m content_platform.studio.audit_download 'platform/YYYY-MM-DD-topic'`. Require a zero exit status and `verified=true`. Chat previews and offline simulations cannot establish live delivery.
 
@@ -51,25 +61,25 @@ Accept only current, account-specific Studio receipts and gate evidence. Never s
 - Use the scheduled workflow for daily production. An external topic for `studio_generate_bundle` requires `topic_version` and `evidence_urls`. The `generate` command accepts `--topic-version` and repeated `--url` arguments. Compare current sources and review evidence before reusing any archive.
 - Require four inference steps and two motion shots per account for production. Six-step experiments are offline only. Check music before mixing, review the actual handoff text and media, and bind each upload to its final review evidence.
 
-## Start with Studio v5.1.0
+## Start with Studio v5.1.1
 
 - Run the local tests below and consult the [operations guide](skills/studio-ops/SKILL.md) and [handover](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md). Offline examples exercise the workflow only and are ineligible for production delivery.
 - Check Zhihu evidence before writing. Retry review on the original clip and track inference, transfer and review separately. The owner initiates live acceptance.
 - Read the plan with `python -m content_platform.studio.cli strategy`. Monday reviews use first-party performance, public trends and comparable work. Never use publishing account sessions to research other creators.
-- “开始今日自媒体” runs today’s scheduled accounts immediately. “开始全平台自媒体” covers all 11. Both can create real drafts and cloud files. Poll `studio_job_status` with the returned identifier and inspect each result before any retry.
+- “开始今日自媒体” previews today’s scheduled accounts before confirmation. “开始全平台自媒体” covers all 11. Both can create real drafts and cloud files. Poll `studio_job_status` with the returned identifier and inspect each result before any retry.
 - Sign in at `/dashboard` over loopback or an authorized NetBird connection for health, deliveries, trends, strategy and job audits. Marking an item as published only records human confirmation.
 - In Deliveries, select a Beijing date range and click an account to see its work and performance. Click again to clear it. Include history to review retired, unverified or unfinished work.
 
 ## Shared GPU and motion video
 
-Studio v5.1.0 retains the 16 MCP tools, seven account templates, WeChat cross-promotion and topic-based music. Shared compute defaults to off. Before enabling `STUDIO_GPU_MODE=auto`, require every GPU entry point to use the same `STUDIO_GPU_ADMISSION_LOCK` file. The shutdown watchdog still requires a separate lease.
+Studio v5.1.1 retains the 16 MCP tools, seven account templates, WeChat cross-promotion and topic-based music. Shared compute defaults to off. Before enabling `STUDIO_GPU_MODE=auto`, require every GPU entry point to use the same `STUDIO_GPU_ADMISSION_LOCK` file. The shutdown watchdog still requires a separate lease.
 
 - The batch limit is 45 minutes from lock acquisition. A shorter budget wins. The controller must reject writes below 5 GiB of available space. On completion, error or timeout, clean the batch’s temporary artifacts, release admission and the lease, and check shutdown independently.
 - Decode the official account QR in the source, resized copy and three positions in the encoded outro. Register the Channels card, owner, version and code region privately. Check the dots and sharpness. Keep `qr_destination_verified=false` without independent confirmation.
 - Studio compares saved and unresolved drafts automatically. Use `STUDIO_EXCLUDE_DRAFT_JOBS` only for additional mandatory checks. If five-character runs cover at least 80% of the shorter title or body, reconcile the original content job without another write. Equivalent requests share a workflow ID while queued or running and for ten minutes after completion. Poll `studio_job_status` with the original workflow `job_id`. A duplicate warning gives the content ID `original_job_id` for packet and receipt reconciliation.
 - Monthly GPU estimates combine confirmed power windows in Beijing time at CNY 2.05 per hour. Configure a private log using `STUDIO_GPU_BILLING_PATH`. Investigate missing, open or invalid records and check actual charges with the provider.
 
-- Generate starting frames for 14 actions, then run two account rounds. Default `STUDIO_WAN_STEPS=4`, with 6 reserved for comparisons. Inspect native frames 0, 32 and 64 of each 65-frame clip at 16 fps. Require every dimension ≥8.5 and all booleans. Allow four redraws per batch, at most two per segment.
+- Generate starting frames for 14 actions, then run two account rounds. Default `STUDIO_WAN_STEPS=4`, with 6 reserved for comparisons. Inspect native frames 0, 32 and 64 of each 65-frame clip at 16 fps. Require every dimension ≥8.5 and all booleans. Allow four motion redraws per batch, at most two per shot. Each still has two separate redraws.
 - Check the overview and delivery details for the actual backend, motion shot count, review score, fallback reason and estimated cost allocation. Only `digital_24g_wan22` identifies reviewed motion. Fallback edits must pass every existing gate.
 - See the [deployment and acceptance guide](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) for Linux service isolation, license checks and power records. Offline tests cannot confirm live ComfyUI output or automatic shutdown.
 
@@ -143,7 +153,7 @@ python -m content_platform.studio.cli serve
 
 ## Legacy toolkit reference
 
-The following general utilities, channel tables, onboarding and overnight examples provide historical context. Some publishing modes are obsolete. Use the 11-account table and operations guide above for Studio v5.1.0. Never invoke legacy publishing or upload scripts from Studio.
+The following general utilities, channel tables, onboarding and overnight examples provide historical context. Some publishing modes are obsolete. Use the 11-account table and operations guide above for Studio v5.1.1. Never invoke legacy publishing or upload scripts from Studio.
 
 ## What It Solves
 

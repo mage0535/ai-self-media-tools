@@ -367,6 +367,16 @@ def _canonical(action, params):
             raise ValueError("invalid mode")
         if mode != ("acceptance" if action == "all" else "daily"):
             request["mode"] = mode
+        if "plan_digest" in params or "account_overrides" in params:
+            from . import topic_selection
+
+            mapping = topic_selection.normalize(params.get("plan_digest"), params.get("account_overrides", {}),
+                                                single=bool(request["topic"] or version or urls))
+            if "account_overrides" in params and not mapping:
+                raise topic_selection.SelectionError("invalid_account_overrides")
+            request["plan_digest"] = params["plan_digest"]
+            if mapping:
+                request["account_overrides"] = mapping
         parent = params.get("resume_from")
         if parent is not None:
             if not isinstance(parent, str) or not re.fullmatch(r"[0-9a-f]{32}", parent) or action != "all":
@@ -405,16 +415,33 @@ def enqueue(config: StudioConfig, ledger: StudioLedger, action: str,
     if not isinstance(params, dict):
         raise TypeError("object expected")
     allowed = {"review": {"use_llm", "automatic"}, "sync_metrics": set()}.get(
-        action, {"topic", "use_llm", "evidence_urls", "topic_version", "client_request_id", "mode", "resume_from", "accounts"})
+        action, {"topic", "use_llm", "evidence_urls", "topic_version", "client_request_id", "mode", "resume_from",
+                 "accounts", "plan_digest", "account_overrides"})
     if set(params) - allowed or any(type(params[k]) is not bool for k in {"automatic", "use_llm"} & params.keys()):
         raise ValueError("invalid action parameters")
     key = _client_key(params["client_request_id"]) if "client_request_id" in params else None
-    params = _canonical(action, params)
+    from . import topic_selection
+
+    try:
+        params = _canonical(action, params)
+    except topic_selection.SelectionError as exc:
+        return {"ok": False, "error": str(exc), "code": -32009}
     fingerprints = _fingerprints(action, params)
     job_id, now = uuid.uuid4().hex, _now()
     day = (datetime.fromisoformat(now) + timedelta(hours=8)).date().isoformat()
     mode = params.get("mode", "acceptance" if action == "all" else "daily") if action in ("all", "today") else None
     request_hash = fingerprints[0]
+    # Check the private cards outside the writer lock. Preserve replay of an existing
+    # request even after its preview has expired or an approval has been revoked.
+    rejected = None
+    if "plan_digest" in params:
+        try:
+            plan = topic_selection.active(config)
+            slots, _ = topic_selection.selection(config, plan, action, datetime.fromisoformat(day).date())
+            topic_selection.resolve(config, plan, slots, action, mode, params["plan_digest"],
+                                    params.get("account_overrides"), repair=params.get("accounts"))
+        except topic_selection.SelectionError as exc:
+            rejected = str(exc)
     with ledger._tx() as db:
         db.execute("BEGIN IMMEDIATE")
         _prepare(db)
@@ -450,6 +477,8 @@ def enqueue(config: StudioConfig, ledger: StudioLedger, action: str,
                            SET client_request_ids=json_insert(client_request_ids,'$[#]',?) WHERE job_id=?""",
                            (key, active["job_id"]))
             return _read(active)
+        if rejected:
+            return {"ok": False, "error": rejected, "code": -32009}
         db.execute("""INSERT INTO studio_workflow_jobs (job_id, action, request_hash, status, owner, created_at,
                       updated_at, client_request_ids, mode, business_date, resume_from) VALUES (?,?,?,'queued',?,?,?,?,?,?,?)""",
                    (job_id, action, request_hash, os.getpid(), now, now, json.dumps([key] if key else []), mode, day, params.get("resume_from")))

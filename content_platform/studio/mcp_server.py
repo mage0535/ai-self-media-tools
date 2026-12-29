@@ -173,12 +173,19 @@ def _tool_definitions() -> list[dict[str, Any]]:
             "description": "Collect read-only performance data and snapshots, update daily observations and pillar weights.",
             "inputSchema": {"type": "object", "properties": {}},
         },
-        _spec("run_workflow", "开始全平台自媒体 (all) / 开始今日自媒体 (today). Submit once, then poll the returned "
-              "32-hex workflow_id. Use the weekly plan unless an approved topic is explicitly requested. "
+        _spec("run_workflow", "Only after explicit production confirmation. For 开始全平台自媒体 (all) or "
+              "开始今日自媒体 (today), first show studio_strategy(action=preview) and wait for confirmation. "
+              "Submit once with that plan_digest, then poll the returned 32-hex workflow_id. "
               "Only article drafts and manual handoff. Never publish.", {
             "scope": {"type": "string", "enum": ["today", "all"]},
             "mode": {"type": "string", "enum": ["acceptance", "daily"],
                      "description": "all defaults to strict acceptance, today only supports daily"},
+            "plan_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$",
+                            "description": "Bind an explicit confirmation to today's preview of this scope and mode."},
+            "account_overrides": {"type": "object", "minProperties": 1, "maxProperties": 10,
+                                  "additionalProperties": {"type": "string",
+                                                           "pattern": "^topic-[1-9][0-9]{0,17}-v[1-9][0-9]{0,17}$"},
+                                  "description": "Approved topic revisions by account. Requires plan_digest. No pets."},
             "resume_from": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
             "accounts": {"type": "array", "items": {"type": "string"}, "uniqueItems": True,
                          "description": "Explicit repair targets of an approved resume only"},
@@ -193,9 +200,12 @@ def _tool_definitions() -> list[dict[str, Any]]:
               "Report only the returned status, progress events and results. Never resubmit on lookup errors.", {
             "workflow_id": {"type": "string"}, "job_id": {"type": "string"},
             "client_request_id": {"type": "string"}, "active": {"type": "boolean"}, "recent": {"type": "boolean"}}),
-        _spec("strategy", "Read the active plan, list history, request read-only topic recommendations "
+        _spec("strategy", "Read today's local preview before confirmation, read the active plan, list history, "
+              "request read-only topic recommendations "
               "(recommend, offline_only=true disables network access), or save a validated override.",
-              {"action": {"type": "string", "enum": ["current", "history", "recommend", "save"]},
+              {"action": {"type": "string", "enum": ["current", "history", "recommend", "preview", "save"]},
+               "scope": {"type": "string", "enum": ["today", "all"]},
+               "mode": {"type": "string", "enum": ["daily", "acceptance"]},
                "offline_only": {"type": "boolean", "description": "For recommend only. Defaults to false."},
                "strategy": {"type": "object"}}),
         _spec("review_week", "Review accumulated metrics and activate a new strategy asynchronously.",
@@ -236,6 +246,15 @@ def call_tool(
         if not set(args) <= TOOLS[name]["inputSchema"]["properties"].keys():
             return jobs._missing("invalid_selector")
         return jobs.job_status(ledger or cfg, **args)
+    if name == "studio_strategy" and args.get("action") == "preview":
+        from .topic_selection import preview
+
+        if set(args) - {"action", "scope", "mode"}:
+            raise ValueError("invalid preview parameters")
+        scope = args.get("scope")
+        return preview(cfg, scope, args.get("mode", "acceptance" if scope == "all" else "daily"))
+    if name == "studio_strategy" and {"scope", "mode"} & args.keys():
+        raise ValueError("scope and mode require preview")
     if name == "studio_strategy" and args.get("action") == "recommend":
         from . import recommendations
 

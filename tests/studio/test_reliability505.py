@@ -316,6 +316,11 @@ class Reliability(unittest.TestCase):
             duplicate = run("duplicate", resume_from=daily["workflow_id"], accounts=["bilibili"])
             self.assertEqual(duplicate["status"], "failed")
             batch.assert_called_once()
+            # The daily preview may already have replaced a delivered article.
+            # The target's own snapshot, strategy and authorization must still match.
+            with self.ledger._tx() as db:
+                db.execute("UPDATE studio_preparation SET context=? WHERE workflow_id=? AND platform=?",
+                           ('{"slot":{"topic":"previous topic"}}', daily["workflow_id"], "juejin"))
             repaired = run("repair", resume_from=daily["workflow_id"], accounts=["kuaishou"])
             self.assertEqual((repaired["status"], repaired["result"]["total"]), ("succeeded", 1))
             self.assertEqual(sent[10:], ["kuaishou"])

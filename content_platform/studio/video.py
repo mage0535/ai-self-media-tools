@@ -73,37 +73,82 @@ def _backgrounds(config, root, account, topic, scenes):
     return [path for path, _ in results]
 
 
-def _action_frame(config, root, platform, topic, scenes, gpu, index, attempt, frames, seed):
+_FRAME_FIXES = {
+    "pose_matches": "Show the exact starting posture, camera angle and orientation.",
+    "prop_matches": "Keep the specified prop fully visible in its exact starting position.",
+    "room_to_move": "Leave clear space around the subject for the entire movement.",
+    "target_pending": "Show only the resting start, before any movement toward the target.",
+    "keyframe_relevance_low": "Emphasize the specified subject and activity; remove unrelated objects.",
+    "duplicate_keyframe": "Make this specific starting pose distinct from the previous frame.",
+}
+
+
+def _frame_review(path, original, phase, audit, event):
+    """Retry only a transient read of the identical still within the protected shot budget."""
+    from .poster import TransientVisionError
+
+    for retry in range(2):
+        control.check()
+        if path.is_symlink() or path.resolve() != path or digest(path) != original:
+            raise ValueError("unverified_keyframe")
+        try:
+            result = audit()
+        except (TimeoutError, ConnectionError, TransientVisionError) as exc:
+            reason = "timeout" if isinstance(exc, TimeoutError) else "connection"
+            if isinstance(exc, TransientVisionError):
+                reason = exc.reason
+            code = f"keyframe_{phase}_{reason}"
+            if retry:
+                raise ValueError(code) from None
+            progress.emit("keyframe", state="review_retry", error=code, **event)
+            continue
+        control.check()
+        if path.is_symlink() or path.resolve() != path or digest(path) != original:
+            raise ValueError("unverified_keyframe")
+        return result
+
+
+def _action_frame(config, root, platform, topic, scenes, gpu, index, attempt, frames, seed, *, feedback=None):
     """Verify the real starting pose before admitting an expensive action."""
     from PIL import Image, ImageStat
     from .poster import review_relevance
+    from .shoot import FrameRejected
 
     scene = scenes[index]
     folder = root / "keyframes"
     folder.mkdir(exist_ok=True)
     dst = folder / f"scene_{index+1:02d}_take_{attempt:02d}.png"
     reference = next(iter(frames.values()), None)
-    gpu.keyframe(scene["keyframe_prompt"], dst, wide=platform == "bilibili",
-                 reference=reference, seed=seed + attempt)
+    prompt = scene["keyframe_prompt"]
+    if feedback:
+        # Generation-only fixed hints. No returned prose, no change to the frozen review brief.
+        hints = [hint for k, hint in _FRAME_FIXES.items()
+                 if feedback.get(k) is False or feedback.get("reason") == k]
+        prompt += " " + " ".join(hints)
+    gpu.keyframe(prompt, dst, wide=platform == "bilibili", reference=reference, seed=seed + attempt)
     if dst.resolve() != dst or dst.is_symlink():
         raise ValueError("keyframe_location")
     with Image.open(dst) as image:
         if min(image.size) < 720 or max(ImageStat.Stat(image.convert("RGB").resize((160,160))).stddev) < 12:
             raise ValueError("empty_keyframe")
     key = digest(dst)
-    review = review_relevance(config, dst, topic, scene["narration"])
+    event = dict(platform=platform, scene=index + 1, shot=1 + sum(bool(s.get("i2v")) for s in scenes[:index]),
+                 attempt=attempt + 1, keyframe_redraws_used=attempt, redraws_used=0)
+    review = _frame_review(dst, key, "relevance", lambda: review_relevance(config, dst, topic, scene["narration"]),
+                           event)
     if type(review.get("score")) not in (int, float) or not 0 <= review["score"] <= 1:
         raise ValueError("unverified_keyframe")
     if review["score"] < .85:
-        raise ValueError("keyframe_relevance_low")
+        raise FrameRejected("keyframe_relevance_low")
     if review["passed"] is not True:
         raise ValueError("unverified_keyframe")
     if key in {digest(path) for path in frames.values()}:
-        return None
-    if director.check_start_pose(config, scene, dst) is not True:
-        return None
-    if key != digest(dst):
-        raise ValueError("unverified_keyframe")
+        raise FrameRejected("duplicate_keyframe")
+    checks = {}
+    passed = _frame_review(dst, key, "pose", lambda: director.check_start_pose(config, scene, dst, evidence=checks),
+                           event)
+    if passed is not True:
+        raise FrameRejected("keyframe_pose_rejected", checks)
     scene.update(source="z_image_turbo", relevance=review["score"], start_pose_verified=True,
                  start_frame_sha256=key, start_frame_attempt=attempt)
     return dst
@@ -287,6 +332,9 @@ def _video_stages(
                 )
                 pieces = [Path(p) for p in speech.get("segments", [])]
                 if len(pieces) != len(scenes) or speech.get("engine") != "edge-tts-concurrent":
+                    issue = speech.get("tts_issue") or {"error": "tts_incomplete"}
+                    pack["tts_issue"] = issue
+                    progress.emit("tts", state="blocked", platform=platform, **issue)
                     return _stop(pack, "speech_failed")
                 pack["tts"] = {"engine": speech["engine"], "voice": spec["voice"], "rate": pace,
                                "seconds": [round(c["duration_s"], 3) for c in cues]}
@@ -315,8 +363,9 @@ def _video_stages(
             pack.update(bgm=bgm, bgm_match_reason=bgm["bgm_match_reason"])
             seed = int(uuid.uuid4().hex[:8], 16)
 
-            def draw(session, index, attempt, frames):
-                return _action_frame(config, root, platform, topic, scenes, session, index, attempt, frames, seed)
+            def draw(session, index, attempt, frames, *, feedback=None):
+                return _action_frame(config, root, platform, topic, scenes, session, index, attempt, frames, seed,
+                                     feedback=feedback)
 
             control.check()
             checkpoints.save(dict(story=story, gate_score=report["overall_score"], passed=True),
