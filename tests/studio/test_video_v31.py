@@ -49,7 +49,7 @@ class ManualVideoTests(unittest.TestCase):
             parts = [(text, "voice", 1) for text in ("one", "two", "three")]
             result, cues = media.synthesize_tts_segments(parts, path, keep_segments=True)
         self.assertCountEqual(calls, ["one", "two", "two", "two", "three"])
-        self.assertEqual(set(options), {(1, 8, 12)})
+        self.assertEqual(set(options), {(0, 8, 12)})  # Retry outside the network slot.
         self.assertEqual([Path(p).read_bytes() for p in result["segments"]], [b"one", b"two", b"three"])
         self.assertEqual([c["start"] for c in cues], [0, 1.2, 2.4])
 

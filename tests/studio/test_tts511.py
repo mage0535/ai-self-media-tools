@@ -178,6 +178,25 @@ class SpeechQueueTests(TestCase):
         self.assertEqual([Path(p).read_text() for p in result["segments"]], ["drop", "ok", "next"])
         self.assertEqual(cues[0]["words"], [])
 
+    def test_pre_audio_close_releases_slot_before_retrying_only_affected_segment(self):
+        tries = []
+        class ConnectionClosedBeforeAudio(Exception):
+            pass
+
+        class EarlyClose(Speech):
+            async def stream(self):
+                tries.append(self.text)
+                if self.text == "short" and tries.count("short") < 4:
+                    raise ConnectionClosedBeforeAudio()
+                yield {"type": "audio", "data": self.text.encode()}
+
+        self.sdk.Communicate = EarlyClose
+        result, _ = self.take("recover", ["short", "done"])
+        self.assertEqual(tries.count("short"), 4)
+        self.assertEqual(tries.count("done"), 1)
+        self.assertEqual([Path(p).read_text() for p in result["segments"]], ["short", "done"])
+        self.assertEqual(media._tts_error(ConnectionClosedBeforeAudio(), "stream"), "tts_closed_before_audio")
+
     def test_missing_duration_is_a_probe_failure(self):
         with patch.object(media, "probe_duration", return_value=0):
             result, _ = self.take("invalid", ["bad"])

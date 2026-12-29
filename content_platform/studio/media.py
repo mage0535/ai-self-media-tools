@@ -68,6 +68,8 @@ def _tts_error(exc, phase):
         return f"tts_{phase}_timeout"
     if phase == "probe":
         return "tts_probe_failed"
+    if type(exc).__name__ == "ConnectionClosedBeforeAudio":
+        return "tts_closed_before_audio"
     if type(exc).__name__ == "NoAudioReceived" or phase == "empty":
         return "tts_no_audio"
     return "tts_stream_failed"
@@ -326,9 +328,10 @@ def synthesize_tts_segments(
                 # need not wait behind an entire storyboard or long podcast.
                 local = asyncio.Semaphore(2)
 
-                # The SDK can recover a dropped stream once, within the same hard attempt deadline.
+                # Own the retry loop. The SDK otherwise sleeps and reconnects while
+                # holding the global slot, starving the other segments.
                 supported = inspect.signature(edge_tts.Communicate).parameters
-                options = {k: v for k, v in {"max_retries": 1, "connect_timeout": 8, "receive_timeout": 12}.items()
+                options = {k: v for k, v in {"max_retries": 0, "connect_timeout": 8, "receive_timeout": 12}.items()
                            if k in supported}
 
                 if "rate" in supported:
@@ -354,7 +357,10 @@ def synthesize_tts_segments(
                     return est_dur
 
                 async def _one(idx: int, txt: str, voice: str, default_dur: float) -> float:
-                    for attempt in range(1, 4):
+                    # Previously three attempts with two connections each. Only
+                    # a close before any audio can use the unused connection budget.
+                    before_audio_only = True
+                    for attempt in range(1, 7):
                         phase = "stream"
                         try:
                             # Queueing counts against the take, never against a stream attempt.
@@ -375,8 +381,10 @@ def synthesize_tts_segments(
                         except Exception as exc:
                             seg_files[idx].unlink(missing_ok=True)
                             code = _tts_error(exc, phase)
-                            _LOG.warning("Speech segment %d attempt %d/3 failed (%s)", idx + 1, attempt, code)
-                            if attempt == 3:
+                            before_audio_only = before_audio_only and code == "tts_closed_before_audio"
+                            limit = 6 if before_audio_only else 3
+                            _LOG.warning("Speech segment %d attempt %d failed (%s)", idx + 1, attempt, code)
+                            if attempt >= limit:
                                 if not issue:
                                     issue.update(error=code, scene=idx + 1, attempt=attempt)
                                 raise
