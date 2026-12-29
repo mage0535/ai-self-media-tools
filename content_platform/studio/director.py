@@ -100,35 +100,24 @@ def bible_for(platform: str, topic: str) -> dict:
 
 
 def instructions(platform: str, *, embedded_anchor: bool = False) -> str:
-    anchor = ("Use the middle narration fragment as the exact physical cue. " if embedded_anchor
-              else "For each scene add anchor (a short exact phrase from that narration identifying the physical cue). ")
+    anchor = "For each scene add anchor (a short exact phrase from that narration identifying the physical cue). "
     limit = "six English words" if platform in ENGLISH else "ten Chinese characters"
     solution = ("a safe, repeatable pet care demonstration without mentioning AI"
                 if platform == "douyin_pet" else "an AI demonstration with AI named in the third narration")
+    example = ("A calm animal in soft daylight" if platform == "douyin_pet" else
+               "Seated presenter, relaxed shoulders in soft daylight")
     if embedded_anchor:
-        anchor += ("Give each scene a motion object with prop_id (one concrete lowercase English noun or "
-                   "snake_case noun phrase with alphabetic segments), action (one of " + ", ".join(_VERBS) + "), start_state and end_state "
-                   "(two distinct stationary locations, each a short English noun phrase, such as "
-                   "the left side of the desk or the right side of the desk). "
-                   "Of the visual fields, only motion.action contains a movement verb. The director adds "
-                   "the prop and initial position to the still, then connects the locations with from and to. ")
-        anchor += (
-            "Choose naturally unmarked props first: ceramic_mug, water_bottle, "
-            "plain_box or ceramic_bowl. For devices or bound objects use ONLY "
-            "closed_laptop, phone_back, tablet_back, dark_screen_phone, dark_screen_tablet, "
-            "closed_plain_folder or closed_blank_book. Keep that exact form throughout. "
-            "Exclude open books, pages, paper sheets, documents, contracts, reports, receipts, newspapers, "
-            "magazines, whiteboards, printed cards, illuminated displays and front-facing live screens "
-            "from every visual field. Put exact document comparisons in Remotion. "
-            "For the opening and penultimate shots prefer a large plain_box. Exclude mice and pens. "
-            "Choose slide, push, move, pull, drag, shift, turn or rotate. Keep the object supported, "
-            "never lifted or held aloft. Name the supporting surface explicitly in both positions. "
-            "Keep the entire route in frame. Prefer a broad one-way slide between two zones of one desk "
-            "or floor, finishing at a stable stop. "
-            "For the opening and penultimate scenes, speak the prop and motion together in one short clause "
-            "as a practical part of the topic. Keep that object consistent across the narration and motion. ")
-        anchor += ("Use the same responsible adult owner and animal throughout, with the owner handling the prop. "
-                   if platform == "douyin_pet" else "Use the same adult presenter throughout. ")
+        subject = "pet" if platform == "douyin_pet" else "person"
+        actions = subject_actions(platform)
+        anchor = (
+            f"Give each scene a motion object with only prop_id='{subject}' and action. "
+            f"Assign these five action names in scene order: {', '.join(actions[:5])}. "
+            "The director supplies exact still and final poses. Select one living subject, always the same "
+            "animal for pet videos (call it animal, omit the species), otherwise the same adult host. Describe posture and light only, "
+            "without gaze, head direction, hand placement, devices, contact or object handling. "
+            "Narrate the useful idea using a concrete middle phrase. The gesture supports the delivery. "
+            "Never narrate camera directions, gestures or prop choreography. "
+        )
     return (
         "Use five acts in order. Show a visible conflict within three seconds. "
         f"Begin narration with a direct question of at most {limit} ending in a question mark. "
@@ -142,8 +131,8 @@ def instructions(platform: str, *, embedded_anchor: bool = False) -> str:
            "Repeat that prop in one English action sentence with a visible verb. ")
         + "Use the provided cast and location without restating appearance. "
         "In each prompt describe only the natural starting posture and lighting in English. "
-        "The director sets eye-level framing. Example: Seated presenter, relaxed shoulders in soft daylight. "
-        "Photograph everyday physical objects, people or animals only. Use only the approved device orientation. "
+        f"The director sets eye-level framing. Example: {example}. "
+        "Keep desk decor still, simple and unmarked. "
         "Exact data, digital controls, diagrams and comparisons belong exclusively to vector overlays. "
         "Use positive descriptions only. Omit every exclusion or negative instruction, even during repairs. "
         "The renderer supplies its own exclusions. A negated forbidden term still fails validation."
@@ -250,6 +239,70 @@ def _unsafe_prop(value, *, identifier=False):
         r"\b(?:opens?|opening|unfold\w*|lit|glowing|illuminated|powered on|face up|lid (?:is )?(?:up|raised))\b", words))
 
 
+# The structured id keeps the existing evidence format. A subject action
+# selects a complete pose pair; a model cannot replace one endpoint with prose.
+_SUBJECT_ACTIONS = {
+    "turn_head": ("head in strong left three-quarter profile, gaze off camera",
+                  "head facing the lens with steady eye contact", "turns the head smoothly"),
+    "look_down": ("head upright, gaze ahead", "chin lowered toward the chest", "lowers the head"),
+    "open_palm": ("empty relaxed hand low beside the torso", "open palm at chest height",
+                  "raises one empty open hand in a presenting gesture"),
+    "lean_forward": ("upper body upright with relaxed shoulders", "upper body inclined toward the viewer",
+                     "leans forward from the torso"),
+    "tilt_head": ("head level and upright", "head inclined to the right", "tilts the head to the right"),
+    "raise_head": ("head low with eyes angled down", "head upright facing the viewer", "raises the head"),
+    "turn_away": ("head facing forward", "head in right profile", "turns the head to the right"),
+}
+
+
+def subject_actions(platform):
+    if platform == "douyin_pet":
+        return ("turn_head", "look_down", "turn_away", "raise_head", "tilt_head")
+    return ("turn_head", "look_down", "open_palm", "lean_forward", "tilt_head", "raise_head")
+
+
+def _subject(motion):
+    return isinstance(motion, dict) and motion.get("prop_id") in ("person", "pet")
+
+
+_CONTACT = re.compile(
+    r"\b(?:push|pull|slide|drag|lift|carry|hold|grip|grasp|grab|touch|handle|pick up|wave|"
+    r"stretch|hoist|reach|turn|raise|point|nod|rotate|shak|mov|slid|handl|rais|waving|gripp|grabb|"
+    r"held|clutch|cradl|carrying|cradle|press|picking|toss|hug|hugging)"
+    r"(?:s|es|ing|ed)?\b|\b(?:in (?:her|his|the) hands?|hands? on|with (?:a |the )?prop)\b", re.I)
+
+
+def _compile_subject(motion, pose, platform, index, errors):
+    prefix = f"scenes[{index}]"
+    pet = platform == "douyin_pet"
+    subject = "pet" if pet else "person"
+    verb = motion["action"]
+    actions = subject_actions(platform)
+    if motion["prop_id"] != subject or verb not in actions:
+        errors.append(StoryboardError("invalid_motion", prefix + ".motion", "use_subject_action"))
+    else:
+        start, end, action = _SUBJECT_ACTIONS[verb]
+        if any(motion[k] is not None and motion[k] != v
+               for k, v in (("start_state", start), ("end_state", end))):
+            errors.append(StoryboardError("invalid_motion", prefix + ".motion", "use_subject_action"))
+        motion.update(start_state=start, end_state=end)
+    # Species and appearance come from the cast, never from a new scene prompt.
+    cast_conflict = (r"\b(?:owner|person|people|presenter|woman|man|human|girl|boy|retriever|cat|dog|puppy|"
+                     r"kitten|rabbit|hamster|parrot|corgi|tabby)\b" if pet else
+                     r"\b(?:pet|animal|cat|dog|puppy|kitten|rabbit|hamster|parrot|corgi|tabby|retriever)\b")
+    if (not isinstance(pose, str) or _CONTACT.search(pose) or _active_pose(pose)
+            or re.search(r"\b(?:gaze|looking|facing|profile|eye contact|leaning|tilted|turned|"
+                         r"hands?|fingers?|paws?|head (?:up|down)|gestur\w*)\b", pose, re.I)
+            or re.search(cast_conflict, pose, re.I)):
+        errors.append(StoryboardError("invalid_pose", prefix + ".prompt", "subject_at_rest"))
+    if errors:
+        return None, None, errors
+    actor = "The animal" if pet else "The presenter"
+    if verb == "turn_head":
+        return motion, f"{actor} turns the head from a leftward angle to face the lens with steady eye contact", []
+    return motion, f"{actor} {action} to finish with {end}", []
+
+
 # Match a spoken gesture within one clause. The narration can still discuss
 # a digital report or chart elsewhere in the line.
 _PROP_NAMES = {
@@ -274,6 +327,19 @@ _GESTURES = (
 
 def check_prop_cue(motion, narration, index, *, required=True):
     """Require positive action/object evidence for animated shots before acquiring a lease."""
+    if _subject(motion):
+        for clause in re.split(r"[，。！？；、,.!?;]", narration.casefold()):
+            if re.search(r"不要|别|禁止|不用|无需|\b(?:never|avoid|not|don['’]t)\b", clause):
+                continue
+            if re.search(r"(?:电脑上|文件管理|拖入|拖进|目录|软件|电子文件)|\b(?:file|pdf|desktop|icon)s?\b", clause):
+                clause = re.sub(r"文件夹|\bfolders?\b", "", clause)
+            zh = r"(?:鼠标|盒子?|箱子|水杯|杯子|瓶子|文件夹|文件袋|笔记本|纸张|书本|收纳袋|积木)"
+            move = r"(?:拿起|推开|举起|移动|拖动|滑动|挪开|抓起|捧起|放下|拉开)"
+            if re.search(move + ".{0,6}" + zh + "|" + zh + ".{0,5}" + move
+                         + r"|\b(?:push|pull|slide|drag|grip|lift|raise|hoist|pick up)\b.{0,25}"
+                           r"\b(?:box|mouse|mug|folder|book|pouch|bottle|laptop|papers?)\b", clause):
+                raise StoryboardError("invalid_motion", f"scenes[{index}].narration", "remove_prop_choreography")
+        return
     noun = motion["prop_id"].removesuffix("_back").split("_")[-1].removesuffix("s")
     action = motion["action"]
     matched = False
@@ -308,6 +374,8 @@ def _initial_pose(pose, motion):
     """Use exactly the same frame zero for still generation, pose review and animation."""
     if not motion:
         return pose
+    if _subject(motion):
+        return f"{pose.rstrip('.')}. Initial pose: {motion['start_state']}"
     prop = motion["prop_id"].replace("_", " ")
     start = motion["start_state"]
     # Preserve already grounded briefs byte-for-byte for checkpoint verification.
@@ -389,6 +457,8 @@ def compile_motion(raw, pose, platform, index):
         errors.append(StoryboardError("invalid_pose", f"scenes[{index}].prompt", "remove_print_or_display"))
     if requires_vector(pose):
         errors.append(StoryboardError("invalid_pose", f"scenes[{index}].prompt", "physical_scene_only"))
+    if _subject(motion):
+        return _compile_subject(motion, pose, platform, index, errors)
     if isinstance(verb, str):
         forms = {present: base for base, present in _VERBS.items()}
         verb = motion["action"] = forms.get(verb.lower(), verb.lower())
@@ -585,8 +655,7 @@ def _direction(scene: dict, act: str, bible: dict, index: int) -> dict:
     if (re.search(r"\.\s*[a-z]|\b(?:then|afterwards|blinks?|winks?|twitch\w*|perks? up|ear flick\w*)\b", action, re.I)
             or sum(_has_motion(clause) for clause in clauses) > 1):
         raise StoryboardError("single_motion_required", prefix + ".action", "one_sustained_action_one_sentence")
-    # Require a visible gesture and an object shared with the initial pose.
-    # Spoken physical cues and measured displacement must agree with the same action.
+    # Legacy editorial briefs use a shared prop. Subject shots bind a verified pose pair instead.
     def nouns(text):
         return {w.removesuffix("s") for w in re.findall("[a-z]{3,}", text.lower())}
 
@@ -606,27 +675,49 @@ def _direction(scene: dict, act: str, bible: dict, index: int) -> dict:
                         "adult woman man person host cook owner shopper traveler presenter worker cat dog")
         if not _ACTION.search(action) or not shared:
             raise StoryboardError("motion_not_grounded", prefix + ".action", "repeat_prop_and_use_visible_verb")
-    if act in ("hook", "payoff"):
+    subject = _subject(scene.get("motion"))
+    if not subject and act in ("hook", "payoff"):
         _require_supported_motion(scene, index)
     scale = _CAMERA[act]
     actor = ", ".join(f"{v} years old" if k == "age" else v for k, v in bible["character"].items())
     framing = ("Show the whole object and clear travel space to the opposite side on the same surface. "
                if act in ("hook", "payoff") and scene.get("motion") else "")
+    if subject:
+        actor = ", ".join(f"{v} years old" if k == "age" else v
+                          for k, v in bible["character"].items() if k != "companion")
+        framing = ("One subject only, clear face and shoulders near the center. "
+                   "Keep the moving region unobstructed. Plain still background. ")
+        if scene["motion"]["action"] == "open_palm":
+            framing += "Include the empty hand and torso. "
+        elif "species" not in bible["character"]:
+            framing += "Hands outside the frame. "
     keyframe = (
         f"{scale}. {actor}. {pose.rstrip('.')}. {bible['setting']}, {bible['lighting']}, "
         f"{bible['palette']}. {bible['camera']}. {bible['style']}. "
         f"Keep the subject in the middle third and the lower quarter clear. {framing}Blank surfaces, no typography."
     )
-    beat = "Show clear displacement within the first three seconds. " if act == "hook" else ""
-    motion = (
-        f"Frame 0: {pose.rstrip('.')}. One clear action: {action.rstrip('.')}. "
-        "Keep continuous contact with the supporting surface. Move in one direction only, "
-        "slowly and steadily for the first 2.5 seconds of this 3-second clip, reaching the "
-        "final resting position and holding completely still without returning or reversing. "
-        "Frame 24: halfway through that same movement, visibly displaced from the start. "
-        "Frame 48: the target pose is fully visible and steady for the final half second. "
-        f"{beat}Camera locked. Preserve the same subject, setting and anatomy. Smooth continuous motion at 16 fps."
-    )
+    if subject:
+        midpoint = ("Face in partial profile, halfway toward the lens"
+                    if scene["motion"]["action"] == "turn_head" else "Distinct halfway pose")
+        motion = (
+            f"Frame 0: {scene['motion']['start_state']}. {action}. "
+            f"Frame 24: {midpoint}. Frame 48: {scene['motion']['end_state']}. "
+            "One smooth continuous motion in one direction for 2.5 seconds. "
+            "Hold the final pose for the last half second without reversing. "
+            "Keep face and shoulders in shot. No object interaction. Preserve identity, lighting, clothing "
+            "and anatomy. Locked camera, still background, 16 fps."
+        )
+    else:
+        beat = "Show clear displacement within the first three seconds. " if act == "hook" else ""
+        motion = (
+            f"Frame 0: {pose.rstrip('.')}. One clear action: {action.rstrip('.')}. "
+            "Keep continuous contact with the supporting surface. Move in one direction only, "
+            "slowly and steadily for the first 2.5 seconds of this 3-second clip, reaching the "
+            "final resting position and holding completely still without returning or reversing. "
+            "Frame 24: halfway through that same movement, visibly displaced from the start. "
+            "Frame 48: the target pose is fully visible and steady for the final half second. "
+            f"{beat}Camera locked. Preserve the same subject, setting and anatomy. Smooth continuous motion at 16 fps."
+        )
     return dict(scene, act=act, i2v=act in {"hook", "payoff"},
                 keyframe_prompt=keyframe, motion_prompt=motion, negative_prompt=_NEGATIVE,
                 **({"hook_seconds": 3.0} if act == "hook" else {}))
@@ -644,7 +735,7 @@ def requires_vector(value):
 
 def for_render(story, platform, mode):
     """Bind a render policy to a verified storyboard, leaving its checkpoint intact."""
-    from copy import deepcopy
+    from .cinema_script import _BRIEFS, ACCOUNT_SEEDS
     from .motion_review import planned_indices
     validate(story, platform)
     out = deepcopy(story)
@@ -652,10 +743,30 @@ def for_render(story, platform, mode):
     for scene in scenes:
         scene["motion_mode"] = mode
     indices = planned_indices(platform, scenes, mode)
+    house = _BRIEFS[ACCOUNT_SEEDS[platform][0]][4]
     for index, scene in enumerate(scenes):
         scene["i2v"] = index in indices
         if scene["i2v"]:
-            _require_supported_motion(scene, index)
+            if not _subject(scene.get("motion")):
+                _require_supported_motion(scene, index)
+                # Only the exact built-in editorial compositions may be re-directed.
+                # A supplied structured prop or an edited old checkpoint fails closed.
+                if (scene.get("motion") or index >= len(house)
+                        or (scene["prompt"], scene["action"]) != (house[index][2], house[index][4])):
+                    raise StoryboardError("invalid_motion", f"scenes[{index}].motion", "use_subject_action")
+                pet = platform == "douyin_pet"
+                pose = "Calm animal" if pet else "Relaxed presenter"
+                pose += " in natural light" if index == 0 else " in soft side light"
+                raw = dict(prop_id="pet" if pet else "person", action=subject_actions(platform)[0 if index == 0 else 3])
+                motion, action, errors = compile_motion(raw, pose, platform, index)
+                if errors:
+                    raise errors[0]
+                scene.update(_direction(dict(scene, motion=motion, prompt=pose, action=action),
+                                        scene["act"], out["bible"], index))
+            else:
+                rebuilt = _direction(scene, scene["act"], out["bible"], index)
+                if any(rebuilt[k] != scene[k] for k in ("keyframe_prompt", "motion_prompt", "negative_prompt")):
+                    raise ValueError("director_plan_changed")
         if scene.get("motion"):
             check_prop_cue(scene["motion"], scene["narration"], index, required=index in indices)
         if any(requires_vector(x) for x in (scene.get("prompt"), scene.get("prop"),
@@ -676,7 +787,7 @@ def frame_brief(scene):
         raise ValueError("vector_layer_only")
     if _unsafe_prop(prop, identifier=True) or _unsafe_prop(scene.get("prompt")):
         raise ValueError("unsafe_physical_prop")
-    if prop:
+    if prop and not _subject(motion):
         composition = _lock_shape(composition, motion)
         if "phone" in prop:
             composition += " Thin edge, rounded corners and a visible side button."
@@ -694,16 +805,24 @@ def check_start_pose(config, scene: dict, path: Path, *, evidence=None) -> bool:
     if not path.is_file() or assert_in_workspace(path, config) != path:
         raise ValueError("invalid_pose_source")
     original = poster._sha(path)
-    reply = poster._visual(config, path, (
-        "Check the initial still before animation. Report JSON booleans image_observed, pose_matches "
-        "(subject posture, orientation and framing, e.g. a full side profile cannot show both eyes), "
+    subject = _subject(scene.get("motion"))
+    requirements = (
+        "pose_matches (natural pre-action posture and framing, clear face and undistorted anatomy), "
+        "prop_matches (the living subject matches the specified appearance), "
+        "room_to_move (the moving body region is visible and can complete the gesture in frame), "
+        "target_pending (the final pose is not already present). Reject pseudo-text and deformation. "
+        "No handheld object or object travel space is required. "
+        if subject else
+        "pose_matches (subject posture, orientation and framing, e.g. a full side profile cannot show both eyes), "
         "prop_matches (correct object in its starting position), room_to_move (sufficient unobstructed "
-        "space in frame), target_pending (the requested movement has not already finished). "
+        "space in frame), target_pending (the requested movement has not already finished). ")
+    reply = poster._visual(config, path, (
+        f"Check the initial still before animation. Report JSON booleans image_observed, {requirements}"
         "Check framing and the specified starting posture, including any explicit hand constraint. "
         "Do not invent finger positions. If pose_matches is false, include pose_reason with exactly "
         f"one value from {', '.join(POSE_REASONS)}. "
         "Reject unclear or contradictory evidence. Judge only the start, not whether motion is already visible."
-    ), json.dumps({"frame_0": _initial_pose(scene["prompt"], scene.get("motion")),
+    ), json.dumps({"frame_0": scene["keyframe_prompt"] if subject else _initial_pose(scene["prompt"], scene.get("motion")),
                    "framing": _CAMERA.get(scene.get("act"), "") + " eye-level 35mm",
                    "action": scene["action"]}, ensure_ascii=False))
     fields = ("pose_matches", "prop_matches", "room_to_move", "target_pending")

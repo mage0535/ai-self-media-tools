@@ -1,0 +1,102 @@
+"""Offline first-frame and three-frame checks for subject-only shots."""
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from PIL import Image
+
+from content_platform.studio import director, motion_review, poster, shoot, video
+from content_platform.studio.config import load_studio_config
+from tests.studio.test_motion50 import accepted
+
+
+def shot(subject, action):
+    return dict(motion=dict(prop_id=subject, action=action, start_state="side profile", end_state="facing forward"),
+                prompt="Relaxed starting posture", motion_prompt="A single natural movement.",
+                keyframe_prompt="Side profile against a plain wall.", i2v=True,
+                narration="Check the source year.", action="Turn toward the lens.")
+
+
+class SubjectReviewTests(TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        self.cfg = load_studio_config(workspace_dir=self.root, env={})
+
+    def test_repair_never_requests_object_interaction_and_keeps_review_frozen(self):
+        for subject, action, area in (("pet", "raise_head", "head and neck"),
+                                      ("person", "turn_head", "head and neck"),
+                                      ("person", "lean_forward", "shoulders and torso"),
+                                      ("person", "open_palm", "arm and relaxed hand")):
+            scene = shot(subject, action)
+            brief = dict(composition=scene["keyframe_prompt"], prop_id=subject)
+            gpu = Mock()
+            with self.subTest(action=action), patch.object(director, "frame_brief", return_value=brief):
+                for reason in director.POSE_REASONS:
+                    gpu.reset_mock()
+                    checks = dict(pose_matches=False, prop_matches=False, pose_reason=reason, prop_visible=False,
+                                  anatomy_ok=False, room_to_move=False, target_pending=False, text="unsafe sample")
+                    for retry in (1, 2):
+                        video._action_frame(self.cfg, self.root, "douyin_pet" if subject == "pet" else "douyin_ai",
+                                            "Title", [scene], gpu, 0, retry, {}, 42, feedback=checks, defer_review=True)
+                    prompts = [call.args[0] for call in gpu.keyframe.call_args_list]
+                    self.assertNotEqual(*prompts)
+                    for prompt in prompts:
+                        self.assertIn(area, prompt)
+                        self.assertIn("appearance", prompt)
+                        self.assertTrue(prompt.endswith(scene["keyframe_prompt"]))
+                        self.assertNotRegex(prompt, r"\b(prop|object|grip)\b|unsafe sample")
+
+    def test_same_still_retry_and_subject_pose_rejection(self):
+        scene = shot("person", "turn_head")
+        gpu = Mock()
+
+        def pixels(prompt, path, **options):
+            image = Image.new("RGB", (720, 720), "navy")
+            image.paste("white", (120, 120, 480, 480))
+            image.save(path)
+
+        gpu.keyframe.side_effect = pixels
+        fit = dict(image_observed=True, score=.72, observed_subject="side profile", topic_relation="brief",
+                   reason="face visible", subject_matches=True, prop_visible=True, no_pseudo_text=True, anatomy_ok=True)
+        pose = dict(image_observed=True, pose_matches=True, prop_matches=True, room_to_move=True, target_pending=True)
+        for field in ("pose_matches", "prop_matches", "room_to_move", "target_pending"):
+            with self.subTest(field=field), patch.object(
+                    poster, "_visual", side_effect=[TimeoutError(), fit, {**pose, field: False}]) as vision:
+                gpu.reset_mock()
+                with self.assertRaisesRegex(shoot.FrameRejected, "keyframe_pose_rejected"):
+                    video._action_frame(self.cfg, self.root, "douyin_ai", "Title", [scene], gpu, 0, 0, {}, 10)
+                gpu.keyframe.assert_called_once()
+                self.assertEqual(vision.call_args_list[0], vision.call_args_list[1])
+
+    def test_issued_review_tracks_the_selected_subject_and_preserves_every_gate(self):
+        clip = self.root / "clip.mp4"
+        clip.write_bytes(b"video fixture")
+        with patch.object(motion_review, "_frames", return_value=(b"pixels", {"indices": [0, 24, 48]})), \
+                patch.object(poster, "_visual", return_value=accepted()) as vision:
+            for subject, action, token in (("pet", "turn_head", "muzzle"), ("pet", "raise_head", "muzzle"),
+                                           ("pet", "turn_away", "muzzle"), ("pet", "tilt_head", "muzzle"),
+                                           ("person", "turn_head", "jaw"), ("person", "look_down", "jaw"),
+                                           ("person", "tilt_head", "jaw"), ("person", "lean_forward", "torso"),
+                                           ("person", "open_palm", "wrist")):
+                scene = shot(subject, action)
+                proof = motion_review.review_motion(self.cfg, clip, scene)
+                self.assertTrue(proof["passed"])
+                instruction, brief = vision.call_args.args[-2:]
+                self.assertEqual(json.loads(brief)["direction"], scene["motion_prompt"])
+                for word in ("Frame 0", "Frame 24", "Frame 48", token, "reversal", "contradictions"):
+                    self.assertIn(word, instruction)
+                self.assertNotIn("prop placement", instruction)
+                reloaded = json.loads(json.dumps(scene, sort_keys=True))
+                self.assertEqual(motion_review._scene_hash(reloaded), proof["scene_sha256"])
+                scene["motion"]["action"] = "other"
+                self.assertNotEqual(motion_review._scene_hash(scene), proof["scene_sha256"])
+            scene = shot("person", "turn_head")
+            for key in ("image_observed", "natural_anatomy", "matches_action", "consistent_identity"):
+                vision.return_value = accepted(**{key: False})
+                self.assertFalse(motion_review.review_motion(self.cfg, clip, scene)["passed"])
+            for key in ("anatomy", "action", "continuity"):
+                vision.return_value = accepted()
+                vision.return_value["dimensions"][key] = 8.49
+                self.assertFalse(motion_review.review_motion(self.cfg, clip, scene)["passed"])

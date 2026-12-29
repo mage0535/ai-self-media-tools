@@ -20,6 +20,8 @@ def _reply(data):
 def _plan():
     platform = "youtube_shorts"
     story = cinema_script.plan(None, platform, ACCOUNT_SEEDS[platform][0], get_playbook(platform), False, {})
+    # Preserve the original legacy gesture in this compatibility fixture.
+    story["scenes"][0]["narration"] = "Forgotten the cable? Slide the cable pouch and check inside it before you zip up your bag."
     motions = [
         ("cable_pouch", "slide", "the desk", "the far side of the desk"),
         ("towel", "lift", "the headphones", "the high shelf"),

@@ -90,6 +90,18 @@ _FRAME_FIXES = {
 }
 
 
+# The public receipt retains prop_matches and prop_visible. In a subject shot
+# these identify the approved appearance and the visibility of the moving region.
+_SUBJECT_FIXES = {
+    **_FRAME_FIXES,
+    "prop_matches": "Match the approved subject's appearance, proportions and distinctive features.",
+    "prop_visible": "Keep the moving body region fully visible, sharply focused and unobstructed.",
+    "no_pseudo_text": "Use plain textures and an uncluttered, unmarked background.",
+    "anatomy_ok": "Show natural facial structure and joints with a clear, undistorted outline.",
+    "keyframe_relevance_low": "Emphasize the specified subject alone in the approved setting.",
+}
+
+
 _POSE_FIXES = {
     "camera_angle_mismatch": (
         "Place the lens at the subject's eye level with a level horizon.",
@@ -146,15 +158,27 @@ def _action_frame(config, root, platform, topic, scenes, gpu, index, attempt, fr
     prompt = brief["composition"]
     if feedback:
         # Generation-only fixed hints. No returned prose, no change to the frozen review brief.
-        hints = [hint for k, hint in _FRAME_FIXES.items()
+        motion = scene.get("motion") or {}
+        subject = motion.get("prop_id") in ("person", "pet")
+        fixes = _SUBJECT_FIXES if subject else _FRAME_FIXES
+        hints = [hint for k, hint in fixes.items()
                  if feedback.get(k) is False or feedback.get("reason") == k]
         if feedback.get("pose_matches") is False:
             reason = director.pose_reason(feedback.get("pose_reason"))
-            hints.insert(0, _POSE_FIXES[reason][int(attempt >= 2)])
+            corrections = _POSE_FIXES[reason]
+            if subject and reason == "camera_angle_mismatch":
+                corrections = (corrections[0], "Reframe at eye height with a level horizon and clear headroom.")
+            if subject and reason == "hand_position_mismatch":
+                corrections = ("Use a relaxed natural resting posture.",
+                               "Keep the resting silhouette clearly separated from the background.")
+            hints.insert(0, corrections[int(attempt >= 2)])
         elif attempt >= 2:
-            hints.insert(0, "Simplify the background and separate the subject and starting prop from distractions.")
-        motion = scene.get("motion") or {}
-        if motion and hints:
+            hints.insert(0, "Simplify the background and separate the subject from distractions.")
+        if subject and hints:
+            region = ("arm and relaxed hand" if motion["action"] == "open_palm" else
+                      "shoulders and torso" if motion["action"] == "lean_forward" else "head and neck")
+            hints.append(f"Clearly frame the {region} in the resting pose: {motion['start_state']}.")
+        elif motion and hints:
             hints.append("Show the " + motion["prop_id"].replace("_", " ") + " at " + motion["start_state"]
                          + ", still before the action with room to move.")
         prompt = " ".join([*hints, prompt])
@@ -365,6 +389,8 @@ def _video_stages(
         stage = "preflight"
         if config.gpu_mode != "auto":
             return _stop(pack, "wan_motion_required")
+        if any(s.get("i2v") and not director._subject(s.get("motion")) for s in scenes):
+            return _stop(pack, "natural_subject_required")
         wan_steps(production=True)
         if platform == "shipinhao":
             try:

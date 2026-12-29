@@ -21,22 +21,45 @@ _UNIFORM = range(0, WAN_FRAMES, _SAMPLE_STEP)
 _PRIMARY = _UNIFORM[::4]
 _INSTRUCTION = (
     "This is a left-to-right contact sheet of the actual FIRST, MIDDLE, LAST frames of one action clip. "
-    "These are always frames 0, 24 and 48 at 16 fps (0, 1.5, 3 seconds). Inspect the visible pose, "
-    "prop and displacement at each instant. Use only the frozen main action as the motion target. "
+    "These are always frames 0, 24 and 48 at 16 fps (0, 1.5, 3 seconds). "
+    "Use only the frozen main action as the motion target. "
     "Check for extra limbs or fingers, distorted faces, broken joints and unstable shapes. "
-    "Score action on physical execution. Frame 0 must show the exact starting pose and prop placement. "
-    "Frame 24 must show clear intermediate displacement toward the target relative to the set. "
-    "Frame 48 must show a stable final pose at the specified destination. For surface moves verify "
-    "visible contact and a supported stop. Reject visible reversal, return, "
-    "drift, deformation or a camera move over a frozen subject. Do not infer unseen motion. "
-    "Require agreement with the spoken physical gesture and object. Remotion adds charts, text and "
-    "software interfaces later. Do not score their absence in the live-action plate against the action. "
+    "Score action on physical execution. Frame 0 must show the exact starting pose. "
+    "Frame 24 must show a distinct intermediate pose progressing toward the target. "
+    "Frame 48 must show the specified stable final pose. Reject visible reversal, return, "
+    "drift, flicker, deformation, a static slide or a camera move over a frozen subject. Do not infer unseen motion. "
+    "Remotion adds charts, text and software interfaces later. "
+    "Do not score their absence in the live-action plate against the action. "
     "Check identities, clothing, style, environment and continuity. "
     "Reject unreadable evidence, deformations or unsupported claims of action. "
     "Report image_observed, natural_anatomy, matches_action and consistent_identity as booleans. "
     "Give dimensions as an object with anatomy, action, continuity (numbers 0 to 10, 8.5 is production "
     "quality). Include feedback as one specific, short corrective direction in English."
 )
+
+
+def _instruction(scene):
+    motion = scene.get("motion") or {}
+    subject = motion.get("prop_id")
+    if subject not in ("person", "pet"):
+        return _INSTRUCTION + (
+            " Verify the exact initial prop placement, intermediate displacement relative to the set, "
+            "and agreement with the spoken gesture and object. Surface moves require visible contact "
+            "and a supported stop.")
+    if subject == "pet":
+        cue = ("Track the animal's head angle and muzzle relative to its neck and body. Check species, "
+               "markings, ears and eyes for continuity. Reject forced movement or distress.")
+    elif motion.get("action") == "lean_forward":
+        cue = "Track forward inclination of the torso and shoulders against the fixed scene. Reject zoom alone."
+    elif motion.get("action") == "open_palm":
+        cue = ("Verify one natural open-palm gesture with a coherent arm, wrist and hand. "
+               "Reject repeated waving, doubled hands and malformed fingers.")
+    else:
+        cue = "Track head orientation using the nose, jaw and gaze relative to the shoulders. A blink is insufficient."
+    return _INSTRUCTION + (
+        " Judge the single natural subject movement. The spoken line gives context. Reject contradictions "
+        "without requiring literal narration of the gesture. Object movement is not part of this shot. "
+        "Reject added handling, unrelated gestures, pseudo-text, ghosting or abrupt pose changes. Limit feedback to this movement. " + cue)
 
 
 def _scene_hash(scene):
@@ -46,6 +69,8 @@ def _scene_hash(scene):
               scene.get("start_pose_verified"), scene.get("start_frame_sha256")]
     if "motion_mode" in scene:
         values.append(scene["motion_mode"])
+    if (scene.get("motion") or {}).get("prop_id") in ("person", "pet"):
+        values.append(sorted(scene["motion"].items()))
     return hashlib.sha256(json.dumps(values, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -127,7 +152,7 @@ def review_motion(config, path, scene):
         if len(context) > 1800:
             raise ValueError("motion_brief")
         try:
-            reply = poster._visual(config, strip, _INSTRUCTION, context)
+            reply = poster._visual(config, strip, _instruction(scene), context)
         except (TimeoutError, ConnectionError, poster.TransientVisionError):
             # The transport layer normally retries internally. Only an unhandled
             # network interruption can ask the caller to re-read these same pixels.

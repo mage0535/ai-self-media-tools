@@ -23,7 +23,8 @@ class Director506Tests(TestCase):
         for platform in ("shipinhao", "kuaishou"):
             brief = director.instructions(platform, embedded_anchor=True)
             self.assertIn("positive descriptions only", brief)
-            self.assertIn("stationary locations", brief)
+            self.assertIn("turn_head", brief)
+            self.assertNotIn("stationary locations", brief)
             visual = brief[brief.index("In each prompt"):]
             self.assertIsNone(director._FORBIDDEN.search(visual))
         self.shot("Side view, hands poised above the bare tabletop, soft daylight.")

@@ -44,7 +44,7 @@ _COMPARISONS = {
 _BRIEFS = {
     ACCOUNT_SEEDS["bilibili"][0]: (
         "bilibili", "谁不能直接进场？", "拿一张活动通知考考 AI", ["生活实验", "阅读技巧", "AI助手"], [
-            ("会白跑一趟吗", "有票就能进场吗？AI 说带上票就行，你敢直接出门吗？拿两块木片当票。假如票是朋友转的，通知里又刚好有一行小字，专门写给接收转赠票的人呢？",
+            ("会白跑一趟吗", "有票就能进场吗？AI 说带上票就行，你敢直接出门吗？先看票是哪来的。假如票是朋友转的，通知里又刚好有一行小字，专门写给接收转赠票的人呢？",
              "the host holding two plain wooden tokens low on the table beside a tall model gate",
              "能进场", "The host slides both wooden tokens to the gate on the table"),
             ("写张模拟通知", "两个人拿着同一场活动的票，却不能走同一个门。拿张便签，跟我写一份模拟通知。周六下午两点开场，请带电子票从南门入场。另起一行，写上转赠票须先到北门换纸票。最后再加一句，场内禁止饮食。",
@@ -65,7 +65,7 @@ _BRIEFS = {
         ]),
     ACCOUNT_SEEDS["douyin_ai"][0]: (
         "douyin_ai", "周报别抢跑", "三个动作词，分清进度", ["周报", "办公技巧", "AI助手"], [
-            ("谁说做完了", "项目真完成了？初稿刚发出去，AI 就在周报里写项目完成了。推开一块积木代表一张便签。",
+            ("谁说做完了", "项目真完成了？初稿刚发出去，AI 就在周报里写项目完成了。先把三张便签上的进度逐一核实。",
              "the seated presenter with three plain wooden blocks on a desk",
              "完成了", "The presenter pushes one wooden block to the right side of the desk"),
             ("先圈动词", "看这三张。第一张，海报已交付。第二张，文案还在改。第三张，问了场地，等回复。",
@@ -137,7 +137,7 @@ _BRIEFS = {
         ]),
     ACCOUNT_SEEDS["youtube_shorts"][0]: (
         "youtube_shorts", "What Did You Forget?", "A photo packing list with one blind spot", ["PackingTips", "Travel", "EverydayAI"], [
-            ("Where is the cable?", "Forgotten the cable? Slide the cable pouch and check inside it before you zip up your bag.",
+            ("Where is the cable?", "Forgotten the cable? Check the cable pouch for each required connector before you zip up your bag.",
              "the traveler bent over an open backpack with an empty cable pouch on the desk between two loose chargers",
              "Forgotten the cable", "The traveler slides the empty cable pouch to the right side of the desk"),
             ("One clear photo", "See how easily things hide under a blue towel. Lift the towel first, then spread out your gear and take a clear photo of everything.",
@@ -439,7 +439,7 @@ def _merge_corrections(original, reply, errors, supplements=None):
     return result
 
 
-def _inspect(data, platform, english, strict, comparison, budget=None):
+def _inspect(data, platform, english, strict, comparison, budget=None, *, require_subject=False):
     """Collect independent errors in one pass, then run the complete director on the merged plan."""
     errors, shots, pairs, motions = [], [], [], []
 
@@ -498,6 +498,20 @@ def _inspect(data, platform, english, strict, comparison, budget=None):
         motion = None
         if "motion" in row:
             motion, row["action"], reasons = director.compile_motion(row["motion"], row["prompt"], platform, i)
+            if director._subject(motion) and motion["action"] != director.subject_actions(platform)[i]:
+                reasons.append(director.StoryboardError("invalid_motion", prefix + ".motion", "use_subject_action"))
+            if require_subject and i in (0, len(rows) - 2) and not director._subject(row["motion"]):
+                # Reject legacy prop choreography while field repair is still possible.
+                reasons = [director.StoryboardError("invalid_motion", prefix + ".motion", "use_subject_action")]
+                subject = "pet" if platform == "douyin_pet" else "person"
+                natural = dict(prop_id=subject, action=director.subject_actions(platform)[i])
+                _, _, pose_errors = director.compile_motion(natural, row["prompt"], platform, i)
+                reasons.extend(pose_errors)
+                try:
+                    director.check_prop_cue(natural, _spoken_text(row) or "", i)
+                except director.StoryboardError as exc:
+                    reasons.append(exc)
+                motion = None
             errors.extend(reasons)
             row["motion"] = motion
             visual_ok = visual_ok and not reasons
@@ -562,24 +576,16 @@ def _inspect(data, platform, english, strict, comparison, budget=None):
 
 
 _REPAIR_NOTES = {
-    "write_original_for_topic": "Write three original fragments about the requested topic and this shot's prop.",
-    "one_card_one_motion": "Use a single card. Describe only its one approved movement and the visible heights.",
-    "slide_card_without_lifting": "The card stays flat. Describe sliding it and looking at the uneven heights.",
-    "raise_card_without_sliding": "The presenter lifts the sorted card. Describe the visible order of the bars.",
-    "compare_visible_heights": "Compare heights only on this wordless physical card. No visible numeric labels.",
+    "write_original_for_topic": "Write three original fragments about the requested topic and the audience's question.",
+    "subject_at_rest": "Give only a relaxed subject and light. Omit gaze, orientation, hands, action and props.",
+    "remove_prop_choreography": "Speak the practical point without prop choreography. Preserve the topic, question and pacing.",
     "include_vet_disclaimer": "末场口播同时保留具体问句和安全提示，提示须明确包含执业兽医。",
-    "choose_single_supported_action": "Only one of: " + ", ".join(director._VERBS) + ". Prefer slide, push or move.",
+    "choose_single_supported_action": "Choose only the assigned natural body movement.",
     "use_still_initial_pose": "Give a stationary natural posture and lighting only.",
-    "remove_camera_from_motion": "Keep only a physical prop or a stationary location. The director sets framing.",
-    "match_spoken_gesture": "Match the frozen motion. Say the action and its actual object in ONE clause, in the spoken language. Retain this topic, pace and hook.",
-    "remove_print_or_display": "Describe natural posture and light only; leave props to motion and documents to the vector layer.",
-    "use_unmarked_physical_prop": "Use an unmarked physical object matching the line, e.g. closed_plain_folder for sorting, or a stationary zone without paper or devices.",
-    "use_large_motion_prop": "Choose a large blank prop such as closed_plain_folder, ceramic_mug or plain_box for a single broad movement.",
-    "require_supported_stop": "Slide a large object from the left side of the desk to the right side of the desk. Name the physical surface explicitly. Keep contact throughout.",
-    "match_new_prop": "Say the new object and its action together in one clause. Keep the hook, topic and pace.",
-    "keep_safe_face_visible": "Slide the closed object, keeping its approved surface visible throughout.",
-    "use_eye_level_pose": "Remove camera directions. Use broad natural posture and light, e.g. a seated presenter in soft daylight.",
-    "concrete_english_noun_required": "Use a short concrete lowercase noun, such as pouch or cable.",
+    "remove_camera_from_motion": "Do not specify the camera or movement endpoints.",
+    "match_spoken_gesture": "Speak the practical check. Do not direct any prop movement.",
+    "remove_print_or_display": "Describe posture and light only. Documents belong to the vector layer.",
+    "use_eye_level_pose": "Remove camera directions. Use a relaxed pose in soft daylight.",
     "name_ai_in_solution": "Missing AI in third spoken line. Say AI explicitly while explaining the solution.",
     "short_opening_question": "Begin with a question ending in ? or ？ within six English words or ten Chinese characters.",
     "end_with_specific_question": "The final spoken line needs a specific question and the account invitation.",
@@ -588,14 +594,7 @@ _REPAIR_NOTES = {
     "unsupported_visual_character": "Use English letters, numbers, spaces and simple punctuation only.",
     "remove_code_or_url": "Give a static English description with no URLs, instructions or code.",
     "remove_text_dialogue_or_identity_change": "Use a short positive description of the fixed cast and blank surfaces.",
-    "position_must_change": "Choose a clearly different destination for the same prop in a single movement.",
-    "use_short_stationary_position": "Use a short static location without gestures, e.g. at shoulder height.",
-    "prop_conflicts_with_pose": "Keep the same physical object as in the fixed fields.",
-    "position_conflicts_with_pose": (
-        "The prop placement conflicts with the approved start. Replace only the prompt with a static "
-        "natural posture and light. Omit ALL objects, surfaces, locations, destination and gestures. "
-        "The director supplies prop_id and start_state from the frozen motion. Do not rewrite motion."
-    ),
+    "position_conflicts_with_pose": "Omit ALL objects. Use neutral posture and light only. The director sets movement endpoints.",
 }
 
 
@@ -626,7 +625,12 @@ def _correction_input(config, request, data, errors, supplements=None):
                     cues[prefix + key] = value
     notes = {}
     for error in errors:
-        if error.reason in _REPAIR_NOTES:
+        if error.reason == "use_subject_action":
+            idx = int(error.field.split("[")[1].split("]")[0])
+            platform = json.loads(request)["platform"]
+            subject = "pet" if platform == "douyin_pet" else "person"
+            notes[error.field] = f"Use prop_id={subject}, action={director.subject_actions(platform)[idx]} only."
+        elif error.reason in _REPAIR_NOTES:
             notes[error.field] = (notes.get(error.field, "") + " " + _REPAIR_NOTES[error.reason]).strip()
         elif error.field.endswith(".prompt") and error.reason.startswith("length_"):
             notes[error.field] = "Shorten the still composition to one phrase of 8-15 words. Maximum 360 characters."
@@ -642,19 +646,15 @@ def _correction_input(config, request, data, errors, supplements=None):
                 encoded = json.dumps(value, ensure_ascii=False)
                 if value and len(encoded) <= 500 and guard.audit(encoded).passed:
                     cues[path] = value
-        routes = iter(("center to right", "far side to near side", "left to center",
-                       "right to left", "near side to far side", "center to left"))
+        actions = director.subject_actions(json.loads(request).get("platform"))
         for e in errors:
             if e.code != "repeated_shot":
                 continue
             if e.field.endswith(".prompt"):
                 notes[e.field] = "Vary the natural resting pose and light while keeping the camera at eye level."
             elif e.field.endswith(".motion"):
-                notes[e.field] = (
-                    "The previous route duplicated another scene. Keep the spoken prop and gesture. "
-                    f"Try {next(routes)} on the same supporting surface if consistent with the line. "
-                    "Name the surface in both states. Compare against every fixed motion and every other "
-                    "repair. Change the actual path, not just the wording.")
+                idx = int(e.field.split("[")[1].split("]")[0])
+                notes[e.field] = "Use the assigned subject action " + actions[idx] + " without object interaction."
             else:
                 notes[e.field] = "Use a distinct action and trajectory consistent with this scene and the frozen shots."
     # Keep account-specific requirements visible even when the only original error
@@ -672,8 +672,8 @@ def _correction_input(config, request, data, errors, supplements=None):
         if platform == "douyin_pet":
             for e in errors:
                 if e.reason == "position_conflicts_with_pose":
-                    notes[e.field] += (" 只给自然起姿和光线，如 Kneeling owner in soft daylight. "
-                                       "不写宠物、道具或方位。")
+                    notes[e.field] += (" 只写宠物自然起姿和光线，主体统一用 animal，如 A relaxed animal in soft daylight. "
+                                       "不写主人、道具或方位。")
         for index, note in ((last, "End with a concrete question and its question mark."), (2, "Name AI in this spoken line.")):
             field = f"scenes[{index}].narration"
             if field not in rejected or (supplements and index in supplements):
@@ -712,7 +712,7 @@ def _correction_input(config, request, data, errors, supplements=None):
             elif sub:
                 entry.setdefault(key, {})[sub[0]] = ""
             elif key == "motion":
-                entry[key] = {k: "" for k in ("prop_id", "start_state", "end_state", "action")}
+                entry[key] = {"prop_id": "", "action": ""}
             else:
                 entry[key] = ""
         else:
@@ -730,7 +730,8 @@ def revalidate(config, platform, topic, spec, story):
         budget = None
         if strict and story["mode"] == "llm":
             budget = _speech_budget(story, english, _speech_target(spec, english, strict))
-        errors, parts = _inspect(story, platform, english, strict, comparison, budget)
+        errors, parts = _inspect(story, platform, english, strict, comparison, budget,
+                                 require_subject=getattr(config, "gpu_mode", "off") == "auto")
         if errors or story["topic"] != topic:
             raise ValueError
         result = _review_plan(config, platform, topic, spec["language"] == "en", story["title"], story["subtitle"],
@@ -822,7 +823,7 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
               else "headline, narration, prompt, anchor, action")
     if platform == "bilibili":
         invitation = ("Bilibili: scenes[4].narration must contain a specific question, a question mark and both "
-                      "Chinese terms 弹幕 and 三连. 末场也必须分三段，第一段提出本例的具体问题并带问号，第二段是具体的道具短语，"
+                      "Chinese terms 弹幕 and 三连. 末场也必须分三段，第一段提出本例的具体问题并带问号，第二段是具体的主题短语，"
                       "第三段自然邀请观众发弹幕和三连。")
     else:
         invitation = (f"For {platform}, close with a specific question about this demonstration. "
@@ -855,7 +856,7 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
         counting = ("Count contractions and hyphenated words as one word." if english
                     else "Count Han characters only, excluding Latin letters, digits and punctuation.")
         solution = ("Keep all narration free of AI promotion and include 执业兽医 in the safety disclaimer. "
-                    "首句问号前最多10个字符。第三场画面只写自然静态姿态与光线，道具和位置仅填 motion。"
+                    "首句问号前最多10个字符。画面主体统一写 animal，物种由导演提供。第三场画面只写自然静态姿态与光线，动作只填 motion。"
                     "末场三段口播中要有具体问句，末尾以「持续异常请咨询执业兽医。」收束，不承诺疗效或谈论替代医疗。"
                     if platform == "douyin_pet" else
                     "In scenes[2].narration (third scene) explicitly name AI as a standalone word. "
@@ -873,22 +874,17 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
                        "每场先说怎么做，再用一个短句说清判断依据。不要把标题、AI、标点和数字算进去。"
                        "首场短问后继续展开例子，第三场说明解法，末场必须保留与本例相关的问句和问号。"
                        "逐场数完再输出。示范只用于参考篇幅与结构，内容请根据本次选题另写。")
-        pose = "Seated presenter with relaxed shoulders in soft side light."
-        if platform == "douyin_pet":
-            pose = "Kneeling owner beside a relaxed animal in warm daylight."
-            movement = dict(prop_id="cushion", action="slide", start_state="the rug", end_state="the quiet corner of the rug")
-        else:
-            # Avoid seeding unrelated packing instructions into office narratives.
-            sample = ["short question and lead ", "physical cue", " practical check"] if english else [
-                "本题短问句和引入", "实物动作", "与本题有关的核验方法"]
-            movement = dict(prop_id="plain_box", action="push", start_state="the left side of the desk",
-                            end_state="the right side of the desk")
+        pet = platform == "douyin_pet"
+        pose = ("A calm animal resting comfortably in warm natural daylight." if pet else
+                "Seated presenter with relaxed shoulders in soft side light.")
+        sample = ["short question and lead ", "topic phrase", " practical check"] if english else [
+            "本题短问句和引入", "本题关键词", "与本题有关的核验方法"]
+        movement = dict(prop_id="pet" if pet else "person", action="turn_head")
         if not english:
             instructions += (
-                "首场和倒数第二场口播要说出实物和动作，把手势自然连到选题。动作与实物放在同一短句。"
-                "动态主道具禁用鼠标、笔等小物件。优先选醒目的素面盒子，其次是合盖电脑或合上的素面文件夹。"
-                "例如「推开盒子」配 plain_box 和 push，紧贴桌面从左向右推到停止位。禁止悬空举起。宠物场景可在地毯上推大垫子。"
-                "首场让手与实物同框，动作幅度明显，起终点分开。精准演示交给动画层。")
+                "口播讲清主题和做法，不念镜头指令，不编造推拉或举物情节。仅拍同一主体的单一自然动作。"
+                "首场从侧看自然转向镜头，不要在 prompt 描述视线、角度、方向、手势、道具或动作。"
+                "姿态起终点由导演自动编排。精准演示由动画层负责。")
         example_fields = {"narration": sample}
         example = json.dumps({**example_fields, "prompt": pose, "motion": movement}, ensure_ascii=False)
         instructions += (
@@ -904,27 +900,17 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
             "Spread the example, check and exception across the story. "
             "Each prompt is ONE concise positive English still composition of 8-15 words (10-360 characters). "
             "Describe broad natural posture and light only. Omit camera directions and precise hand or finger placement. "
-            "Leave all surface details, objects, verbs and props out of prompt. They are supplied by the director. "
-            "For motion.action prefer slide, push or move. Use the listed verbs exclusively. "
-            "The director assigns eye-level framing. Vary body posture and light across scenes. "
-            "Give the prop a clear starting zone in motion.start_state. Never reuse a previous composition or movement. "
-            "Reserve the example's left-to-right push for the hook only. Assign a distinct route to each "
-            "remaining scene before drafting speech. Vary the prop where appropriate. For example, slide "
-            "from center to left, pull from far to near, shift from right to center, or rotate on the surface. "
-            "Write the supporting surface in both positions. Check that no two scenes repeat a movement. "
-            "The renderer supplies all exclusions. Omit negative clauses entirely. "
-            "Specify the single prop and distinct stationary start and end locations in motion. "
+            "Do not specify gaze or direction. Use the assigned motion.action for each scene. "
+            "The director assigns framing, pose and trajectory. Vary the surroundings and light within the setting. "
+            "Never reuse a composition or movement. Omit negative clauses. "
             f"Partial field layout only, invent original content for each scene: {example}. "
             "Follow this JSON layout even if guidance suggests another format. Verify all five narration "
             "arrays have exactly three strings before replying. "
             f"Last scene checklist: {invitation}"
         )
         instructions += (
-            " Use a real everyday prop for the hook, e.g. a large blank box sliding across the desk, "
-            "or a natural animal action on the pet channel. Make the movement itself support the spoken idea. "
-            "Limit each still to a natural physical setup. Office screens, tables, charts, control positions, "
-            "sorting and labels are solely drawn by a separate vector layer. Never use diagram cards, comparison "
-            "sheets or bars as props. For the hook and payoff, speak both the gesture and its object in the same clause, then explain the method."
+            " Keep gestures independent of objects. Reserve precise charts, screens, text and document "
+            "comparisons for the separate vector layer."
         )
     request = json.dumps(dict(platform=platform, topic=topic, guidance=guidance, audience=spec.get("audience"),
                               bible=director.bible_for(platform, topic)), ensure_ascii=False)
@@ -941,7 +927,8 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
         reply = extract_json_object(result.text) or {}
         data = _merge_corrections(data, reply, errors, supplements) if attempt else reply
         budget = _speech_budget(data, english, target) if strict else None
-        errors, parts = _inspect(data, platform, english, strict, comparison, budget)
+        errors, parts = _inspect(data, platform, english, strict, comparison, budget,
+                                 require_subject=getattr(config, "gpu_mode", "off") == "auto")
         if not errors:
             try:
                 shots, pairs, motions = parts

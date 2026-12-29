@@ -184,13 +184,23 @@ def review_relevance(config, image: Path, topic: str, context: str, *, keyframe=
                         "and misleading depictions.")
         brief = topic + "\n" + context
     else:
+        subject = keyframe.get("prop_id") in ("person", "pet")
         instruction += (
+            "Judge the wordless starting portrait against the specified subject, natural initial posture, "
+            "setting and pending movement. The narration gives context. Vector graphics follow separately. "
+            "subject_matches requires the correct clearly identifiable subject and posture. For this living "
+            "subject prop_visible means its moving body region is clear, visible and unobstructed. "
+            "No separate object is required. Reject pseudo-writing, anatomical defects, completed gestures, "
+            "irrelevant or obscured subjects. Report only visible evidence. "
+            if subject else
             "Judge a wordless frame zero against this shot's frozen composition, subject, visible prop and "
             "starting position. The action is still pending. The frame must visibly support that movement "
             "and the specific spoken example. The editorial topic gives context, not required screen text "
             "or a demand to depict an abstract outcome in this still. Reject irrelevant, obscured, barely "
             "visible or misleading props, artifacts, pseudo-writing and completed actions. A blank sheet "
             "alone does not establish a notice or a checklist. Describe only what the pixels support. "
+        )
+        instruction += (
             "Also provide four JSON booleans subject_matches, prop_visible, no_pseudo_text and anatomy_ok. "
             "Each is true only if supported by visible evidence; anatomy_ok requires no deformation. "
             "The presenter interaction precedes separate vector instructions; do not expect diagrams in a photo."
