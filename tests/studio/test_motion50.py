@@ -47,8 +47,8 @@ class MotionContractTests(unittest.TestCase):
                                  passed=True, score=8.5, model=poster._MODEL, sha256=str(i)*64,
                                  scene_sha256=motion_review._scene_hash(shots[i]), strip_sha256="d"*64,
                                  start_frame_sha256="f"*64, start_pose_verified=True,
-                                 indices=[0, 32, 64], fps=16, frames=65, duration_s=65/16,
-                                 uniform_indices=list(range(0, 65, 8)), uniform_delta=[2]*8)
+                                 indices=[0, 24, 48], fps=16, frames=49, duration_s=49/16,
+                                 uniform_indices=list(range(0, 49, 6)), uniform_delta=[2]*8)
                     shots[i].update(motion_reviews=[proof])
                 self.assertEqual(motion_review.motion_indices(account, shots), expected)
                 self.assertTrue(gates._motion_telemetry(live))
@@ -78,9 +78,9 @@ class MotionContractTests(unittest.TestCase):
                     self.assertEqual({i for i, s in enumerate(shots) if "motion_window" in s}, slots)
                     for i in slots:
                         window = shots[i]["motion_window"]
-                        self.assertEqual(window["frames"], 98)
+                        self.assertEqual(window["frames"], 74)
                         self.assertGreaterEqual(window["start_frame"], 24*render._PACE[recipe["pacing"]][0] if i else 0)
-                        self.assertEqual(window["tail_frame"], window["start_frame"] + 96)
+                        self.assertEqual(window["tail_frame"], window["start_frame"] + 72)
                         self.assertLess(window["tail_frame"]+1, round(shots[i]["duration_s"]*24))
                     if not short:
                         total += len(slots)
@@ -92,7 +92,7 @@ class MotionContractTests(unittest.TestCase):
             self.assertEqual(render.motion_seconds(shots, {"pacing": pace}, 0), 5 + overlap)
             self.assertEqual(render.motion_seconds(shots, {"pacing": pace}, 1), 5)
         with self.assertRaisesRegex(ValueError, "motion_coverage"):
-            render._join_motion([Path("short.mp4")], 4, 480, 832, None)
+            render._join_motion([Path("short.mp4")], 3, 480, 832, None)
 
 
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg")
@@ -104,30 +104,37 @@ class MotionSignalTests(unittest.TestCase):
         (self.root / "motion").mkdir()
         self.cfg = load_studio_config(workspace_dir=self.root, env={})
 
-    def clip(self, index=0, *, source="testsrc2", wide=False):
+    def clip(self, index=0, *, source="testsrc2", wide=False, frames=49):
         target = self.root / "motion" / f"shot_{index+1:02d}_01.mp4"
         size = "832x480" if wide else "480x832"
         subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
-                        f"{source}=size={size}:rate=16", "-frames:v", "65", "-vf", f"hue=h={index*30}",
+                        f"{source}=size={size}:rate=16", "-frames:v", str(frames), "-vf", f"hue=h={index*30}",
                         "-preset", "ultrafast", "-threads", "2", str(target)], capture_output=True, check=True)
         return target
 
-    def test_native_last_frame_is_verified_in_both_orientations(self):
+    def test_exact_triptych_pixels_in_both_orientations(self):
         for wide in (False, True):
             with self.subTest(wide=wide):
                 path = self.clip(int(wide), wide=wide)
                 pixels, report = motion_review._frames(path)
-                self.assertEqual(report["uniform_indices"], list(range(0, 65, 8)))
+                self.assertEqual(report["uniform_indices"], list(range(0, 49, 6)))
                 self.assertEqual(len(report["uniform_delta"]), 8)
-                expected = subprocess.run(
-                    ["ffmpeg", "-nostdin", "-v", "error", "-i", str(path), "-vf", "trim=start_frame=64",
-                     "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
-                    capture_output=True, check=True, timeout=15).stdout
                 from io import BytesIO
                 with Image.open(BytesIO(pixels)) as image:
                     w, h = (832, 480) if wide else (480, 832)
                     self.assertEqual(image.size, (w*3, h))
-                    self.assertEqual(image.crop((w*2, 0, w*3, h)).tobytes(), expected)
+                    for pos, frame in enumerate((0, 24, 48)):
+                        expected = subprocess.run(
+                            ["ffmpeg", "-nostdin", "-v", "error", "-i", str(path), "-vf", f"trim=start_frame={frame}",
+                             "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
+                            capture_output=True, check=True, timeout=15).stdout
+                        self.assertEqual(image.crop((w*pos, 0, w*(pos+1), h)).tobytes(), expected)
+
+    def test_legacy_65_frame_source_rejected_before_vision(self):
+        with patch.object(poster, "_visual") as visual:
+            result = motion_review.review_motion(self.cfg, self.clip(frames=65), scene(0))
+        visual.assert_not_called()
+        self.assertFalse(result["passed"])
 
     def test_real_decoding_proof_and_tamper_detection(self):
         path, shot = self.clip(wide=True), scene(0)
@@ -135,7 +142,13 @@ class MotionSignalTests(unittest.TestCase):
             result = motion_review.review_motion(self.cfg, path, shot)
         self.assertTrue(result["passed"])
         self.assertEqual(result["model"], "gpt-6.2-sol")
-        self.assertEqual((result["score"], result["indices"]), (9, [0, 32, 64]))
+        self.assertEqual((result["score"], result["indices"]), (9, [0, 24, 48]))
+        self.assertEqual((result["frames"], result["fps"], result["duration_s"]), (49, 16, 3.0625))
+        self.assertIn("0, 24 and 48", visual.call_args.args[-2])
+        for legacy in (dict(frames=65), dict(duration_s=65/16), dict(indices=[0, 32, 64]),
+                       dict(uniform_indices=list(range(0, 65, 8)))):
+            with self.subTest(legacy=legacy):
+                self.assertFalse(motion_review.verified_motion(dict(result, **legacy)))
         self.assertIn(shot["narration"], visual.call_args.args[-1])
         self.assertIn(shot["motion_prompt"], visual.call_args.args[-1])
         strip = visual.call_args.args[1]
@@ -145,7 +158,7 @@ class MotionSignalTests(unittest.TestCase):
         self.assertEqual(motion_review.approved_clips(self.root, shot, True), [path])
         for modified in (dict(shot, narration="Other action"), dict(shot, motion_reviews=[dict(result, score=10)]),
                          dict(shot, motion_prompt="The cat moves away."), dict(shot, motion_reviews=[]),
-                         dict(shot, motion_reviews=[dict(result, indices=[0, 31, 64])])):
+                         dict(shot, motion_reviews=[dict(result, indices=[0, 23, 48])])):
             with self.assertRaises(ValueError):
                 motion_review.approved_clips(self.root, modified, True)
         with self.assertRaises(ValueError):
@@ -187,7 +200,7 @@ class MotionSignalTests(unittest.TestCase):
         source = self.clip()
         changed = source.with_name("blank.mp4")
         subprocess.run(["ffmpeg", "-v", "error", "-i", str(source), "-vf",
-                        "drawbox=color=black:t=fill:enable='eq(n,24)'", "-threads", "2", str(changed)],
+                        "drawbox=color=black:t=fill:enable='eq(n,18)'", "-threads", "2", str(changed)],
                        capture_output=True, check=True)
         with self.assertRaisesRegex(ValueError, "motion_static"):
             motion_review._frames(changed)
@@ -248,6 +261,11 @@ class MotionSignalTests(unittest.TestCase):
                                  tail=cinema_review._visible_tail(movie, s["motion_paths"][0], s, account))
                      if s["i2v"] else {})
                 for i, s in enumerate(shots)]
+        for i in actions:
+            tail = rows[i]["motion"]["tail"]
+            self.assertTrue(tail["visible"])
+            self.assertEqual(tail["source_frame"], 48)
+            self.assertEqual(tail["master_frame"], i * 5 * 24 + shots[i]["motion_window"]["start_frame"] + 72)
         stats = dict(render_backend="digital_24g_wan22", motion_mode=mode,
                      i2v_shots_count=len(actions), vlm_motion_score=9)
         record = dict(files=files, scene_manifest={"scenes": rows}, visual_recipe=recipe, **stats)
@@ -281,8 +299,8 @@ class MotionSignalTests(unittest.TestCase):
                 src = self.clip(int(wide), wide=wide)
                 edit = self.root / "edit.mp4"
                 size = (1920, 1080) if wide else (1080, 1920)
-                render._join_motion([src], 98/24, *size, edit)
-                original, actual = frame(src, 64), frame(edit, 96)
+                render._join_motion([src], 74/24, *size, edit)
+                original, actual = frame(src, 48), frame(edit, 72)
                 fit = ImageOps.fit(original, size, method=Image.Resampling.LANCZOS)
                 stretched = original.resize(size, Image.Resampling.LANCZOS)
                 self.assertEqual(actual.size, size)

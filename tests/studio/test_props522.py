@@ -48,7 +48,8 @@ class PropPolicyTests(TestCase):
                 self.assertIn("scenes[0].motion.action", [e.field for e in errors])
 
     def directed(self, prop, narration, act="hook"):
-        motion, action, errors = director.compile_motion(dict(self.motion, prop_id=prop), self.pose, self.platform, 0)
+        motion, action, errors = director.compile_motion(dict(self.motion, prop_id=prop, action="slide",
+            end_state="the far side of the table"), self.pose, self.platform, 0)
         self.assertFalse(errors)
         scene = dict(prompt=self.pose, action=action, motion=motion, narration=narration, anchor=narration)
         return director._direction(scene, act, director.bible_for(self.platform, ""), 0)
@@ -115,9 +116,9 @@ class PropPolicyTests(TestCase):
             with self.subTest(scene=index):
                 data = _plan()
                 row = data["scenes"][index]
-                row.update(prompt=self.pose, motion={"prop_id": "plain_box", "action": "lift",
-                                                     "start_state": "the desk", "end_state": "shoulder height"},
-                           narration=["Lost a cable? Lift ", "the box", " to check underneath."])
+                row.update(prompt=self.pose, motion={"prop_id": "plain_box", "action": "push",
+                                                     "start_state": "the desk", "end_state": "the right side of the desk"},
+                           narration=["Lost a cable? Push ", "the box", " to check underneath."])
                 self.assertFalse(inspect())
                 row["narration"][1] = "the mug"
                 self.assertTrue(any(e.field.startswith(f"scenes[{index}].") for e in inspect()))

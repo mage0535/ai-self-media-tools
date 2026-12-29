@@ -50,7 +50,7 @@ class ComfyTests(unittest.TestCase):
                                 self.assertIn(edge[0], graph)
                     if kind == "i2v_action_clip":
                         self.assertEqual(size, (832, 480) if wide else (480, 832))
-                        self.assertEqual(graph["7"]["inputs"]["length"], 65)
+                        self.assertEqual(graph["7"]["inputs"]["length"], 49)
                         self.assertEqual(graph["17"]["inputs"]["fps"], 16)
                         self.assertIn("shaking", graph["6"]["inputs"]["text"])
                         self.assertEqual(graph["4"]["inputs"]["image"], "ref.png")
@@ -62,6 +62,10 @@ class ComfyTests(unittest.TestCase):
                             self.assertIn(stage + "_noise", unet["unet_name"])
                             self.assertIn(stage + "_noise", adapter["lora_name"])
                             self.assertEqual(sample["steps"], 4)
+                            self.assertEqual((sample["start_at_step"], sample["end_at_step"]),
+                                             (0, 2) if stage == "high" else (2, 4))
+                            self.assertEqual(sample["cfg"], 1.0)
+                            self.assertEqual(model["shift"], 5.0)
                         self.assertEqual(graph["16"]["inputs"]["latent_image"], ["8", 0])
                         self.assertEqual(graph["8"]["inputs"]["end_at_step"], graph["16"]["inputs"]["start_at_step"])
                     else:
@@ -260,11 +264,11 @@ class ComfyTests(unittest.TestCase):
             self.assertEqual(any(c[0].startswith("/view") for c in calls), not wrong)
 
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg required")
-    def test_65_frame_container_validation(self):
+    def test_49_frame_container_validation(self):
         self.dest.write_bytes(png((1280, 720)))
         fixture = self.root / "fixture.mp4"
         subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=832x480:rate=16",
-                        "-frames:v", "65", "-c:v", "libx264", "-preset", "ultrafast", "-threads", "2", str(fixture)],
+                        "-frames:v", "49", "-c:v", "libx264", "-preset", "ultrafast", "-threads", "2", str(fixture)],
                        check=True, timeout=30)
         calls = self.serve(fixture.read_bytes())
         out = self.root / "clip.mp4"

@@ -1,16 +1,16 @@
 # AI Self-Media Tools
 
-[中文](README.md) | Current version `5.2.3` | [Continuous Dev Guide (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) · [连续开发文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)
+[中文](README.md) | Current version `5.2.4` | [Continuous Dev Guide (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) · [连续开发文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)
 
-Studio v5.2.3 produces platform-specific articles, carousels and videos for 11 accounts. Use MCP and a private dashboard to inspect topics, run schedules, review work and reconcile deliveries. A SQLite ledger tracks strategy versions, jobs and receipts.
+Studio v5.2.4 produces platform-specific articles, carousels and videos for 11 accounts. Use MCP and a private dashboard to inspect topics, run schedules, review work and reconcile deliveries. A SQLite ledger tracks strategy versions, jobs and receipts.
 
 The director sets eye-level framing. Describe a natural resting pose and specify the prop’s starting area in the motion fields. Extreme viewpoints fail before rendering. For a rejected pose, check `pose_reason` in the frame receipt. Each redraw uses different guidance while the review brief stays fixed. Verify distinct `prompt_sha256` values and one `brief_sha256` across takes.
 
-For four-second Wan shots, favor large, unmarked props such as mugs, water bottles and closed laptops. A mouse, pen or similar small object cannot be the main moving prop. Keep plain folders and blank books closed. Show only a device back or an inactive dark screen. Check the prop against the spoken action before rendering. Reject exposed pages, whiteboards and lit screens facing the viewer.
+Each native Wan shot spans 49 frames at 16 fps (3.0625 seconds). Require a supported endpoint. For example, slide a plain box across a desk and let it rest on the right. Reject lifts that end with the prop suspended. A mouse, pen or similar small object cannot be the main moving prop. Keep plain folders and blank books closed. Show only a device back or an inactive dark screen. Check the prop against the spoken action before rendering. Reject exposed pages, whiteboards and lit screens facing the viewer.
 
-Direct one slow, steady movement over a clearly visible distance, then hold the final pose. Verify the start at frame 0, clear progress at frame 32 and arrival at frame 64. Reject visible reversal or deformation. Three samples cannot rule out a reversal between frames. Remotion adds charts and software interfaces later, so their absence in the source footage does not lower the action score. Anatomy, action and continuity must each score at least 8.5. Every Boolean check must pass.
+Direct one slow, steady movement over a clearly visible distance, then hold the final pose. Verify the start at frame 0, clear progress at frame 24 and arrival at frame 48. Also sample nine frames at six-frame intervals from frame 0. Confirm that the transition leaves the final action frame visible in the master. Reject visible reversal or deformation. Three samples cannot rule out a reversal between frames. Remotion adds charts and software interfaces later, so their absence in the source footage does not lower the action score. Anatomy, action and continuity must each score at least 8.5. Every Boolean check must pass.
 
-## 5.2.3 Topic confirmation
+## 5.2.4 Topic confirmation
 
 1. In the owner's private Magic chat, “开始全平台自媒体” or “开始今日自媒体” requests a read-only list via `studio_strategy` with `action=preview`. Check each account, proposed topic, tier, source and alternative. Unranked calendar items stay unranked. This step creates no job, GPU lease or draft.
 2. Reply “确认开始制作” to accept the list or “把公众号和知乎换成选题 #8，其余确认开始制作” to change only the two named accounts. Substitutions require a currently approved revision, verified official sources and separate production authorization. Reject missing evidence, expired authorization, unscheduled targets and pet overrides without silently reverting to the original topics.
@@ -23,7 +23,7 @@ Direct one slow, steady movement over a clearly visible distance, then hold the 
 - **Schedule video.** For a daily plan, reply “确认今晚制作” or “把公众号和知乎换成选题 #8，其余确认今晚制作”. Process the articles and Xiaohongshu package immediately without waking the GPU. The durable `scheduled_for_nightly` queue retains the confirmed date and selection. Admit one video batch between 02:00 and 02:14 Beijing time the next day, only when the avatar service and workflow queue are idle. Never start a missed batch during the day. Keep strict acceptance in one batch.
 - **Cancel and reconcile.** “取消今晚排单” withdraws unclaimed video work only. Explicitly cancel a running job by its workflow ID and retain existing drafts and receipts. At 08:30 Beijing time the next day, or when work finishes if later, check the summary for draft links, OneDrive paths, shot scores, power and cost. Leave open billing windows unconfirmed. Deliver only drafts and manual packages. Never publish automatically.
 
-### 5.2.3 video and topic checks
+### 5.2.4 video and topic checks
 
 | Mode | Required Wan shots per video | Total with all seven accounts |
 | --- | --- | --- |
@@ -40,7 +40,7 @@ For each public source, distinguish topical matches (`matched`), items with qual
 
 1. **Topics.** Check past deliveries separately for all 11 accounts. Include saved, unconfirmed and in-flight drafts for draft accounts. Confirmation binds up to two alternatives in the same subject area per account. A `topic_fallback` event marked `planned` identifies a collision or evidence gap resolved in the preview. During preparation only eligible content failures, collisions or missing evidence can trigger a `retry` with the next confirmed alternative. Rerun all checks. Never replace an explicitly authorized topic. Reconcile uncertain writes by original ID only. Before saving, recheck the full title and body. For daily repairs, preview again and select only undelivered accounts.
 2. **Articles.** Target 2,200–3,000 body units for the master, 1,800–3,200 for WeChat and 1,800–2,800 for Zhihu. Add complete sections to short drafts. Condense only whole prose paragraphs, preserve the opening, tables, examples and citations, then review the entire article again. Increase subject contrast on landscape Zhihu covers and recheck thumbnails, OCR and visual scores.
-3. **Shots.** Judge frame zero against the approved scene, subject, visible prop and starting position. Require relevance of at least 0.72, the right subject, a clearly visible prop, sound anatomy and no pseudo-text. Check pose, prop placement, room to move and a pending target independently. Use structured feedback for redraws and preserve the review brief. Allow two still redraws per shot. On `TransientVisionError`, review the same MP4 again without rendering or consuming a redraw. Allow two motion redraws per shot and four per batch. Review native frames 0, 32 and 64 together. Require anatomy, action and continuity each to reach 8.5 and every boolean check to pass.
+3. **Shots.** Judge frame zero against the approved scene, subject, visible prop and starting position. Require relevance of at least 0.72, the right subject, a clearly visible prop, sound anatomy and no pseudo-text. Check pose, prop placement, room to move and a pending target independently. Use structured feedback for redraws and preserve the review brief. Allow two still redraws per shot. On `TransientVisionError`, review the same MP4 again without rendering or consuming a redraw. Allow two motion redraws per shot and four per batch. Review native frames 0, 24 and 48 together. Require anatomy, action and continuity each to reach 8.5 and every boolean check to pass.
 4. **GPU safety.** Monitor only workflow progress, health status and aggregate telemetry from the lease watchdog. Never run additional GPU probes. For transient polling or download failures, retry the same read at most twice. Never resubmit. Cancel only the original `prompt_id` and block further work until termination is confirmed. Keep exclusive admission, the 2,700-second cap, the 5 GiB floor and the cleanup reserve.
 5. **Progress.** The dashboard audit timeline refreshes every 5 seconds. The host reports every two shots and sends a heartbeat after 3 minutes of silence. Verify progress by sequence in `progress.events`. A heartbeat, completed render or lease release cannot establish review approval, delivery or shutdown.
 
@@ -77,7 +77,7 @@ Article leads must have 4–28 editorial units and at most 30 normalized charact
 - A new request needs a new originating message ID. The four chat commands take no recovery parameters. Authorized Studio MCP recovery uses `resume_from` with `scope=all`, the original mode and the same sources. For daily recovery, list only undelivered `accounts` with no external writes started. Never resume a strict run in daily mode. Revalidate the strategy, approvals, asset digests and gates. Recreate temporary narration without restoring in-flight inference.
 - Distinguish lease release from shutdown, shared reuse and unconfirmed cleanup. Attribute shared usage only to the observed lease interval. Correct only failed script fields and recheck the complete script. Unsupported first-person experiences remain blocked.
 
-## Studio 5.2.3 production entry and receipts
+## Studio 5.2.4 production entry and receipts
 
 1. Only the host may submit `studio_run_workflow` once per batch after explicit confirmation. Supply the reviewed scope, mode, plan digest and `use_llm=true`. A direct MCP call with `scope=all` still defaults to strict acceptance when `mode` is omitted. Research and internal previews do not authorize production. Limit delivery to three draft inboxes with readback and eight manual packages. Never auto-publish.
 2. Bind `client_request_id` to the confirmation message and use the returned 32-character `workflow_id` for `studio_job_status`. Recover a lost receipt by request ID. Use `active=true` or `recent=true` for read-only discovery. Never guess the newest job or resubmit on timeout. Stable IDs survive the ten-minute equivalence window. A 12-character `content_id` identifies a work, and `external_id` identifies a platform draft. Legacy `job_id` depends on context. Check `ok` and `error` for business errors such as `code=-32004`.
@@ -93,7 +93,7 @@ Accept only current, account-specific Studio receipts and gate evidence. Never s
 - Use the scheduled workflow for daily production. An external topic for `studio_generate_bundle` requires `topic_version` and `evidence_urls`. The `generate` command accepts `--topic-version` and repeated `--url` arguments. Compare current sources and review evidence before reusing any archive.
 - Require four inference steps and the shot count specified for the account and mode. Six-step experiments are offline only. Check music before mixing, review the actual handoff text and media, and bind each upload to its final review evidence.
 
-## Start with Studio v5.2.3
+## Start with Studio v5.2.4
 
 - Run the local tests below and consult the [operations guide](skills/studio-ops/SKILL.md) and [handover](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md). Offline examples exercise the workflow only and are ineligible for production delivery.
 - Check Zhihu evidence before writing. Retry review on the original clip and track inference, transfer and review separately. The owner initiates live acceptance.
@@ -104,14 +104,14 @@ Accept only current, account-specific Studio receipts and gate evidence. Never s
 
 ## Shared GPU and motion video
 
-Studio v5.2.3 retains the 16 MCP tools, seven account templates, WeChat cross-promotion and topic-based music. Shared compute defaults to off. Before enabling `STUDIO_GPU_MODE=auto`, require every GPU entry point to use the same `STUDIO_GPU_ADMISSION_LOCK` file. The shutdown watchdog still requires a separate lease.
+Studio v5.2.4 retains the 16 MCP tools, seven account templates, WeChat cross-promotion and topic-based music. Shared compute defaults to off. Before enabling `STUDIO_GPU_MODE=auto`, require every GPU entry point to use the same `STUDIO_GPU_ADMISSION_LOCK` file. The shutdown watchdog still requires a separate lease.
 
 - The batch limit is 45 minutes from lock acquisition. A shorter budget wins. The controller must reject writes below 5 GiB of available space. On completion, error or timeout, clean the batch’s temporary artifacts, release admission and the lease, and check shutdown independently.
 - Decode the official account QR in the source, resized copy and three positions in the encoded outro. Register the Channels card, owner, version and code region privately. Check the dots and sharpness. Keep `qr_destination_verified=false` without independent confirmation.
 - Studio compares saved and unresolved drafts automatically. Use `STUDIO_EXCLUDE_DRAFT_JOBS` only for additional mandatory checks. If five-character runs cover at least 80% of the shorter title or body, reconcile the original content job without another write. Equivalent requests share a workflow ID while queued or running and for ten minutes after completion. Poll `studio_job_status` with the original workflow `job_id`. A duplicate warning gives the content ID `original_job_id` for packet and receipt reconciliation.
 - Monthly GPU estimates combine confirmed power windows in Beijing time at CNY 2.05 per hour. Configure a private log using `STUDIO_GPU_BILLING_PATH`. Investigate missing, open or invalid records and check actual charges with the provider.
 
-- Verify the assigned starting frames and required shot count for each mode. Default `STUDIO_WAN_STEPS=4`, with 6 reserved for comparisons. Inspect native frames 0, 32 and 64 of each 65-frame clip at 16 fps. Require every dimension ≥8.5 and all booleans. Allow four motion redraws per batch, at most two per shot. Each still has two separate redraws.
+- Verify the assigned starting frames and required shot count for each mode. Default `STUDIO_WAN_STEPS=4`, with 6 reserved for comparisons. Inspect native frames 0, 24 and 48 of each 49-frame clip at 16 fps. Require every dimension ≥8.5 and all booleans. Allow four motion redraws per batch, at most two per shot. Each still has two separate redraws.
 - Check the overview and delivery details for the actual backend, motion shot count, review score, fallback reason and estimated cost allocation. Only `digital_24g_wan22` identifies reviewed motion. Fallback edits must pass every existing gate.
 - See the [deployment and acceptance guide](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) for Linux service isolation, license checks and power records. Offline tests cannot confirm live ComfyUI output or automatic shutdown.
 
@@ -185,7 +185,7 @@ python -m content_platform.studio.cli serve
 
 ## Legacy toolkit reference
 
-The following general utilities, channel tables, onboarding and overnight examples provide historical context. Some publishing modes are obsolete. Use the 11-account table and operations guide above for Studio v5.2.3. Never invoke legacy publishing or upload scripts from Studio.
+The following general utilities, channel tables, onboarding and overnight examples provide historical context. Some publishing modes are obsolete. Use the 11-account table and operations guide above for Studio v5.2.4. Never invoke legacy publishing or upload scripts from Studio.
 
 ## What It Solves
 

@@ -16,14 +16,18 @@ from .runtime import assert_in_workspace, atomic_write_bytes
 
 _DIMENSIONS = ("anatomy", "action", "continuity")
 _CRITERIA = ("natural_anatomy", "matches_action", "consistent_identity")
+_SAMPLE_STEP = (WAN_FRAMES - 1) // 8
+_UNIFORM = range(0, WAN_FRAMES, _SAMPLE_STEP)
+_PRIMARY = _UNIFORM[::4]
 _INSTRUCTION = (
     "This is a left-to-right contact sheet of the actual FIRST, MIDDLE, LAST frames of one action clip. "
-    "These are always frames 0, 32 and 64 at 16 fps (0, 2, 4 seconds). Inspect the visible pose, "
+    "These are always frames 0, 24 and 48 at 16 fps (0, 1.5, 3 seconds). Inspect the visible pose, "
     "prop and displacement at each instant. Use only the frozen main action as the motion target. "
     "Check for extra limbs or fingers, distorted faces, broken joints and unstable shapes. "
     "Score action on physical execution. Frame 0 must show the exact starting pose and prop placement. "
-    "Frame 32 must show clear intermediate displacement toward the target relative to the set. "
-    "Frame 64 must show a stable final pose at the specified destination. Reject visible reversal, return, "
+    "Frame 24 must show clear intermediate displacement toward the target relative to the set. "
+    "Frame 48 must show a stable final pose at the specified destination. For surface moves verify "
+    "visible contact and a supported stop. Reject visible reversal, return, "
     "drift, deformation or a camera move over a frozen subject. Do not infer unseen motion. "
     "Require agreement with the spoken physical gesture and object. Remotion adds charts, text and "
     "software interfaces later. Do not score their absence in the live-action plate against the action. "
@@ -61,11 +65,11 @@ def _frames(path):
     w, h = stream["width"], stream["height"]
     if probe.stderr or not wan_stream(stream, (w, h)):
         raise ValueError("motion_format")
-    indices, uniform = [0, 32, 64], list(range(0, WAN_FRAMES, 8))
-    # Use every eighth frame for diagnostic checks. Never substitute them for a failed primary frame.
+    indices, uniform = list(_PRIMARY), list(_UNIFORM)
+    # Use all nine evenly spaced samples for diagnostic checks. Never substitute them for a failed primary frame.
     result = subprocess.run(
         ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-threads", "1", *source,
-         "-vf", "select='not(mod(n,8))'", "-fps_mode", "passthrough", "-frames:v", str(len(uniform)),
+         "-vf", f"select='not(mod(n,{_SAMPLE_STEP}))'", "-fps_mode", "passthrough", "-frames:v", str(len(uniform)),
          "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
         capture_output=True, check=True, timeout=45)
     stride = w * h * 3
@@ -152,9 +156,9 @@ def verified_motion(proof):
     """An average alone never substitutes for the three actual observations."""
     return (proof.get("passed") is True and proof.get("model") == poster._MODEL
             and proof.get("score") == _score(proof["dimensions"]) and _qualifies(proof)
-            and proof.get("indices") == [0, 32, 64] and proof.get("fps") == WAN_FPS
+            and proof.get("indices") == list(_PRIMARY) and proof.get("fps") == WAN_FPS
             and proof.get("frames") == WAN_FRAMES and proof.get("duration_s") == WAN_FRAMES / WAN_FPS
-            and proof.get("uniform_indices") == list(range(0, WAN_FRAMES, 8))
+            and proof.get("uniform_indices") == list(_UNIFORM)
             and len(proof.get("uniform_delta", [])) == 8
             and all(re.fullmatch("[a-f0-9]{64}", proof.get(k, "")) for k in (
                 "sha256", "strip_sha256", "scene_sha256")))

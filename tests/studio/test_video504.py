@@ -32,8 +32,8 @@ def archive_proof(platform, root, files, recipe):
             width=832 if platform == "bilibili" else 480, height=480 if platform == "bilibili" else 832,
             consistent_identity=True, natural_anatomy=True, matches_action=True,
             dimensions=dict(anatomy=9, action=9, continuity=9), start_pose_verified=True,
-            indices=[0, 32, 64], fps=16, frames=65, duration_s=65/16, uniform_delta=[2]*8,
-            uniform_indices=list(range(0, 65, 8)), start_frame_sha256="f"*64, sha256=str(i)*64,
+            indices=[0, 24, 48], fps=16, frames=49, duration_s=49/16, uniform_delta=[2]*8,
+            uniform_indices=list(range(0, 49, 6)), start_frame_sha256="f"*64, sha256=str(i)*64,
             scene_sha256="e"*64, strip=name, strip_sha256=video.digest(files[name]))]
     evidence.write_text(json.dumps(dict(platform=platform, visual_recipe=recipe, qc=qc, **checks,
                                         scene_manifest=dict(scenes=rows),

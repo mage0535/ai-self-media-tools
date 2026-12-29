@@ -18,6 +18,9 @@ from .recipes import TEMPLATES, resolve_recipe
 from .runtime import atomic_write_text
 
 FPS = 24
+# The last sample starts at 3 s, but its display interval ends at 49/16 s.
+# Match fps=24:round=up for both the sample and the exclusive window end.
+_ACTION_TAIL = math.ceil((WAN_FRAMES - 1) * FPS / WAN_FPS)
 _ACTION_FRAMES = math.ceil(WAN_FRAMES * FPS / WAN_FPS)
 OUTRO_SECONDS = 2.75
 QR_SIDE = 640
@@ -424,7 +427,7 @@ def motion_window(scene, recipe, index):
         local = scene["speech_start"] - scene["start_s"] + centre * (scene["speech_end"] - scene["speech_start"])
         offset = max(first, min(last, round(local * FPS - _ACTION_FRAMES/2)))
     return {"start_frame": offset, "frames": _ACTION_FRAMES, "fps": FPS,
-            "tail_frame": offset + (WAN_FRAMES - 1) * FPS // WAN_FPS}
+            "tail_frame": offset + _ACTION_TAIL}
 
 
 def _fit_action(width, height):

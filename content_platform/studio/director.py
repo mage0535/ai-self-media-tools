@@ -109,7 +109,7 @@ def instructions(platform: str, *, embedded_anchor: bool = False) -> str:
         anchor += ("Give each scene a motion object with prop_id (one concrete lowercase English noun or "
                    "snake_case noun phrase with alphabetic segments), action (one of " + ", ".join(_VERBS) + "), start_state and end_state "
                    "(two distinct stationary locations, each a short English noun phrase, such as "
-                   "the left edge of the desk, shoulder height, the far shelf or the center of the table). "
+                   "the left side of the desk or the right side of the desk). "
                    "Of the visual fields, only motion.action contains a movement verb. The director adds "
                    "the prop and initial position to the still, then connects the locations with from and to. ")
         anchor += (
@@ -120,9 +120,11 @@ def instructions(platform: str, *, embedded_anchor: bool = False) -> str:
             "Exclude open books, pages, paper sheets, documents, contracts, reports, receipts, newspapers, "
             "magazines, whiteboards, printed cards, illuminated displays and front-facing live screens "
             "from every visual field. Put exact document comparisons in Remotion. "
-            "For the opening and penultimate shots use a large object such as a closed_plain_folder. "
-            "Exclude mice, pens and other tiny props. Prefer a single smooth lift from desk to chest height. "
-            "Keep both endpoints in frame and far apart. Move in one direction and hold at the destination. "
+            "For the opening and penultimate shots prefer a large plain_box. Exclude mice and pens. "
+            "Choose slide, push, move, pull, drag, shift, turn or rotate. Keep the object supported, "
+            "never lifted or held aloft. Name the supporting surface explicitly in both positions. "
+            "Keep the entire route in frame. Prefer a broad one-way slide between two zones of one desk "
+            "or floor, finishing at a stable stop. "
             "For the opening and penultimate scenes, speak the prop and motion together in one short clause "
             "as a practical part of the topic. Keep that object consistent across the narration and motion. ")
         anchor += ("Use the same responsible adult owner and animal throughout, with the owner handling the prop. "
@@ -135,7 +137,7 @@ def instructions(platform: str, *, embedded_anchor: bool = False) -> str:
         f"{anchor}Use ONE large visible physical movement "
         "from the initial pose to a specific, stable target. Show a distinct halfway state, no extra gestures, "
         "blinking or camera moves. "
-        "The first and penultimate scenes each need at least four seconds of narration for a full movement. "
+        "The first and penultimate scenes each need at least 3.0625 seconds of narration for one three-second movement. "
         + ("" if embedded_anchor else "In prompt describe the initial still pose and concrete prop in English. "
            "Repeat that prop in one English action sentence with a visible verb. ")
         + "Use the provided cast and location without restating appearance. "
@@ -345,9 +347,12 @@ def _conflicting_placement(pose, noun, start, end):
     source, target = _position(start), _position(end)
     surfaces = {"floor", "desk", "shelf", "chair", "table"}
     for location in re.findall(placed, pose):
-        stated = _position(re.split(r" (?:with|and|as|while|lit|underneath) ", location, maxsplit=1)[0])
+        location = re.split(r" (?:with|and|as|while|lit|underneath) ", location, maxsplit=1)[0]
+        stated = _position(location)
         if not stated or stated == source:
             continue
+        if _SUSPENDED.search(location) and _SUPPORT.search(start) and not _SUSPENDED.search(start):
+            return True
         if stated == target or (stated[-1] != source[-1] and {stated[-1], source[-1]} <= surfaces):
             return True
         for first, other in (("left", "right"), ("above", "below"), ("inside", "outside")):
@@ -516,6 +521,54 @@ def _require_large_prop(scene, index):
         raise StoryboardError("invalid_motion", f"scenes[{index}].{field}", "use_large_motion_prop")
 
 
+_SUPPORT = re.compile(
+    r"\b(?:desk|desktop|table|tabletop|counter|countertop|worktop|workbench|bench|floor|ground|"
+    r"mat|rug|carpet|tray|shelf|board|platform|pavement|path|sand|grass|sofa|bed|cushion|seat)\b", re.I)
+_SUSPENDED = re.compile(
+    r"\b(?:air|midair|above|over|aloft|off|hover\w*|suspend\w*|float\w*|height|level|"
+    r"shoulders?|chest|waist|face|eye|hands?(?![ -](?:side|edge|corner|end)\b)|head|lap|upright|vertical|upwards?)\b", re.I)
+_SURFACE_ACTIONS = {"slide", "push", "move", "pull", "drag", "shift", "turn", "rotate"}
+
+
+def _support_plane(position):
+    """A surface named only as a nearby landmark is not supporting the prop."""
+    position = position.lower().replace("-", " ")
+    contact = _SUPPORT.search(position)
+    if not contact or _SUSPENDED.search(position):
+        return None
+    if re.search(r"\b(?:beyond|past|beside|outside|near(?! (?:side|corner|edge|end)\b)|next to|behind|under|below|beneath|"
+                 r"in front of|away from|alongside|between|without)\b", position[:contact.start()]):
+        return None
+    surface = contact.group()
+    if surface in {"floor", "ground", "rug", "carpet", "pavement", "path", "grass", "sand"}:
+        return "floor"
+    if surface in {"desk", "desktop", "table", "tabletop", "countertop", "counter", "worktop", "workbench"}:
+        return "table"
+    return surface
+
+
+def _require_supported_motion(scene, index):
+    """A desktop in the starting pose is not evidence of a supported destination."""
+    _require_large_prop(scene, index)
+    motion = scene.get("motion")
+    if motion:
+        plane = _support_plane(motion["start_state"])
+        if plane and motion["action"] in _SURFACE_ACTIONS and plane == _support_plane(motion["end_state"]):
+            return
+        field = "motion"
+    else:
+        # House directions can also show a grounded actor or a fixed mechanism.
+        action = scene["action"]
+        destination = re.split(r"\b(?:across|onto|to)\b", action, flags=re.I)[-1]
+        if (not re.search(r"\b(?:lift|hoist|raise|toss|throw|hold|carrie|carry|pick up)\w*\b", action, re.I)
+                and not _SUSPENDED.search(action)
+                and (_support_plane(destination) or re.search(
+                    r"\b(?:steps|walks|turns toward|opens the backpack pocket)\b", action, re.I))):
+            return
+        field = "action"
+    raise StoryboardError("invalid_motion", f"scenes[{index}].{field}", "require_supported_stop")
+
+
 def _act(index, size):
     return {0: "hook", 1: "pain", size - 2: "payoff", size - 1: "cta"}.get(index, "solution")
 
@@ -554,21 +607,24 @@ def _direction(scene: dict, act: str, bible: dict, index: int) -> dict:
         if not _ACTION.search(action) or not shared:
             raise StoryboardError("motion_not_grounded", prefix + ".action", "repeat_prop_and_use_visible_verb")
     if act in ("hook", "payoff"):
-        _require_large_prop(scene, index)
+        _require_supported_motion(scene, index)
     scale = _CAMERA[act]
     actor = ", ".join(f"{v} years old" if k == "age" else v for k, v in bible["character"].items())
+    framing = ("Show the whole object and clear travel space to the opposite side on the same surface. "
+               if act in ("hook", "payoff") and scene.get("motion") else "")
     keyframe = (
         f"{scale}. {actor}. {pose.rstrip('.')}. {bible['setting']}, {bible['lighting']}, "
         f"{bible['palette']}. {bible['camera']}. {bible['style']}. "
-        "Keep the subject in the middle third and the lower quarter clear. Blank surfaces, no typography."
+        f"Keep the subject in the middle third and the lower quarter clear. {framing}Blank surfaces, no typography."
     )
     beat = "Show clear displacement within the first three seconds. " if act == "hook" else ""
     motion = (
         f"Frame 0: {pose.rstrip('.')}. One clear action: {action.rstrip('.')}. "
-        "Move in one direction only, slowly and steadily throughout the 4-second clip, reaching the "
+        "Keep continuous contact with the supporting surface. Move in one direction only, "
+        "slowly and steadily for the first 2.5 seconds of this 3-second clip, reaching the "
         "final resting position and holding completely still without returning or reversing. "
-        "Frame 32: halfway through that same movement, visibly displaced from the start. "
-        "Frame 64: the target pose is fully visible and steady for the final half second. "
+        "Frame 24: halfway through that same movement, visibly displaced from the start. "
+        "Frame 48: the target pose is fully visible and steady for the final half second. "
         f"{beat}Camera locked. Preserve the same subject, setting and anatomy. Smooth continuous motion at 16 fps."
     )
     return dict(scene, act=act, i2v=act in {"hook", "payoff"},
@@ -599,7 +655,7 @@ def for_render(story, platform, mode):
     for index, scene in enumerate(scenes):
         scene["i2v"] = index in indices
         if scene["i2v"]:
-            _require_large_prop(scene, index)
+            _require_supported_motion(scene, index)
         if scene.get("motion"):
             check_prop_cue(scene["motion"], scene["narration"], index, required=index in indices)
         if any(requires_vector(x) for x in (scene.get("prompt"), scene.get("prop"),

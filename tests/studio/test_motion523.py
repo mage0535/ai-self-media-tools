@@ -1,4 +1,4 @@
-"""Offline regressions for the physical four-second clip and its review contract."""
+"""Offline regressions for the physical three-second clip and its review contract."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -21,9 +21,9 @@ class Motion523Tests(TestCase):
                     row = plan["scenes"][index]
                     original = row.copy()
                     row.update(prompt="Seated presenter in soft daylight",
-                               motion=dict(prop_id=prop, action="lift", start_state="the desk",
-                                           end_state="shoulder height"),
-                               narration=["Lost a cable? Lift ", "the " + prop.replace("_", " "),
+                               motion=dict(prop_id=prop, action="slide", start_state="the desk",
+                                           end_state="the right side of the desk"),
+                               narration=["Lost a cable? Slide ", "the " + prop.replace("_", " "),
                                           " to check underneath."])
                     issues, _ = cinema_script._inspect(plan, "youtube_shorts", True, True, False)
                     plan["scenes"][index] = original
@@ -52,32 +52,32 @@ class Motion523Tests(TestCase):
         pose = "A seated presenter in soft daylight"
         for prop in ("closed_laptop", "ceramic_mug", "closed_plain_folder", "water_bottle", "plain_box"):
             with self.subTest(prop=prop):
-                motion = dict(prop_id=prop, action="lift", start_state="the tabletop", end_state="shoulder height")
+                motion = dict(prop_id=prop, action="slide", start_state="the tabletop", end_state="the right side of the desk")
                 _, action, issues = director.compile_motion(motion, pose, platform, 0)
                 self.assertFalse(issues)
                 scene = dict(prompt=pose, action=action, motion=motion,
-                             narration="Lift the " + prop.replace("_", " "), anchor="Lift")
+                             narration="Slide the " + prop.replace("_", " "), anchor="Slide")
                 shot = director._direction(scene, "hook", director.bible_for(platform, ""), 0)
                 prompt = director.motion_for_part(shot, 0, 1)
                 self.assertIn(action, prompt)
-                self.assertIn("slowly and steadily throughout the 4-second clip", prompt)
+                self.assertIn("slowly and steadily for the first 2.5 seconds of this 3-second clip", prompt)
                 self.assertIn("reaching the final resting position and holding completely still "
                               "without returning or reversing", prompt)
-                self.assertLess(prompt.index("Frame 0:"), prompt.index("Frame 32:"))
-                self.assertLess(prompt.index("Frame 32:"), prompt.index("Frame 64:"))
+                self.assertLess(prompt.index("Frame 0:"), prompt.index("Frame 24:"))
+                self.assertLess(prompt.index("Frame 24:"), prompt.index("Frame 48:"))
 
     def test_physical_review_distinguishes_overlays_and_keeps_every_gate(self):
         root = Path(self.enterContext(TemporaryDirectory())).resolve()
         config = load_studio_config(workspace_dir=root, env={})
         clip = root / "clip.mp4"
         clip.write_bytes(b"fixture")
-        shot = dict(narration="Lift the mug. Check the chart.", motion_prompt="Lift the mug to shoulder height.")
-        with patch.object(motion_review, "_frames", return_value=(b"fixture", {"indices": [0, 32, 64]})), \
+        shot = dict(narration="Slide the mug. Check the chart.", motion_prompt="Slide the mug across the desk.")
+        with patch.object(motion_review, "_frames", return_value=(b"fixture", {"indices": [0, 24, 48]})), \
                 patch.object(poster, "_visual", return_value=accepted()) as vision:
             self.assertTrue(motion_review.review_motion(config, clip, shot)["passed"])
             instruction, context = vision.call_args.args[-2:]
             self.assertIn(shot["motion_prompt"], context)
-            for term in ("0", "32", "64", "remotion"):
+            for term in ("0", "24", "48", "remotion"):
                 self.assertIn(term, instruction.casefold())
             self.assertRegex(instruction.casefold(), "revers|return")
             self.assertRegex(instruction.casefold(), "halfway|intermediate|midway")

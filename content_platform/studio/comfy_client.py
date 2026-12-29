@@ -36,7 +36,7 @@ _READ_FAILURES = {"comfy_transport_http_" + str(code) for code in _TRANSIENT_HTT
 }
 
 WAN_SIZE = (480, 832)
-WAN_FRAMES = 65
+WAN_FRAMES = 49
 WAN_FPS = 16
 
 

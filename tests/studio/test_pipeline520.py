@@ -33,8 +33,8 @@ class PipelineTests(TestCase):
 
     def frames(self, path):
         return b"sheet" + path.read_bytes(), dict(
-            indices=[0, 32, 64], frames=65, fps=16, width=480, height=832,
-            duration_s=65/16, uniform_indices=list(range(0, 65, 8)), uniform_delta=[2]*8)
+            indices=[0, 24, 48], frames=49, fps=16, width=480, height=832,
+            duration_s=49/16, uniform_indices=list(range(0, 49, 6)), uniform_delta=[2]*8)
 
     def rendered(self, kind, path):
         self.assertEqual(threading.get_ident(), self.owner)
@@ -125,7 +125,7 @@ class PipelineTests(TestCase):
                         dict(i2v_shots_count=True), dict(i2v_shots_count=2), dict(motion_mode=None)):
             self.assertFalse(gates._motion_telemetry(dict(pack, **changes)))
         for change in (dict(passed=True, score=9), dict(dimensions=dict(anatomy=10, action=8, continuity=9)),
-                       dict(consistent_identity=False), dict(indices=[0, 31, 64]), dict(start_pose_verified=False)):
+                       dict(consistent_identity=False), dict(indices=[0, 23, 48]), dict(start_pose_verified=False)):
             tampered = copy.deepcopy(pack)
             proof = tampered["scenes"][0]["motion_reviews"][0]
             if change.keys() == {"passed", "score"}:

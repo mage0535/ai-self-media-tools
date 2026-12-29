@@ -130,8 +130,8 @@ class DirectorPlanTests(unittest.TestCase):
                 prompt = director.motion_for_part(shot, 0, 1)
                 self.assertEqual(prompt.count(shot["action"]), 1)
                 self.assertIn("Frame 0: " + shot["prompt"], prompt)
-                self.assertIn("Frame 32: halfway", prompt)
-                self.assertIn("Frame 64: the target pose", prompt)
+                self.assertIn("Frame 24: halfway", prompt)
+                self.assertIn("Frame 48: the target pose", prompt)
                 self.assertNotRegex(prompt, r"(?i)blink|ears|reflected light|handheld|pan |flutter")
         self.assertEqual(total, 14)
 
@@ -139,7 +139,7 @@ class DirectorPlanTests(unittest.TestCase):
         data = draft("youtube_shorts")
         data["scenes"][0].update(narration="Forgot your adapter? Check the small pocket.", anchor="adapter",
                                   prompt="the traveler beside an open case with a loose adapter",
-                                  action="The traveler lifts the adapter from the case")
+                                  action="The traveler slides the adapter across the desk")
         with patch.object(cinema_script, "StudioLLMClient") as client, tempfile.TemporaryDirectory() as folder:
             model = client.return_value
             model.complete.return_value = LLMResponse(json.dumps(data), "test", "fixture")
@@ -149,10 +149,10 @@ class DirectorPlanTests(unittest.TestCase):
                 cinema_script.plan(*args)
             cfg.pii_blocklist_file.write_text("confidential example", encoding="utf-8")
             film = cinema_script.plan(*args)
-            self.assertIn("lifts the adapter", film["scenes"][0]["motion_prompt"])
+            self.assertIn("slides the adapter", film["scenes"][0]["motion_prompt"])
             inputs = json.loads(model.complete.call_args.kwargs["user_prompt"])
             self.assertEqual(inputs["bible"], film["bible"])
             self.assertNotIn("empty pouch", film["scenes"][0]["motion_prompt"])
-            cfg.pii_blocklist_file.write_text("lifts the adapter", encoding="utf-8")
+            cfg.pii_blocklist_file.write_text("slides the adapter", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "visual_prompt_rejected"):
                 cinema_script.plan(*args)

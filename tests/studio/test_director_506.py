@@ -11,13 +11,13 @@ from content_platform.studio.config import load_studio_config
 
 class Director506Tests(TestCase):
     platform = "youtube_shorts"
-    spec = dict(prop_id="cable_pouch", action="lift", start_state="on desk", end_state="shoulder height")
+    spec = dict(prop_id="cable_pouch", action="slide", start_state="on desk", end_state="the far side of the desk")
 
-    def shot(self, pose, **changes):
+    def shot(self, pose, act="hook", **changes):
         motion, action, errors = director.compile_motion(dict(self.spec, **changes), pose, self.platform, 0)
         self.assertFalse(errors)
-        scene = dict(scene=1, prompt=pose, action=action, motion=motion, narration="Lift the pouch.", anchor="pouch")
-        return director._direction(scene, "hook", director.bible_for(self.platform, ""), 0)
+        scene = dict(scene=1, prompt=pose, action=action, motion=motion, narration="Slide the pouch.", anchor="pouch")
+        return director._direction(scene, act, director.bible_for(self.platform, ""), 0)
 
     def test_planner_receives_positive_composition_but_validator_still_rejects_negatives(self):
         for platform in ("shipinhao", "kuaishou"):
@@ -55,10 +55,10 @@ class Director506Tests(TestCase):
                 shot = self.shot(pose)
                 frame = shot["keyframe_prompt"]
                 self.assertIn("the cable pouch on desk", frame)
-                self.assertNotIn("shoulder height", frame)
+                self.assertNotIn("far side of the desk", frame)
                 self.assertEqual(shot["motion_prompt"].count(shot["action"]), 1)
-                self.assertIn("Frame 32:", shot["motion_prompt"])
-                self.assertIn("Frame 64:", shot["motion_prompt"])
+                self.assertIn("Frame 24:", shot["motion_prompt"])
+                self.assertIn("Frame 48:", shot["motion_prompt"])
         with TemporaryDirectory() as folder:
             root = Path(folder).resolve()
             cfg = load_studio_config(workspace_dir=folder, env={})
@@ -94,12 +94,12 @@ class Director506Tests(TestCase):
 
     def test_modifier_is_not_an_extra_gesture(self):
         shot = self.shot("A close-up of the presenter's hands", prop_id="cutting_board",
-                         start_state="on the lower shelf")
+                         start_state="on the lower shelf", end_state="the right side of the lower shelf")
         self.assertIn("cutting board on the lower shelf", shot["keyframe_prompt"])
-        shot = self.shot("A close-up of the countertop", prop_id="rolling_pin", start_state="on a cutting board")
+        shot = self.shot("A close-up of the countertop", prop_id="rolling_pin", start_state="on a cutting board", end_state="the far side of the cutting board")
         self.assertIn("rolling pin on a cutting board", shot["keyframe_prompt"])
         for composition in ("A bowl and rolling pin on a cutting board", "A bowl and cutting board in soft light"):
-            self.shot(composition, prop_id="bowl", start_state="on a cutting board")
+            self.shot(composition, prop_id="bowl", start_state="on a cutting board", end_state="the far side of the cutting board")
         with self.assertRaisesRegex(director.StoryboardError, "single_motion"):
             self.shot("A woman holding a bowl and rolling a pin", prop_id="bowl")
 
@@ -108,7 +108,7 @@ class Director506Tests(TestCase):
         for location in ("the open floor", "the bag opening", "open palm", "in the open hand", "beside an open box",
                          "the top of the stack", "close to the chest", "a stack of towels"):
             with self.subTest(location=location):
-                shot = self.shot(pose, start_state=location)
+                shot = self.shot(pose, act="pain", start_state=location)
                 self.assertIn(location, shot["keyframe_prompt"])
                 self.assertIn(location, shot["action"])
         for command in ("opening the bag", "the bag opening then push", "open the floor", "open the box", "close the drawer", "stack the towels", "open palm then turn",

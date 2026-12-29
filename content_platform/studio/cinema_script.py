@@ -46,7 +46,7 @@ _BRIEFS = {
         "bilibili", "谁不能直接进场？", "拿一张活动通知考考 AI", ["生活实验", "阅读技巧", "AI助手"], [
             ("会白跑一趟吗", "有票就能进场吗？AI 说带上票就行，你敢直接出门吗？拿两块木片当票。假如票是朋友转的，通知里又刚好有一行小字，专门写给接收转赠票的人呢？",
              "the host holding two plain wooden tokens low on the table beside a tall model gate",
-             "能进场", "The host raises both wooden tokens from table level to the gate"),
+             "能进场", "The host slides both wooden tokens to the gate on the table"),
             ("写张模拟通知", "两个人拿着同一场活动的票，却不能走同一个门。拿张便签，跟我写一份模拟通知。周六下午两点开场，请带电子票从南门入场。另起一行，写上转赠票须先到北门换纸票。最后再加一句，场内禁止饮食。",
              "the host beside two wooden tokens on a tray between two miniature gates",
              "不能走同一个门", "The host slides one token from the tray toward the far gate"),
@@ -55,19 +55,19 @@ _BRIEFS = {
              "拿两张票", "The host separates the two tokens to opposite sides of the table"),
             ("换个人再读", "第一张是自己买的，直接从南门进。第二张是朋友转的，得先去北门。看，时间和地点看着都对，少了转赠这个条件，第二个人就得多跑一趟。",
              "the host beside two plain wooden tokens on a tabletop model with two gates",
-             "第一张", "The host moves one token from the near gate to the far gate"),
+             "第一张", "The host moves one token from the near gate to the far gate on the table"),
             ("把条件问出来", "咱们换个问法。请分别告诉我，自己买票和接收转赠票的人，第一站去哪儿？把对应原句贴在旁边。现在一对，一人直接进场，另一人先去换票，总算不用白跑了。要是没写北门几点开始换票，就说通知没写。",
              "the host with a blue wooden token near a miniature gate and a plain wooden bowl",
-             "先去换票", "The host places the blue token into the bowl"),
+             "先去换票", "The host slides the blue token to the bowl on the table"),
             ("拿原话核对", "回到原文，圈出转赠和须先，再逐字核对。要是第一遍它就答对了，也把那句原话找出来。你还会拿哪条规定来考它？弹幕出个题，觉得有用就来个三连。",
              "the host with a blue pointer over two wooden tokens",
              "圈出", "The host traces a circle around both tokens with the blue pointer"),
         ]),
     ACCOUNT_SEEDS["douyin_ai"][0]: (
         "douyin_ai", "周报别抢跑", "三个动作词，分清进度", ["周报", "办公技巧", "AI助手"], [
-            ("谁说做完了", "项目真完成了？初稿刚发出去，AI 就在周报里写项目完成了。拿起一块积木代表一张便签。",
+            ("谁说做完了", "项目真完成了？初稿刚发出去，AI 就在周报里写项目完成了。推开一块积木代表一张便签。",
              "the seated presenter with three plain wooden blocks on a desk",
-             "完成了", "The presenter lifts one wooden block from the desk to eye level"),
+             "完成了", "The presenter pushes one wooden block to the right side of the desk"),
             ("先圈动词", "看这三张。第一张，海报已交付。第二张，文案还在改。第三张，问了场地，等回复。",
              "the presenter with a plain pen above three colored blocks",
              "三张", "The presenter moves the pen from the first block to the last block"),
@@ -103,7 +103,7 @@ _BRIEFS = {
         "shipinhao", "改了三次，几点见", "找出最后一句明确答复", ["群消息", "办公技巧", "AI助手"], [
             ("最晚一条算数吗", "到底几点见？群里改了三次时间。最后一句有人问，四点行吗，你会直接把日历改到四点吗？",
              "the worker seated beside a clear hourglass with white sand on the desk",
-             "到底几点见", "The worker lifts the hourglass from the desk to chest height"),
+             "到底几点见", "The worker pushes the hourglass to the center of the desk"),
             ("只摘关键几句", "看个虚构的例子。小组碰头原定两点，负责人先改成两点半，接着改到三点，最后明确说，定在三点半。",
              "the worker beside a clear hourglass and three plain wooden discs",
              "三点半", "The worker moves the final disc toward the hourglass"),
@@ -137,9 +137,9 @@ _BRIEFS = {
         ]),
     ACCOUNT_SEEDS["youtube_shorts"][0]: (
         "youtube_shorts", "What Did You Forget?", "A photo packing list with one blind spot", ["PackingTips", "Travel", "EverydayAI"], [
-            ("Where is the cable?", "Forgotten the cable? Lift the cable pouch and check inside it before you zip up your bag.",
-             "the traveler bent over an open backpack with an empty cable pouch resting between two loose chargers",
-             "Forgotten the cable", "The traveler lifts the empty cable pouch to shoulder height"),
+            ("Where is the cable?", "Forgotten the cable? Slide the cable pouch and check inside it before you zip up your bag.",
+             "the traveler bent over an open backpack with an empty cable pouch on the desk between two loose chargers",
+             "Forgotten the cable", "The traveler slides the empty cable pouch to the right side of the desk"),
             ("One clear photo", "See how easily things hide under a blue towel. Lift the towel first, then spread out your gear and take a clear photo of everything.",
              "the traveler beside headphones partly hidden under a folded blue towel",
              "Lift the towel", "The traveler lifts the towel above the headphones"),
@@ -540,7 +540,7 @@ def _inspect(data, platform, english, strict, comparison, budget=None):
                     raise director.StoryboardError("invalid_motion", prefix + ".motion", "expected_object")
             except director.StoryboardError as exc:
                 errors.append(exc)
-                if exc.reason == "use_large_motion_prop" and motion:
+                if exc.reason in ("use_large_motion_prop", "require_supported_stop") and motion:
                     errors.append(director.StoryboardError("physical_cue_mismatch", prefix + ".narration",
                                                            "match_new_prop"))
             for field in seen:
@@ -568,15 +568,16 @@ _REPAIR_NOTES = {
     "raise_card_without_sliding": "The presenter lifts the sorted card. Describe the visible order of the bars.",
     "compare_visible_heights": "Compare heights only on this wordless physical card. No visible numeric labels.",
     "include_vet_disclaimer": "末场口播同时保留具体问句和安全提示，提示须明确包含执业兽医。",
-    "choose_single_supported_action": "Only one of: " + ", ".join(director._VERBS) + ". Prefer slide, lift or move.",
+    "choose_single_supported_action": "Only one of: " + ", ".join(director._VERBS) + ". Prefer slide, push or move.",
     "use_still_initial_pose": "Give a stationary natural posture and lighting only.",
     "remove_camera_from_motion": "Keep only a physical prop or a stationary location. The director sets framing.",
     "match_spoken_gesture": "Match the frozen motion. Say the action and its actual object in ONE clause, in the spoken language. Retain this topic, pace and hook.",
     "remove_print_or_display": "Describe natural posture and light only; leave props to motion and documents to the vector layer.",
     "use_unmarked_physical_prop": "Use an unmarked physical object matching the line, e.g. closed_plain_folder for sorting, or a stationary zone without paper or devices.",
     "use_large_motion_prop": "Choose a large blank prop such as closed_plain_folder, ceramic_mug or plain_box for a single broad movement.",
+    "require_supported_stop": "Slide a large object from the left side of the desk to the right side of the desk. Name the physical surface explicitly. Keep contact throughout.",
     "match_new_prop": "Say the new object and its action together in one clause. Keep the hook, topic and pace.",
-    "keep_safe_face_visible": "Slide or lift the closed object, keeping its approved surface visible throughout.",
+    "keep_safe_face_visible": "Slide the closed object, keeping its approved surface visible throughout.",
     "use_eye_level_pose": "Remove camera directions. Use broad natural posture and light, e.g. a seated presenter in soft daylight.",
     "concrete_english_noun_required": "Use a short concrete lowercase noun, such as pouch or cable.",
     "name_ai_in_solution": "Missing AI in third spoken line. Say AI explicitly while explaining the solution.",
@@ -740,19 +741,19 @@ def revalidate(config, platform, topic, spec, story):
 # Samples illustrate the account's actual per-scene cadence. They are never used as fallback speech.
 _ZH_CADENCE = {
     "bilibili": ("每场三句，给出操作、具体例子和判断依据",
-                 ["清单总有遗漏吗？拿起", "收纳袋", "，按设备顺序逐一核对充电线和转接头。再把抽屉里容易漏掉的小配件单独拎出来，看看清单里有没有列全。"]),
+                 ["清单总有遗漏吗？推开", "收纳袋", "，按设备顺序逐一核对充电线和转接头。再把抽屉里容易漏掉的小配件单独拎出来，看看清单里有没有列全。"]),
     "shipinhao": ("每场两至三句，讲明工作场景和核对方法",
-                  ["开会总忘带线吗？先拿起", "收纳袋", "，按电脑、投影仪和手机的顺序逐根检查，别忘了确认两头的接口都能对上。"]),
+                  ["开会总忘带线吗？先推开", "收纳袋", "，按电脑、投影仪和手机的顺序逐根检查，别忘了确认两头的接口都能对上。"]),
     "kuaishou": ("每场两句，说明手上怎么做、怎么确认",
-                 ["充电线接不上吗？先拿起", "收纳袋", "，把线头和手机接口挨个比对，别光看颜色。"]),
+                 ["充电线接不上吗？先推开", "收纳袋", "，把线头和手机接口挨个比对，别光看颜色。"]),
     "douyin_ai": ("每场两句，讲明具体操作与核对要点",
-                  ["电脑开会没电吗？拿起", "收纳袋", "，对照电脑和手机的接口收好线材，再核对好电源插头。"]),
+                  ["电脑开会没电吗？推开", "收纳袋", "，对照电脑和手机的接口收好线材，再核对好电源插头。"]),
     "douyin_pet": ("每场两句，说明安全做法和可观察的反应",
                    ["猫咪想躲开吗？先把", "柔软的垫子", "移到安静角落，让它自己决定要不要靠近。"]),
 }
 
 
-_EN_EXAMPLE = ["Lost a cable? Lift ", "the pouch", " and match each cord to a device."]
+_EN_EXAMPLE = ["Lost a cable? Slide ", "the pouch", " and match each cord to a device."]
 
 
 def _example_text(text):
@@ -761,6 +762,9 @@ def _example_text(text):
 
 _EXAMPLE_LINES = tuple(_example_text("".join(sample)) for sample in
                        [_EN_EXAMPLE, *(row[1] for row in _ZH_CADENCE.values())])
+# Old examples must still be rejected when a previous draft is revalidated.
+_EXAMPLE_LINES += tuple(line.replace("slidethepouch", "liftthepouch").replace("推开收纳袋", "拿起收纳袋")
+                        for line in _EXAMPLE_LINES if "slidethepouch" in line or "推开收纳袋" in line)
 
 
 def _copied_example(line):
@@ -860,21 +864,20 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
                        "首场短问后继续展开例子，第三场说明解法，末场必须保留与本例相关的问句和问号。"
                        "逐场数完再输出。示范只用于参考篇幅与结构，内容请根据本次选题另写。")
         pose = "Seated presenter with relaxed shoulders in soft side light."
-        movement = dict(prop_id="pouch", action="lift", start_state="the tabletop", end_state="shoulder height")
         if platform == "douyin_pet":
             pose = "Kneeling owner beside a relaxed animal in warm daylight."
-            movement = dict(prop_id="cushion", action="slide", start_state="the rug", end_state="the quiet corner")
-        if platform != "douyin_pet":
+            movement = dict(prop_id="cushion", action="slide", start_state="the rug", end_state="the quiet corner of the rug")
+        else:
             # Avoid seeding unrelated packing instructions into office narratives.
             sample = ["short question and lead ", "physical cue", " practical check"] if english else [
                 "本题短问句和引入", "实物动作", "与本题有关的核验方法"]
-            movement = dict(prop_id="closed_plain_folder", action="lift", start_state="the desktop",
-                            end_state="chest height")
+            movement = dict(prop_id="plain_box", action="push", start_state="the left side of the desk",
+                            end_state="the right side of the desk")
         if not english:
             instructions += (
                 "首场和倒数第二场口播要说出实物和动作，把手势自然连到选题。动作与实物放在同一短句。"
-                "动态主道具禁用鼠标、笔等小物件。优先选合盖电脑、素面文件夹、陶瓷杯、水瓶或素面盒子。"
-                "例如「拿起文件夹」配 closed_plain_folder 和 lift，从桌面缓慢抬到胸前停住，不回移。宠物场景可用大垫子。"
+                "动态主道具禁用鼠标、笔等小物件。优先选醒目的素面盒子，其次是合盖电脑或合上的素面文件夹。"
+                "例如「推开盒子」配 plain_box 和 push，紧贴桌面从左向右推到停止位。禁止悬空举起。宠物场景可在地毯上推大垫子。"
                 "首场让手与实物同框，动作幅度明显，起终点分开。精准演示交给动画层。")
         example_fields = {"narration": sample}
         example = json.dumps({**example_fields, "prompt": pose, "motion": movement}, ensure_ascii=False)
@@ -892,7 +895,7 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
             "Each prompt is ONE concise positive English still composition of 8-15 words (10-360 characters). "
             "Describe broad natural posture and light only. Omit camera directions and precise hand or finger placement. "
             "Leave all surface details, objects, verbs and props out of prompt. They are supplied by the director. "
-            "For motion.action prefer lift, slide, push or move. Use the listed verbs exclusively. "
+            "For motion.action prefer slide, push or move. Use the listed verbs exclusively. "
             "The director assigns eye-level framing. Vary body posture and light across scenes. "
             "Give the prop a clear starting zone in motion.start_state. Never reuse a previous composition or movement. "
             "The renderer supplies all exclusions. Omit negative clauses entirely. "
@@ -903,7 +906,7 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
             f"Last scene checklist: {invitation}"
         )
         instructions += (
-            " Use a real everyday prop for the hook, e.g. a large blank box lifted from the desk, "
+            " Use a real everyday prop for the hook, e.g. a large blank box sliding across the desk, "
             "or a natural animal action on the pet channel. Make the movement itself support the spoken idea. "
             "Limit each still to a natural physical setup. Office screens, tables, charts, control positions, "
             "sorting and labels are solely drawn by a separate vector layer. Never use diagram cards, comparison "

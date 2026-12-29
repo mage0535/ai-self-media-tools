@@ -82,7 +82,9 @@ class Director502Tests(TestCase):
             with self.subTest(action=action), self.assertRaisesRegex(director.StoryboardError, error):
                 director._direction(dict(shot, action=action), "hook", bible, 0)
         for action in ("She lifts the cable pouch while wearing a jacket.", "She writes a note with a pen."):
-            director._direction(dict(shot, action=action), "hook", bible, 0)
+            director._direction(dict(shot, action=action), "pain", bible, 1)
+        director._direction(dict(shot, action="She slides the cable pouch across the desk while wearing a jacket."),
+                            "hook", bible, 0)
 
     def test_multiple_independent_actions_and_blinks_are_rejected(self):
         for change in (" and blinks", ". She checks the backpack.", " and turns the backpack"):

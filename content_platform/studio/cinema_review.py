@@ -142,11 +142,16 @@ def _visible_tail(master, source, scene, account):
     import io
     from fractions import Fraction
     from PIL import Image, ImageChops, ImageStat
-    from .cinema_render import FPS, _GRADES, _fit_action
+    from .cinema_render import FPS, _ACTION_FRAMES, _ACTION_TAIL, _GRADES, _fit_action
     from .comfy_client import WAN_FRAMES
 
     window = scene["motion_window"]
-    index = round(scene["start_s"] * FPS) + window["tail_frame"]
+    start = window["start_frame"]
+    body = round((scene["duration_s"] - scene.get("outro_duration_s", 0)) * FPS)
+    if (type(start) is not int or start < 0 or window["fps"] != FPS or window["frames"] != _ACTION_FRAMES
+            or window["tail_frame"] != start + _ACTION_TAIL or start + _ACTION_FRAMES > body):
+        raise ValueError("master_tail_timing")
+    index = round(scene["start_s"] * FPS) + start + _ACTION_TAIL
     # Regions inside each template's subject aperture, clear of caption and title bars.
     left, top, right, bottom = {
         "bilibili": (.37, .22, .90, .68), "douyin_pet": (.14, .22, .86, .56),

@@ -16,7 +16,7 @@ from content_platform.studio.playbooks import get_playbook
 
 class Pose521Tests(TestCase):
     platform = "douyin_ai"
-    motion = dict(prop_id="cup", action="lift", start_state="the desk", end_state="shoulder height")
+    motion = dict(prop_id="cup", action="slide", start_state="the desk", end_state="the far side of the desk")
     angles = ("camera looking straight down", "shooting directly up", "top-down", "TOP DOWN", "overhead", "bird's-eye", "bird’s eye", "flat-lay", "aerial", "worm's-eye",
               "flat–lay", "low angle", "view from directly above", "Dutch-angle")
 
@@ -24,8 +24,8 @@ class Pose521Tests(TestCase):
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
         self.cfg = load_studio_config(workspace_dir=self.root, env={"STUDIO_REQUIRE_WAN_MOTION": "true"})
         self.bible = director.bible_for(self.platform, "")
-        self.scene = dict(prompt="A seated presenter in soft daylight", narration="Lift the cup.", anchor="cup",
-                          action="The presenter lifts the cup from the desk to shoulder height", motion=self.motion)
+        self.scene = dict(prompt="A seated presenter in soft daylight", narration="Slide the cup.", anchor="cup",
+                          action="The presenter slides the cup from the desk to the far side of the desk", motion=self.motion)
 
     def test_conflicting_angles_rejected_before_compilation_or_legacy_direction(self):
         for angle in self.angles:
@@ -36,7 +36,7 @@ class Pose521Tests(TestCase):
                 self.assertIn(("scenes[0].prompt", "use_eye_level_pose"), [(e.field, e.reason) for e in issues])
                 with self.assertRaises(director.StoryboardError):
                     director.check_visual("prompt", pose, "scenes[0]")
-                legacy = dict(prompt=pose, action="The presenter lifts the cup", narration="Lift the cup.", anchor="cup")
+                legacy = dict(prompt=pose, action="The presenter lifts the cup", narration="Slide the cup.", anchor="cup")
                 with self.assertRaises(director.StoryboardError):
                     director._direction(legacy, "hook", self.bible, 0)
         for act in ("hook", "pain", "solution"):

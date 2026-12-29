@@ -21,10 +21,10 @@ def _plan():
     platform = "youtube_shorts"
     story = cinema_script.plan(None, platform, ACCOUNT_SEEDS[platform][0], get_playbook(platform), False, {})
     motions = [
-        ("cable_pouch", "hoist", "the desk", "shoulder height"),
+        ("cable_pouch", "slide", "the desk", "the far side of the desk"),
         ("towel", "lift", "the headphones", "the high shelf"),
         ("charger", "turn", "the left side", "the right side"),
-        ("zipper", "pull", "the far corner", "the near corner"),
+        ("zipper", "pull", "the far corner on the table", "the near corner on the table"),
         ("cables", "slide", "the floor", "the travel pouch"),
     ]
     for scene, (prop, action, start, end) in zip(story["scenes"], motions, strict=True):
@@ -131,7 +131,7 @@ class Content505Tests(TestCase):
         self.assertNotIn("secretvalue", json.dumps(issues) + str(emit.call_args_list) + str(llm.call_args))
         self.assertEqual(story["scenes"][1]["headline"], expected["scenes"][1]["headline"])
         self.assertEqual(story["scenes"][3]["motion"], expected["scenes"][3]["motion"])
-        self.assertIn("hoists the cable pouch", story["scenes"][0]["action"])
+        self.assertIn("slides the cable pouch", story["scenes"][0]["action"])
         self.assertTrue(story["scenes"][0]["prompt"].startswith("The traveler's"))
         self.assertEqual(sum(s["i2v"] for s in story["scenes"]), 2)
         director.validate(story, self.platform)
