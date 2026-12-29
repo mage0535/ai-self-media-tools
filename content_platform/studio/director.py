@@ -696,7 +696,21 @@ def _direction(scene: dict, act: str, bible: dict, index: int) -> dict:
         f"{bible['palette']}. {bible['camera']}. {bible['style']}. "
         f"Keep the subject in the middle third and the lower quarter clear. {framing}Blank surfaces, no typography."
     )
-    if subject:
+    if subject and scene["motion"]["prop_id"] == "person" and scene["motion"]["action"] == "turn_head":
+        # Keep the destination out of the first beat. Stating eye contact
+        # twice before and after the midpoint made the turn finish too early.
+        motion = (
+            f"Frame 0: {scene['motion']['start_state']}. Locked portrait, constant soft light. "
+            "The presenter watches something off to the left for a brief beat, then begins one "
+            "very slow, fluid head turn. Shoulders and torso stay still. "
+            "Frame 24: only halfway through the turn, nose still pointing diagonally left, "
+            "eyes open and still looking left. The head continues turning smoothly through the second half. "
+            "Only near the end, after 2.5 seconds, the face settles into the final pose. "
+            f"Frame 48: {scene['motion']['end_state']}. "
+            "Hold the final pose for the last half second without reversing. "
+            "Preserve facial identity, anatomy, clothing, exposure and background. Static camera, 16 fps."
+        )
+    elif subject:
         midpoint = ("Face in partial profile, halfway toward the lens"
                     if scene["motion"]["action"] == "turn_head" else "Distinct halfway pose")
         motion = (

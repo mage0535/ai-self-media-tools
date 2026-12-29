@@ -73,6 +73,10 @@ def _graph(kind, prompt, *, wide, seed, prefix, image="", negative_prompt="", pr
         if ((size["width"], size["height"]) != (WAN_SIZE[::-1] if wide else WAN_SIZE)
                 or size["length"] != WAN_FRAMES or graph["17"]["inputs"]["fps"] != WAN_FPS):
             raise ValueError("invalid_wan_template")
+        # The 16/4 temporal tiles restart the causal decoder every 12 frames,
+        # including frame 24. Decode all 13 temporal latents in one window.
+        # Keep spatial tiling for memory safety. This does not add output frames.
+        graph["9"]["inputs"]["temporal_size"] = 64
         # The low-noise expert continues the same schedule without adding new noise.
         steps = wan_steps(production=production)
         graph["8"]["inputs"].update(steps=steps, start_at_step=0, end_at_step=steps // 2)

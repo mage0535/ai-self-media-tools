@@ -37,6 +37,18 @@ class ComfyTests(unittest.TestCase):
     def client(self):
         return ComfyClient(self.cfg, deadline=time.monotonic() + 30)
 
+    def test_whole_take_decode_without_temporal_seams_or_extra_frames(self):
+        for wide in (True, False):
+            graph, _ = _graph("i2v_action_clip", "one turn", wide=wide, seed=9,
+                              prefix="shot", image="pose.png", production=True)
+            decoded = graph["9"]["inputs"]
+            self.assertEqual((decoded["tile_size"], decoded["overlap"]), (512, 64))
+            frames = graph["7"]["inputs"]["length"]
+            self.assertEqual(frames, 49)
+            self.assertGreaterEqual(decoded["temporal_size"] // 4, 1 + (frames - 1) // 4)
+            self.assertEqual(decoded["samples"], ["16", 0])
+            self.assertEqual(graph["17"]["inputs"]["images"], ["9", 0])
+
     def test_dual_experts_loras_reference_and_aspect(self):
         for wide in (False, True):
             for kind in ("t2i_keyframe", "t2i_poster", "i2v_action_clip"):

@@ -78,6 +78,34 @@ class SubjectReviewTests(TestCase):
                 vlm.return_value = dict(result, pose_matches=False, pose_reason="hand_position_mismatch")
                 self.assertFalse(director.check_start_pose(self.cfg, scene, path))
 
+    def test_turn_finishes_after_midpoint_and_redraw_keeps_the_frozen_brief(self):
+        pose = "Relaxed presenter in soft daylight near a window"
+        motion, action, errors = director.compile_motion(
+            dict(prop_id="person", action="turn_head"), pose, "douyin_ai", 0)
+        self.assertFalse(errors)
+        scene = director._direction(dict(prompt=pose, motion=motion, action=action,
+                                         narration="Check the source year.", anchor="source year"),
+                                    "hook", director.bible_for("douyin_ai", "Source year"), 0)
+        direction = scene["motion_prompt"]
+        initial, rest = direction.split("Frame 24:")
+        middle, end = rest.split("Frame 48:")
+        self.assertIn(motion["start_state"], initial)
+        self.assertNotIn("eye contact", initial + middle)
+        self.assertIn("diagonally left", middle)
+        self.assertIn(motion["end_state"], end)
+        src = self.root / "start.png"
+        src.write_bytes(b"fixture")
+        scene.update(start_frame_sha256=shoot._digest(src), start_pose_verified=True)
+        film = Mock(root=self.root, frames={0: src}, pack={"scenes": [scene], "aspect": "9:16"})
+        gpu = Mock()
+        for n in range(3):
+            shoot._attempt(gpu, film, 0, n, "Turn smoothly." if n else "", defer=True)
+        prompts = [c.args[0] for c in gpu.motion.call_args_list]
+        self.assertEqual(prompts[0], direction)
+        self.assertEqual(len(set(prompts)), 3)
+        self.assertTrue(all(direction in p and "Turn smoothly." in p for p in prompts[1:]))
+        self.assertEqual(scene["motion_prompt"], direction)
+
     def test_same_still_retry_and_subject_pose_rejection(self):
         scene = shot("person", "turn_head")
         gpu = Mock()

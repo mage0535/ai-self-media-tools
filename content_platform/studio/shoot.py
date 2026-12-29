@@ -94,6 +94,15 @@ def _attempt(gpu, film, index, number, feedback, *, event=None, defer=False):
     path = film.root / f"shot_{index+1:02d}_take_{number:02d}.mp4"
     direction = scene["motion_prompt"]
     if feedback:
+        motion = scene.get("motion") or {}
+        if motion.get("prop_id") == "person" and motion.get("action") == "turn_head":
+            # Emphasize the same intermediate pose on redraw. Neither this
+            # emphasis nor the reviewer's feedback changes the judging brief.
+            cue = ("Slow motion. A gradual turn, with half the rotation still to come at mid-shot. "
+                   if number == 1 else
+                   "Unhurried portrait. Linger in profile, eyes and nose angled left through the midpoint. "
+                   "Complete the remaining rotation late in the shot. ")
+            direction = cue + direction
         direction += " Correct this same action only: " + feedback
     def verify_source():
         if (scene.get("start_pose_verified") is not True or source.resolve() != source
