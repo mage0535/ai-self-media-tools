@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import threading
@@ -162,7 +163,7 @@ class StudioLLMClient:
             headers={"Content-Type": "application/json", "Authorization": f"Bearer {route['api_key']}"},
             method="POST",
             timeout=float(route.get("timeout") or 90),
-            allow_loopback=True,
+            allow_loopback=True, bound_stream=True,
         ).decode("utf-8", errors="replace")
         latency_ms = int((time.perf_counter() - started) * 1000)
 
@@ -194,7 +195,7 @@ class StudioLLMClient:
                 if failed:
                     res.fallback_from = ",".join(failed)
                 return res
-            except (urllib.error.URLError, TimeoutError, ValueError, KeyError, OSError) as exc:
+            except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ValueError, KeyError, OSError) as exc:
                 _LOG.warning("LLM route %s failed (%s)", route["model"], type(exc).__name__)
                 failed.append(f"{route['model']}({type(exc).__name__})")
                 with _BREAKER_LOCK:

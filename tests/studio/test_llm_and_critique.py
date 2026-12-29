@@ -23,6 +23,51 @@ class LLMAndCritiqueTests(unittest.TestCase):
     def tearDown(self) -> None:
         clear_llm_circuit_breakers()
 
+    def test_heartbeat_and_broken_chunks_switch_routes_without_partial_answers(self):
+        import time
+
+        hits = []
+        class Replies(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length", "0")))
+                hits.append(self.path.split("/")[1])
+                self.send_response(200)
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                if self.path.startswith("/broken"):
+                    self.wfile.write(b"8\r\nabc")
+                elif self.path.startswith("/slow"):
+                    try:
+                        for _ in range(60):
+                            self.wfile.write(b"1\r\n \r\n")
+                            self.wfile.flush()
+                            time.sleep(.03)
+                    except OSError:
+                        pass
+                else:
+                    raw = json.dumps(dict(choices=[dict(message=dict(content="complete"))])).encode()
+                    self.wfile.write(b"%x\r\n" % len(raw) + raw + b"\r\n0\r\n\r\n")
+
+        with ThreadingHTTPServer(("localhost", 0), Replies) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                base = f"http://localhost:{server.server_port}"
+                client = StudioLLMClient(load_studio_config(env={}))
+                client.routes = [dict(base_url=base + "/" + name, model=name, provider="primary",
+                                      api_key=name, timeout=.3) for name in ("broken", "slow", "complete")]
+                started = time.monotonic()
+                reply = client.complete(system_prompt="test", user_prompt="test")
+                self.assertLess(time.monotonic() - started, 1.6)
+                self.assertEqual(hits, ["broken", "slow", "complete"])
+                self.assertEqual(reply.text, "complete")
+            finally:
+                server.shutdown()
+                thread.join()
+
     def test_frontmatter_stripping_full_note_and_smart_xhs_title(self) -> None:
         self.assertEqual(smart_xhs_title("从29元ESP32到进阶RK3576：桌面AI机器人选型与避坑", max_len=20), "从29元ESP32到进阶RK3576")
         self.assertEqual(smart_xhs_title("从29元ESP32到进阶RK3576：桌面AI机器人选型与避坑", max_len=14), "从29元ESP32到进阶")

@@ -10,6 +10,7 @@ import re
 import socket
 import sys
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -107,6 +108,7 @@ def http_fetch(
     proxy: str = "",
     bypass_proxy: bool = False,
     allow_loopback: bool = False,
+    bound_stream: bool = False,
 ) -> bytes:
     """Unified SSRF-checked HTTP fetch with clean HTTPError resource closing."""
     safe_url = assert_public_http_url(url, allow_loopback=allow_loopback)
@@ -119,10 +121,39 @@ def http_fetch(
         opener = urllib.request.build_opener()
     req_headers = {"User-Agent": "ai-self-media-studio/3.0", **(headers or {})}
     req = urllib.request.Request(safe_url, data=data, headers=req_headers, method=method)
+    end = time.monotonic() + timeout
     try:
         with opener.open(req, timeout=timeout) as resp:
-            return resp.read(max_bytes)
+            if not bound_stream:
+                return resp.read(max_bytes)
+            # A heartbeat resets the inactivity timeout. Bound this response only.
+            sock = resp.fp.raw._sock
+            remaining = end - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("response_deadline")
+
+            def interrupt():
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+            timer = threading.Timer(remaining, interrupt)
+            timer.start()
+            try:
+                raw = resp.read(max_bytes + 1)
+                if time.monotonic() >= end or resp.length:
+                    raise TimeoutError("response_incomplete")
+                if len(raw) > max_bytes:
+                    raise ValueError("oversized_response")
+                return raw
+            finally:
+                timer.cancel()
+                timer.join()
     except urllib.error.HTTPError as exc:
+        if bound_stream:
+            exc.close()
+            raise
         try:
             body_preview = exc.read(512).decode("utf-8", errors="replace")
         except Exception:
