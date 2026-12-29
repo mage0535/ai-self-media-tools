@@ -188,6 +188,33 @@ class FrameContextTests(TestCase):
                 self.assertEqual(proof["relevance"], .84)
                 self.assertEqual(proof["image_sha256"], video.digest(gpu.keyframe.call_args.args[1]))
 
+    def test_bar_cards_preserve_approved_shot_without_blank_surface_or_false_labels(self):
+        cases = [
+            ("chart", "the desk surface", "柱子顺序乱了", "irregular order"),
+            ("comparison_sheet", "the left edge of the desk", "对比两组柱子", "two groups"),
+            ("bar_chart_card", "the left side of the desk", "Check the order", "horizontal baseline"),
+            ("sorted_bar_chart_card", "waist height", "核对数量", "descending"),
+        ]
+        for prop, place, text, cue in cases:
+            with self.subTest(prop=prop):
+                action = "lift" if "waist" in place else "slide"
+                scene = dict(keyframe_prompt="Close-up. Soft light. Blank surfaces, no typography.",
+                             narration=text, motion=dict(prop_id=prop, start_state=place, action=action),
+                             action="An approved motion.")
+                before = json.dumps(scene)
+                brief = director.frame_brief(scene)
+                composition = brief["composition"]
+                for expected in (place, cue, "No lettering", "Soft light", "visible"):
+                    self.assertIn(expected, composition)
+                for excluded in ("Blank surfaces", "No marks", scene["action"]):
+                    self.assertNotIn(excluded, composition)
+                self.assertEqual(brief["next_action"], scene["action"])
+                self.assertEqual(json.dumps(scene), before)
+        for other in ("line_chart", "pie_chart", "graph_paper", "chocolate_bar", "phone"):
+            self.assertFalse(director.uses_bar_card(dict(motion=dict(prop_id=other), narration="Other example")))
+        self.assertNotIn("plain unmarked", director.instructions("douyin_ai", bar_cards=True))
+        self.assertIn("plain unmarked", director.instructions("douyin_pet"))
+
     def test_pet_question_and_conflicting_placement_repair_only_unlocked_fields(self):
         platform = "douyin_pet"
         spec = get_playbook(platform)

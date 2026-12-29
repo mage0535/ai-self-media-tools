@@ -778,6 +778,8 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
     if comparison:
         comparison += " both grounded in its narration and each at most 12 Chinese characters. "
     opening = "6 English words" if english else "10 characters including punctuation and spaces"
+    bar_cards = (strict and platform != "douyin_pet"
+                 and re.search(r"柱状图|柱形图|条形图|\bbar (?:chart|graph)s?\b", topic, re.I) is not None)
     instructions = (
         f"Write in {language} for absolute beginners. Begin narration with a question of at most {opening} "
         "before its question mark. Ask "
@@ -791,7 +793,7 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
         f"Return JSON only: title, subtitle, tags (3 strings), scenes (5 objects with {fields}). "
         f"{comparison}Each prompt describes a distinct English-language visual composition illustrating this claim. "
         "No URLs, credentials, formatting codes, contact details, line breaks or braces in string values. "
-        + director.instructions(platform, embedded_anchor=strict)
+        + director.instructions(platform, embedded_anchor=strict, bar_cards=bar_cards)
     )
     if strict:
         low, high = _bounds(target)
@@ -847,6 +849,15 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
             "arrays have exactly three strings before replying. "
             f"Last scene checklist: {invitation}"
         )
+        if bar_cards:
+            instructions += (
+                " Use rigid, high-contrast unlabeled bar chart cards with visible unequal bars as physical props. "
+                "For scene 1 use bar_chart_card, slide horizontally from the left side of the desk to the right "
+                "side in overhead view. Scene 4 uses a distinct bar_chart_card held facing the camera, "
+                "lift from waist height to shoulder height in low front view. Keep both endpoints in frame. "
+                "When teaching descending sorting use sorted_bar_chart_card for scene 4 and compare bar heights. "
+                "Narrate the visible example. Keep the middle anchor literal. Use only the base verb in action."
+            )
     request = json.dumps(dict(platform=platform, topic=topic, guidance=guidance, audience=spec.get("audience"),
                               bible=director.bible_for(platform, topic)), ensure_ascii=False)
     issues, errors, data, supplements = [], [], {}, {}

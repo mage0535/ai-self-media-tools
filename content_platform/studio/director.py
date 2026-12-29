@@ -86,7 +86,7 @@ def bible_for(platform: str, topic: str) -> dict:
                 camera="35mm lens with shallow depth of field", style=style)
 
 
-def instructions(platform: str, *, embedded_anchor: bool = False) -> str:
+def instructions(platform: str, *, embedded_anchor: bool = False, bar_cards=False) -> str:
     anchor = ("Use the middle narration fragment as the exact physical cue. " if embedded_anchor
               else "For each scene add anchor (a short exact phrase from that narration identifying the physical cue). ")
     limit = "six English words" if platform in ENGLISH else "ten Chinese characters"
@@ -115,7 +115,8 @@ def instructions(platform: str, *, embedded_anchor: bool = False) -> str:
         + "Use the provided cast and location without restating appearance. "
         "In each prompt give only the visible still composition in English: viewpoint, pose and light. "
         "Vary the angle by scene. Example: Overhead close-up, relaxed fingertips in soft daylight. "
-        "Use blank surfaces, plain unmarked objects, device backs facing the camera. "
+        + ("Use unlabeled geometric shapes on physical chart cards. " if bar_cards else
+           "Use blank surfaces, plain unmarked objects, device backs facing the camera. ") +
         "Use positive descriptions only. Omit every exclusion or negative instruction, even during repairs. "
         "The renderer supplies its own exclusions. A negated forbidden term still fails validation."
     )
@@ -407,6 +408,18 @@ def _direction(scene: dict, act: str, bible: dict, index: int) -> dict:
                 **({"hook_seconds": 3.0} if act == "hook" else {}))
 
 
+def uses_bar_card(scene):
+    parts = set((scene.get("motion") or {}).get("prop_id", "").split("_"))
+    if not parts.intersection({"chart", "graph"}) and not {"comparison", "sheet"}.issubset(parts):
+        return False
+    if {"graph", "paper"}.issubset(parts):
+        return False
+    if parts.intersection({"line", "pie", "flow", "scatter", "gantt"}):
+        return False
+    return ("bar" in parts or "bars" in parts
+            or bool(re.search(r"柱状|柱形|柱子|条形图|\bbar (?:chart|graph)s?\b", scene.get("narration", ""), re.I)))
+
+
 def frame_brief(scene):
     """Ground ambiguous props without changing the approved pose or any action."""
     motion = scene.get("motion") or {}
@@ -414,14 +427,33 @@ def frame_brief(scene):
     composition = scene["keyframe_prompt"]
     # Add distinguishing physical features, never a request for lettering or a screen UI.
     parts = set(prop.split("_"))
-    if parts & {"phone", "smartphone", "mobile", "cellphone"}:
+    cue = ""
+    if motion.get("start_state") and uses_bar_card(scene):
+        # The signed shot and the pending action stay intact. Only the generic
+        # blank-surface styling competes with the visible information on this prop.
+        stripes = ("two groups of vertical bars side by side, irregular on the left and descending on the right"
+                   if "comparison" in parts else
+                   "vertical bars of different heights descending from left to right" if "sorted" in parts else
+                   "vertical bars of visibly different heights in irregular order")
+        card = (f"Prominent rigid white bar chart card with {stripes}. Large solid teal and orange rectangles "
+                "on one horizontal baseline, artwork facing camera, sharp focus. Entire card visible. "
+                f"Starting position: {motion['start_state']}. ")
+        composition = composition.replace("Blank surfaces, no typography.", "")
+        composition = composition.replace("Keep the subject in the middle third and the lower quarter clear.",
+                                          "Leave the entire travel path open in frame and the lower quarter clear.")
+        if motion.get("action") in ("lift", "raise") and "waist" in motion["start_state"]:
+            composition = composition.removeprefix("Close-up. ")
+            card += "Medium shot including hips and head, front-facing card held upright at the waist. "
+        if motion.get("action") == "slide" and "left" in motion["start_state"]:
+            card += "Flat on the left, fingertips at the left edge, empty tabletop on the right. "
+        composition = (card + composition.strip() + " Still before movement. Bare fingertips at the outer margin. "
+                       "Only geometric shapes on the card. No lettering, numbers, logos, pseudo-writing or pens.")
+    elif parts & {"phone", "smartphone", "mobile", "cellphone"}:
         cue = "A prominent phone in clear focus, thin edge, rounded corners and a visible side button."
     elif parts & {"checklist", "checksheet"} or "check_list" in prop:
         cue = "A prominent checklist with a neat column of empty square boxes beside wide blank rows."
     elif parts & {"notice", "notification", "memo"}:
         cue = "A prominent paper notice with a distinct header color band, inset border and blank panels."
-    else:
-        cue = ""
     if cue:
         composition = f"{cue} {composition} Still before movement, hands at rest. No marks or pseudo-writing."
     return dict(composition=composition, prop_id=prop, start_state=motion.get("start_state", ""),

@@ -37,7 +37,12 @@ def _backgrounds(config, root, account, topic, scenes):
 
     def produce(scene, redraw=False):
         target = folder / f"scene_{scene['scene']:02d}.png"
-        prompt = f"{scene.get('keyframe_prompt', scene['prompt'])}. {ACCOUNTS[account][3]}. Place the main subject in the middle third. No text."
+        composition = scene.get("keyframe_prompt", scene["prompt"])
+        layout = "Place the main subject in the middle third. "
+        if scene.get("keyframe_prompt") and director.uses_bar_card(scene):
+            composition = director.frame_brief(scene)["composition"]
+            layout = ""
+        prompt = f"{composition}. {ACCOUNTS[account][3]}. {layout}No text."
         result = background(config, account, topic, prompt, target, storyboard=True,
                             skip_stock=redraw or account in ("douyin_pet", "douyin_ai"))
         if not result.get("path") or result.get("passed") is False or not result.get("source"):
