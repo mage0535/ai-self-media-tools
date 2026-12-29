@@ -163,6 +163,32 @@ class RejectedEditorialTests(TestCase):
             articles._xhs(send, self.cfg, "demo", "检查重复订单", "")
 
 
+class WechatCoverTests(TestCase):
+    def test_unrelated_high_scoring_cover_needs_new_copy_and_picture(self):
+        with tempfile.TemporaryDirectory() as temp:
+            cfg = load_studio_config(workspace_dir=temp, env={})
+            path = Path(temp) / "cover.png"
+            Image.new("RGB", (900, 383), "white").save(path)
+            layout = poster._html("wechat", path, "核对账单", "先核对实付金额", 0)
+            self.assertNotIn("STUDIO LAB", layout)
+            self.assertFalse(cover_quality.lint_visual_template_css(layout))
+            responses = [dict(image_observed=True, relevant=ok, title_readable=True,
+                              dimensions=dict.fromkeys(poster._DIM, 9)) for ok in (False, True)]
+            designs = [dict(scene="Desk", headline="整理桌面", deck="从空桌面开始"),
+                       dict(scene="Receipt", headline="核对账单", deck="先核对实付金额")]
+            with (patch.object(poster, "_brief", side_effect=designs) as brief,
+                  patch.object(poster, "background", return_value={"source": "test"}) as draw,
+                  patch.object(poster, "_compose", return_value=dict(passed=True, failures=[])),
+                  patch.object(poster, "_visual", side_effect=responses) as review):
+                result = poster.create_poster(cfg, "wechat", "核验已付款项", "办公桌", "核验付款", path)
+                self.assertTrue(result["passed"])
+                self.assertEqual(result["headline"], "核对账单")
+                self.assertIn("整理桌面", brief.call_args.args[-1])
+                self.assertIn("Receipt", draw.call_args.args[3])
+                self.assertIn("核验已付款项", review.call_args.args[-1])
+                self.assertFalse(result["attempts"][0]["checks"]["relevant"])
+
+
 class ZhihuCoverTests(TestCase):
     def test_title_read_requires_matching_pixels_and_unchanged_confidence(self):
         image = Image.new("RGB", (1280, 720), "white")

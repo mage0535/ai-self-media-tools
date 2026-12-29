@@ -297,6 +297,13 @@ def _brief(config, platform, topic, title, subtitle, *, prior_brief=None):
                       "noun and action. No Latin letters, digits, punctuation or spaces in the headline. "
                       "Write a complementary deck of 5 to 12 characters. For wide covers keep the left "
                       "60 percent in soft dark defocus. Show one physical object, never unrelated portraits.")
+    if platform == "wechat":
+        direction += (" The topic and full article title are the editorial subject. The subtitle is one "
+                      "subsection, never a replacement topic. Use four common Chinese characters in the "
+                      "headline. The two lines together must explicitly identify the subject and reader's "
+                      "decision. Preserve distinguishing location, named entity and product terms from the "
+                      "topic. Use the deck for Latin names. Avoid generic office advice, unrelated props "
+                      "and invented results. Show a concrete, recognizable object from this exact story.")
     if platform == "zhihu":
         direction += (" Use an unmistakable concrete subject and a natural verb. Prefer four common Chinese "
                       "characters. The deck must clarify the problem with a specific practical test. Compose "
@@ -395,11 +402,24 @@ def _html(platform, bg, headline, deck, attempt, label_override=""):
         return _short_cover(platform, bg, headline, deck, w, h)
     if platform == "zhihu":
         return _zhihu_cover(bg, headline, deck, attempt, w, h)
+    if platform == "wechat":
+        # Keep the title inside the center crop and leave the right third for the subject.
+        encoded = base64.b64encode(bg.read_bytes()).decode()
+        size = 92 if len(headline) == 4 else 77
+        return f"""<!doctype html><meta charset="utf-8"><style>
+        *{{box-sizing:border-box;margin:0}}
+        body{{width:{w}px;height:{h}px;overflow:hidden;color:white;font-family:'Noto Sans CJK SC',sans-serif;
+        background:linear-gradient(90deg,#0b2038f5,#0b2038cf 50%,transparent 75%),
+        url(data:image/png;base64,{encoded}) center/cover}}
+        main{{width:47%;position:absolute;left:14%;top:50%;transform:translateY(-50%);white-space:nowrap}}
+        h1{{font-size:{size}px;font-weight:700;line-height:1.25;letter-spacing:.025em}}
+        p{{margin-top:18px;color:#ffe29d;font-size:37px;line-height:1.35;font-weight:600}}
+        </style><main><h1>{html.escape(headline)}</h1><p>{html.escape(deck)}</p></main>"""
     portrait = h > w
-    warm = platform in ("douyin_pet", "xiaohongshu", "wechat", "kuaishou")
+    warm = platform in ("douyin_pet", "xiaohongshu", "kuaishou")
     color = "#ffcf75" if warm else "#80e5ff"
-    left = 16 if platform == "wechat" else 7
-    max_width = w * (.78 if portrait else .52 if platform == "wechat" else .54)
+    left = 7
+    max_width = w * (.78 if portrait else .54)
     def font(s, maximum, lines=1):
         units = sum(1 if ord(c) > 255 else .69 for c in s)
         return int(min(maximum, max_width * lines / max(units, 1)))
@@ -408,7 +428,7 @@ def _html(platform, bg, headline, deck, attempt, label_override=""):
     deck_size = font(deck, w * (.052 if portrait else .039))
     shade = .83 if attempt == 1 else .72
     gradient = (f"180deg,rgba(23,46,65,.94),rgba(23,49,64,{shade}) 33%,transparent 57%" if portrait else
-                f"90deg,rgba(23,42,68,.93),rgba(22,43,63,{shade}) {61 if platform == 'wechat' else 54}%,transparent 85%")
+                f"90deg,rgba(23,42,68,.93),rgba(22,43,63,{shade}) 54%,transparent 85%")
     position = "top:13%" if portrait else "top:50%;transform:translateY(-50%)"
     if platform == "xiaohongshu":
         position = "top:8%"
@@ -457,7 +477,7 @@ def _layout(platform, art, headline, deck, output, attempt, *, spaced=False):
                     el.style.letterSpacing = '.04em'
                     el.style.fontWeight = '600'
                 }""")
-            if platform in ENGLISH or platform == "zhihu":
+            if platform in ENGLISH or platform in ("zhihu", "wechat"):
                 # Measure the actual font and keep each cover line inside its column.
                 page.evaluate("""() => {
                     for (const el of document.querySelectorAll('main > *')) {
@@ -563,6 +583,11 @@ def create_poster(config, platform, title, subtitle, topic, output: Path, *, pre
     for attempt in range(len(attempts), 3):
         subject = obj["scene"] + (", tight hero subject in the lower middle, top third open and calm" if book["height"] > book["width"]
                                   else ", tight hero subject in the far right third, shadow on the left two thirds, detailed midtones")
+        if platform == "wechat":
+            view = ("eye-level editorial photo", "three-quarter view", "high-angle close-up")[attempt]
+            subject = (f"{view}. {obj['scene']}. One complete, sharply lit subject centered at 77 percent "
+                       "width, inside the middle half of frame height. Leave space around its edges. "
+                       "Deep blue soft-focus negative space on the left, warm side light from the right.")
         if platform == "zhihu":
             angle = ("three-quarter studio view", "eye-level portrait", "side profile with rim lighting")[attempt]
             subject = (f"{angle}, {obj['scene']}. One complete subject, its focal point centered at 65 percent "
@@ -588,7 +613,10 @@ def create_poster(config, platform, title, subtitle, topic, output: Path, *, pre
         quality = _compose(platform, art, headline, deck, output, attempt)
         digest = _sha(output)
         try:
-            critique = _director(config, output, json.dumps([topic, headline, deck, platform], ensure_ascii=False))
+            context = [topic, headline, deck, platform]
+            if platform == "wechat":
+                context.append({"article_title": title})
+            critique = _director(config, output, json.dumps(context, ensure_ascii=False))
         except Exception:
             if platform == "zhihu":
                 checks = dict(score_passed=False, image_observed=False, relevant=False, title_readable=False,
@@ -616,7 +644,13 @@ def create_poster(config, platform, title, subtitle, topic, output: Path, *, pre
         atomic_write_text(output.with_suffix(".review.json"), json.dumps({k: v for k, v in result.items() if k != "path"}, ensure_ascii=False))
         if passed:
             return result
-        if attempt < 2 and any("ocr" in f or "unreadable" in f for f in quality["failures"]):
+        if attempt < 2 and platform == "wechat" and not critique["relevant"]:
+            # An irrelevant headline cannot be repaired by drawing the same metaphor again.
+            obj = _brief(config, platform, topic, title,
+                         f"Rejected as off-topic: {headline} / {deck}. Replace both lines and the scene. "
+                         "Name the actual topic and show the corresponding real-world subject.")
+            advice = ""
+        elif attempt < 2 and any("ocr" in f or "unreadable" in f for f in quality["failures"]):
             obj = _brief(config, platform, topic, title, f"Replace {headline!r} with a shorter, distinct everyday phrase. " + subtitle)
         elif (attempt < 2 and platform == "xiaohongshu" and not critique["passed"]
               and critique["dimensions"]["integrity"] < 8.5):
