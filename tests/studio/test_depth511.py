@@ -68,7 +68,7 @@ class Depth511Tests(TestCase):
             self.assertNotIn("新增验证", send.call_args.args[0])
 
     def test_platform_uses_its_own_range_and_never_truncates(self):
-        for site, maximum in (("wechat", 2600), ("zhihu", 2800)):
+        for site, maximum in (("wechat", 3200), ("zhihu", 2800)):
             with self.subTest(site=site):
                 source = draft(1650)
                 too_long = chapter("超长段落", maximum - 1650 + 1)

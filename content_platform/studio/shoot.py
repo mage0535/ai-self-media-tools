@@ -24,8 +24,17 @@ class FrameRejected(ValueError):
         self.checks = checks or {}
 
 
+_COMFY_FAILURES = {
+    "gpu_budget_exhausted", "comfy_history_transport", "comfy_history_timeout", "comfy_history_mismatch",
+    "comfy_view_transport", "comfy_view_timeout", "comfy_cancel_unconfirmed", "comfy_lease_interrupted",
+    "comfy_request_rejected", "invalid_comfy_response", "oversize_comfy_response", "comfy_timeout",
+    "comfy_output_mismatch", "unexpected_comfy_output_count", "comfy_upload_mismatch",
+    "invalid_comfy_video", "invalid_comfy_image", "invalid_comfy_reference", "gpu_deadline",
+}
+
+
 _FRAME_FAILURES = {
-    "invalid_pose_source", "invalid_pose_evidence", "unverified_keyframe", "empty_keyframe",
+    "keyframe_brief_oversize", "invalid_pose_source", "invalid_pose_evidence", "unverified_keyframe", "empty_keyframe",
     "keyframe_location", "vision_deadline", "vision_result_missing", "vision_transport_rejected",
     "oversized_vision_reply", "local_codex_vision_unavailable", "score_out_of_range_or_nonfinite",
     "actual_pixels_not_observed", "pixel_observation_fields_missing", "pixel_observation_subject_items_invalid",
@@ -156,6 +165,9 @@ def run_rounds(gpu, films):
                 control.check()
                 if frame is None:
                     return "pose"
+                relevance = film.pack["scenes"][index].get("relevance")
+                if type(relevance) in (float, int) and .85 <= relevance <= 1:
+                    event.update(relevance=relevance, relevance_verified=True)
                 film.frames[index] = frame
             else:
                 return _attempt(gpu, film, index, number, feedback, event=event)
@@ -169,8 +181,13 @@ def run_rounds(gpu, films):
             event["error"] = str(exc)
             raise
         except Exception as exc:
-            code = str(exc) if isinstance(exc, ValueError) else ""
-            known = code in {"motion_review_failed", "motion_rejected", "keyframe_pose_rejected", "unverified_keyframe"}
+            code = str(exc) if isinstance(exc, (ValueError, RuntimeError, TimeoutError)) else ""
+            if code.startswith("comfy_transport_"):
+                code = "comfy_transport_failed"
+            known = code in _COMFY_FAILURES or code in {
+                "motion_review_failed", "motion_rejected", "keyframe_pose_rejected",
+                "unverified_keyframe", "comfy_transport_failed",
+            }
             if kind == "image":
                 film.error = code if known or code in _FRAME_FAILURES else "keyframe_failed"
             else:

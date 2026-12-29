@@ -9,7 +9,7 @@ from copy import deepcopy
 from . import control, director, progress
 from .gates import EnterprisePIIGate
 from .llm import StudioLLMClient
-from .playbooks import ACCOUNT_SEEDS, check_invitation
+from .playbooks import ACCOUNT_SEEDS, ENGLISH, check_invitation
 from .runtime import extract_json_object
 
 ACCOUNTS = {
@@ -565,7 +565,11 @@ _REPAIR_NOTES = {
     "position_must_change": "Choose a clearly different destination for the same prop in a single movement.",
     "use_short_stationary_position": "Use a short static location without gestures, e.g. at shoulder height.",
     "prop_conflicts_with_pose": "Keep the same physical object as in the fixed fields.",
-    "position_conflicts_with_pose": "Keep the still consistent with the fixed starting position.",
+    "position_conflicts_with_pose": (
+        "The prop placement conflicts with the approved start. Replace only the prompt with a static "
+        "viewpoint, resting hands and light. Omit ALL objects, surfaces, locations, destination and gestures. "
+        "The director supplies prop_id and start_state from the frozen motion. Do not rewrite motion."
+    ),
 }
 
 
@@ -622,6 +626,18 @@ def _correction_input(config, request, data, errors, supplements=None):
     platform = json.loads(request).get("platform")
     if isinstance(rows, list) and len(rows) in (5, 6):
         last = len(rows) - 1
+        opening = "scenes[0].narration"
+        if opening in rejected and not (supplements and 0 in supplements):
+            count, limit = director.opening_length(platform, (_spoken_text(rows[0]) or "").strip())
+            units = "words" if platform in ENGLISH else "characters including spaces and punctuation"
+            detail = "no initial question" if count is None else f"{count} {units} before the question mark"
+            notes[opening] = (notes.get(opening, "") + f" Previous opening: {detail}. Begin immediately with "
+                              f"a question of at most {limit} {units}, then ? or ？ and continue the example.").strip()
+        if platform == "douyin_pet":
+            for e in errors:
+                if e.reason == "position_conflicts_with_pose":
+                    notes[e.field] += (" 只给静止视角和光线，如 Over-the-shoulder view, "
+                                       "owner's hands at rest in soft daylight. 不写宠物、道具或方位。")
         for index, note in ((last, "End with a concrete question and its question mark."), (2, "Name AI in this spoken line.")):
             field = f"scenes[{index}].narration"
             if field not in rejected or (supplements and index in supplements):
@@ -761,8 +777,10 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
     }.get(platform, "")
     if comparison:
         comparison += " both grounded in its narration and each at most 12 Chinese characters. "
+    opening = "6 English words" if english else "10 characters including punctuation and spaces"
     instructions = (
-        f"Write in {language} for absolute beginners. In the first 30 characters of narration ask a short question "
+        f"Write in {language} for absolute beginners. Begin narration with a question of at most {opening} "
+        "before its question mark. Ask "
         "about a familiar frustration or an immediate benefit. Avoid specialist vocabulary in titles and narration. "
         "Explain necessary terms immediately with a familiar analogy. Show exact actions viewers can repeat. "
         "Produce a professional 5-shot video: hook, problem, hands-on example, "
@@ -781,6 +799,7 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
         counting = ("Count contractions and hyphenated words as one word." if english
                     else "Count Han characters only, excluding Latin letters, digits and punctuation.")
         solution = ("Keep all narration free of AI promotion and include 执业兽医 in the safety disclaimer. "
+                    "首句问号前最多10个字符。第三场只写过肩视角、静止双手与光线，道具和位置仅填 motion。"
                     "末场三段口播中要有具体问句，末尾以「持续异常请咨询执业兽医。」收束，不承诺疗效或谈论替代医疗。"
                     if platform == "douyin_pet" else
                     "In scenes[2].narration (third scene) explicitly name AI as a standalone word. "
@@ -801,7 +820,7 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
         pose = "Side view, hands poised above the bare tabletop, soft daylight."
         movement = dict(prop_id="pouch", action="lift", start_state="the tabletop", end_state="shoulder height")
         if platform == "douyin_pet":
-            pose = "Wide view, the owner kneeling beside a rug, warm daylight."
+            pose = "Wide view, owner's hands at rest in warm daylight."
             movement = dict(prop_id="cushion", action="slide", start_state="the rug", end_state="the quiet corner")
         example = json.dumps({"narration": sample, "prompt": pose, "motion": movement}, ensure_ascii=False)
         instructions += (

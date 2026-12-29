@@ -349,3 +349,30 @@ class Reliability(unittest.TestCase):
             return {"ok": True}
         with self.execution(resume, key="child", resume_from=parent) as result:
             self.assertEqual(result["status"], "succeeded")
+
+    def test_checkpoint_replays_actual_choice_after_pool_rotation(self):
+        slot = {"platform": "douyin_pet", "topic": "新猫到家如何安置",
+                "fallbacks": [{"platform": "douyin_pet", "topic": "如何给小狗挑选玩具"}]}
+
+        def plan(parent, chosen):
+            return checkpoints.plan([chosen], strategy={"version": 9}, topic="", sources=[], version="",
+                                    mode="acceptance", use_llm=True, resume_from=parent, accounts=None,
+                                    config=self.config)
+
+        def initial(*args):
+            with checkpoints.bind("douyin_pet", plan(None, slot)[1], fallback=1):
+                checkpoints.save({"passed": True})
+            return {"ok": False}
+
+        with self.execution(initial) as first:
+            parent = first["workflow_id"]
+
+        def resume(*args):
+            selected, restored = plan(parent, dict(slot, fallbacks=[]))
+            self.assertEqual(selected[0]["topic"], slot["fallbacks"][0]["topic"])
+            self.assertEqual(selected[0]["fallback_index"], 1)
+            self.assertTrue(restored["douyin_pet"]["passed"])
+            return {"ok": True}
+
+        with self.execution(resume, key="child", resume_from=parent) as result:
+            self.assertEqual(result["status"], "succeeded")

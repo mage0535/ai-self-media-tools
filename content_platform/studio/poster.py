@@ -175,14 +175,30 @@ def _visual(config, image, instruction, context):
     return reply
 
 
-def review_relevance(config, image: Path, topic: str, context: str) -> dict:
-    result = _visual(config, image,
-                     "Report image_observed (boolean), score (semantic fit 0..1), observed_subject, "
-                     "topic_relation and reason (strings). Evaluate the specific visual brief in its section, "
-                     "including accurate diagrams and physical metaphors. Penalize unrelated stock, "
-                     "illegible diagrams, artifacts and misleading depictions.", topic + "\n" + context)
+def review_relevance(config, image: Path, topic: str, context: str, *, keyframe=None) -> dict:
+    instruction = ("Report image_observed (boolean), score (semantic fit 0..1), observed_subject, "
+                   "topic_relation and reason (strings). ")
+    if keyframe is None:
+        instruction += ("Evaluate the specific visual brief in its section, including accurate diagrams "
+                        "and physical metaphors. Penalize unrelated stock, illegible diagrams, artifacts "
+                        "and misleading depictions.")
+        brief = topic + "\n" + context
+    else:
+        instruction += (
+            "Judge a wordless frame zero against this shot's frozen composition, subject, visible prop and "
+            "starting position. The action is still pending. The frame must visibly support that movement "
+            "and the specific spoken example. The editorial topic gives context, not required screen text "
+            "or a demand to depict an abstract outcome in this still. Reject irrelevant, obscured, barely "
+            "visible or misleading props, artifacts, pseudo-writing and completed actions. A blank sheet "
+            "alone does not establish a notice or a checklist. Describe only what the pixels support."
+        )
+        brief = json.dumps(dict(keyframe, narration=context, editorial_topic=topic),
+                           ensure_ascii=False, separators=(",", ":"))
+        if len(brief) > 1800:  # _visual must not truncate the independent audit brief.
+            raise ValueError("keyframe_brief_oversize")
+    result = _visual(config, image, instruction, brief)
     verdict = asset_semantic_review.validate(result)
-    return dict(verdict, passed=verdict["score"] >= .72, model=_MODEL)
+    return dict(verdict, passed=verdict["score"] >= (.85 if keyframe is not None else .72), model=_MODEL)
 
 
 def _director(config, image, brief):
@@ -281,6 +297,11 @@ def _brief(config, platform, topic, title, subtitle, *, prior_brief=None):
                       "noun and action. No Latin letters, digits, punctuation or spaces in the headline. "
                       "Write a complementary deck of 5 to 12 characters. For wide covers keep the left "
                       "60 percent in soft dark defocus. Show one physical object, never unrelated portraits.")
+    if platform == "zhihu":
+        direction += (" Use an unmistakable concrete subject and a natural verb. Prefer four common Chinese "
+                      "characters. The deck must clarify the problem with a specific practical test. Compose "
+                      "one realistic, intact object in the right half, with a crisp outline, directional "
+                      "side light and a visible supporting surface. No labels, screens, signage or collage.")
     if platform == "xiaohongshu":
         direction += (" For a vertical editorial still life choose a single tangible metaphor for the task, "
                       "recognizable by its outline alone. Use an unmarked object with simple, believable "
@@ -344,11 +365,36 @@ def _short_cover(platform, bg, headline, deck, w, h):
     </style><main><h1>{html.escape(headline)}</h1><p>{html.escape(deck)}</p></main>"""
 
 
+def _zhihu_cover(bg, headline, deck, attempt, w, h):
+    # A square source cropped across a 16:9 canvas loses the top and bottom of
+    # the subject. Keep its own frame on the right and extend the photo under the title.
+    encoded = base64.b64encode(bg.read_bytes()).decode()
+    title_size = 96 if len(headline) == 5 else 112
+    hero_width = (65, 62, 60)[attempt]
+    return f"""<!doctype html><meta charset="utf-8"><style>
+    *{{box-sizing:border-box;margin:0}}
+    body{{overflow:hidden;width:{w}px;height:{h}px;font-family:'Noto Sans CJK SC',sans-serif;color:white}}
+    body::before,aside{{position:absolute;content:"";inset:0;
+    background:url(data:image/png;base64,{encoded}) center/cover}}
+    body::before{{filter:blur(28px);transform:scale(1.14)}}
+    aside{{left:auto;width:{hero_width}%;mask-image:linear-gradient(90deg,transparent,black 28%)}}
+    body::after{{content:"";position:absolute;inset:0;
+    background:linear-gradient(90deg,rgba(20,47,75,.94),rgba(19,46,72,.86) 42%,transparent 57%)}}
+    main{{position:absolute;left:6.5%;top:50%;transform:translateY(-50%);z-index:1;
+    width:41%;white-space:nowrap}}
+    main::before{{content:"";display:block;background:#76dffc;width:72px;height:6px;margin-bottom:25px}}
+    h1{{font-size:{title_size}px;line-height:1.22;font-weight:600;letter-spacing:.04em}}
+    p{{margin-top:25px;font-size:42px;line-height:1.34;color:#c1eeff;font-weight:500}}
+    </style><aside></aside><main><h1>{html.escape(headline)}</h1><p>{html.escape(deck)}</p></main>"""
+
+
 def _html(platform, bg, headline, deck, attempt, label_override=""):
     spec = get_playbook(platform)
     w, h = spec["width"], spec["height"]
     if platform in ENGLISH:
         return _short_cover(platform, bg, headline, deck, w, h)
+    if platform == "zhihu":
+        return _zhihu_cover(bg, headline, deck, attempt, w, h)
     portrait = h > w
     warm = platform in ("douyin_pet", "xiaohongshu", "wechat", "kuaishou")
     color = "#ffcf75" if warm else "#80e5ff"
@@ -411,8 +457,8 @@ def _layout(platform, art, headline, deck, output, attempt, *, spaced=False):
                     el.style.letterSpacing = '.04em'
                     el.style.fontWeight = '600'
                 }""")
-            if platform in ENGLISH:
-                # Measure the actual font instead of splitting an English phrase across lines.
+            if platform in ENGLISH or platform == "zhihu":
+                # Measure the actual font and keep each cover line inside its column.
                 page.evaluate("""() => {
                     for (const el of document.querySelectorAll('main > *')) {
                         const size = parseFloat(getComputedStyle(el).fontSize)
@@ -444,9 +490,10 @@ def _layout(platform, art, headline, deck, output, attempt, *, spaced=False):
         final.save(buf, "PNG")
         atomic_write_bytes(output, inject_png_text_metadata(buf.getvalue(), _TAG))
         pixel = cover_quality._pixel_metrics(final)
+        delivery_ocr = cover_quality.read_poster_title(final, headline, box)
         if (pixel["gray_std"] < cover_quality.MIN_GRAY_STD or pixel["entropy"] < cover_quality.MIN_ENTROPY
                 or not cover_quality.MIN_EDGE_DENSITY <= pixel["edge_density"] <= cover_quality.MAX_EDGE_DENSITY
-                or not cover_quality.read_poster_title(final, headline, box)):
+                or not delivery_ocr):
             failures.append("delivery_pixel_or_ocr")
         if platform == "wechat" and any(left < (w-h*16/9)/2 or right > (w+h*16/9)/2
                                         for left, _, right, _ in [box]):
@@ -461,7 +508,7 @@ def _layout(platform, art, headline, deck, output, attempt, *, spaced=False):
         failures.append("metadata_missing")
     return dict(passed=report["passed"] and not failures, failures=failures,
                 title_box=box, master_sha256=_sha(master), ocr=report["ocr"]["title_recall"],
-                thumbnail=report["thumbnail_ocr"]["title_recall"])
+                thumbnail=report["thumbnail_ocr"]["title_recall"], delivery_ocr=delivery_ocr if scale > 1 else None)
 
 
 def _write_zhihu_review(output, digest, score, checks, passed):
@@ -516,6 +563,11 @@ def create_poster(config, platform, title, subtitle, topic, output: Path, *, pre
     for attempt in range(len(attempts), 3):
         subject = obj["scene"] + (", tight hero subject in the lower middle, top third open and calm" if book["height"] > book["width"]
                                   else ", tight hero subject in the far right third, shadow on the left two thirds, detailed midtones")
+        if platform == "zhihu":
+            angle = ("three-quarter studio view", "eye-level portrait", "side profile with rim lighting")[attempt]
+            subject = (f"{angle}, {obj['scene']}. One complete subject, its focal point centered at 65 percent "
+                       "of frame width. Leave space around the outline and keep the left side quiet. "
+                       "Natural contact shadow, precise geometry, luminous midtones, no small markings.")
         if platform == "xiaohongshu":
             # Center-cropping a 9:16 source to 3:4 removes 12.5% at each end.
             # A new angle also changes the deterministic seed on a retry with no usable advice.
@@ -555,6 +607,8 @@ def create_poster(config, platform, title, subtitle, topic, output: Path, *, pre
         attempts.append(dict(score=critique["score"], failures=quality["failures"], advice=advice,
                              checks=checks, invalid_fields=critique["invalid_fields"], sha256=digest))
         if platform == "zhihu":
+            attempts[-1].update(dimensions=critique["dimensions"], ocr=quality.get("ocr"),
+                                thumbnail=quality.get("thumbnail"), delivery_ocr=quality.get("delivery_ocr"))
             _write_zhihu_review(output, digest, critique["score"], checks, passed)
         result = {**critique, "checks": checks, "passed": passed, "path": str(output), "platform": platform, "sha256": digest,
                   "width": book["width"], "height": book["height"], "quality": quality, "source": art["source"],

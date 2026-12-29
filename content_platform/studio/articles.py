@@ -185,31 +185,50 @@ def _chapter_starts(text):
     return [(m.start(), m[1].strip()) for m in matches if m[1]]
 
 
-def _condense(request, text, count, book):
-    """Compress complete prose sections only. Never clip a sentence, citation or example."""
-    low, high = book["min_chars"], book["max_chars"]
+_STRUCTURED = re.compile(
+    r"[“”「」『』|<>#`~{}\[\]\r\n]|https?://|^(?:\s|[-*+]|[0-9]+[.)、]|来源|资料|参考|引自|出处|注[:：])", re.I)
+
+
+def _prose_spans(text):
+    """Keep the introduction, final chapter, examples, tables and cited paragraphs verbatim."""
+    chapters = _chapter_starts(text)
+    if len(chapters) < 2:
+        return
+    fence = ""
+    for row in re.finditer(r"(?m)^.+$", text):
+        line = row[0]
+        marker = re.match(r"[ \t]*(`{3,}|~{3,})", line)
+        if fence:
+            if marker and marker[1].startswith(fence) and not line[marker.end():].strip():
+                fence = ""
+        elif marker:
+            fence = marker[1]
+        elif (chapters[0][0] < row.start() < chapters[-1][0] and not _STRUCTURED.search(line)
+              and gates.body_chars(line) > 80):
+            yield row.start(), row.end(), line
+
+
+def _condense(request, text, count, book, retry=""):
+    """Replace only whole paragraphs. An unusable edit never authorizes a full rewrite."""
+    high = book["max_chars"]
     excess = count - high
-    sections = _chapter_starts(text)
-    options = []
-    for (start, _), (end, _) in zip(sections, sections[1:]):
-        body = text.find("\n", start, end) + 1
-        part = text[body:end].strip()
-        if body and gates.body_chars(part) >= 180 and not re.search(
-                r"[|<>#`~\[\]]|https?://|(?m:^[ \t]*(?:[-*+>]|\d+[.)、]))", part):
-            options.append((body, end, part))
-    chosen, size = [], 0
-    for row in sorted(options, key=lambda r: gates.body_chars(r[2]), reverse=True):
+    chosen, size, floor = [], 0, 0
+    for row in sorted(_prose_spans(text), key=lambda r: gates.body_chars(r[2]), reverse=True):
         chosen.append(row)
-        size += gates.body_chars(row[2])
-        if size >= (excess + 90) * 3:
+        chars = gates.body_chars(row[2])
+        size += chars
+        floor += max(80, (chars + 1) // 2)
+        if size >= (excess + 90) * 3 and size - floor >= excess:
             break
-    if not chosen or size < 2 * excess:
-        return None
-    target = max(size // 2, size - excess - min(200, (high - low) // 3))
+    if not chosen or excess <= 0:
+        return text
+    target = max(floor, size - excess)
     chunks = [part for _, _, part in sorted(chosen)]
-    prompt = (f"全文实测{count}字，上限{high}字。只精简下面的{len(chunks)}节正文，依次返回等长数组。"
-              f"这几节原有{size}字，合计目标{target}字。只去掉赘述，保留所有事实、数字、操作步骤、限制与例外。"
-              "不引入新断言或亲身经历。仅输出 JSON 对象，sections 为按原序排列的纯正文字符串数组，不加标题。"
+    prompt = (f"全文实测{count}字，上限{high}字，超出{excess}字。只精简下面的{len(chunks)}段正文，依次返回等长数组。"
+              f"这几段原有{size}字，合计目标{target}字。本轮压缩{size-target}字。每段至少保留原字数的一半且不少于80字。"
+              "按汉字和连续英数字词计数，忽略标点。只去掉赘述，保留所有事实、数字、单位、操作步骤、限制与例外。"
+              f"{retry}不引入新断言或亲身经历。每段用完整句，不加标题、换行或链接。"
+              "仅输出 JSON 对象，sections 为按原序排列的纯正文字符串数组。"
               + json.dumps(chunks, ensure_ascii=False))
     data = extract_json_object(request(prompt, structured=True)) or {}
     values = data.get("sections")
@@ -219,14 +238,26 @@ def _condense(request, text, count, book):
         r"[+−﹣－±-]?(?:\d[\d,，]*(?:[.．]\d+)?|[零〇一二三四五六七八九十百千万亿两]+(?=[年天日月时分秒元次件个台倍米克升度岁]))"
         r"(?:[ \t]*(?:[%％‰]|[a-zA-Z]+|[万亿千百]?(?:美元|元|欧元|英镑|日元|人民币)|"
         r"小时|分钟|秒钟|毫秒|公斤|千米|厘米|个月|[年天日月时分秒次件个台倍米克升度岁万亿千百]))?")
-    updates = list(zip(sorted(chosen), values))
-    for (_, _, old), value in updates:
-        if (not isinstance(value, str) or not 80 <= gates.body_chars(value) <= gates.body_chars(old)
-                or re.search(r"[|<>#`~{}\[\]]|https?://", value)
-                or numbers.findall(old) != numbers.findall(value)):
+    updates = []
+    for (start, end, old), value in zip(sorted(chosen), values):
+        if (not isinstance(value, str) or _STRUCTURED.search(value)
+                or numbers.findall(old) != numbers.findall(value)
+                or (old.endswith(tuple("。？！?!.”")) and not value.endswith(tuple("。？！?!.”")))):
             return text
-    for (start, end, _), value in reversed(updates):
-        text = text[:start] + value.strip() + "\n\n" + text[end:]
+        before, after = gates.body_chars(old), gates.body_chars(value)
+        if not max(80, (before + 1) // 2) <= after <= before:
+            return text
+        if after < before:
+            updates.append((before - after, start, end, value))
+    # Do not discard additional prose once enough whole edits fit the playbook.
+    remaining, chosen_edits = excess, []
+    while updates and remaining > 0:
+        edit = min(updates, key=lambda row: abs(row[0] - remaining))
+        updates.remove(edit)
+        remaining -= edit[0]
+        chosen_edits.append(edit[1:])
+    for start, end, value in sorted(chosen_edits, reverse=True):
+        text = text[:start] + value + text[end:]
     return text
 
 
@@ -492,9 +523,9 @@ def _rewrite(request, config, platform, pillar, topic, material, previous_bodies
     for attempt in range(1, 2 if replay is not None else 4):
         control.check()
         before_extension = None
-        compact = _condense(request, text, count, book) if condense else None
-        if compact is not None:
-            text = compact
+        before_condense = (text, count) if condense else None
+        if condense:
+            text = _condense(request, text, count, book, retry=retry)
         elif replay is not None:
             title, text = replay
             hook_issue = gates.article_opening_issue(_split_lead(text)[0])
@@ -563,7 +594,16 @@ def _rewrite(request, config, platform, pillar, topic, material, previous_bodies
                   or (failed == {"depth"} and count < minimum and report["gates"]["depth"]["sections"] > 0
                       and (bool(series) or depth_codes <= {"word_count", "sections"})))
         reasons = "；".join(dict.fromkeys(filter(None, [hook_issue, *hints[:10]])))
-        if before_extension and not expand:
+        if before_condense:
+            if not condense:
+                text, count = before_condense
+                condense, expand, hook_issue = True, False, ""
+                retry = f"上次压缩未通过全文复检，已撤销。须修正：{reasons}。"
+            elif text == before_condense[0]:
+                retry = "前次未取得可用压缩，请逐段复核原始数字、单位与句末标点，勿返回原稿。"
+            else:
+                retry = ""
+        elif before_extension and not expand:
             # A rejected addition must not replace the original draft or trigger a full rewrite.
             text, count, hook_issue, series = before_extension
             expand, condense = True, False
@@ -619,6 +659,7 @@ def _xhs(request, config, pillar, topic, master, *, replay=None):
     brief = f"围绕「{topic}」制作小红书图文。{get_playbook(XHS)['style']}。{_XHS_FORMAT}\n母稿：\n{master}"
     feedback = ""
     slots, repair, field_issue = {}, None, ""
+    report = None
     for attempt in range(1, 2 if replay is not None else 4):
         control.check()
         pending = {k: n for k, n in _SLOT_LIMITS.items() if k not in slots}
@@ -670,6 +711,8 @@ def _xhs(request, config, pillar, topic, master, *, replay=None):
                 else:
                     slots[key] = value.strip()
             if problems:
+                # An incomplete replacement must not inherit a previous candidate's rejection.
+                report = None
                 feedback = ("\n上轮需修正：" + json.dumps(problems, ensure_ascii=False)
                             + "\n以下已通过的文字只作衔接参考，不必重复：" + json.dumps(slots, ensure_ascii=False))
                 continue
@@ -703,7 +746,13 @@ def _xhs(request, config, pillar, topic, master, *, replay=None):
             repair = dict(data, body=gates._without_disclosure(data["body"]))
         slots.clear()
         feedback = "\n修正问题：" + "；".join(hints)
-    raise ValueError("checkpoint_invalid" if replay is not None else "xhs_editorial_rejected")
+    if replay is not None:
+        raise ValueError("checkpoint_invalid")
+    if report is None:
+        raise ValueError("xhs_editorial_rejected")
+    # Keep every failed gate, including safety vetoes, but never return rejected copy.
+    report.pop("redacted_text", None)
+    return "", {}, report
 
 
 def produce_articles(config, store, bundle_dir: Path, *, _defer=False, **kwargs):
@@ -822,6 +871,19 @@ def _article_stages(config, store, bundle_dir: Path, *, topic, pillar, summary, 
                     if platform != XHS and any(body == other for other in approved.values()):
                         _check(report, "native_editorial", ["multi_platform_copy"])
                         continue
+                    if calendar and platform != XHS and len(selected) == 1:
+                        from .delivery import draft_exclusion_reason
+
+                        details = {}
+                        conflict = draft_exclusion_reason(config, store, platform, dict(title=title, markdown=body),
+                                                          details=details)
+                        if conflict:
+                            reason = "reconcile_required" if details.get("reconcile_required") else conflict
+                            manifest["error"] = reason
+                            if reason == "reconcile_required":
+                                manifest.update(details)
+                            _check(report, "native_editorial", [reason])
+                            continue
                     approved[platform], titles[platform] = body, title
                 except Exception as exc:
                     if restored:

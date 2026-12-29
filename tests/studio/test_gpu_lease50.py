@@ -468,9 +468,11 @@ with open(sys.argv[1], 'r+') as f:
         for budget, cap, limit in ((14400, 99999, 2700), (12, 60, 12), (60, 12, 12)):
             with gpu.batch_session(replace(self.cfg, gpu_budget_seconds=budget,
                                            gpu_max_batch_seconds=cap)) as session:
-                self.assertEqual(session.deadline - session.started, limit)
+                # Compare exact deadlines. Subtracting two floating clock readings
+                # can lose a bit across a power-of-two boundary in host uptime.
+                self.assertEqual(session.deadline, session.started + limit)
                 holder = json.loads(self.admission.read_bytes())
-                self.assertEqual(holder["deadline"] - holder["started_at"], limit)
+                self.assertEqual(holder["deadline"], holder["started_at"] + limit)
 
     def test_disk_low_blocks_bootstrap_or_next_render_and_is_never_silenced(self):
         for action in ("ready", "reserve", "check"):

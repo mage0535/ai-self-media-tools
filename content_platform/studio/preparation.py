@@ -14,7 +14,8 @@ _ARTICLE = ("enterprise_pii", "authenticity", "platform_compliance", "ai_complia
 def describe_failure(platform: str, result: dict) -> dict:
     """Allowlist codes. No article text, model feedback, supplier responses or paths."""
     result = result or {}
-    if result.get("error") in ("zhihu_evidence_required", "approved_topic_required", "checkpoint_invalid"):
+    if result.get("error") in ("duplicate_draft", "prior_draft_unverifiable", "reconcile_required",
+                               "zhihu_evidence_required", "approved_topic_required", "checkpoint_invalid"):
         return {"error": result["error"]}
     reports = result.get("gates") or {}
     for name in ("master_draft", "wechat_md" if platform == "wechat" else platform):
@@ -47,3 +48,32 @@ def describe_failure(platform: str, result: dict) -> dict:
                                "storyboard_invalid", "storyboard_failed", "no_valid_storyboard"):
         return {"error": result["error"]}
     return {"error": "content_gate_failed"}
+
+
+def fallback_reason(result):
+    """Only exhausted, local editorial failures qualify. Never retry system or write errors."""
+    error = result.get("error", "")
+    if result.get("reconcile_required") or result.get("external_id") or result.get("status") == "unconfirmed":
+        return ""
+    if error in ("duplicate_draft", "zhihu_evidence_required"):
+        return error
+    if error.startswith("storyboard:") and result.get("storyboard_issues"):
+        permitted = {"invalid_motion", "invalid_storyboard_shape", "invalid_storyboard_text",
+                     "missing_narration_anchor", "motion_not_grounded", "narration_length",
+                     "plain_language_required", "repeated_shot", "single_motion_required",
+                     "english_script_required", "ai_solution_required"}
+        if all(str(issue.get("error", "")).split(" ", 1)[0] in permitted
+               for issue in result["storyboard_issues"]):
+            return "storyboard_rejected"
+        return ""
+    if error not in ("", "script_gates_failed", "content_gate_failed"):
+        return ""
+    reports = result.get("gates", {})
+    if "gates" in reports:
+        reports = {"script": reports}
+    failed = {key for report in reports.values() if isinstance(report, dict)
+              for key, gate in report.get("gates", {}).items() if gate.get("passed") is False}
+    if failed and failed <= {"depth", "anti_slop", "plain_language", "opening_hook",
+                             "native_editorial", "card_language"}:
+        return "content_gate_failed"
+    return ""

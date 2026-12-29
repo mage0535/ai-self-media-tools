@@ -40,7 +40,7 @@ ACCOUNT_SEEDS = {
 PLAYBOOKS = {
     "juejin": _article(1280, 720, "轻实用 AI 工具教程，用日常小任务演示可运行的短代码、复现步骤、输出及局限"),
     "zhihu": _article(1280, 720, "从普通人的困惑切入，开篇回答问题，用真实出处、生活类比和对比表讲清例外"),
-    "wechat": _article(900, 383, "杂志式排版，从职场里的一个小麻烦讲起，给出照做步骤和核对清单", 2600),
+    "wechat": _article(900, 383, "杂志式排版，从职场里的一个小麻烦讲起，给出照做步骤和核对清单", 3200),
     "xiaohongshu": dict(width=1080, height=1440, language="zh", min_images=5, max_images=7,
                        style="给新手的日常省事笔记，摄影封面讲明好处，一张卡解决一个小问题", kind="cards"),
     "bilibili": _video(60, 120, "zh-CN-YunyangNeural", "tech_pulse", "中文横屏科普，从常见误会出发，拆解可复做的生活小实验，三连与弹幕交流", True),

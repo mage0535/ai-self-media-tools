@@ -294,7 +294,7 @@ def _score(item):
     return item
 
 
-def _pool(rows, history, config, now):
+def _pool(rows, history, config, now, reserves=None):
     seen = {_normal(t) for t in history if t}
     unique, candidates, removed = set(), [], 0
     day = now.date().isoformat()
@@ -351,10 +351,12 @@ def _pool(rows, history, config, now):
     daily = []
     for lane in LANES:
         daily.extend([r for r in selected if r["lane"] == lane][:3])
+    if reserves is not None:
+        reserves.extend(r for r in candidates if r not in selected)
     return selected, daily, removed
 
 
-def recommend(config, *, now=None, history=(), offline_only=False, feeds=None):
+def recommend(config, *, now=None, history=(), offline_only=False, feeds=None, _reserves=None):
     """Use production or explicitly supplied samples. Never enqueue work, persist a plan or approve a topic."""
     if type(offline_only) is not bool:
         raise ValueError("offline_only must be boolean")
@@ -379,7 +381,7 @@ def recommend(config, *, now=None, history=(), offline_only=False, feeds=None):
         dict(group="history", source="own_metrics", count=len(metrics), status="local",
              matched=sum(r["tier"] == 3 for r in checked)),
     ])
-    selected, daily, removed = _pool(checked, [*previous, *history], config, now)
+    selected, daily, removed = _pool(checked, [*previous, *history], config, now, _reserves)
     counts = Counter(r["lane"] for r in selected)
     for source in board:
         source["selected"] = sum(x["source"] == source["source"] or
@@ -391,11 +393,11 @@ def recommend(config, *, now=None, history=(), offline_only=False, feeds=None):
                 excluded_recent=removed, history_days=14, history_titles=len(set(previous) | set(history)))
 
 
-def strategy_report(config, *, offline_only=False):
+def strategy_report(config, *, offline_only=False, _reserves=None):
     """Advisory slots only. A recommendation neither approves a topic nor edits the calendar."""
     from .strategy import ENGLISH, PLATFORMS, _ACCOUNT_LANE
 
-    report = recommend(config, offline_only=offline_only)
+    report = recommend(config, offline_only=offline_only, **({'_reserves': _reserves} if _reserves is not None else {}))
     accounts, used = {}, set()
     order = ("zhihu", *sorted(ENGLISH), *(p for p in PLATFORMS if p != "zhihu" and p not in ENGLISH))
     for platform in order:

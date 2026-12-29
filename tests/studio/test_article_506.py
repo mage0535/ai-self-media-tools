@@ -305,10 +305,10 @@ class Article506Tests(TestCase):
     def test_overlong_wechat_repairs_selected_sections_not_the_whole_draft(self):
         # Keep model input short and preserve the original closing checks.
         body = "订单明细总是对不上？\n\n" + "".join(
-            f"## 复核第{i}组\n" + ("核对原订单日期和付款金额。" * 31) + "\n" for i in range(7))
+            f"## 复核第{i}组\n" + ("核对原订单日期和付款金额。" * 38) + "\n" for i in range(7))
         last = "## 核验\n1. 按原始订单号核对开票日期。\n2. 分开核查作废和已付记录。\n3. 逐条比对每一笔结算金额。"
         body += last
-        self.assertGreater(gates.body_chars(body), 2600)
+        self.assertGreater(gates.body_chars(body), 3200)
         def model(prompt, *, structured):
             if "只精简下面" not in prompt:
                 return "# 长账单如何逐条核验\n\n" + body
@@ -319,4 +319,4 @@ class Article506Tests(TestCase):
         self.assertTrue(report["passed"])
         self.assertEqual(send.call_count, 2)
         self.assertIn(last, result)
-        self.assertLessEqual(report["gates"]["depth"]["chars"], 2600)
+        self.assertLessEqual(report["gates"]["depth"]["chars"], 3200)

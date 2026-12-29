@@ -19,14 +19,22 @@ from urllib.parse import urlsplit
 
 from PIL import Image
 
-from . import control
+from . import control, progress
 from .config import PolicyViolationError, StudioConfig
-from .gpu_worker import measure_phase
+from .gpu_worker import SHOT, measure_phase
 from .runtime import assert_in_workspace, is_loopback_host
 
 _TEMPLATES = Path(__file__).with_name("workflows")
 _VIDEO = "i2v_action_clip"
 _LIMIT = 16 * 1024 * 1024
+_TRANSIENT_HTTP = (408, 429, 500, 502, 503, 504)
+_READ_FAILURES = {"comfy_transport_http_" + str(code) for code in _TRANSIENT_HTTP} | {
+    "comfy_transport_" + name for name in (
+        "ConnectionError", "ConnectionRefusedError", "ConnectionResetError", "ConnectionAbortedError",
+        "RemoteDisconnected", "BrokenPipeError", "IncompleteRead", "OSError",
+    )
+}
+
 WAN_SIZE = (480, 832)
 WAN_FRAMES = 65
 WAN_FPS = 16
@@ -145,12 +153,21 @@ class ComfyClient:
             raise TimeoutError("gpu_deadline")
         return seconds
 
+    def _read_window(self):
+        seconds = self._remaining() - getattr(SHOT.get(), "reserved", 0)
+        if seconds <= 0:
+            raise RuntimeError("gpu_budget_exhausted")
+        return seconds
+
     def _request(self, route, payload=None, *, content_type="application/json", download=False, cleanup_until=None):
         # A direct connection ignores environment proxies and never follows redirects.
         if cleanup_until is not None and self._can_settle and not self._can_settle():
             raise RuntimeError("comfy_session_closed")
         limit = 4 * _LIMIT if download else 2 * 1024 * 1024
         timeout = cleanup_until - time.monotonic() if cleanup_until is not None else min(30, self._remaining())
+        output = download or route.startswith("/history/")
+        if output:
+            timeout = min(timeout, self._read_window(), 30 if download else 5)
         if timeout <= 0:
             raise TimeoutError("comfy_timeout")
         body = json.dumps(payload).encode() if isinstance(payload, dict) else payload
@@ -159,17 +176,25 @@ class ComfyClient:
                     self._address.hostname, self._address.port, timeout=timeout)) as conn:
                 conn.request("GET" if body is None else "POST", route, body, {"Content-Type": content_type})
                 with conn.getresponse() as response:
+                    if response.status in _TRANSIENT_HTTP:
+                        raise RuntimeError(f"comfy_transport_http_{response.status}")
                     if response.status != 200:
                         raise RuntimeError("comfy_request_rejected")
                     data = bytearray()
                     while part := response.read1(256 * 1024):
-                        if cleanup_until is None:
+                        if output:
+                            remaining = self._read_window()
+                            if conn.sock is not None:
+                                conn.sock.settimeout(min(timeout, remaining))
+                        elif cleanup_until is None:
                             self._remaining()
                         elif time.monotonic() >= cleanup_until:
                             raise TimeoutError("comfy_timeout")
                         data.extend(part)
                         if len(data) > limit:
                             raise RuntimeError("oversize_comfy_response")
+                    if response.length:
+                        raise RuntimeError("comfy_transport_IncompleteRead")
             if download:
                 return bytes(data)
             if route == "/history":
@@ -182,6 +207,35 @@ class ComfyClient:
             raise TimeoutError("comfy_timeout") from None
         except (OSError, ValueError, http.client.HTTPException) as exc:
             raise RuntimeError("comfy_transport_" + type(exc).__name__) from None
+
+    def _read_output(self, route, *, download=False, retries=None):
+        """Reread the same private history/output. No upload, submit, or lease mutations."""
+        phase = "view" if download else "history"
+        if retries is None:
+            retries = iter(range(2))
+        while True:
+            self._read_window()
+            try:
+                result = self._request(route, download=download)
+                self._read_window()
+                return result
+            except (ConnectionError, TimeoutError, RuntimeError) as exc:
+                if isinstance(exc, RuntimeError) and str(exc) not in _READ_FAILURES:
+                    raise
+                cause = "timeout" if isinstance(exc, TimeoutError) else "transport"
+                code = f"comfy_{phase}_{cause}"
+                attempt = next(retries, None)
+                if attempt is None:
+                    raise RuntimeError(code) from None
+                delay = .25 * 2 ** attempt
+                # Client deadline already excludes controller teardown. Protect
+                # mandatory shots as well, without extending this batch's lease.
+                spare = self._remaining() - getattr(SHOT.get(), "reserved", 0)
+                if spare <= delay + (30 if download else 5):
+                    raise RuntimeError(code) from None
+                progress.emit("comfy", state="read_retry", attempt=attempt + 2, error=code)
+                time.sleep(delay)
+                self._remaining()
 
     def _settle(self, job, finished):
         # A cancel acknowledgement is only a dispatch. An unknown ID can be a
@@ -196,10 +250,13 @@ class ComfyClient:
                     break
                 if not sent:
                     with contextlib.suppress(OSError, RuntimeError):
-                        ack = self._request(f"/api/jobs/{job}/cancel", {}, cleanup_until=until)
+                        # A dropped acknowledgement must not consume the entire
+                        # window reserved for independent status confirmation.
+                        ack = self._request(f"/api/jobs/{job}/cancel", {},
+                                            cleanup_until=min(until, time.monotonic() + .6))
                         sent = ack.get("cancelled") is True
                 with contextlib.suppress(OSError, RuntimeError):
-                    result = self._request(f"/api/jobs/{job}", cleanup_until=until)
+                    result = self._request(f"/api/jobs/{job}", cleanup_until=min(until, time.monotonic() + .6))
                     if result.get("id") == job:
                         if result.get("status") in ("cancelled", "failed"):
                             return  # Preserve failed/interrupted histories for diagnosis.
@@ -258,12 +315,16 @@ class ComfyClient:
                 reply = self._request("/prompt", {"prompt": graph, "prompt_id": job})
                 if reply.get("prompt_id") != job or reply.get("node_errors"):
                     raise RuntimeError("comfy_prompt_rejected")
+                retries = iter(range(2))
                 while True:
                     control.check()
-                    item = self._request("/history/" + job).get(job)
+                    history = self._read_output("/history/" + job, retries=retries)
+                    if history and set(history) != {job}:
+                        raise RuntimeError("comfy_history_mismatch")
+                    item = history.get(job)
                     if item is not None:
                         break
-                    time.sleep(min(1, self._remaining()))
+                    time.sleep(min(1, self._read_window()))
                 status = item["status"]
                 if status.get("status_str") != "success" or status.get("completed") is not True:
                     raise RuntimeError("comfy_render_failed")
@@ -276,7 +337,7 @@ class ComfyClient:
                     or not re.fullmatch(prefix + r"_\d+_" + re.escape(suffix), name)):
                 raise RuntimeError("comfy_output_mismatch")
             with measure_phase("gpu_transfer_s"):
-                raw = self._request("/view?type=output&filename=" + name, download=True)
+                raw = self._read_output("/view?type=output&filename=" + name, download=True)
             target.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(dir=target.parent) as scratch:
                 ready = Path(scratch) / ("checked" + suffix)

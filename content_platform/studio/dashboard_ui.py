@@ -39,6 +39,10 @@ th,td{padding:12px;border-bottom:1px solid var(--line);vertical-align:middle;whi
 th{position:sticky;top:0;font-size:12px;color:var(--sub);background:#f4f8f5;z-index:1}td:first-child{white-space:normal;min-width:86px;overflow-wrap:anywhere}
 figure{margin:0}svg{display:block;width:100%;min-height:82px;max-height:165px}figcaption{font-size:12px;color:var(--sub)}
 details{margin:12px 0;border-top:1px solid var(--line);padding-top:12px}summary{cursor:pointer;font-weight:600}
+#workflow-jobs .scroll{max-height:330px;margin-top:8px}
+#workflow-jobs .dim{overflow-wrap:anywhere}
+#workflow-jobs td:last-child{white-space:normal;min-width:180px}
+#workflow-jobs summary{margin-bottom:10px}
 .cover{width:82px;max-height:110px;border-radius:8px;object-fit:cover;border:1px solid var(--line)}.work{align-items:start;flex-wrap:nowrap}.work div{min-width:0}
 pre,.path,.work h3{overflow-wrap:anywhere;white-space:pre-wrap}pre{font:inherit;font-size:14px;background:var(--paper);padding:13px;border-radius:9px;max-height:320px;overflow:auto}
 #gpu-overview h2{margin:0}.gpu-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;
@@ -132,7 +136,7 @@ const clients={hermes:'Hermes · 主端','relay-hermes':'Hermes · 转发端',op
 const actions={today:'今日按策略执行',all:'全平台执行',review:'立即周复盘',sync_metrics:'刷新指标'};
 const platforms={juejin:'掘金',zhihu:'知乎',wechat:'公众号',xiaohongshu:'小红书',douyin_ai:'抖音 · AI',
  douyin_pet:'抖音 · 萌宠',shipinhao:'视频号',kuaishou:'快手',bilibili:'哔哩哔哩',youtube_shorts:'YouTube Shorts',tiktok:'TikTok'};
-const statuses={queued:'排队中',running:'进行中',succeeded:'已完成',failed:'失败',interrupted:'中断待核对',
+const statuses={cancelling:'取消中',cancelled:'已取消',partial:'部分交付',reconcile_required:'待对账',queued:'排队中',running:'进行中',succeeded:'已完成',failed:'失败',interrupted:'中断待核对',
  retired:'已移出',superseded:'已替换',draft_saved:'已存草稿',manual_pack_ready:'手工包就绪',verified:'已核验',unverified:'未核验',not_ready:'未就绪',local:'仅本地',pending:'待同步',blocked:'已拦截',published:'已标记发布',draft_packet_ready:'本地待传',ready:'就绪'};
 const pillars={enterprise_admin_ai:'职场提效',manufacturing_ai:'生活实测',opensource_automation:'AI 工具',douyin_pet:'萌宠观察'};
 const gateNames={enterprise_pii:'隐私保护',anti_slop:'内容质量',platform_compliance:'平台合规',ai_compliance:'AI 标识',pet_safety:'宠物安全'};
@@ -186,6 +190,11 @@ function trigger(action){
 
 const gpuBackends={digital_24g_wan22:'Wan 2.2 动态',digital_24g_t2i:'GPU 生图',v42_fallback:'4.2 备用渲染'};
 const gpuReason={off:'算力卡已停用',budget:'未分配算力预算',not_configured:'算力卡尚未配置',
+ unknown_gpu_owner:'无法确认显卡占用方',comfy_render_failed:'推理任务执行失败',
+ unsupported_comfy_version:'推理服务版本不兼容',comfy_prompt_rejected:'推理请求被拒绝',
+ comfy_history_transport:'原任务进度查询中断',comfy_history_timeout:'原任务进度查询超时',
+ comfy_view_transport:'原文件下载中断',comfy_view_timeout:'原文件下载超时',
+ comfy_history_mismatch:'查询结果与原任务编号不符',comfy_transport_failed:'推理服务连接中断',
  avatar_busy_or_unknown:'数字人正在使用或状态未知',lock_busy:'算力卡正忙',foreign_lease:'其他任务持有租约',
  startup_timeout:'算力卡启动超时',gpu_budget_or_lease:'预算用尽或租约中止',heartbeat_interrupted:'租约续期中断',
  control_preflight:'共享算力预检未通过',motion_review_failed:'动态镜头未通过审片',
@@ -573,21 +582,87 @@ function strategy(data){
  return [row(pick,button('微调当前策略',edit),button('立即周复盘',()=>trigger('review'))),body]
 }
 
+const eventReason={...gpuReason,duplicate_delivery:'该主题已交付',duplicate_draft:'已有相似草稿',
+ zhihu_evidence_required:'知乎缺少可信来源',content_gate_failed:'内容审核未通过',storyboard_rejected:'分镜未通过'};
+const phaseName={comfy:'推理服务',preflight:'预检',prepare:'内容准备',topic_fallback:'选题替换',checkpoint:'检查点',
+ article:'图文',storyboard:'分镜',draft_save:'草稿保存',draft_readback:'草稿回读',gpu:'GPU',
+ keyframe:'首帧',motion:'动态镜头',gpu_cleanup:'GPU 清理',gpu_power:'GPU 电源',tts:'配音',
+ compose:'成片合成',video_review:'视频审核',cinema_final:'成片终审',local_review:'本地审核',
+ onedrive:'云盘',delivery:'交付',cancel_requested:'申请取消',cancelled:'取消',reconcile_required:'对账'};
+const eventName={...statuses,planned:'已安排换题',read_retry:'重读原结果',started:'开始',retry:'重试',passed:'通过',rejected:'未通过',unconfirmed:'待核验',
+ requested:'已申请',opening_hook:'开场',saved:'已保存',revalidating:'复验中',revalidated:'已复验',
+ reference_saved:'编号已保存',readback_only:'只读回查',reconciled_read_only:'只读对账完成',reused_verified:'原稿已核验',
+ manifest_verified:'文件清单已核验',local_passed:'本地通过',rendered:'已渲染',preview:'预览',review_retry:'重试审核',
+ wake_requested:'已请求唤醒',already_running:'已在运行',released:'已释放',awaiting_watchdog:'等待关机',
+ cleanup_unconfirmed:'清理待核验',shared_reused:'其他业务接管',stopped:'已关机',not_started:'未开卡',
+ narration:'旁白',motion:'动作',keyframe_prompt:'首帧提示'};
+function timeline(events){
+ const counts=new Map(),rows=[];
+ for(const e of events){
+  const parts=[],motion=e.stage==='motion',keyframe=e.stage==='keyframe';
+  if(e.shot)parts.push('第 '+e.shot+' 镜');
+  if(e.scene)parts.push('场景 '+e.scene);
+  if(e.attempt)parts.push('第 '+e.attempt+' 次');
+  if((motion||keyframe)&&e.total>0&&e.completed!=null&&e.completed<=e.total){
+   const ratio=e.completed+'/'+e.total;
+   counts.set(e.stage,phaseName[e.stage]+'通过 '+ratio);parts.push('通过 '+ratio)
+  }
+  if(motion&&e.redraws_used!=null)parts.push('动态池已用 '+e.redraws_used);
+  if(keyframe&&e.keyframe_redraws_used!=null)parts.push('本镜重绘 '+e.keyframe_redraws_used);
+  if(keyframe&&e.relevance!=null)parts.push('相关度 '+num(e.relevance));
+  if([e.anatomy,e.action,e.continuity].every(Number.isFinite))
+   parts.push('体态/动作/连续性 '+[e.anatomy,e.action,e.continuity].join('/'));
+  if(e.gpu_inference_s!=null)parts.push('推理 '+num(e.gpu_inference_s)+' 秒');
+  if(e.error)parts.push(eventReason[e.error]||e.error);
+  const style=['blocked','failed','rejected','unconfirmed'].includes(e.state)?'bad':
+    ['ready','passed','verified','manifest_verified'].includes(e.state)?'good':'';
+  rows.push(['#'+e.seq,e.at?time(e.at):'—',platforms[e.platform]||'—',phaseName[e.stage]||'其他',
+    tag(eventName[e.state]||'已记录',style),parts.join(' · ')||'—'])
+ }
+ return [row(...[...counts.values()].map(v=>tag(v,'good')),dim('北京时间 · 最新事件在前')),
+  table(['序号','时间','账号','阶段','状态','进度与检查结果'],rows.reverse())]
+}
 function audit(data){
- const log=el('div');
+ const log=el('div'),notice=dim('正在读取任务…'),id=generation;
+ log.id='workflow-jobs';
+ const active=j=>['queued','running','cancelling'].includes(j.status);
  function renderJobs(list){
-  const rows=list.map(j=>details(row(tag(lab(j.status),j.status==='succeeded'?'good':j.status==='failed'?'bad':'warn'),
-     actions[j.action]||j.action,dim(time(j.created_at)),dim(j.job_id.slice(0,8))),
-     el('pre','',j.error||'',j.result?'\n'+JSON.stringify(j.result,null,2):'')));
-  log.replaceChildren(...(rows.length?rows:[empty('暂无操作记录')]))
+  const old=new Map(Array.from(log.children,n=>[n.dataset.workflowId,n]));
+  const rows=list.sort((a,b)=>Number(active(b))-Number(active(a))).map(j=>{
+   const events=j.progress?.events||[],live=active(j),key=j.workflow_id||j.job_id;
+   const node=old.get(key)||el('details');
+   if(!node.dataset.workflowId){node.dataset.workflowId=key;node.open=live}
+   const stamp=[j.status,j.updated_at,events.at(-1)?.seq,j.error].join('/');
+   if(node.dataset.stamp===stamp)return node;
+   node.dataset.stamp=stamp;
+   const prior=node.querySelector('.scroll');
+   const top=prior?.scrollTop,left=prior?.scrollLeft;
+   const summary=row(tag(lab(j.status),j.status==='succeeded'?'good':j.status==='failed'?'bad':'warn'),
+     actions[j.action]||j.action,dim(time(j.created_at)),dim(key));
+   node.replaceChildren(el('summary','',summary));
+   function show(){
+    if(!node.open||node.childElementCount>1)return;
+    if(events.length)node.append(...timeline(events));
+    else if(live)node.append(empty('尚无已记录的进度事件'));
+    if(j.error||j.result)node.append(el('pre','',j.error||'',j.result?'\n'+JSON.stringify(j.result,null,2):''));
+    const next=node.querySelector('.scroll');
+    if(prior&&next){next.scrollTop=top;next.scrollLeft=left}
+   }
+   node.ontoggle=show;show();
+   return node
+  });
+  if(!rows.length)log.replaceChildren(empty('暂无操作记录'));
+  else rows.forEach((node,i)=>{if(log.children[i]!==node)log.insertBefore(node,log.children[i]||null)});
+  while(log.children.length>Math.max(1,rows.length))log.lastElementChild.remove()
  }
  async function refresh(){
-  const id=generation;
+  if(id!==generation)return;
   try{
    const j=await api('jobs');if(id!==generation)return;
    renderJobs(j.items);
-   if(j.items.some(x=>['queued','running'].includes(x.status)))poll=setTimeout(refresh,2500)
-  }catch(e){if(id===generation)toast(e.message)}
+   notice.textContent='每 5 秒更新 · 最近读取 '+time(Date.now())
+  }catch(e){if(id===generation)notice.textContent='暂未更新，5 秒后重试。'+e.message}
+  finally{if(id===generation)poll=setTimeout(refresh,5000)}
  }
  refresh();
  const audits=data.items.map(x=>details(row(tag(x.gate_passed?'通过':'拦截',x.gate_passed?'good':'bad'),
@@ -595,7 +670,7 @@ function audit(data){
   dim(x.blocker||''),x.gates.length?table(['适配','门禁','分数','结果','详情'],x.gates.map(g=>
   [lab(g.channel),gateNames[g.name]||g.name,g.score,g.passed?'通过':'拦截',[...g.issues,...g.hints].join(' · ')||'—'])):empty('无匹配版本的门禁明细')));
  return [section('执行任务',row(...Object.entries(actions).map(([k,v])=>button(v,()=>trigger(k))))),
-   section('异步队列 · 最近 30 项',log),section('质量审计 · 最近 50 项',
+   section('异步队列 · 活跃任务与最近 30 项',notice,log),section('质量审计 · 最近 50 项',
     dim('隐私保护、内容质量、平台合规、AI 标识和宠物安全。仅显示本次实际执行的门禁。'),
     ...(audits.length?audits:[empty()]))]
 }

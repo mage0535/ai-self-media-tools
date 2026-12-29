@@ -20,11 +20,11 @@ _CURRENT = ContextVar("studio_workflow", default=None)
 _NUMBERS = frozenset("""
     body_chars min_chars max_chars
     shot scene attempt redraws_used keyframe_redraws_used gpu_inference_s gpu_transfer_s vlm_review_s
-    score anatomy action continuity total completed
+    score anatomy action continuity total completed relevance
     lease_started_at lease_released_at gpu_window_s gpu_elapsed_s gpu_cost_cny
 """.split())
 _FLAGS = frozenset(("trusted_source_verified", "image_integrity_verified", "qr_destination_verified",
-                    "pose_matches", "prop_matches", "room_to_move", "target_pending"))
+                    "pose_matches", "prop_matches", "room_to_move", "target_pending", "relevance_verified"))
 
 
 def _event(stage, fields):

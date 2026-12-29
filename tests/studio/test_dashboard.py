@@ -172,6 +172,40 @@ class DashboardTests(unittest.TestCase):
             jobs.drain()
         self.assertEqual(self.request(_BASE + "jobs/" + failed["job_id"])["status"], "failed")
 
+    def test_dashboard_workflow_events_are_typed_and_redacted(self):
+        key = "b" * 32
+        events = [
+            dict(stage="topic_fallback", state="retry", platform="wechat", attempt=1, error="duplicate_draft",
+                 title=self._access, at="2026-01-01T17:02:03Z", seq=1),
+            dict(stage="gpu", state="wake_requested", lease_ref=self._access, seq=2),
+            dict(stage="keyframe", state="passed", platform="douyin_pet", shot=1, scene=3, seq=3,
+                 completed=2, total=6, keyframe_redraws_used=2, relevance=0.96, prompt=self._access),
+            dict(stage="motion", state="rejected", shot=1, attempt=2, action=7.5, anatomy=9,
+                 continuity=9.5, redraws_used=1, gpu_inference_s=94.51, error="motion_rejected", seq=4),
+            dict(stage="motion", state=self._access, error=self._access, at=self._access, platform=self._access,
+                 feedback=self._access, shot=False, attempt=-1, content_id=self._access, total=1e15, seq=5),
+            dict(stage="motion", state="passed", seq=5),
+            dict(stage=self._access, state="failed", seq=6),
+        ]
+        with self.ledger._tx() as db:
+            jobs._prepare(db)
+            db.execute("""INSERT INTO studio_workflow_jobs
+                (job_id,action,request_hash,status,owner,created_at,updated_at,progress)
+                VALUES (?,'all','sample','running',?,'now','now',?)""",
+                       (key, os.getpid(), json.dumps(dict(events=events, title=self._access))))
+        listed = self.request(_BASE + "jobs")["items"][0]
+        detail = self.request(_BASE + "jobs/" + key)
+        self.assertEqual(listed["progress"], detail["progress"])
+        shown = detail["progress"]["events"]
+        self.assertEqual([r["seq"] for r in shown], [1, 2, 3, 4, 5])
+        self.assertEqual(shown[0]["error"], "duplicate_draft")
+        self.assertEqual(shown[0]["at"], "2026-01-01T17:02:03.000+00:00")
+        self.assertEqual(shown[2]["keyframe_redraws_used"], 2)
+        self.assertEqual(shown[2]["relevance"], .96)
+        self.assertEqual(shown[3]["action"], 7.5)
+        self.assertEqual(shown[4], {"stage": "motion", "seq": 5})
+        self.assertNotIn("lease_ref", shown[1])
+
     def test_delivery_thumbnail_and_mark_only(self):
         cover = self.config.workspace_dir / "cover.png"
         cover.parent.mkdir(parents=True, exist_ok=True)

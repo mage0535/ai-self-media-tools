@@ -131,7 +131,7 @@ def _duplicate(db, config, name, topic):
         if "studio_deliveries" not in names:
             raise SelectionError("prior_draft_unverifiable")
         sql = """SELECT job_id FROM studio_deliveries WHERE platform=:p
-                 AND status IN ('draft_saved','drafted','unconfirmed')"""
+                 AND status IN ('draft_saved','drafted','unconfirmed','manual_pack_ready')"""
         if "studio_draft_intents" in names:
             sql += " UNION SELECT job_id FROM studio_draft_intents WHERE platform=:p"
         prior = db.execute(f"SELECT topic FROM studio_jobs WHERE id IN ({sql})", {"p": name})
@@ -140,6 +140,8 @@ def _duplicate(db, config, name, topic):
         if recommendations._duplicate(key, old) or any(
                 delivery._overlaps(delivery._signature(key), delivery._signature(t)) for t in old):
             return True
+        if name not in DRAFTS:
+            return False
         delivery._check_drafts(db, config, name, {"title": topic, "markdown": topic}, "")
         return False
     except delivery.DraftConflict as exc:
@@ -148,54 +150,110 @@ def _duplicate(db, config, name, topic):
         raise SelectionError("prior_draft_unverifiable") from exc
 
 
+def _pending(db, name):
+    """A write without a unique platform ID freezes the account.
+
+    Identified historical drafts stay in both exclusion checks, including
+    incompletely verified ones. Only unrelated new proposals can be shown.
+    Active writes and unresolved workflows remain blocked by the job ledger.
+    """
+    if name not in DRAFTS:
+        return False
+    query = """SELECT job_id,external_id FROM studio_deliveries WHERE platform=:p
+               AND status IN ('draft_saved','drafted','unconfirmed') AND job_id IN (
+               SELECT job_id FROM studio_deliveries WHERE platform=:p AND status='unconfirmed')"""
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='studio_draft_intents'").fetchone():
+        query += " UNION SELECT job_id,external_id FROM studio_draft_intents WHERE platform=:p"
+    refs = {}
+    for job, external in db.execute(query, {"p": name}):
+        ids = refs.setdefault(job, set())
+        if external:
+            if not delivery.draft_link(name, external) or (
+                    name == "wechat" and not re.fullmatch(r"wechat:[\w-]+", external)):
+                return True
+            ids.add(external)
+    return any(len(ids) != 1 for ids in refs.values())
+
+
 def _choices(config, plan, scope, day):
     gate = EnterprisePIIGate(config.pii_blocklist_file)
     slots = slots_for(plan, scope, day)
     if any(not _safe(s["topic"], gate) for s in slots):
         raise SelectionError("unsafe_calendar")
     prior = plan.get("pre_analysis_report", {}).get("account_topics", {})
+    reserves = []
     try:
-        report = recommendations.strategy_report(config, offline_only=True)
-        local = report["account_topics"]
-        pool = report["pre_analysis_report"]["recommendations"]["items"]
+        report = recommendations.strategy_report(config, offline_only=True, _reserves=reserves)
+        pool = report["pre_analysis_report"]["recommendations"]["items"] + reserves
     except (OSError, ValueError, sqlite3.Error):
-        local, pool = {}, []
+        pool = []
     chosen, shown = [], []
-    used = {s["topic"] for s in slots}
+    used = {recommendations._normal(s["topic"]) for s in slots}
+
+    def pick(db, slot):
+        name = slot["platform"]
+        lane = strategy._ACCOUNT_LANE[name]
+        for row in pool:
+            if row["lane"] != lane:
+                continue
+            english = name in strategy.ENGLISH
+            topic = row.get("topic_en" if english else "topic")
+            if not topic or not _safe(topic, gate):
+                continue
+            keys = {recommendations._normal(t) for t in (row["topic"], row.get("topic_en")) if t}
+            if any(recommendations._duplicate(k, used) for k in keys):
+                continue
+            if name == "zhihu" and not articles.zhihu_source_ready(config, topic):
+                continue
+            try:
+                strategy.check_lane(name, topic)
+            except ValueError:
+                continue
+            if _duplicate(db, config, name, topic):
+                continue
+            used.update(keys)
+            angle = row["hooks_en" if english else "hooks"][0]
+            return dict(platform=name, time=slot["time"], pillar=lane, topic=topic,
+                        angle=angle, **plan["styles"][lane]), row
+        return None, None
+
     with closing(_read_db(config.db_path)) as db:
         db.execute("BEGIN")
-        for slot in slots:
+        for original in slots:
+            slot = dict(original)
             name, topic = slot["platform"], slot["topic"]
             row = prior.get(name, {})
             if row.get("topic") != topic or row.get("tier") not in (1, 2, 3):
                 row = dict(tier="周策略未分层", source="周策略")
-            collision = name in DRAFTS and _duplicate(db, config, name, topic)
-            options = [local[name]] if name in local else []
-            if name in DRAFTS:
-                options.extend(r for r in pool if r["lane"] == strategy._ACCOUNT_LANE[name])
-            other = ""
-            for alt in options:
-                idea = alt["topic"]
-                if idea in used or not _safe(idea, gate):
-                    continue
-                if name == "zhihu" and not articles.zhihu_source_ready(config, idea):
-                    continue
-                if name in DRAFTS and _duplicate(db, config, name, idea):
-                    continue
-                if not collision:
-                    other = idea
-                    break
-                # Do not send keywords, prompts or experiments about the discarded topic.
-                topic, row, collision = idea, alt, False
-                used.add(topic)
-                lane = strategy._ACCOUNT_LANE[name]
-                slot = dict(platform=name, time=slot["time"], pillar=lane, topic=topic,
-                            angle=alt["hooks"][0], **plan["styles"][lane])
-            if collision:
-                slot = dict(slot, blocked=True, reason="duplicate_draft")
+            reason = ""
+            if _pending(db, name):
+                reason = "reconcile_required"
+            elif _duplicate(db, config, name, topic):
+                reason = "duplicate_draft" if name in DRAFTS else "duplicate_delivery"
+            elif name == "zhihu" and not articles.zhihu_source_ready(config, topic):
+                reason = "zhihu_evidence_required"
+            if reason:
+                replacement, source = (None, None) if reason == "reconcile_required" else pick(db, slot)
+                if replacement:
+                    slot, row = replacement, source
+                    slot["replaced"] = reason
+                else:
+                    slot.update(blocked=True, reason=reason)
             chosen.append(slot)
-            shown.append(dict(platform=name, topic=topic, tier=row["tier"], source=row["source"],
-                              alternative=other, **({"blocked": True, "reason": "duplicate_draft"} if collision else {})))
+            shown.append(dict(platform=name, topic=slot["topic"], tier=row["tier"], source=row["source"],
+                              alternative="", **({"blocked": True, "reason": reason} if slot.get("blocked") else {})))
+        # Allocate primary choices before reserving backups. Protect scarce verifiable sources.
+        order = sorted(range(len(chosen)), key=lambda i: chosen[i]["platform"] != "zhihu")
+        for _ in range(2):
+            for i in order:
+                slot = chosen[i]
+                if slot.get("blocked"):
+                    continue
+                alternative, _source = pick(db, slot)
+                if alternative:
+                    backups = slot.setdefault("fallbacks", [])
+                    backups.append(alternative)
+                    shown[i]["alternative"] = "；".join(s["topic"] for s in backups)
     return chosen, shown
 
 
@@ -231,9 +289,11 @@ def resolve(config, plan, slots, scope, mode, plan_digest, overrides, *, started
     if plan_digest != _binding(plan, scope, mode, started_on or now.date(), slots):
         raise SelectionError("plan_changed")
     selected = set(repair) if repair and mode == "daily" else {s["platform"] for s in slots}
-    if started_on is None and any(s.get("blocked") and s["platform"] in selected
-                                  and s["platform"] not in (overrides or {}) for s in slots):
-        raise SelectionError("duplicate_draft")
+    if started_on is None:
+        for slot in slots:
+            if (slot.get("blocked") and slot["platform"] in selected
+                    and (slot["reason"] == "reconcile_required" or slot["platform"] not in (overrides or {}))):
+                raise SelectionError(slot["reason"])
     if not overrides:
         return {}
     if not set(overrides) <= selected:
@@ -247,7 +307,7 @@ def resolve(config, plan, slots, scope, mode, plan_digest, overrides, *, started
         try:
             with closing(_read_db(config.db_path)) as db:
                 for name, version in overrides.items():
-                    if name in DRAFTS and _duplicate(db, config, name, approved[version][0]):
+                    if _duplicate(db, config, name, approved[version][0]):
                         raise SelectionError("duplicate_draft")
         except (sqlite3.Error, OSError) as exc:
             raise SelectionError("prior_draft_unverifiable") from exc

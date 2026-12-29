@@ -26,7 +26,7 @@ class FinalGatesTests(unittest.TestCase):
         self.config = load_studio_config(workspace_dir=self.root, env={})
 
     def test_eleven_account_contracts(self):
-        articles = {"juejin": (1280, 720, 2800), "zhihu": (1280, 720, 2800), "wechat": (900, 383, 2600)}
+        articles = {"juejin": (1280, 720, 2800), "zhihu": (1280, 720, 2800), "wechat": (900, 383, 3200)}
         videos = {"bilibili": (60, 120, "tech_pulse"), "douyin_ai": (35, 60, "tech_pulse"),
                   "douyin_pet": (30, 50, "pet_warm"), "shipinhao": (45, 75, "office_lofi"),
                   "kuaishou": (30, 55, "tech_pulse"), "youtube_shorts": (30, 55, "global_upbeat"),

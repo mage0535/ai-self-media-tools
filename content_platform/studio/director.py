@@ -407,6 +407,27 @@ def _direction(scene: dict, act: str, bible: dict, index: int) -> dict:
                 **({"hook_seconds": 3.0} if act == "hook" else {}))
 
 
+def frame_brief(scene):
+    """Ground ambiguous props without changing the approved pose or any action."""
+    motion = scene.get("motion") or {}
+    prop = motion.get("prop_id", "")
+    composition = scene["keyframe_prompt"]
+    # Add distinguishing physical features, never a request for lettering or a screen UI.
+    parts = set(prop.split("_"))
+    if parts & {"phone", "smartphone", "mobile", "cellphone"}:
+        cue = "A prominent phone in clear focus, thin edge, rounded corners and a visible side button."
+    elif parts & {"checklist", "checksheet"} or "check_list" in prop:
+        cue = "A prominent checklist with a neat column of empty square boxes beside wide blank rows."
+    elif parts & {"notice", "notification", "memo"}:
+        cue = "A prominent paper notice with a distinct header color band, inset border and blank panels."
+    else:
+        cue = ""
+    if cue:
+        composition = f"{cue} {composition} Still before movement, hands at rest. No marks or pseudo-writing."
+    return dict(composition=composition, prop_id=prop, start_state=motion.get("start_state", ""),
+                next_action=scene.get("action") or scene["motion_prompt"])
+
+
 def check_start_pose(config, scene: dict, path: Path, *, evidence=None) -> bool:
     """Only a valid negative verdict merits redrawing. Audit failures propagate."""
     from . import poster
@@ -458,6 +479,14 @@ def validate(story: dict, platform: str) -> None:
         raise ValueError("director_plan_changed")
 
 
+def opening_length(platform, line):
+    """The first question has a tighter limit than the general plain-language check."""
+    hook = re.match(r"([^?？.!。！]+)[?？]", line)
+    english = platform in ENGLISH
+    count = (len(hook[1].split()) if english else len(hook[1])) if hook else None
+    return count, 6 if english else 10
+
+
 def speech_issues(platform, title, lines):
     """Index all speech errors before each targeted repair."""
     errors = []
@@ -485,8 +514,8 @@ def speech_issues(platform, title, lines):
                 issue("plain_language_required", i, "use_plain_language")
         if len(errors) == before:
             issue("plain_language_required", 0, "use_plain_language")
-    hook = re.match(r"([^?？.!。！]+)[?？]", lines[0])
-    if not hook or (len(hook[1].split()) > 6 if platform in ENGLISH else len(hook[1]) > 10):
+    count, limit = opening_length(platform, lines[0])
+    if count is None or count > limit:
         issue("opening_must_fit_hook", 0, "short_opening_question")
     if not re.search(r"[?？]", lines[-1]) or (platform == "bilibili" and not all(
             word in lines[-1] for word in ("弹幕", "三连"))):

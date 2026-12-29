@@ -126,6 +126,69 @@ def _delivery_metrics(ledger: StudioLedger, items: list[dict]) -> None:
 
 _RENDERERS = ("digital_24g_wan22", "digital_24g_t2i", "v42_fallback")
 
+_GPU_REASONS = {
+    "unknown_gpu_owner", "comfy_render_failed", "unsupported_comfy_version", "comfy_prompt_rejected",
+    "off", "budget", "not_configured", "unsafe_configuration", "unsafe_control", "startup_timeout",
+    "avatar_busy_or_unknown", "lock_busy", "foreign_lease", "budget_or_contention", "gpu_budget_or_lease",
+    "heartbeat_interrupted", "control_preflight", "control_state", "control_reserve", "control_start",
+    "control_ready", "control_check", "control_release", "gpu_unavailable", "motion_review_failed",
+    "gpu_batch_timeout_capped", "disk_low", "admission_busy", "admission_lost", "gpu_cleanup_failed",
+    "motion_rejected", "motion_unavailable", "gpu_budget_exhausted", "keyframe_pose_rejected", "t2i_unavailable", "comfy_cancel_unconfirmed",
+}
+_EVENT_STAGES = frozenset("""
+    preflight prepare topic_fallback checkpoint article storyboard draft_save draft_readback
+    gpu comfy keyframe motion gpu_cleanup gpu_power tts compose video_review cinema_final local_review
+    delivery onedrive cancel_requested cancelled reconcile_required
+""".split())
+_EVENT_STATES = frozenset("""
+    planned started ready retry read_retry blocked failed passed rejected verified unconfirmed cancelled requested
+    opening_hook saved revalidating revalidated reference_saved readback_only reconciled_read_only
+    reused_verified draft_saved pending manifest_verified local_passed rendered preview review_retry
+    wake_requested already_running released awaiting_watchdog cleanup_unconfirmed shared_reused
+    stopped not_started reconcile_required narration motion keyframe_prompt
+""".split())
+_EVENT_ERRORS = _GPU_REASONS.union("""
+    duplicate_draft duplicate_delivery zhihu_evidence_required content_gate_failed storyboard_rejected
+    topic_not_authorized master_too_short master_too_long
+    batch_preflight_failed batch_local_gate_failed cancel_requested unconfirmed_delivery
+    motion_review_unavailable keyframe_failed unverified_keyframe narration_length:pace_the_story comfy_transport_failed
+""".split())
+
+
+def _dashboard_job(job):
+    """An event projection, not a log viewer. Never include free text, paths or lease references."""
+    from .shoot import _COMFY_FAILURES, _FRAME_FAILURES, _REJECTIONS
+    from .strategy import PLATFORMS
+    errors = _EVENT_ERRORS | _COMFY_FAILURES | _FRAME_FAILURES | _REJECTIONS
+    events = []
+    for raw in (job.get("progress") or {}).get("events", [])[-384:]:
+        seq, stage = raw.get("seq"), raw.get("stage")
+        if (type(seq) is not int or not 0 < seq < 2**53 or not isinstance(stage, str)
+                or stage not in _EVENT_STAGES or events and seq <= events[-1]["seq"]):
+            continue
+        event = dict(seq=seq, stage=stage)
+        for key, allowed in (("platform", PLATFORMS), ("state", _EVENT_STATES), ("error", errors)):
+            if isinstance(raw.get(key), str) and raw[key] in allowed:
+                event[key] = raw[key]
+        stamp = raw.get("at")
+        if isinstance(stamp, str) and re.fullmatch(r"[0-9T:.+Z-]{19,35}", stamp):
+            try:
+                parsed = datetime.fromisoformat(stamp)
+                if parsed.tzinfo:
+                    event["at"] = parsed.astimezone(UTC).isoformat(timespec="milliseconds")
+            except (ValueError, OverflowError):
+                pass
+        for key in ("completed", "total", "shot", "scene", "attempt", "redraws_used", "keyframe_redraws_used"):
+            if type(raw.get(key)) is int and 0 <= raw[key] <= 10000:
+                event[key] = raw[key]
+        for key in ("score", "anatomy", "action", "continuity", "gpu_inference_s", "gpu_transfer_s", "vlm_review_s"):
+            if type(raw.get(key)) in (int, float) and 0 <= raw[key] <= (86400 if key.endswith("_s") else 10):
+                event[key] = round(raw[key], 3)
+        if type(raw.get("relevance")) in (int, float) and 0 <= raw["relevance"] <= 1:
+            event["relevance"] = round(raw["relevance"], 3)
+        events.append(event)
+    return dict(job, progress={"stage": events[-1]["stage"], "events": events} if events else {})
+
 
 def _render_stats(row):
     """Do not label historical deliveries as fallbacks or expose private worker diagnostics."""
@@ -140,14 +203,7 @@ def _render_stats(row):
                 or (key.endswith("_count") and type(value) is not int)):
             data[key] = None
     reason = data.get("gpu_fallback_reason")
-    if not isinstance(reason, str) or reason not in {
-        "off", "budget", "not_configured", "unsafe_configuration", "unsafe_control", "startup_timeout",
-        "avatar_busy_or_unknown", "lock_busy", "foreign_lease", "budget_or_contention", "gpu_budget_or_lease",
-        "heartbeat_interrupted", "control_preflight", "control_state", "control_reserve", "control_start",
-        "control_ready", "control_check", "control_release", "gpu_unavailable", "motion_review_failed",
-        "gpu_batch_timeout_capped", "disk_low", "admission_busy", "admission_lost", "gpu_cleanup_failed",
-        "motion_rejected", "motion_unavailable", "gpu_budget_exhausted", "keyframe_pose_rejected", "t2i_unavailable", "comfy_cancel_unconfirmed",
-    }:
+    if not isinstance(reason, str) or reason not in _GPU_REASONS:
         data["gpu_fallback_reason"] = "gpu_unavailable" if reason else ""
     if refused:
         # A refusal has no film. Keep any measured work but never infer a backend or score.
@@ -318,12 +374,17 @@ class Dashboard:
             return {"current": current, "pre_analysis_report": current.get("pre_analysis_report"),
                     "history": strategy_history(self.config, self.ledger)}
         if path == "jobs":
-            return {"items": jobs.list_jobs(self.ledger)}
+            items = jobs.list_jobs(self.ledger)
+            # A running batch may predate the most recent thirty submissions.
+            if len(items) == 30:
+                seen = {job["job_id"] for job in items}
+                items.extend(job for job in jobs.list_jobs(self.ledger, active=True) if job["job_id"] not in seen)
+            return {"items": [_dashboard_job(job) for job in items]}
         if path.startswith("jobs/"):
             job = jobs.job_status(self.ledger, path[5:])
             if job.get("code") == -32004:
                 raise KeyError("job not found")
-            return job
+            return _dashboard_job(job)
         if path == "audit":
             with self.ledger._tx() as db:
                 items = [dict(row) for row in db.execute("""SELECT id,topic,pillar,status,bundle_dir,
@@ -351,7 +412,7 @@ class Dashboard:
 
     def write(self, path: str, data: dict[str, Any]) -> dict[str, Any]:
         if path == "jobs" and set(data) == {"action"}:
-            return jobs.enqueue(self.config, self.ledger, data["action"])
+            return _dashboard_job(jobs.enqueue(self.config, self.ledger, data["action"]))
         if path == "metrics" and set(data) == {"records"}:
             from .metrics import import_metrics
             records = data["records"]

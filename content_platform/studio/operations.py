@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from .delivery import (
     remember,
 )
 from .metrics import import_metrics
+from .preparation import fallback_reason
 from . import checkpoints, control, gates, gpu_worker, production, progress, topic_selection
 from .runtime import assert_in_workspace, get_logger
 
@@ -342,12 +344,13 @@ def _prepare_account(config, ledger, slot, strategy, *, deferred, use_llm, exter
             item.update(details)
             if details.get("error"):
                 item["prepare_error"] = details["error"]
-        progress.emit("prepare", state="ready" if accepted else "blocked", platform=platform, **details)
-        return item, slot, subject, work
+                if details["error"] == "reconcile_required":
+                    result = work.result if deferred else work
+                    item.update(reconcile_required=True, original_job_id=result.get("original_job_id", ""))
+        return (item, slot, subject, work), accepted, details
     except Exception as exc:
         item.update(status="failed", error=type(exc).__name__)
-        progress.emit("prepare", state="failed", platform=platform, error=item["error"])
-        return item, slot, subject, None
+        return (item, slot, subject, None), False, {"error": item["error"]}
 
 def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evidence_urls=(), topic_version="",
                  mode=None, resume_from=None, accounts=None, plan_digest=None, account_overrides=None) -> dict:
@@ -370,6 +373,13 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
         started_on = datetime.now(CST).date()
         calendar = topic_selection.slots_for(strategy, scope, started_on)
         slots = calendar
+        # A legacy one-off calendar without a strategy style book has no
+        # approved reserve pool. Preserve its original preflight and gates.
+        if not plan_digest and not external and config.gpu_mode == "auto" and strategy.get("styles") and slots:
+            slots, _ = topic_selection.selection(config, strategy, scope, started_on)
+            for s in slots:
+                if s.get("blocked") and (not accounts or s["platform"] in accounts):
+                    raise topic_selection.SelectionError(s["reason"])
         if plan_digest:
             confirmed, _ = topic_selection.selection(config, strategy, scope, started_on)
             slots = confirmed
@@ -422,7 +432,7 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
         try:
             slots, cached = checkpoints.plan(
                 slots, strategy=strategy, topic=topic, sources=sources, version=topic_version, use_llm=use_llm,
-                mode=mode, resume_from=resume_from, accounts=accounts)
+                mode=mode, resume_from=resume_from, accounts=accounts, config=config)
         except ValueError as exc:
             reason = str(exc) if str(exc).startswith("checkpoint_") else "checkpoint_invalid"
             progress.emit("checkpoint", state="blocked", error=reason)
@@ -432,19 +442,35 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
     for slot in slots:
         control.account(slot["platform"], ok=False)
 
-    def _prepare_slot(slot):
+    def prepare_slot(slot):
         name = slot["platform"]
         subject, proof, version = overrides.get(name, (topic, sources, topic_version))
-        return _prepare_account(config, ledger, slot, strategy, deferred=deferred, use_llm=use_llm,
-                                external=external or name in overrides, topic=subject,
-                                sources=proof, topic_version=version)
-
-    def prepare_slot(slot):
-        control.check()
-        if scope == "all" and deferred:
-            with checkpoints.bind(slot["platform"], cached):
-                return _prepare_slot(slot)
-        return _prepare_slot(slot)
+        fixed = external or name in overrides
+        backups = slot.get("fallbacks", ())[:2] if deferred and not fixed and name not in cached else ()
+        index = slot.get("fallback_index", 0)
+        if slot.get("replaced") and not fixed and name not in cached:
+            progress.emit("topic_fallback", platform=name, state="planned", attempt=0, error=slot["replaced"])
+        while True:
+            control.check()
+            with (checkpoints.bind(name, cached, fallback=index) if scope == "all" and deferred else nullcontext()):
+                entry, accepted, details = _prepare_account(
+                    config, ledger, slot, strategy, deferred=deferred, use_llm=use_llm,
+                    external=fixed, topic=subject, sources=proof, topic_version=version)
+            item, _, _, work = entry
+            reason = ""
+            if not accepted and work is not None and index < len(backups) and not work.error:
+                reason = fallback_reason(work.result or {})
+            if not reason:
+                state = "ready" if accepted else "failed" if work is None else "blocked"
+                if index:
+                    item["topic_fallbacks"] = index
+                progress.emit("prepare", state=state, platform=name, **details)
+                return entry
+            work.close()
+            control.check()
+            slot = backups[index]
+            index += 1
+            progress.emit("topic_fallback", platform=name, state="retry", attempt=index, error=reason)
 
     if deferred and scope == "all":
         # scope=all selects exactly one slot per account. Only text and voice
@@ -455,6 +481,13 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
         prepared = list(map(prepare_slot, slots))
     items = [entry[0] for entry in prepared]
     jobs = [entry for entry in prepared if entry[-1] is not None]
+    if any(item.get("reconcile_required") for item in items):
+        for item, _, _, work in prepared:
+            if work is not None:
+                work.close()
+            item.update(status="unconfirmed" if item.get("reconcile_required") else "blocked")
+        return dict(ok=False, scope=scope, mode=mode, total=len(items), items=items, succeeded=0,
+                    outcome="reconcile_required", error="reconcile_required")
     if strict_batch and (len(jobs) != len(items) or any(not job[-1].ready for job in jobs)):
         # A rejected plan completes its generator without requesting a session.
         # Close the other generators (and temporary audio) before returning.
@@ -560,7 +593,7 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
                 bundle = work.result if deferred else work
                 jid = bundle["job_id"]
                 if not bundle["gate_passed"]:
-                    result = {"status": "blocked", "error": "content_gate_failed"}
+                    result = {"status": "blocked", "error": bundle.get("error") or "content_gate_failed"}
                     failed = [g for report in bundle["gates"].values() for g in gate_summary(report) if not g["passed"]]
                     remember(ledger, dict(job_id=jid, platform=platform, title="内容拦截", gates=failed,
                                           status="blocked", archive_status="blocked"))

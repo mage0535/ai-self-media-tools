@@ -259,9 +259,9 @@ class SelectionTests(TestCase):
         self.assertEqual(self.seen["juejin"]["topic"], changed[0]["topic"])
         self.assertEqual(self.seen["douyin_pet"]["topic"], topics["douyin_pet"])
 
-    def test_pending_title_and_exhausted_pool_cannot_bypass_or_duplicate(self):
+    def test_saved_title_and_exhausted_pool_cannot_bypass_or_duplicate(self):
         topic = next(s["topic"] for s in self.preview()["slots"] if s["platform"] == "wechat")
-        self.history("wechat", self.card["title"], title=topic, status="unconfirmed")
+        self.history("wechat", self.card["title"], title=topic, status="draft_saved")
         with patch.object(topic_selection.recommendations, "strategy_report", side_effect=OSError), \
                 patch.object(jobs._POOL, "submit") as submit:
             preview = self.preview()
@@ -277,6 +277,31 @@ class SelectionTests(TestCase):
             self.assertEqual(self.submit(dict(params, account_overrides=self.mapping))["error"], "duplicate_draft")
             submit.assert_not_called()
 
+    def test_pending_cannot_be_displaced_by_fresh_reserves_or_override(self):
+        topic = next(s["topic"] for s in self.preview()["slots"] if s["platform"] == "wechat")
+        self.history("wechat", topic, status="unconfirmed")
+        preview = self.preview()
+        row = next(s for s in preview["slots"] if s["platform"] == "wechat")
+        self.assertEqual((row["reason"], row["alternative"]), ("reconcile_required", ""))
+        params = dict(scope="all", mode="daily", plan_digest=preview["plan_digest"])
+        with patch.object(jobs._POOL, "submit") as submit:
+            self.assertEqual(self.submit(params)["error"], "reconcile_required")
+            self.assertEqual(self.submit(dict(params, account_overrides=self.mapping))["error"], "reconcile_required")
+            submit.assert_not_called()
+
+    def test_identified_history_is_excluded_without_resending_or_certifying_it(self):
+        topic = next(s["topic"] for s in self.preview()["slots"] if s["platform"] == "wechat")
+        self.history("wechat", topic, status="unconfirmed")
+        with self.ledger._tx() as db:
+            db.execute("UPDATE studio_deliveries SET external_id='wechat:old' WHERE job_id='old-wechat'")
+        preview = self.preview()
+        row = next(s for s in preview["slots"] if s["platform"] == "wechat")
+        self.assertFalse(row.get("blocked"))
+        self.assertNotIn(topic, [row["topic"], *row["alternative"].split("；")])
+        with self.ledger._tx() as db:
+            self.assertTrue(topic_selection._duplicate(db, self.cfg, "wechat", topic))
+            self.assertEqual(db.execute("SELECT status FROM studio_deliveries").fetchone()[0], "unconfirmed")
+
     def test_cross_midnight_preserves_confirmed_calendar_not_expired_authority(self):
         params = self.request()
         day = datetime.now(CST).date()
@@ -290,3 +315,90 @@ class SelectionTests(TestCase):
             with self.assertRaisesRegex(topic_selection.SelectionError, "topic_not_authorized"):
                 topic_selection.resolve(self.cfg, self.plan, slots, "all", "daily",
                                         params["plan_digest"], self.mapping, started_on=day)
+
+    def test_manual_history_reserves_and_languages(self):
+        slots = self.preview()["slots"]
+        for s in slots:
+            if s["platform"] not in DRAFTS:
+                self.history(s["platform"], s["topic"], status="manual_pack_ready")
+        after, shown = topic_selection.selection(self.cfg, self.plan, "all", datetime.now(CST).date())
+        self.assertEqual(sum(s.get("replaced") == "duplicate_delivery" for s in after), 8)
+        seen = set()
+        for s, visible in zip(after, shown, strict=True):
+            name = s["platform"]
+            choices = s["fallbacks"]
+            self.assertEqual(len(choices), 2)
+            self.assertEqual(visible["alternative"].split("；"), [x["topic"] for x in choices])
+            for x in choices:
+                self.assertEqual((x["platform"], x["pillar"]), (name, strategy._ACCOUNT_LANE[name]))
+                self.assertEqual(x["topic"].isascii(), name in strategy.ENGLISH)
+                self.assertNotIn(x["topic"], seen)
+                seen.add(x["topic"])
+                strategy.check_lane(name, x["topic"])
+
+    def test_only_local_editorial_faults_use_reserves(self):
+        from content_platform.studio.preparation import fallback_reason
+
+        self.assertEqual(fallback_reason({"error": "duplicate_draft", "reconcile_required": True}), "")
+        for reason in ("tts_connect_timeout", "prior_draft_unverifiable", "reconcile_required", "speech_failed",
+                       "checkpoint_invalid", "unauthorized", "approved_topic_required", "visual_prompt_rejected"):
+            self.assertFalse(fallback_reason({"error": reason}))
+        for key in ("enterprise_pii", "pet_safety", "platform_compliance", "ai_compliance", "authenticity"):
+            self.assertFalse(fallback_reason({"gates": {"gates": {key: {"passed": False},
+                                                                    "depth": {"passed": False}}}}))
+        for code in ("zhihu_evidence_required", "duplicate_draft"):
+            self.assertEqual(fallback_reason({"error": code}), code)
+        self.assertTrue(fallback_reason({"gates": {"master_draft": {"gates": {"depth": {"passed": False}}}}}))
+
+    def test_independent_topic_repair_limits_and_pointed_authority(self):
+        from collections import defaultdict
+        from content_platform.studio import checkpoints
+
+        self.stages()
+        attempts = defaultdict(list)
+        closed = []
+        reason = "invalid_motion scenes[2].prompt position_conflicts_with_pose"
+
+        def prepare(_cfg, **kw):
+            name = kw.get("platform") or kw["platforms"][0]
+            attempts[name].append(kw["topic"])
+            problem = {}
+            if name == "douyin_pet" and len(attempts[name]) < 3:
+                problem = dict(error="storyboard:" + reason, storyboard_issues=[{"error": reason}])
+            elif name == "douyin_pet":
+                checkpoints.save({"test": True})
+            elif name == "bilibili":
+                problem = dict(error="speech_failed")
+            elif name in ("wechat", "juejin", "zhihu"):
+                problem = dict(error="duplicate_draft", gates={})
+            result = dict(job_id="a" * 12, gate_passed=not problem, **problem)
+            return Mock(ready=not problem, result=result, error=None, close=lambda: closed.append(name))
+
+        request = self.request()
+        with patch.object(operations, "compose_master_and_adaptations", side_effect=prepare), \
+                patch.object(operations, "build_video_pack", side_effect=prepare):
+            job = self.run_job(request)
+        self.assertEqual(len(attempts), 11)
+        self.assertEqual(sorted(closed), ["douyin_pet"] * 2 + ["juejin"] * 2)
+        for name, topics in attempts.items():
+            count = 3 if name in ("douyin_pet", "juejin") else 1
+            self.assertEqual(len(topics), count)
+            self.assertEqual(len(set(topics)), count)
+        events = [e for e in job["progress"]["events"] if e["stage"] == "topic_fallback"]
+        self.assertEqual(sorted((e["platform"], e["attempt"]) for e in events),
+                         [(p, i) for p in ("douyin_pet", "juejin") for i in (1, 2)])
+        self.assertNotIn(self.card["title"], json.dumps(events, ensure_ascii=False))
+        with self.ledger._tx() as db:
+            row = db.execute("SELECT payload FROM studio_preparation WHERE workflow_id=? AND platform=?",
+                             (job["workflow_id"], "douyin_pet")).fetchone()
+            self.assertEqual(json.loads(row[0])["fallback"], 2)
+        self.assertIn("douyin_pet", self.sent)
+
+    def test_old_version_without_confirmed_fallback_blocked(self):
+        old = self.request()
+        day = datetime.now(CST).date()
+        stale = topic_selection.slots_for(self.plan, "all", day)
+        old["plan_digest"] = topic_selection._binding(self.plan, "all", "daily", day, stale)
+        with patch.object(jobs._POOL, "submit") as submit:
+            self.assertEqual(self.submit(old)["error"], "plan_changed")
+            submit.assert_not_called()

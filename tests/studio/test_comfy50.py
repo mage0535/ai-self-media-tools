@@ -140,13 +140,14 @@ class ComfyTests(unittest.TestCase):
     def test_lease_loss_during_inference_cancels_the_submitted_job(self):
         cancelled = threading.Event()
         client = ComfyClient(self.cfg, deadline=time.monotonic() + 30, cancelled=cancelled.is_set)
-        operations = []
+        operations, submitted = [], []
 
         def on_request(route, payload=None, **kwargs):
             operations.append(route)
             if route == "/system_stats":
                 return {"system": {"comfyui_version": "0.50.0"}}
             if route == "/prompt":
+                submitted.append(payload["prompt_id"])
                 cancelled.set()
                 return {"prompt_id": payload["prompt_id"]}
             if route.startswith("/history/"):
@@ -158,7 +159,9 @@ class ComfyTests(unittest.TestCase):
         with patch.object(client, "_request", side_effect=on_request):
             with self.assertRaisesRegex(RuntimeError, "comfy_lease_interrupted"):
                 client.keyframe("test", self.dest)
-        self.assertEqual(operations[3], "/api/jobs/" + operations[2].split("/")[-1] + "/cancel")
+        self.assertEqual(len(submitted), 1)
+        status = "/api/jobs/" + submitted[0]
+        self.assertEqual(operations, ["/system_stats", "/prompt", status + "/cancel", status])
         self.assertFalse(self.dest.exists())
 
     def test_no_submission_on_old_backend(self):

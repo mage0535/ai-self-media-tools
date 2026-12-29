@@ -27,7 +27,7 @@ def _table(db):
         PRIMARY KEY(workflow_id, platform))""")
 
 
-def plan(slots, *, strategy, topic, sources, version, use_llm, mode, resume_from, accounts):
+def plan(slots, *, strategy, topic, sources, version, use_llm, mode, resume_from, accounts, config=None):
     """Validate the entire plan before any generative call, including a repair."""
     wid = control.workflow_id()
     if not wid:
@@ -75,17 +75,33 @@ def plan(slots, *, strategy, topic, sources, version, use_llm, mode, resume_from
                 if mode == "daily" and platform not in requested:
                     continue
                 previous = parent[platform]
-                if previous["context"] != context:
-                    raise ValueError("checkpoint_stale")
+                # A failed job is itself part of the recommendation history. Bind
+                # reuse to the verified original slot, not today's reserve ordering.
                 raw = previous["payload"]
+                old, current = json.loads(previous["context"]), json.loads(context)
+                original, proposed = old.pop("slot"), current.pop("slot")
+                if (old != current or original["platform"] != platform
+                        or original.get("override_digest") != proposed.get("override_digest")):
+                    raise ValueError("checkpoint_stale")
                 if raw:
-                    if _sha((context + raw).encode()) != previous["digest"]:
+                    if _sha((previous["context"] + raw).encode()) != previous["digest"]:
                         raise ValueError("checkpoint_corrupt")
+                    context, slot = previous["context"], original
                     record = json.loads(raw)
                     for path, digest in record["assets"].items():
                         p = Path(path)
                         if p.is_symlink() or not p.is_file() or _sha(p.read_bytes()) != digest:
                             raise ValueError("checkpoint_asset_changed")
+                    index = record.get("fallback", 0)
+                    if type(index) is not int or not 0 <= index <= min(2, len(slot.get("fallbacks", ()))):
+                        raise ValueError("checkpoint_corrupt")
+                    if index:
+                        slot = dict(slot["fallbacks"][index - 1], fallback_index=index)
+                    if not topic and not slot.get("override_digest") and slot != proposed:
+                        from .topic_selection import _duplicate, _pending
+                        if (not config or _pending(db, platform)
+                                or _duplicate(db, config, platform, slot["topic"])):
+                            raise ValueError("checkpoint_stale")
                     cached[platform] = record["payload"]
                 elif requested and platform not in requested:
                     raise ValueError("checkpoint_missing")
@@ -96,8 +112,8 @@ def plan(slots, *, strategy, topic, sources, version, use_llm, mode, resume_from
 
 
 @contextmanager
-def bind(platform, cached):
-    marker = _SLOT.set((platform, cached.get(platform)))
+def bind(platform, cached, *, fallback=0):
+    marker = _SLOT.set((platform, cached.get(platform), fallback))
     try:
         yield
     finally:
@@ -116,8 +132,8 @@ def save(payload, *, assets=()):
     slot = _SLOT.get()
     if slot is None or not control.workflow_id():
         return
-    platform, previous = slot
-    raw = _encode(dict(payload=payload, assets={str(p): _sha(p.read_bytes()) for p in assets}))
+    platform, previous, fallback = slot
+    raw = _encode(dict(payload=payload, fallback=fallback, assets={str(p): _sha(p.read_bytes()) for p in assets}))
     with control.transaction(write=True) as db:
         control.check(db)
         key = control.workflow_id(), platform

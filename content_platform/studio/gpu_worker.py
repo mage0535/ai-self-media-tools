@@ -268,7 +268,7 @@ class Session:
                 self.wake_confirmed = True
             if action not in ("preflight", "release"):
                 self._live()
-            if answer in (b"disk_low", b"gpu_batch_timeout_capped", b"gpu_cleanup_failed"):
+            if answer in (b"disk_low", b"gpu_batch_timeout_capped", b"gpu_cleanup_failed", b"unknown_gpu_owner"):
                 self.reason = answer.decode("ascii")
                 self.stop.set()
                 raise Unavailable(self.reason)
@@ -308,8 +308,9 @@ class Session:
                         # through the controller's independent stop check.
                         if not self.closed:
                             raise
-            except Exception:
-                self.reason = self.reason or "heartbeat_interrupted"
+            except Exception as exc:
+                reason = str(exc) if isinstance(exc, Unavailable) else "heartbeat_interrupted"
+                self.reason = self.reason or reason
                 self.stop.set()
                 return
 
@@ -348,7 +349,7 @@ class Session:
         except Exception as exc:
             if isinstance(exc, RuntimeError) and str(exc) in (
                     "comfy_render_failed", "unsupported_comfy_version", "comfy_prompt_rejected"):
-                self.reason = "motion_unavailable"
+                self.reason = self.reason or str(exc)
                 self.stop.set()
                 raise Unavailable(self.reason) from None
             if time.monotonic() >= self.deadline:

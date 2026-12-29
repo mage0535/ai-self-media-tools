@@ -87,6 +87,94 @@ class DeliveryPanelTests(unittest.TestCase):
         button.click()
         self.assertEqual(button.get_attribute("aria-pressed"), "true")
 
+    def test_audit_reports_same_job_retries_and_topic_fallback_without_raw_values(self):
+        from content_platform.studio.dashboard import _dashboard_job
+        cases = [
+            ("comfy", "read_retry", "comfy_history_timeout", "原任务进度查询超时"),
+            ("comfy", "read_retry", "comfy_history_transport", "原任务进度查询中断"),
+            ("comfy", "read_retry", "comfy_view_timeout", "原文件下载超时"),
+            ("comfy", "read_retry", "comfy_view_transport", "原文件下载中断"),
+            ("gpu", "blocked", "unknown_gpu_owner", "无法确认显卡占用方"),
+            ("gpu", "blocked", "comfy_render_failed", "推理任务执行失败"),
+            ("gpu", "blocked", "unsupported_comfy_version", "推理服务版本不兼容"),
+            ("gpu", "blocked", "comfy_prompt_rejected", "推理请求被拒绝"),
+            ("topic_fallback", "planned", "duplicate_delivery", "该主题已交付"),
+            ("topic_fallback", "planned", "duplicate_draft", "已有相似草稿"),
+            ("topic_fallback", "planned", "zhihu_evidence_required", "知乎缺少可信来源"),
+            ("topic_fallback", "retry", "content_gate_failed", "内容审核未通过"),
+            ("topic_fallback", "retry", "storyboard_rejected", "分镜未通过"),
+        ]
+        events = [dict(stage=stage, state=state, seq=i, attempt=2, error=error,
+                       topic="未公开原题", prompt_id="private_ref", message="private_diagnostic")
+                  for i, (stage, state, error, _) in enumerate(cases, 1)]
+        job = _dashboard_job(dict(job_id="a"*32, action="all", status="running", progress=dict(events=events)))
+        self.assertEqual(job["progress"]["events"], [
+            {k: e[k] for k in ("stage", "state", "seq", "attempt", "error")} for e in events])
+        tab = self.tab
+        tab.route("**/api/dashboard/jobs", lambda r: r.fulfill(json={"items": [job]}))
+        tab.route("**/api/dashboard/audit", lambda r: r.fulfill(json={"items": []}))
+        tab.get_by_role("button", name="任务与审计").click()
+        rows = tab.locator("#workflow-jobs tbody tr")
+        rows.first.wait_for()
+        text = tab.locator("#workflow-jobs").inner_text()
+        self.assertEqual(rows.count(), len(cases))
+        self.assertIn("已安排换题", text)
+        self.assertIn("重读原结果", text)
+        for _, _, error, caption in cases:
+            self.assertIn(caption, text)
+            self.assertNotIn(error, text)
+
+    def test_audit_refresh_is_read_only_keeps_expansion_and_stops_on_exit(self):
+        tab = self.tab
+        tab.clock.install()
+        tab.clock.pause_at(int(tab.evaluate("Date.now()")) + 1000)
+        events = [
+            dict(stage="topic_fallback", platform="zhihu", state="retry", attempt=2, seq=1),
+            dict(stage="gpu", state="wake_requested", at="2026-01-01T17:02:03Z", seq=2),
+            dict(stage="keyframe", state="passed", platform="douyin_pet", shot=1, scene=3,
+                 completed=2, total=6, keyframe_redraws_used=2, redraws_used=0, seq=3),
+        ]
+        running = dict(job_id="a"*32, action="all", status="running", progress=dict(events=events))
+        items = [dict(job_id="b"*32, action="today", status="succeeded"), running]
+        calls = []
+        def jobs_route(route):
+            calls.append(route.request.method)
+            if len(calls) == 2:
+                return route.fulfill(status=503)
+            return route.fulfill(json={"items": items})
+        tab.route("**/api/dashboard/jobs", jobs_route)
+        tab.route("**/api/dashboard/audit", lambda r: r.fulfill(json={"items": []}))
+        tab.get_by_role("button", name="任务与审计").click()
+        current = tab.locator("#workflow-jobs details").first
+        current.locator("tbody").wait_for()
+        self.assertIn("首帧通过 2/6", current.inner_text())
+        self.assertIn("本镜重绘 2", current.inner_text())
+        self.assertNotIn("动态池", current.inner_text())
+        self.assertIn("选题替换", current.inner_text())
+        self.assertIn("已请求唤醒", current.inner_text())
+        self.assertIn("01:02:03", current.inner_text())
+        self.assertEqual(tab.locator("#workflow-jobs details[open]").count(), 1)
+        tab.clock.fast_forward(4999)
+        self.assertEqual(calls, ["GET"])
+        tab.clock.fast_forward(1)
+        tab.get_by_text("暂未更新", exact=False).wait_for()
+        current.locator("summary").click()
+        running["status"] = "cancelling"
+        events.append(dict(stage="motion", state="passed", completed=1, total=6, shot=1, redraws_used=0,
+                           anatomy=9.2, action=8.8, continuity=9, gpu_inference_s=117, seq=4))
+        tab.clock.fast_forward(5000)
+        current.get_by_text("取消中").wait_for()
+        self.assertFalse(current.evaluate("node=>node.open"))
+        current.locator("summary").click()
+        current.locator("tbody").wait_for()
+        self.assertIn("动态镜头通过 1/6", current.inner_text())
+        self.assertIn("动态池已用 0", current.inner_text())
+        self.assertIn("9.2/8.8/9", current.inner_text())
+        self.assertEqual(current.locator("tbody tr").first.locator("td").first.inner_text(), "#4")
+        tab.get_by_role("button", name="作品交付").click()
+        tab.clock.fast_forward(10000)
+        self.assertEqual(calls, ["GET"] * 3)
+
     def test_dates_include_both_ends_and_reject_reversed_range(self):
         self.assert_cards("today", "yesterday", "day7", "day8", "day30", "day31")
         self.select_range("today")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
@@ -119,7 +120,8 @@ def _action_frame(config, root, platform, topic, scenes, gpu, index, attempt, fr
     folder.mkdir(exist_ok=True)
     dst = folder / f"scene_{index+1:02d}_take_{attempt:02d}.png"
     reference = next(iter(frames.values()), None)
-    prompt = scene["keyframe_prompt"]
+    brief = director.frame_brief(scene)
+    prompt = brief["composition"]
     if feedback:
         # Generation-only fixed hints. No returned prose, no change to the frozen review brief.
         hints = [hint for k, hint in _FRAME_FIXES.items()
@@ -134,21 +136,32 @@ def _action_frame(config, root, platform, topic, scenes, gpu, index, attempt, fr
     key = digest(dst)
     event = dict(platform=platform, scene=index + 1, shot=1 + sum(bool(s.get("i2v")) for s in scenes[:index]),
                  attempt=attempt + 1, keyframe_redraws_used=attempt, redraws_used=0)
-    review = _frame_review(dst, key, "relevance", lambda: review_relevance(config, dst, topic, scene["narration"]),
-                           event)
+    review = _frame_review(dst, key, "relevance", lambda: review_relevance(
+        config, dst, topic, scene["narration"], keyframe=brief), event)
     if type(review.get("score")) not in (int, float) or not 0 <= review["score"] <= 1:
         raise ValueError("unverified_keyframe")
-    if review["score"] < .85:
-        raise FrameRejected("keyframe_relevance_low")
-    if review["passed"] is not True:
+    if review.get("image_observed") is not True:
         raise ValueError("unverified_keyframe")
-    if key in {digest(path) for path in frames.values()}:
-        raise FrameRejected("duplicate_keyframe")
-    checks = {}
-    passed = _frame_review(dst, key, "pose", lambda: director.check_start_pose(config, scene, dst, evidence=checks),
-                           event)
-    if passed is not True:
-        raise FrameRejected("keyframe_pose_rejected", checks)
+    checks = dict(relevance=review["score"], relevance_verified=review["score"] >= .85 and review.get("passed") is True)
+    # The original image stays local even on a rejection. Store only verifiable
+    # measurements and fingerprints, never untrusted VLM prose or narration.
+    frozen = json.dumps([brief, topic, scene["narration"]], ensure_ascii=False, sort_keys=True)
+    evidence = dict(image_sha256=key, brief_sha256=hashlib.sha256(frozen.encode()).hexdigest(),
+                    prompt_sha256=hashlib.sha256(prompt.encode()).hexdigest(), seed=seed + attempt,
+                    image_observed=True, model=review["model"])
+    try:
+        if review["score"] < .85:
+            raise FrameRejected("keyframe_relevance_low", checks)
+        if not checks["relevance_verified"]:
+            raise ValueError("unverified_keyframe")
+        if key in {digest(path) for path in frames.values()}:
+            raise FrameRejected("duplicate_keyframe", checks)
+        passed = _frame_review(dst, key, "pose", lambda: director.check_start_pose(
+            config, scene, dst, evidence=checks), event)
+        if passed is not True:
+            raise FrameRejected("keyframe_pose_rejected", checks)
+    finally:
+        atomic_write_text(dst.with_suffix(".review.json"), json.dumps(dict(evidence, **checks)))
     scene.update(source="z_image_turbo", relevance=review["score"], start_pose_verified=True,
                  start_frame_sha256=key, start_frame_attempt=attempt)
     return dst
