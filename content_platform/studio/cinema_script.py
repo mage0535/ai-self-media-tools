@@ -532,13 +532,17 @@ def _inspect(data, platform, english, strict, comparison, budget=None):
                                                    "write_original_for_topic"))
         if visual_ok:
             try:
-                director._direction(dict(row, narration=line, anchor=anchor), "hook", director.bible_for(platform, ""), i)
+                act = director._act(i, len(rows))
+                director._direction(dict(row, narration=line, anchor=anchor), act, director.bible_for(platform, ""), i)
                 # Only the exact approved house directions may omit structured motion in production.
                 if strict and not motion and (i >= len(reviewed) or (
                         row["prompt"], row["action"]) != (reviewed[i][2], reviewed[i][4])):
                     raise director.StoryboardError("invalid_motion", prefix + ".motion", "expected_object")
             except director.StoryboardError as exc:
                 errors.append(exc)
+                if exc.reason == "use_large_motion_prop" and motion:
+                    errors.append(director.StoryboardError("physical_cue_mismatch", prefix + ".narration",
+                                                           "match_new_prop"))
             for field in seen:
                 value = row[field].casefold()
                 if value in seen[field]:
@@ -569,7 +573,9 @@ _REPAIR_NOTES = {
     "remove_camera_from_motion": "Keep only a physical prop or a stationary location. The director sets framing.",
     "match_spoken_gesture": "Match the frozen motion. Say the action and its actual object in ONE clause, in the spoken language. Retain this topic, pace and hook.",
     "remove_print_or_display": "Describe natural posture and light only; leave props to motion and documents to the vector layer.",
-    "use_unmarked_physical_prop": "Use an unmarked physical object matching the line, e.g. wireless_mouse for sorting, or a stationary zone without paper or devices.",
+    "use_unmarked_physical_prop": "Use an unmarked physical object matching the line, e.g. closed_plain_folder for sorting, or a stationary zone without paper or devices.",
+    "use_large_motion_prop": "Choose a large blank prop such as closed_plain_folder, ceramic_mug or plain_box for a single broad movement.",
+    "match_new_prop": "Say the new object and its action together in one clause. Keep the hook, topic and pace.",
     "keep_safe_face_visible": "Slide or lift the closed object, keeping its approved surface visible throughout.",
     "use_eye_level_pose": "Remove camera directions. Use broad natural posture and light, e.g. a seated presenter in soft daylight.",
     "concrete_english_noun_required": "Use a short concrete lowercase noun, such as pouch or cable.",
@@ -862,13 +868,13 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
             # Avoid seeding unrelated packing instructions into office narratives.
             sample = ["short question and lead ", "physical cue", " practical check"] if english else [
                 "本题短问句和引入", "实物动作", "与本题有关的核验方法"]
-            movement = dict(prop_id="wireless_mouse", action="slide", start_state="the left side of the desk",
-                            end_state="the center of the desk")
+            movement = dict(prop_id="closed_plain_folder", action="lift", start_state="the desktop",
+                            end_state="chest height")
         if not english:
             instructions += (
                 "首场和倒数第二场口播要说出实物和动作，把手势自然连到选题。动作与实物放在同一短句。"
-                "办公鼠标场景可用「滑动鼠标」配 wireless_mouse 和 slide，或「拿起鼠标」配 lift。"
-                "优先用鼠标、杯子、水瓶、台灯、充电线、盒子、陶瓷碗或水果。宠物场景可用垫子或玩具。"
+                "动态主道具禁用鼠标、笔等小物件。优先选合盖电脑、素面文件夹、陶瓷杯、水瓶或素面盒子。"
+                "例如「拿起文件夹」配 closed_plain_folder 和 lift，从桌面缓慢抬到胸前停住，不回移。宠物场景可用大垫子。"
                 "首场让手与实物同框，动作幅度明显，起终点分开。精准演示交给动画层。")
         example_fields = {"narration": sample}
         example = json.dumps({**example_fields, "prompt": pose, "motion": movement}, ensure_ascii=False)
@@ -897,7 +903,7 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
             f"Last scene checklist: {invitation}"
         )
         instructions += (
-            " Use a real everyday prop for the hook, e.g. an unmarked computer mouse on the desk, "
+            " Use a real everyday prop for the hook, e.g. a large blank box lifted from the desk, "
             "or a natural animal action on the pet channel. Make the movement itself support the spoken idea. "
             "Limit each still to a natural physical setup. Office screens, tables, charts, control positions, "
             "sorting and labels are solely drawn by a separate vector layer. Never use diagram cards, comparison "

@@ -113,13 +113,16 @@ def instructions(platform: str, *, embedded_anchor: bool = False) -> str:
                    "Of the visual fields, only motion.action contains a movement verb. The director adds "
                    "the prop and initial position to the still, then connects the locations with from and to. ")
         anchor += (
-            "Choose naturally unmarked props first: ceramic_mug, wireless_mouse, desk_lamp, water_bottle, "
-            "charging_cable, plain_box, fruit or ceramic_bowl. For devices or bound objects use ONLY "
+            "Choose naturally unmarked props first: ceramic_mug, water_bottle, "
+            "plain_box or ceramic_bowl. For devices or bound objects use ONLY "
             "closed_laptop, phone_back, tablet_back, dark_screen_phone, dark_screen_tablet, "
             "closed_plain_folder or closed_blank_book. Keep that exact form throughout. "
             "Exclude open books, pages, paper sheets, documents, contracts, reports, receipts, newspapers, "
             "magazines, whiteboards, printed cards, illuminated displays and front-facing live screens "
             "from every visual field. Put exact document comparisons in Remotion. "
+            "For the opening and penultimate shots use a large object such as a closed_plain_folder. "
+            "Exclude mice, pens and other tiny props. Prefer a single smooth lift from desk to chest height. "
+            "Keep both endpoints in frame and far apart. Move in one direction and hold at the destination. "
             "For the opening and penultimate scenes, speak the prop and motion together in one short clause "
             "as a practical part of the topic. Keep that object consistent across the narration and motion. ")
         anchor += ("Use the same responsible adult owner and animal throughout, with the owner handling the prop. "
@@ -496,6 +499,27 @@ def _active_pose(pose):
                and _has_motion(word) for word in gestures)
 
 
+_SMALL_PROP = re.compile(
+    r"\b(?:mouse|mouses|mice|(?:ballpoint|fountain|marker)?pens?|pencils?|stylus(?:es)?|styli|coins?|"
+    r"erasers?|usb (?:drives?|sticks?)|paper ?clips?)\b", re.I)
+
+
+def _require_large_prop(scene, index):
+    """Restrict the moving subject only, including older house directions without a motion object."""
+    motion = scene.get("motion")
+    if motion:
+        subject = motion["prop_id"].replace("_", " ")
+    else:
+        subject = re.split(r"\b(?:from|to|with|past|beside|toward|over|into)\b", scene["action"], maxsplit=1, flags=re.I)[0]
+    if _SMALL_PROP.search(subject):
+        field = "motion.prop_id" if motion else "action"
+        raise StoryboardError("invalid_motion", f"scenes[{index}].{field}", "use_large_motion_prop")
+
+
+def _act(index, size):
+    return {0: "hook", 1: "pain", size - 2: "payoff", size - 1: "cta"}.get(index, "solution")
+
+
 def _direction(scene: dict, act: str, bible: dict, index: int) -> dict:
     pose, action, anchor = clean_visual(scene.get("prompt")), clean_visual(scene["action"]), scene.get("anchor")
     scene = dict(scene, prompt=pose, action=action)
@@ -509,7 +533,7 @@ def _direction(scene: dict, act: str, bible: dict, index: int) -> dict:
             or sum(_has_motion(clause) for clause in clauses) > 1):
         raise StoryboardError("single_motion_required", prefix + ".action", "one_sustained_action_one_sentence")
     # Require a visible gesture and an object shared with the initial pose.
-    # The three-frame review checks the actual outcome against the narration.
+    # Spoken physical cues and measured displacement must agree with the same action.
     def nouns(text):
         return {w.removesuffix("s") for w in re.findall("[a-z]{3,}", text.lower())}
 
@@ -529,6 +553,8 @@ def _direction(scene: dict, act: str, bible: dict, index: int) -> dict:
                         "adult woman man person host cook owner shopper traveler presenter worker cat dog")
         if not _ACTION.search(action) or not shared:
             raise StoryboardError("motion_not_grounded", prefix + ".action", "repeat_prop_and_use_visible_verb")
+    if act in ("hook", "payoff"):
+        _require_large_prop(scene, index)
     scale = _CAMERA[act]
     actor = ", ".join(f"{v} years old" if k == "age" else v for k, v in bible["character"].items())
     keyframe = (
@@ -536,9 +562,11 @@ def _direction(scene: dict, act: str, bible: dict, index: int) -> dict:
         f"{bible['palette']}. {bible['camera']}. {bible['style']}. "
         "Keep the subject in the middle third and the lower quarter clear. Blank surfaces, no typography."
     )
-    beat = "Show the conflict within the first three seconds. " if act == "hook" else ""
+    beat = "Show clear displacement within the first three seconds. " if act == "hook" else ""
     motion = (
         f"Frame 0: {pose.rstrip('.')}. One clear action: {action.rstrip('.')}. "
+        "Move in one direction only, slowly and steadily throughout the 4-second clip, reaching the "
+        "final resting position and holding completely still without returning or reversing. "
         "Frame 32: halfway through that same movement, visibly displaced from the start. "
         "Frame 64: the target pose is fully visible and steady for the final half second. "
         f"{beat}Camera locked. Preserve the same subject, setting and anatomy. Smooth continuous motion at 16 fps."
@@ -570,6 +598,8 @@ def for_render(story, platform, mode):
     indices = planned_indices(platform, scenes, mode)
     for index, scene in enumerate(scenes):
         scene["i2v"] = index in indices
+        if scene["i2v"]:
+            _require_large_prop(scene, index)
         if scene.get("motion"):
             check_prop_cue(scene["motion"], scene["narration"], index, required=index in indices)
         if any(requires_vector(x) for x in (scene.get("prompt"), scene.get("prop"),
@@ -723,9 +753,7 @@ def direct(story: dict, platform: str) -> dict:
     if not all(isinstance(s.get("action"), str) for s in scenes):
         raise ValueError("missing_action")
     bible = bible_for(platform, story.get("topic", story["title"]))
-    acts = ["hook", "pain"] + ["solution"] * (len(scenes)-4) + ["payoff", "cta"]
-    directed = [_direction(scene, act, bible, i)
-                for i, (scene, act) in enumerate(zip(scenes, acts, strict=True))]
+    directed = [_direction(scene, _act(i, len(scenes)), bible, i) for i, scene in enumerate(scenes)]
     if len({s["action"].casefold() for s in directed}) != len(directed):
         raise ValueError("repeated_motion")
     visuals = "\n".join(s[k] for s in directed for k in ("prompt", "action"))

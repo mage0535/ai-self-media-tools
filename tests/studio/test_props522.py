@@ -47,11 +47,11 @@ class PropPolicyTests(TestCase):
                 self.assertIsNone(action)
                 self.assertIn("scenes[0].motion.action", [e.field for e in errors])
 
-    def directed(self, prop, narration):
+    def directed(self, prop, narration, act="hook"):
         motion, action, errors = director.compile_motion(dict(self.motion, prop_id=prop), self.pose, self.platform, 0)
         self.assertFalse(errors)
         scene = dict(prompt=self.pose, action=action, motion=motion, narration=narration, anchor=narration)
-        return director._direction(scene, "hook", director.bible_for(self.platform, ""), 0)
+        return director._direction(scene, act, director.bible_for(self.platform, ""), 0)
 
     def test_controlled_objects_lock_the_surface_in_the_real_keyframe(self):
         cases = [
@@ -77,7 +77,7 @@ class PropPolicyTests(TestCase):
                            ("desk_lamp", "台灯"), ("water_bottle", "水瓶"), ("charging_cable", "充电线"),
                            ("plain_box", "盒子"), ("fruit", "水果"), ("ceramic_bowl", "陶瓷碗"), ("paper_bag", "纸袋")):
             with self.subTest(prop=prop):
-                scene = self.directed(prop, "拿起" + noun)
+                scene = self.directed(prop, "拿起" + noun, "pain")
                 self.assertIn(prop.replace("_", " "), scene["keyframe_prompt"].lower())
                 self.assertFalse(director.requires_vector(prop))
 
@@ -115,9 +115,9 @@ class PropPolicyTests(TestCase):
             with self.subTest(scene=index):
                 data = _plan()
                 row = data["scenes"][index]
-                row.update(prompt=self.pose, motion={"prop_id": "wireless_mouse", "action": "lift",
+                row.update(prompt=self.pose, motion={"prop_id": "plain_box", "action": "lift",
                                                      "start_state": "the desk", "end_state": "shoulder height"},
-                           narration=["Lost a cable? Lift ", "the mouse", " to check underneath."])
+                           narration=["Lost a cable? Lift ", "the box", " to check underneath."])
                 self.assertFalse(inspect())
                 row["narration"][1] = "the mug"
                 self.assertTrue(any(e.field.startswith(f"scenes[{index}].") for e in inspect()))

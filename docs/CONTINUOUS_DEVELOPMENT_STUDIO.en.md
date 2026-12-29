@@ -1,12 +1,14 @@
-# AI Self-Media Tools · Studio v2 → v5.2.2 Continuous Development & Handover Guide (English)
+# AI Self-Media Tools · Studio v2 → v5.2.3 Continuous Development & Handover Guide (English)
 
 [中文版本](CONTINUOUS_DEVELOPMENT_STUDIO.zh.md) · [Documentation Index](index.md) · [Legacy Dev Log (v1.x)](CONTINUOUS_DEVELOPMENT.md) · [Main README](../README.en.md)
 
 The director sets eye-level framing. Describe a natural resting pose and specify the prop’s starting area in the motion fields. Extreme viewpoints fail before rendering. For a rejected pose, check `pose_reason` in the frame receipt. Each redraw uses different guidance while the review brief stays fixed. Verify distinct `prompt_sha256` values and one `brief_sha256` across takes.
 
-Use unmarked physical props for filmed gestures. Keep laptops, plain folders and blank books closed. Show only a device back or an inactive dark screen. The spoken action must match its prop before rendering. Remotion draws documents and charts. A visible printed page or an illuminated screen facing the viewer blocks generation. The final image and motion checks still apply.
+For four-second Wan shots, favor large, unmarked props such as mugs, water bottles and closed laptops. A mouse, pen or similar small object cannot be the main moving prop. Keep plain folders and blank books closed. Show only a device back or an inactive dark screen. Check the prop against the spoken action before rendering. Reject exposed pages, whiteboards and lit screens facing the viewer.
 
-## 5.2.2 Topic confirmation
+Direct one slow, steady movement over a clearly visible distance, then hold the final pose. Verify the start at frame 0, clear progress at frame 32 and arrival at frame 64. Reject visible reversal or deformation. Three samples cannot rule out a reversal between frames. Remotion adds charts and software interfaces later, so their absence in the source footage does not lower the action score. Anatomy, action and continuity must each score at least 8.5. Every Boolean check must pass.
+
+## 5.2.3 Topic confirmation
 
 1. In the owner's private Magic chat, “开始全平台自媒体” or “开始今日自媒体” requests a read-only list via `studio_strategy` with `action=preview`. Check each account, proposed topic, tier, source and alternative. Unranked calendar items stay unranked. This step creates no job, GPU lease or draft.
 2. Reply “确认开始制作” to accept the list or “把公众号和知乎换成选题 #8，其余确认开始制作” to change only the two named accounts. Substitutions require a currently approved revision, verified official sources and separate production authorization. Reject missing evidence, expired authorization, unscheduled targets and pet overrides without silently reverting to the original topics.
@@ -19,7 +21,7 @@ Use unmarked physical props for filmed gestures. Keep laptops, plain folders and
 - **Schedule video.** For a daily plan, reply “确认今晚制作” or “把公众号和知乎换成选题 #8，其余确认今晚制作”. Process the articles and Xiaohongshu package immediately without waking the GPU. The durable `scheduled_for_nightly` queue retains the confirmed date and selection. Admit one video batch between 02:00 and 02:14 Beijing time the next day, only when the avatar service and workflow queue are idle. Never start a missed batch during the day. Keep strict acceptance in one batch.
 - **Cancel and reconcile.** “取消今晚排单” withdraws unclaimed video work only. Explicitly cancel a running job by its workflow ID and retain existing drafts and receipts. At 08:30 Beijing time the next day, or when work finishes if later, check the summary for draft links, OneDrive paths, shot scores, power and cost. Leave open billing windows unconfirmed. Deliver only drafts and manual packages. Never publish automatically.
 
-### 5.2.2 video and topic checks
+### 5.2.3 video and topic checks
 
 | Mode | Required Wan shots per video | Total with all seven accounts |
 | --- | --- | --- |
@@ -100,7 +102,7 @@ Record the two runs separately. Neither counts as `single_11` or `resumed_11`. I
 - A new request needs a new originating message ID. The four chat commands take no recovery parameters. Authorized Studio MCP recovery uses `resume_from` with `scope=all`, the original mode and the same sources. For daily recovery, list only undelivered `accounts` with no external writes started. Never resume a strict run in daily mode. Revalidate the strategy, approvals, asset digests and gates. Recreate temporary narration without restoring in-flight inference.
 - Distinguish lease release from shutdown, shared reuse and unconfirmed cleanup. Attribute shared usage only to the observed lease interval. Correct only failed script fields and recheck the complete script. Unsupported first-person experiences remain blocked.
 
-## Studio 5.2.2 production entry and receipts
+## Studio 5.2.3 production entry and receipts
 
 1. Only the host may submit `studio_run_workflow` once per batch after explicit confirmation. Supply the reviewed scope, mode, plan digest and `use_llm=true`. A direct MCP call with `scope=all` still defaults to strict acceptance when `mode` is omitted. Research and internal previews do not authorize production. Limit delivery to three draft inboxes with readback and eight manual packages. Never auto-publish.
 2. Bind `client_request_id` to the confirmation message and use the returned 32-character `workflow_id` for `studio_job_status`. Recover a lost receipt by request ID. Use `active=true` or `recent=true` for read-only discovery. Never guess the newest job or resubmit on timeout. Stable IDs survive the ten-minute equivalence window. A 12-character `content_id` identifies a work, and `external_id` identifies a platform draft. Legacy `job_id` depends on context. Check `ok` and `error` for business errors such as `code=-32004`.
@@ -116,7 +118,7 @@ Accept only current, account-specific Studio receipts and gate evidence. Never s
 - Use the scheduled workflow for daily production. An external topic for `studio_generate_bundle` requires `topic_version` and `evidence_urls`. The `generate` command accepts `--topic-version` and repeated `--url` arguments. Compare current sources and review evidence before reusing any archive.
 - Require four inference steps and the shot count specified for the account and mode. Six-step experiments are offline only. Check music before mixing, review the actual handoff text and media, and bind each upload to its final review evidence.
 
-> The following sections preserve historical implementations and acceptance procedures. Use the 5.2.2 rules above for current shot counts, admission, review and confirmation.
+> The following sections preserve historical implementations and acceptance procedures. Use the 5.2.3 rules above for current shot counts, admission, review and confirmation.
 
 ## 5.0.3 historical notes
 
