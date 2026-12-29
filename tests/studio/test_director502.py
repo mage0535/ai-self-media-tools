@@ -37,7 +37,8 @@ class Director502Tests(TestCase):
             self.assertIs(director.check_start_pose(self.cfg, shot, self.path), True)
             self.assertEqual(audit.call_args.args[1], self.path)
             self.assertEqual(json.loads(audit.call_args.args[-1]),
-                             {"frame_0": shot["prompt"], "action": shot["action"]})
+                             {"frame_0": shot["prompt"], "framing": "Close-up eye-level 35mm",
+                              "action": shot["action"]})
             for field in approved:
                 with self.subTest(field=field):
                     if field != "image_observed":

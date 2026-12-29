@@ -66,7 +66,7 @@ class Director506Tests(TestCase):
             gpu.keyframe.side_effect = RuntimeError("mock_boundary")
             with self.assertRaisesRegex(RuntimeError, "mock_boundary"):
                 video._action_frame(cfg, root, self.platform, "", [shot], gpu, 0, 0, {}, 0)
-            self.assertEqual(gpu.keyframe.call_args.args[0], frame)
+            self.assertEqual(gpu.keyframe.call_args.args[0], "Eye-level camera. " + frame)
             verdict = dict(image_observed=True, pose_matches=True, prop_matches=True, room_to_move=True,
                            target_pending=True)
             source = root / "fixture"

@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import control, gpu_worker, progress
+from .director import pose_reason
 from .gates import EnterprisePIIGate, PlatformComplianceGate
 from .motion_review import _digest, _scene_hash, planned_indices, required_shots, review_motion, verified_motion
 
@@ -26,6 +27,8 @@ class FrameRejected(ValueError):
                  "pose_matches", "prop_matches", "room_to_move", "target_pending")
         details = checks or {}
         self.checks = {k: details[k] for k in flags if type(details.get(k)) is bool}
+        if self.checks.get("pose_matches") is False:
+            self.checks["pose_reason"] = pose_reason(details.get("pose_reason"))
         if type(details.get("relevance")) in (int, float) and 0 <= details["relevance"] <= 1:
             self.checks["relevance"] = details["relevance"]
 

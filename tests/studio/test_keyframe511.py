@@ -58,7 +58,7 @@ class KeyframeReview(TestCase):
         fetch = self.transport([TimeoutError(), TimeoutError(), json.dumps(FIT).encode(),
                                 TimeoutError(), TimeoutError(), json.dumps(POSE).encode()])
         path = self.draw(self.gpu, 0, 0, {})
-        self.assertEqual(self.frames, [("Still 0.", path, 101)])
+        self.assertEqual(self.frames, [("Eye-level camera. Still 0.", path, 101)])
         packets = [c.kwargs["data"] for c in fetch.call_args_list]
         self.assertEqual(len(packets), 6)
         self.assertEqual(len(set(packets[:3])), 1)

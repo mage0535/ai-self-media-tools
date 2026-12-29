@@ -304,7 +304,9 @@ class Cinema506(TestCase):
         job = json.loads(self.complete.call_args.kwargs["user_prompt"])
         self.assertIn("scenes[0].prompt", job["fixed_fields"])
         self.assertNotIn("scenes[4].prompt", job["fixed_fields"])
-        self.assertIn("different stationary viewpoint", job["repair_notes"]["scenes[4].prompt"])
+        note = job["repair_notes"]["scenes[4].prompt"]
+        self.assertIn("Vary the natural resting pose", note)
+        self.assertIn("eye level", note)
         with self.assertRaises(director.StoryboardError) as denied:
             self.run_plan("tiktok", broken, broken)
         self.assertTrue(any("repeated_shot" in e["error"] and e["attempt"] == 2 for e in denied.exception.storyboard_issues))

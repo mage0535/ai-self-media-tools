@@ -31,6 +31,19 @@ _PROFILES = {
 }
 _CAMERA = {"hook": "Close-up", "pain": "Medium shot", "solution": "Over-the-shoulder",
            "payoff": "Close-up", "cta": "Medium shot"}
+_EXTREME_VIEW = re.compile(
+    r"\b(?:top[ -]*down|over[ -]*head|(?:bird|worm)(?:'s|s'?)?[ -]*eye|flat[ -]*lay|aerial|"
+    r"(?:camera (?:looking|pointing)|shooting) (?:straight|directly) (?:down|up)|"
+    r"(?:high|low|dutch)[ -]+angle|(?:view|shot|camera) from (?:directly )?(?:above|below))\b", re.I,
+)
+POSE_REASONS = ("camera_angle_mismatch", "hand_position_mismatch",
+                "subject_orientation_mismatch", "other_pose_mismatch")
+
+
+def pose_reason(value):
+    return value if value in POSE_REASONS else "other_pose_mismatch"
+
+
 _NEGATIVE = "extra fingers, extra limbs, melting face, morphing, unstable anatomy, flicker, captions, letters, watermark"
 # Block visual text, dialogue and changes of identity. Reading and writing can
 # be silent physical gestures with the surface facing away from the camera.
@@ -113,8 +126,8 @@ def instructions(platform: str, *, embedded_anchor: bool = False) -> str:
         + ("" if embedded_anchor else "In prompt describe the initial still pose and concrete prop in English. "
            "Repeat that prop in one English action sentence with a visible verb. ")
         + "Use the provided cast and location without restating appearance. "
-        "In each prompt give only the visible still composition in English: viewpoint, pose and light. "
-        "Vary the angle by scene. Example: Overhead close-up, relaxed fingertips in soft daylight. "
+        "In each prompt describe only the natural starting posture and lighting in English. "
+        "The director sets eye-level framing. Example: Seated presenter, relaxed shoulders in soft daylight. "
         "Photograph everyday physical objects, people or animals only. Keep device backs facing camera. "
         "Exact data, digital controls, diagrams and comparisons belong exclusively to vector overlays. "
         "Use positive descriptions only. Omit every exclusion or negative instruction, even during repairs. "
@@ -249,8 +262,15 @@ def compile_motion(raw, pose, platform, index):
 
     prop, verb = motion["prop_id"], motion["action"]
     for field in ("prop_id", "start_state", "end_state"):
+        value = motion[field]
+        if isinstance(value, str):
+            words = value.replace("_", " ")
+            if _EXTREME_VIEW.search(words) and re.search(r"\b(?:view|shot|angle|camera|perspective)\b", words, re.I):
+                error(field, "remove_camera_from_motion")
         if requires_vector(motion[field]):
             error(field, "physical_object_only_vector_layer_handles_graphics")
+    if isinstance(pose, str) and _EXTREME_VIEW.search(clean_visual(pose)):
+        errors.append(StoryboardError("invalid_pose", f"scenes[{index}].prompt", "use_eye_level_pose"))
     if requires_vector(pose):
         errors.append(StoryboardError("invalid_pose", f"scenes[{index}].prompt", "physical_scene_only"))
     if isinstance(verb, str):
@@ -330,6 +350,8 @@ def check_visual(field, part, prefix):
         reason = f"length_{len(part)}_outside_10_to_360"
     elif _UNSAFE.search(part):
         reason = "remove_code_or_url"
+    elif field == "prompt" and _EXTREME_VIEW.search(part):
+        reason = "use_eye_level_pose"
     elif not re.search("[a-zA-Z]", part):
         reason = "expected_english_description"
     elif not re.fullmatch(r"[a-zA-Z0-9 ',.():;-]+", part):
@@ -448,7 +470,7 @@ def frame_brief(scene):
     """Ground ambiguous props without changing the approved pose or any action."""
     motion = scene.get("motion") or {}
     prop = motion.get("prop_id", "")
-    composition = scene["keyframe_prompt"]
+    composition = "Eye-level camera. " + scene["keyframe_prompt"]
     # Add distinguishing physical features, never a request for lettering or a screen UI.
     parts = set(prop.split("_"))
     cue = ""
@@ -480,8 +502,12 @@ def check_start_pose(config, scene: dict, path: Path, *, evidence=None) -> bool:
         "(subject posture, orientation and framing, e.g. a full side profile cannot show both eyes), "
         "prop_matches (correct object in its starting position), room_to_move (sufficient unobstructed "
         "space in frame), target_pending (the requested movement has not already finished). "
+        "Check framing and the specified starting posture, including any explicit hand constraint. "
+        "Do not invent finger positions. If pose_matches is false, include pose_reason with exactly "
+        f"one value from {', '.join(POSE_REASONS)}. "
         "Reject unclear or contradictory evidence. Judge only the start, not whether motion is already visible."
     ), json.dumps({"frame_0": _initial_pose(scene["prompt"], scene.get("motion")),
+                   "framing": _CAMERA.get(scene.get("act"), "") + " eye-level 35mm",
                    "action": scene["action"]}, ensure_ascii=False))
     fields = ("pose_matches", "prop_matches", "room_to_move", "target_pending")
     if (not isinstance(reply, dict) or reply.get("image_observed") is not True
@@ -489,6 +515,8 @@ def check_start_pose(config, scene: dict, path: Path, *, evidence=None) -> bool:
         raise ValueError("invalid_pose_evidence")
     if evidence is not None:
         evidence.update({k: reply[k] for k in fields})
+        if not reply["pose_matches"]:
+            evidence["pose_reason"] = pose_reason(reply.get("pose_reason"))
     return all(reply[k] for k in fields)
 
 

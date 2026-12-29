@@ -13,7 +13,7 @@ from .playbooks import ACCOUNT_SEEDS, ENGLISH, check_invitation
 from .runtime import extract_json_object
 
 ACCOUNTS = {
-    "bilibili": ("生活实验桌", "TRY IT OUT", "#82E0FF", "landscape studio tutorial, overhead demonstration on a blue workbench, crisp side light, subject in center"),
+    "bilibili": ("生活实验桌", "TRY IT OUT", "#82E0FF", "landscape studio tutorial, eye-level demonstration on a blue workbench, crisp side light, subject in center"),
     "douyin_ai": ("办公实验桌", "AI IN PRACTICE", "#45F5D2", "dark graphite technology studio, electric cyan rim lights, isometric product render, deep blacks"),
     "douyin_pet": ("萌宠观察室", "PAW JOURNAL", "#FFC67B", "bright hand-painted storybook gouache, soft apricot watercolor washes, round silhouettes, sunny safe home"),
     "shipinhao": ("职场手账", "WORK NOTES", "#B8E5C3", "high-key workplace editorial on ivory paper, diffused window light, matte sage accents, centered subject"),
@@ -120,8 +120,8 @@ _BRIEFS = {
     ACCOUNT_SEEDS["kuaishou"][0]: (
         "kuaishou", "今晚吃什么", "拍完食材，记得再说两句", ["家常菜", "冰箱整理", "生活妙招"], [
             ("拍张食材照", "晚饭怎么搭？冰箱里菜太多。挑出确定新鲜的食材，平铺在桌上，只拍食材。",
-             "the cook leaning over fresh tomatoes and cucumbers with a phone held overhead",
-             "拍食材", "The cook slides the tomatoes apart under the overhead phone"),
+             "the cook leaning over fresh tomatoes and cucumbers with a phone on a stand",
+             "拍食材", "The cook slides the tomatoes apart beside the phone"),
             ("先认菜", "把照片给 AI，先让它报菜名。黄瓜要是认成了丝瓜，咱先改过来。",
              "the cook holding a long cucumber next to a phone",
              "黄瓜", "The cook lifts the cucumber beside the phone"),
@@ -560,7 +560,9 @@ _REPAIR_NOTES = {
     "compare_visible_heights": "Compare heights only on this wordless physical card. No visible numeric labels.",
     "include_vet_disclaimer": "末场口播同时保留具体问句和安全提示，提示须明确包含执业兽医。",
     "choose_single_supported_action": "Only one of: " + ", ".join(director._VERBS) + ". Prefer slide, lift or move.",
-    "use_still_initial_pose": "Give camera angle and lighting only, with relaxed hands at rest.",
+    "use_still_initial_pose": "Give a stationary natural posture and lighting only.",
+    "remove_camera_from_motion": "Keep only a physical prop or a stationary location. The director sets framing.",
+    "use_eye_level_pose": "Remove camera directions. Use broad natural posture and light, e.g. a seated presenter in soft daylight.",
     "concrete_english_noun_required": "Use a short concrete lowercase noun, such as pouch or cable.",
     "name_ai_in_solution": "Missing AI in third spoken line. Say AI explicitly while explaining the solution.",
     "short_opening_question": "Begin with a question ending in ? or ？ within six English words or ten Chinese characters.",
@@ -575,7 +577,7 @@ _REPAIR_NOTES = {
     "prop_conflicts_with_pose": "Keep the same physical object as in the fixed fields.",
     "position_conflicts_with_pose": (
         "The prop placement conflicts with the approved start. Replace only the prompt with a static "
-        "viewpoint, resting hands and light. Omit ALL objects, surfaces, locations, destination and gestures. "
+        "natural posture and light. Omit ALL objects, surfaces, locations, destination and gestures. "
         "The director supplies prop_id and start_state from the frozen motion. Do not rewrite motion."
     ),
 }
@@ -626,7 +628,7 @@ def _correction_input(config, request, data, errors, supplements=None):
                     cues[path] = value
         for e in errors:
             if e.code == "repeated_shot":
-                notes[e.field] = ("Use a different stationary viewpoint from every frozen camera composition."
+                notes[e.field] = ("Vary the natural resting pose and light while keeping the camera at eye level."
                                   if e.field.endswith(".prompt") else
                                   "Use a distinct action and trajectory consistent with this scene and the frozen shots.")
     # Keep account-specific requirements visible even when the only original error
@@ -644,8 +646,8 @@ def _correction_input(config, request, data, errors, supplements=None):
         if platform == "douyin_pet":
             for e in errors:
                 if e.reason == "position_conflicts_with_pose":
-                    notes[e.field] += (" 只给静止视角和光线，如 Over-the-shoulder view, "
-                                       "owner's hands at rest in soft daylight. 不写宠物、道具或方位。")
+                    notes[e.field] += (" 只给自然起姿和光线，如 Kneeling owner in soft daylight. "
+                                       "不写宠物、道具或方位。")
         for index, note in ((last, "End with a concrete question and its question mark."), (2, "Name AI in this spoken line.")):
             field = f"scenes[{index}].narration"
             if field not in rejected or (supplements and index in supplements):
@@ -824,7 +826,7 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
         counting = ("Count contractions and hyphenated words as one word." if english
                     else "Count Han characters only, excluding Latin letters, digits and punctuation.")
         solution = ("Keep all narration free of AI promotion and include 执业兽医 in the safety disclaimer. "
-                    "首句问号前最多10个字符。第三场只写过肩视角、静止双手与光线，道具和位置仅填 motion。"
+                    "首句问号前最多10个字符。第三场画面只写自然静态姿态与光线，道具和位置仅填 motion。"
                     "末场三段口播中要有具体问句，末尾以「持续异常请咨询执业兽医。」收束，不承诺疗效或谈论替代医疗。"
                     if platform == "douyin_pet" else
                     "In scenes[2].narration (third scene) explicitly name AI as a standalone word. "
@@ -842,10 +844,10 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
                        "每场先说怎么做，再用一个短句说清判断依据。不要把标题、AI、标点和数字算进去。"
                        "首场短问后继续展开例子，第三场说明解法，末场必须保留与本例相关的问句和问号。"
                        "逐场数完再输出。示范只用于参考篇幅与结构，内容请根据本次选题另写。")
-        pose = "Side view, hands poised above the bare tabletop, soft daylight."
+        pose = "Seated presenter with relaxed shoulders in soft side light."
         movement = dict(prop_id="pouch", action="lift", start_state="the tabletop", end_state="shoulder height")
         if platform == "douyin_pet":
-            pose = "Wide view, owner's hands at rest in warm daylight."
+            pose = "Kneeling owner beside a relaxed animal in warm daylight."
             movement = dict(prop_id="cushion", action="slide", start_state="the rug", end_state="the quiet corner")
         example_fields = {"narration": sample}
         example = json.dumps({**example_fields, "prompt": pose, "motion": movement}, ensure_ascii=False)
@@ -861,11 +863,11 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
             f"This is the whole line across all three pieces, not per piece. {cadence} "
             "Spread the example, check and exception across the story. "
             "Each prompt is ONE concise positive English still composition of 8-15 words (10-360 characters). "
-            "Use a noun phrase with only camera angle, stationary hands and lighting. "
+            "Describe broad natural posture and light only. Omit camera directions and precise hand or finger placement. "
             "Leave all surface details, objects, verbs and props out of prompt. They are supplied by the director. "
             "For motion.action prefer lift, slide, push or move. Use the listed verbs exclusively. "
-            "Use five distinct static viewpoints in order: overhead, side view, over the shoulder, "
-            "low angle, wide front view. Never reuse a previous composition or movement. "
+            "The director assigns eye-level framing. Vary body posture and light across scenes. "
+            "Give the prop a clear starting zone in motion.start_state. Never reuse a previous composition or movement. "
             "The renderer supplies all exclusions. Omit negative clauses entirely. "
             "Specify the single prop and distinct stationary start and end locations in motion. "
             f"Partial field layout only, invent original content for each scene: {example}. "

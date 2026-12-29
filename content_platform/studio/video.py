@@ -90,6 +90,22 @@ _FRAME_FIXES = {
 }
 
 
+_POSE_FIXES = {
+    "camera_angle_mismatch": (
+        "Place the lens at the subject's eye level with a level horizon.",
+        "Recompose at eye height, optical axis horizontal. Keep the horizon straight and the starting prop in frame."),
+    "hand_position_mismatch": (
+        "Keep the hands naturally at rest in the requested starting pose.",
+        "Expose the resting hand and prop together in clear focus before the gesture, with natural relaxed fingers."),
+    "subject_orientation_mismatch": (
+        "Align the head and shoulders with the specified starting direction.",
+        "Make the starting orientation unmistakable through the silhouette of head and shoulders, clear of occlusion."),
+    "other_pose_mismatch": (
+        "Show a relaxed, stationary subject in the specified posture.",
+        "Isolate the resting silhouette against a simple background, clearly showing the posture before the action."),
+}
+
+
 def _frame_review(path, original, phase, audit, event):
     """Retry only a transient read of the identical still within the protected shot budget."""
     from .poster import TransientVisionError
@@ -132,11 +148,16 @@ def _action_frame(config, root, platform, topic, scenes, gpu, index, attempt, fr
         # Generation-only fixed hints. No returned prose, no change to the frozen review brief.
         hints = [hint for k, hint in _FRAME_FIXES.items()
                  if feedback.get(k) is False or feedback.get("reason") == k]
+        if feedback.get("pose_matches") is False:
+            reason = director.pose_reason(feedback.get("pose_reason"))
+            hints.insert(0, _POSE_FIXES[reason][int(attempt >= 2)])
+        elif attempt >= 2:
+            hints.insert(0, "Simplify the background and separate the subject and starting prop from distractions.")
         motion = scene.get("motion") or {}
         if motion and hints:
             hints.append("Show the " + motion["prop_id"].replace("_", " ") + " at " + motion["start_state"]
-                         + ", ready to " + motion["action"] + ". Leave clear space toward " + motion["end_state"] + ".")
-        prompt += " " + " ".join(hints)
+                         + ", still before the action with room to move.")
+        prompt = " ".join([*hints, prompt])
     gpu.keyframe(prompt, dst, wide=platform == "bilibili", reference=reference, seed=seed + attempt)
     def review():
         if dst.resolve() != dst or dst.is_symlink():
