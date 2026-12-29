@@ -261,8 +261,16 @@ def _check_copy(before, after, copy):
     headline, box = copy.get("headline"), copy.get("title_box")
     if headline and box and not read_poster_title(after, headline, box):
         raise ValueError("draft cover title differs")
-    left, values = _ocr_values(before)
-    right, observed = _ocr_values(after)
+    if copy.get("cover_column") and box and headline:
+        # Only this fixed wide-cover layout has a registered text column.
+        # Compare all recognized copy in the column, including the subheading.
+        left, values = _ocr_values(before.crop(copy["cover_column"]))
+        right, observed = _ocr_values(after.crop(copy["cover_column"]))
+        if normalize(headline) not in normalize(right) or normalize(left) != normalize(right):
+            raise ValueError("draft cover title differs")
+    else:
+        left, values = _ocr_values(before)
+        right, observed = _ocr_values(after)
     if values != observed:
         raise ValueError("draft numeric copy differs")
     expected = copy.get("section") or (headline if headline and not box else "")
@@ -331,6 +339,42 @@ def _align_wechat(original, remote, copy):
     raise ValueError("invalid draft image geometry")
 
 
+def _wechat_reference(original, remote, copy, fmt):
+    """Reproduce a known CDN transform, never search over crops or edit a saved asset."""
+    from PIL import Image, ImageChops
+
+    if (fmt == "JPEG" and original.size == (900, 383) and remote.size == (900, 382)
+            and copy.get("headline") and copy.get("title_box")):
+        x, y, right, bottom = copy["title_box"]
+        column = round(original.width * .61)
+        if not (0 < x < right <= column and 0 < y < bottom < remote.height):
+            raise ValueError("invalid draft image geometry")
+        # Strip only the final scanline. Model the chroma subsampling on the
+        # reviewed original before the same whole-image and local checks.
+        source = original.crop((0, 0, *remote.size))
+        buf = io.BytesIO()
+        source.save(buf, format="JPEG", quality=80, subsampling=2)
+        with Image.open(io.BytesIO(buf.getvalue())) as encoded:
+            predicted = encoded.convert("RGB")
+        if _triage(_hashes(source), _hashes(remote))["group"] != "candidate":
+            raise ValueError("draft hash anomaly")
+        _local_structure(source.convert("L").convert("RGB"), remote.convert("L").convert("RGB"), False)
+        return predicted, dict(copy, cover_column=(x, y, column, remote.height))
+    original, copy = _align_wechat(original, remote, copy)
+    if (fmt == "PNG" and remote.width == 1080 and original.width > remote.width
+            and (copy.get("section") or copy.get("diagram")) and not copy.get("title_box")
+            and abs(original.height * remote.width / original.width - remote.height) <= .5):
+        import cv2
+        import numpy as np
+        reference = Image.fromarray(cv2.resize(np.asarray(original), remote.size, interpolation=cv2.INTER_AREA))
+        # At most one quantization level at every channel of every pixel.
+        # Keep the original strict path for any other rewrite.
+        if max(hi for _, hi in ImageChops.difference(reference, remote).getextrema()) <= 1:
+            _local_structure(original, remote, False)
+            return reference, copy
+    return original, copy
+
+
 def _verify_image(platform: str, url: str, local: Path, *, downloaded=None, fine_detail=False,
                   audit=None, copy=None, card=None) -> str:
     from PIL import Image, ImageChops, ImageOps, ImageStat
@@ -347,10 +391,14 @@ def _verify_image(platform: str, url: str, local: Path, *, downloaded=None, fine
         remote.load()
         original.load()
         if platform == "wechat":
+            fmt = remote.format
             remote = ImageOps.exif_transpose(remote)
             if ("A" in remote.getbands() or "transparency" in remote.info) and remote.convert("RGBA").getchannel("A").getextrema()[0] < 255:
                 raise ValueError("transparent draft image")
-            original, copy = _align_wechat(original.convert("RGB"), remote, copy or {})
+            if fine_detail:
+                original, copy = _align_wechat(original.convert("RGB"), remote, copy or {})
+            else:
+                original, copy = _wechat_reference(original.convert("RGB"), remote.convert("RGB"), copy or {}, fmt)
         elif abs(original.width / original.height - remote.width / remote.height) > 0.04:
             raise ValueError("invalid draft image geometry")
         size = (384, 576) if fine_detail else (48, 48)

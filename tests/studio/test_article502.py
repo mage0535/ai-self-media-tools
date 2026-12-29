@@ -67,6 +67,34 @@ class EvidenceTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "title"):
                     self.verify(self.source, copy={"section": "更换标题"})
 
+    def test_known_cdn_transforms_still_check_text_structure_and_geometry(self):
+        import cv2
+        import numpy as np
+        source = self.source.resize((1600, 900))
+        served = Image.fromarray(cv2.resize(np.asarray(source), (1080, 608), interpolation=cv2.INTER_AREA))
+        ref, _ = draft_media._wechat_reference(source, served, {"diagram": True}, "PNG")
+        self.assertEqual(ref.tobytes(), served.tobytes())
+        altered = served.copy()
+        altered.putpixel((17, 14), (255, 255, 255))
+        ref, _ = draft_media._wechat_reference(source, altered, {"diagram": True}, "PNG")
+        self.assertEqual(ref.size, source.size)
+        wide = self.source.resize((900, 383))
+        data = io.BytesIO()
+        wide.crop((0, 0, 900, 382)).save(data, format="JPEG", quality=80, subsampling=2)
+        thumb = Image.open(io.BytesIO(data.getvalue())).convert("RGB")
+        evidence = {"headline": "账单", "title_box": [121, 87, 508, 226]}
+        ref, aligned = draft_media._wechat_reference(wide, thumb, evidence, "JPEG")
+        self.assertEqual(ref.size, thumb.size)
+        with patch("content_platform.cover_quality.read_poster_title", return_value=True), patch.object(
+                draft_media, "_ocr_values", side_effect=[("账单20元", ["20元"]), ("账单30元", ["30元"])]):
+            with self.assertRaisesRegex(ValueError, "cover title"):
+                draft_media._check_copy(ref, thumb, aligned)
+        for dims in [(900, 381), (899, 380), (900, 370)]:
+            with self.assertRaisesRegex(ValueError, "geometry"):
+                draft_media._wechat_reference(wide, thumb.resize(dims), evidence, "JPEG")
+        with self.assertRaisesRegex(ValueError, "geometry"):
+            draft_media._wechat_reference(wide, thumb, {}, "JPEG")
+
     def test_lossy_recompression_and_only_the_known_cover_crop(self):
         audit = []
         with patch.object(draft_media, "_ocr_values", return_value=("标题", [])):
