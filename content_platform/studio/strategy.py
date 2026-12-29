@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -325,7 +326,16 @@ def review_week(
     if _bootstrap:
         plan["source"] = "initial"
     plan["calendar"] = _calendar(plan, by_account=True)
-    trends.apply(plan, radar, performance=ledger.account_performance(PLATFORMS))
+    advisory = None
+    if not _bootstrap:
+        from . import recommendations
+
+        try:
+            advisory = recommendations.strategy_report(config, offline_only=offline_only)["pre_analysis_report"]
+        except (OSError, sqlite3.Error, json.JSONDecodeError):
+            # Never recommend without deduplication history or let an unreadable source halt the weekly review.
+            advisory = {"recommendations": {"ok": False, "status": "unavailable"}, "account_topics": {}}
+    trends.apply(plan, radar, performance=ledger.account_performance(PLATFORMS), advisory=advisory)
     return _store(config, ledger, plan, expected=(current or {}).get("version", 0), automatic=automatic)
 
 
@@ -347,7 +357,8 @@ def save_strategy(config: StudioConfig, ledger: StudioLedger, strategy: dict[str
                                 for day, slots in current["calendar"].items()}
     # Recompute hints when an operator changes a topic. Keep the selected schedule and version.
     radar = current.get("trend_intelligence") or trends.collect(config, offline_only=True)
-    previous = current.get("pre_analysis_report", {}).get("performance")
-    trends.apply(plan, radar, preserve_topics=True,
+    prior_report = current.get("pre_analysis_report", {})
+    previous = prior_report.get("performance")
+    trends.apply(plan, radar, preserve_topics=True, advisory=prior_report,
                  performance=previous if previous is not None else ledger.account_performance(PLATFORMS))
     return _store(config, ledger, plan, expected=current["version"], automatic=False)

@@ -164,6 +164,7 @@ class PreAnalysisTests(unittest.TestCase):
         data = {"items": [row, {**row, "title": "明星拍照八卦", "view_count": 100000}],
                 "source_status": [{"source": "bilibili", "status": "ok", "count": 2}]}
         with (patch.object(sources, "fetch_public_trends", return_value=data),
+              patch("content_platform.studio.vertical_feeds.collect", return_value={"items": [], "sources": []}),
               patch.object(trends, "_yt_dlp", side_effect=probe), patch.object(trends.time, "sleep")):
             plan = strategy.review_week(self.config, self.ledger, use_llm=False)
         report = plan["pre_analysis_report"]

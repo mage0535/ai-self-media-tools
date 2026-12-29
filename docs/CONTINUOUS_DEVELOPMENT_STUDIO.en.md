@@ -1,12 +1,31 @@
-# AI Self-Media Tools · Studio v2 → v5.0.7 Continuous Development & Handover Guide (English)
+# AI Self-Media Tools · Studio v2 → v5.1.0 Continuous Development & Handover Guide (English)
 
 [中文版本](CONTINUOUS_DEVELOPMENT_STUDIO.zh.md) · [Documentation Index](index.md) · [Legacy Dev Log (v1.x)](CONTINUOUS_DEVELOPMENT.md) · [Main README](../README.en.md)
+
+## Topic recommendations and morning brief in 5.1.0
+
+Use `studio_strategy`, one of the existing 16 tools. Start with `{"action":"recommend","offline_only":true}` for an offline check. Set `offline_only` to `false` for read-only public retrieval. Inspect `pre_analysis_report.recommendations` and `account_topics`. Neither query saves a strategy, starts a GPU, creates a draft or transfers a package. The active schedule stays in place until the next normal `studio_review_week` refresh.
+
+The morning brief targets three ideas each for AI office work, open-source utilities, everyday tips and pet education. Check the 14-day deduplication window, source links, plain-language gate, separate 0–100 scores for momentum, reader need and evidence, plus two distinct three-second opening hooks for A/B testing. Try a new idea as an article or carousel before considering video. Production needs separate approval.
+
+A 20-idea pool targets 6 timely topics, 10 seasonal or evergreen needs and 4 follow-ups to strong first-party work (30% / 50% / 20%). Fill gaps only with sourced evergreen ideas. Report the actual mix and any shortfall. Keep evergreen topics distinct from current trends and require real account results for follow-ups.
+
+### Provider requirements and verification
+
+| Group | Access and interpretation |
+| --- | --- |
+| A · Reddit | Requires [approved access and registered OAuth](https://support.reddithelp.com/hc/en-us/articles/16160319875092-Reddit-Data-API-Wiki). Set `STUDIO_REDDIT_APPROVED` to `1` only after approval. Supply a dedicated read-only `STUDIO_REDDIT_ACCESS_TOKEN` and `STUDIO_REDDIT_USER_AGENT`. Otherwise report `approval_required` and skip anonymous access. Check seven communities for questions from the past seven days with a score of at least 50 or at least 20 comments. Preserve the permalink, observation time, upvote ratio and comments per positive score. Scores do not represent exact upvote counts. |
+| B · Public feeds | Bilibili knowledge, technology and animal rankings, SSPAI, QbitAI, Jiqizhixin, 36Kr AI, weekly GitHub Trending, Hacker News, Zhihu and Weibo via UAPI. Filter gossip and funding announcements. Report throttling, stale boards and missing metrics separately. When Bilibili refuses access, skip that provider’s remaining boards. The [Jiqizhixin](https://www.jiqizhixin.com/data-service) free reader plan excludes agent integration. Use `STUDIO_JIQIZHIXIN_RSS_URL` only under an appropriate license. |
+| C · Local evergreen library | Select by month, retain public references and label seasonal topics. Offline checks cover shape, scoring and deduplication. They cannot establish current network access. |
+| D · YouTube | Data API v3 returns no samples when `STUDIO_YOUTUBE_API_KEY` is absent. Studio reports `not_configured`. Set `STUDIO_YOUTUBE_DERIVED_METRICS_APPROVED` to `1` only after accepting the [derived metrics terms](https://developers.google.com/youtube/terms/derived-metrics-policy). For videos from the past seven days, Studio divides views by public subscribers. Flag ratios of at least 3 for review. Leave ratios unknown for missing views or hidden, missing or zero subscribers. |
+
+Set authorized credentials in the private runtime only. Never send a primary account session, log request headers or treat a source headline as a production instruction. Compare fetched, eligible and matched counts by provider. Require at least three sourced, plain-language candidates in each lane before read-only preflight for all eleven accounts. Check Zhihu evidence and keep pet topics isolated. Scores cannot override production authorization, evidence verification or quality gates.
 
 ## Narration checks for 5.0.7
 
 Use the same per-scene character or word targets for drafting and revision. Compare observed counts with their ranges and recheck the full script. Allow a third round only when all remaining errors after the first revision concern narration. Edit just the affected lines and preserve accepted scenes and visual fields. Measure speech with Edge-TTS and check final film duration separately.
 
-The targeted preparation run uses fresh model responses for Bilibili, Douyin AI and Kuaishou. Record first-round `pace_the_story` issues, revision counts and measured speech duration per account. Stop before GPU use, draft creation or cloud writes. Report this three-account check separately from full preparation acceptance.
+The 5.0.7 targeted preparation run uses fresh model responses for Bilibili, Douyin AI and Kuaishou. Record first-round `pace_the_story` issues, revision counts and measured speech duration per account. Stop before GPU use, draft creation or cloud writes. Report this three-account check separately from full preparation acceptance.
 
 ## Full preparation acceptance
 
@@ -37,7 +56,7 @@ Record the two runs separately. Neither counts as `single_11` or `resumed_11`. I
 - A new request needs a new originating message ID. The four chat commands take no recovery parameters. Authorized Studio MCP recovery uses `resume_from` with `scope=all`, the original mode and the same sources. For daily recovery, list only undelivered `accounts` with no external writes started. Never resume a strict run in daily mode. Revalidate the strategy, approvals, asset digests and gates. Recreate temporary narration without restoring in-flight inference.
 - Distinguish lease release from shutdown, shared reuse and unconfirmed cleanup. Attribute shared usage only to the observed lease interval. Correct only failed script fields and recheck the complete script. Unsupported first-person experiences remain blocked.
 
-## Studio 5.0.7 production entry and receipts
+## Studio 5.1.0 production entry and receipts
 
 1. For an authorized direct command, call `studio_run_workflow` once with the explicit `scope` and `mode` above and `use_llm=true`. Omit topic overrides. A direct MCP call with `scope=all` still defaults to strict acceptance when `mode` is omitted. Research and internal previews do not authorize production. Limit delivery to three draft inboxes with readback and eight manual packages. Never auto-publish.
 2. Persist the original `client_request_id` and use the returned 32-character `workflow_id` for `studio_job_status`. Recover a lost receipt by request ID. Use `active=true` or `recent=true` for read-only discovery. Never guess the newest job or resubmit on timeout. Stable IDs survive the ten-minute equivalence window. A 12-character `content_id` identifies a work, and `external_id` identifies a platform draft. Legacy `job_id` depends on context. Check `ok` and `error` for business errors such as `code=-32004`.
@@ -265,7 +284,7 @@ python -m content_platform.studio.cli serve
 | --- | --- |
 | `studio_run_workflow` | “开始今日自媒体” uses `scope=today` for all of today's Beijing-time slots. Times guide operators and the workflow starts immediately. “开始全平台自媒体” uses `scope=all` and fills in topics for missing accounts to cover all 11. Both modes attempt real draft or cloud delivery. |
 | `studio_job_status` | Poll the returned `job_id` to a terminal state. Check delivery, gates and archive status for each account. |
-| `studio_strategy` | `current` reads the active plan. `history` returns up to 52 versions. `save` submits editorial changes with the original version number. |
+| `studio_strategy` | `recommend` evaluates topics read-only. `current` reads the active plan. `history` returns up to 52 versions. `save` submits editorial changes with the original version number. |
 | `studio_review_week` | Start an asynchronous review of existing ledger data. For current counters run `studio_sync_metrics` first. |
 | `studio_import_metrics` | Submit an array of cumulative observations in `records`. Invalid rows are identified by zero-based indices. |
 | `studio_deliveries` | `list` retrieves the queue. After human confirmation, `mark_published` records local status and optional metrics without contacting a publishing API. |

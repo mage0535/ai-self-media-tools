@@ -120,6 +120,7 @@ class TrendsTests(unittest.TestCase):
                 "source_status": [{"source": "github", "status": "ok", "count": 1}]}
         (self.root / "viral-snapshot.json").write_text("{")
         with (patch.object(sources, "fetch_public_trends", return_value=rows),
+              patch("content_platform.studio.vertical_feeds.collect", return_value={"items": [], "sources": []}),
               patch.object(trends, "_yt_dlp", side_effect=TimeoutError("private diagnostics"))):
             plan = strategy.review_week(self.config, self.ledger, use_llm=False)
         doc = json.loads((self.root / "weekly_strategy.json").read_text(encoding="utf-8"))

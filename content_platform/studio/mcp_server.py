@@ -193,8 +193,10 @@ def _tool_definitions() -> list[dict[str, Any]]:
               "Report only the returned status, progress events and results. Never resubmit on lookup errors.", {
             "workflow_id": {"type": "string"}, "job_id": {"type": "string"},
             "client_request_id": {"type": "string"}, "active": {"type": "boolean"}, "recent": {"type": "boolean"}}),
-        _spec("strategy", "Read the active plan, list history, or save a validated versioned override.",
-              {"action": {"type": "string", "enum": ["current", "history", "save"]},
+        _spec("strategy", "Read the active plan, list history, request read-only topic recommendations "
+              "(recommend, offline_only=true disables network access), or save a validated override.",
+              {"action": {"type": "string", "enum": ["current", "history", "recommend", "save"]},
+               "offline_only": {"type": "boolean", "description": "For recommend only. Defaults to false."},
                "strategy": {"type": "object"}}),
         _spec("review_week", "Review accumulated metrics and activate a new strategy asynchronously.",
               {"use_llm": {"type": "boolean"}}),
@@ -234,6 +236,15 @@ def call_tool(
         if not set(args) <= TOOLS[name]["inputSchema"]["properties"].keys():
             return jobs._missing("invalid_selector")
         return jobs.job_status(ledger or cfg, **args)
+    if name == "studio_strategy" and args.get("action") == "recommend":
+        from . import recommendations
+
+        offline = args.get("offline_only", False)
+        if type(offline) is not bool or set(args) - {"action", "offline_only"}:
+            raise ValueError("invalid recommendation parameters")
+        return recommendations.strategy_report(cfg, offline_only=offline)
+    if name == "studio_strategy" and "offline_only" in args:
+        raise ValueError("offline_only requires recommend")
     store = ledger or StudioLedger(cfg.db_path)
 
     if name == "studio_scan_topics":

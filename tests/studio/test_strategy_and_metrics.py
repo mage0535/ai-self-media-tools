@@ -29,6 +29,7 @@ class FlywheelTests(unittest.TestCase):
         self.today = datetime.now(_CST).date()
         radar = strategy.trends.collect(self.cfg, offline_only=True)
         self.enterContext(patch.object(strategy.trends, "collect", return_value=radar))
+        self.enterContext(patch("content_platform.studio.vertical_feeds.collect", return_value={"items": [], "sources": []}))
 
     def test_legacy_migration_and_history(self):
         path = self.dir / "v3.db"

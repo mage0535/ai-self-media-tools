@@ -489,7 +489,7 @@ def _guide(slot, rank):
     return {"hook": hook, "keywords": keywords, "tags": list(dict.fromkeys(tags)), "cta": cta}
 
 
-def apply(plan, radar, *, performance=None, preserve_topics=False):
+def apply(plan, radar, *, performance=None, preserve_topics=False, advisory=None):
     """Rank approved ideas only. Raw samples and free-form source fields never enter a writing slot."""
     accounts, used = {}, set()
     performance = performance or {}
@@ -540,3 +540,9 @@ def apply(plan, radar, *, performance=None, preserve_topics=False):
         "patterns": {**radar["videos"], **radar["snapshot"]}, "snapshot_status": radar["snapshot_status"],
         "performance": performance, "accounts": accounts,
     }
+    # Keep independently sourced suggestions out of scheduling, creative briefs and recipe selection.
+    if advisory and "recommendations" in advisory:
+        topics = advisory["account_topics"]
+        plan["pre_analysis_report"].update(recommendations=advisory["recommendations"], account_topics=topics)
+        for platform in accounts.keys() & topics.keys():
+            accounts[platform]["recommendation"] = topics[platform]
