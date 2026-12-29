@@ -77,6 +77,10 @@ def run_batch(config, tasks):
                 _run_stage(task, Production.generate, Session(config))
             waiting = [task for task in waiting if isinstance(task.request, Film)]
         if films:
+            # The scheduler owns both waves. Never grant a second session or
+            # reset the shared retry pool when acceptance asks for fourteen clips.
+            if len(films) > 7 or len({f.pack.get("motion_mode", "acceptance") for f in films}) != 1:
+                raise ValueError("invalid_motion_batch")
             control.check()
             with batch_session(config) as gpu:
                 run_rounds(gpu, films)

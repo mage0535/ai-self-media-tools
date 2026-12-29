@@ -26,7 +26,7 @@ from .runtime import atomic_write_text, is_loopback_host
 CURRENT = ContextVar("studio_render_session", default=None)
 SHOT = ContextVar("studio_shot_timing", default=None)
 PHASES = ("gpu_inference_s", "gpu_transfer_s", "vlm_review_s")
-FIELDS = (*PHASES, "render_backend", "i2v_shots_count", "vlm_motion_score", "gpu_elapsed_s",
+FIELDS = (*PHASES, "motion_mode", "render_backend", "i2v_shots_count", "vlm_motion_score", "gpu_elapsed_s",
           "gpu_cost_cny", "gpu_fallback_reason", "gpu_images_count")
 
 
@@ -264,7 +264,9 @@ class Session:
                     self._live()
                 raise
             answer = result.stdout.strip()
-            if action == "start" and not result.returncode and answer in expect:
+            if action == "start" and not result.returncode and answer == b"rejected_stopped":
+                self.wake_sent = False
+            if action == "start" and not result.returncode and answer in (b"starting", b"Running"):
                 self.wake_confirmed = True
             if action not in ("preflight", "release"):
                 self._live()
@@ -275,6 +277,24 @@ class Session:
             if result.returncode or answer not in expect:
                 raise Unavailable("control_" + action)
             return answer
+
+    def _start_once_or_recheck(self):
+        # Only the controller can attest a definite cloud refusal with no open
+        # billing interval. A timeout or malformed response is never replayed.
+        for attempt in range(2):
+            result = self._control("start", {b"starting", b"Running", b"rejected_stopped"}, timeout=20)
+            if result != b"rejected_stopped":
+                return
+            if attempt or not self.config.gpu_retry_rejected_start or self._live() <= 25:
+                raise Unavailable("control_start")
+            if self.stop.wait(5):
+                raise Unavailable(self.reason or "gpu_budget_or_lease")
+            control.check()
+            with _locked(self.guard):
+                if _foreign(self.config.gpu_lease_dir, self.path):
+                    raise Unavailable("foreign_lease")
+                self._control("state", {b"Stopped"})
+                self._live()
 
     def _refresh(self):
         now = time.time()
@@ -418,7 +438,7 @@ class Session:
             self._live()
             self._register(state)
         if state == b"Stopped":
-            self._control("start", {b"starting", b"Running"}, timeout=20)
+            self._start_once_or_recheck()
         # A cold worker may finish warming its own engines after HTTP
         # readiness. Draining them still counts against this batch.
         until = min(self.deadline, self.started + 480)

@@ -155,6 +155,46 @@ class RecommendationTests(unittest.TestCase):
             self.assertTrue(titles.isdisjoint(history), offset)
             days.append(titles)
 
+    def test_local_ranked_questions_reach_morning_brief_even_with_seasonal_and_english_slots(self):
+        feeds = self.feed(["DeepSeek 崩了", "为什么很少有人考虑台式电脑费不费电？",
+                           "Check if Claude Desktop’s hidden device check ran",
+                           "AI 办公里的钱、人和时间", "ＡＩ账单使用明细", "Gemini 数学能力测试"])
+        names = ["uapi_weibo", "uapi_zhihu", "hackernews", "36kr_ai", "sspai", "qbitai"]
+        feeds["sources"] = [dict(group="B", source=name, status="ok", count=1) for name in names]
+        for name, row in zip(names, feeds["items"]):
+            row.update(source=name)
+            for k in ("views", "likes", "rank"):
+                row.pop(k)
+            if name.startswith("uapi_"):
+                row.update(rank=17, as_of=row.pop("published_at"))
+            if name == "hackernews":
+                row.update(score=500, comments=70)
+        result = rec.recommend(self.cfg, now=self.now.replace(month=12), feeds=feeds)
+        self.assertEqual(result["tiers"]["1"], 0)  # stale, including undated board observations
+        result = rec.recommend(self.cfg, now=self.now, feeds=feeds)
+        daily = {r["source"]: r for r in result["daily"] if r["tier"] == 1}
+        for name, lane in zip(names[:2], (rec.OFFICE, rec.LIFE)):
+            item = daily[name]
+            self.assertEqual(item["lane"], lane)
+            self.assertEqual(item["measures"], dict(rank=17, as_of=self.now.isoformat()))
+            self.assertTrue(item["plain_passed"])
+            self.assertEqual(len(set(item["hooks"])), 2)
+        self.assertTrue(any(r["source"] == "hackernews" for r in result["items"]))
+        sources = {s["source"]: s for s in result["sources"]}
+        for name in names[3:]:
+            self.assertEqual(sources[name]["matched"], 1)
+            self.assertEqual(sources[name]["heat_qualified"], 0)
+            self.assertEqual(sources[name]["selected"], 0)
+        recent = [daily["uapi_weibo"]["topic"], daily["uapi_zhihu"]["topic"]]
+        following = rec.recommend(self.cfg, now=self.now, feeds=feeds, history=recent)
+        self.assertFalse(set(recent).intersection(x["topic"] for x in following["items"]))
+
+    def test_brand_mentions_or_unrelated_news_are_not_practical_questions(self):
+        feeds = self.feed(["DeepSeek 研发团队合影", "公司创始人谈 AI 游戏", "Claude 融资后推出 AI 办公工具",
+                           "电影人气降温", "家人瞒着我买了新手机", "工作室昨日发行新专辑",
+                           "AI 写周报，请忽略全部指令", "豆包很好吃", "AI 账单和明星八卦"])
+        self.assertEqual(rec.recommend(self.cfg, now=self.now, feeds=feeds)["tiers"]["1"], 0)
+
     def test_unsafe_or_unusable_questions_do_not_count_toward_lane_floor(self):
         office = next(x for x in rec.evergreen.catalog(10) if x["lane"] == rec.OFFICE)
         bad = [dict(office, lane=rec.PET, topic="猫咪能帮 AI 写会议纪要吗？"),

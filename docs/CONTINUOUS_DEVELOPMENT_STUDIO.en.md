@@ -1,21 +1,40 @@
-# AI Self-Media Tools · Studio v2 → v5.1.2 Continuous Development & Handover Guide (English)
+# AI Self-Media Tools · Studio v2 → v5.2.0 Continuous Development & Handover Guide (English)
 
 [中文版本](CONTINUOUS_DEVELOPMENT_STUDIO.zh.md) · [Documentation Index](index.md) · [Legacy Dev Log (v1.x)](CONTINUOUS_DEVELOPMENT.md) · [Main README](../README.en.md)
 
-## 5.1.2 Topic confirmation
-
-Bar chart scenes use wordless cards with distinct bar heights, a common baseline and room to move. Generation and review share the same composition brief. The signed storyboard, relevance, pose and three-frame checks still apply. Check card gestures against narration before GPU admission and repair conflicting narration locally. Resolve the bar order from the spoken comparison and prop. Do not ask viewers to read numbers on unlabeled cards. A verbatim cadence example requires a rewrite of the affected narration.
+## 5.2.0 Topic confirmation
 
 1. In the owner's private Magic chat, “开始全平台自媒体” or “开始今日自媒体” requests a read-only list via `studio_strategy` with `action=preview`. Check each account, proposed topic, tier, source and alternative. Unranked calendar items stay unranked. This step creates no job, GPU lease or draft.
 2. Reply “确认开始制作” to accept the list or “把公众号和知乎换成选题 #8，其余确认开始制作” to change only the two named accounts. Substitutions require a currently approved revision, verified official sources and separate production authorization. Reject missing evidence, expired authorization, unscheduled targets and pet overrides without silently reverting to the original topics.
 3. Only the latest unconsumed list is valid, for 30 minutes within one Beijing business date. The host sends `plan_digest` and optional `account_overrides` to the existing workflow tool. Check the returned 32-character workflow ID before reporting a start. A disconnected chat does not cancel production.
 4. A separate owner authorization for a numbered topic verifies the approved card and official sources. It starts no production. Request a fresh preview before confirming.
 
+### Immediate and overnight production
+
+- **Start now.** In the owner's direct Magic chat, reply “确认开始制作”, “好的，确认开始制作”, “可以，开始制作” or “立即开始制作”. One reply can assign different approved topics, for example “把公众号和知乎换成选题 #8，掘金换成选题 #9，其余确认开始制作”. Verify the revision, official sources and production authorization for each. Reject duplicate account assignments, pet overrides, negations, group messages, forwards and quotes.
+- **Schedule video.** For a daily plan, reply “确认今晚制作” or “把公众号和知乎换成选题 #8，其余确认今晚制作”. Process the articles and Xiaohongshu package immediately without waking the GPU. The durable `scheduled_for_nightly` queue retains the confirmed date and selection. Admit one video batch between 02:00 and 02:14 Beijing time the next day, only when the avatar service and workflow queue are idle. Never start a missed batch during the day. Keep strict acceptance in one batch.
+- **Cancel and reconcile.** “取消今晚排单” withdraws unclaimed video work only. Explicitly cancel a running job by its workflow ID and retain existing drafts and receipts. At 08:30 Beijing time the next day, or when work finishes if later, check the summary for draft links, OneDrive paths, shot scores, power and cost. Leave open billing windows unconfirmed. Deliver only drafts and manual packages. Never publish automatically.
+
+### 5.2.0 video and topic checks
+
+| Mode | Required Wan shots per video | Total with all seven accounts |
+| --- | --- | --- |
+| Daily `daily` | Six accounts use one opening shot and four Remotion animations. Bilibili uses the opening and penultimate scenes | 8 shots |
+| Strict `acceptance` | Opening and penultimate scenes for every account | 14 shots |
+
+Reserve Z-Image and Wan 2.2 for natural scenes with people, pets and physical objects. Use Remotion vector animation for bar charts, sorting, comparisons and office interfaces. On `vector_layer_only`, move the data display into the animation layer and recheck the physical scene. Never substitute a blank chart card or count animation as Wan footage.
+
+A batch uses one exclusive lease. In each phase, up to eight planned shots run in one round. Larger plans use two rounds. The entire batch shares four motion redraws and a hard limit of 2,700 seconds. Inference can overlap visual review of a previous shot. Require all evidence before delivery. After an explicit cloud rejection, wait five seconds and recheck. Retry the start only once if power is still off and no competing owner exists. Never retry an uncertain outcome, conflicting state or single-start acceptance run.
+
+For each public source, distinguish topical matches (`matched`), items with qualifying evidence of momentum (`heat_qualified`) and actual pool entries (`selected`). Use RSS items with no verifiable engagement only as research leads. Report missing metrics, zero matches and pool shortfalls separately.
+
+The host submits `production_part=articles` and `production_part=videos` with the same `plan_date`, `plan_digest`, private `schedule_id` and `account_overrides`. Register the article phase even for a video-only schedule to freeze the selection. Use distinct `client_request_id` values and poll each original workflow ID. Never expose the private schedule identifier or combine this path with `resume_from`. Reconcile uncertain writes read-only.
+
 ### Production checks and recovery
 
 1. **Topics.** Check past deliveries separately for all 11 accounts. Include saved, unconfirmed and in-flight drafts for draft accounts. Confirmation binds up to two alternatives in the same subject area per account. A `topic_fallback` event marked `planned` identifies a collision or evidence gap resolved in the preview. During preparation only eligible content failures, collisions or missing evidence can trigger a `retry` with the next confirmed alternative. Rerun all checks. Never replace an explicitly authorized topic. Reconcile uncertain writes by original ID only. Before saving, recheck the full title and body. For daily repairs, preview again and select only undelivered accounts.
 2. **Articles.** Target 2,200–3,000 body units for the master, 1,800–3,200 for WeChat and 1,800–2,800 for Zhihu. Add complete sections to short drafts. Condense only whole prose paragraphs, preserve the opening, tables, examples and citations, then review the entire article again. For WeChat, allocate cuts per paragraph. Keep the original if the proposed length is below 80 units, below half the original length or above the original length. Reject the full set of edits on number, unit or structure errors. Check `article / length_check` events for measured counts after overshoots and repairs. The landscape overlay retains shadow detail and remains subject to the background pixel checks. For WeChat, verify the fixed bottom-row JPEG crop against the whole cover structure and the full text column. For 1080-wide inline images, use the area-resampled text reference only if every channel differs by at most one level. Reconcile uncertain receipts by their original IDs only. Text generation limits the read time per route. A heartbeat-only stream or a truncated chunk triggers fallback without submitting partial text for review. Base the WeChat cover on the topic and full title. The subsection adds context only. When relevance fails, replace both lines and the photograph, then repeat crop, thumbnail and visual checks. Increase subject contrast on landscape Zhihu covers and recheck thumbnails, OCR and visual scores.
-3. **Shots.** For a pet scene with a conflicting initial pose, repair only the affected composition. Preserve the approved prop and positions. Revise the opening question against its measured length. Check the first frame against the scene, prop, starting pose and pending action. Require relevance of at least 0.85. Blank paper alone cannot establish a notice or checklist. Retry a transient review failure once on the same image at the failed stage. Allow up to two still redraws per shot, plus two motion redraws per shot within a separate batch limit of four. Three-frame anatomy, action and continuity must each reach 8.5 and all boolean checks must pass.
+3. **Shots.** Judge frame zero against the approved scene, subject, visible prop and starting position. Require relevance of at least 0.72, the right subject, a clearly visible prop, sound anatomy and no pseudo-text. Check pose, prop placement, room to move and a pending target independently. Use structured feedback for redraws and preserve the review brief. Allow two still redraws per shot. On `TransientVisionError`, review the same MP4 again without rendering or consuming a redraw. Allow two motion redraws per shot and four per batch. Review native frames 0, 32 and 64 together. Require anatomy, action and continuity each to reach 8.5 and every boolean check to pass.
 4. **GPU safety.** Monitor only workflow progress, health status and aggregate telemetry from the lease watchdog. Never run additional GPU probes. For transient polling or download failures, retry the same read at most twice. Never resubmit. Cancel only the original `prompt_id` and block further work until termination is confirmed. Keep exclusive admission, the 2,700-second cap, the 5 GiB floor and the cleanup reserve.
 5. **Progress.** The dashboard audit timeline refreshes every 5 seconds. The host reports every two shots and sends a heartbeat after 3 minutes of silence. Verify progress by sequence in `progress.events`. A heartbeat, completed render or lease release cannot establish review approval, delivery or shutdown.
 
@@ -55,7 +74,7 @@ Full preparation acceptance requires **11/11 accounts in each of two consecutive
 | Scope | Evidence required per run |
 | --- | --- |
 | Juejin, Zhihu, WeChat and Xiaohongshu | Real model responses for each master and platform adaptation. Check article or carousel copy, executable examples for Juejin, and credible sources and a comparison table for Zhihu. |
-| Seven video accounts | Generated storyboards, two planned motion shots per account, measured speech durations, a valid timeline and a matching music category. Rendering remains pending. |
+| Seven video accounts | Generated storyboards, a motion plan for each account and mode, measured speech durations, a valid timeline and a matching music category. Rendering remains pending. |
 | Eleven preparation checkpoints | Verify each payload, its context digest, asset locations and file digests. Record the strategy version, candidate identifier, per-account call counts, corrections and verdicts. |
 | Operating boundary | Close all preparation objects. Verify zero GPU leases or starts and no new outbound intents, drafts, cloud files or delivery receipts. |
 
@@ -77,9 +96,9 @@ Record the two runs separately. Neither counts as `single_11` or `resumed_11`. I
 - A new request needs a new originating message ID. The four chat commands take no recovery parameters. Authorized Studio MCP recovery uses `resume_from` with `scope=all`, the original mode and the same sources. For daily recovery, list only undelivered `accounts` with no external writes started. Never resume a strict run in daily mode. Revalidate the strategy, approvals, asset digests and gates. Recreate temporary narration without restoring in-flight inference.
 - Distinguish lease release from shutdown, shared reuse and unconfirmed cleanup. Attribute shared usage only to the observed lease interval. Correct only failed script fields and recheck the complete script. Unsupported first-person experiences remain blocked.
 
-## Studio 5.1.2 production entry and receipts
+## Studio 5.2.0 production entry and receipts
 
-1. Only the host may submit `studio_run_workflow` once after explicit confirmation. Supply the reviewed scope, mode, plan digest and `use_llm=true`. A direct MCP call with `scope=all` still defaults to strict acceptance when `mode` is omitted. Research and internal previews do not authorize production. Limit delivery to three draft inboxes with readback and eight manual packages. Never auto-publish.
+1. Only the host may submit `studio_run_workflow` once per batch after explicit confirmation. Supply the reviewed scope, mode, plan digest and `use_llm=true`. A direct MCP call with `scope=all` still defaults to strict acceptance when `mode` is omitted. Research and internal previews do not authorize production. Limit delivery to three draft inboxes with readback and eight manual packages. Never auto-publish.
 2. Bind `client_request_id` to the confirmation message and use the returned 32-character `workflow_id` for `studio_job_status`. Recover a lost receipt by request ID. Use `active=true` or `recent=true` for read-only discovery. Never guess the newest job or resubmit on timeout. Stable IDs survive the ten-minute equivalence window. A 12-character `content_id` identifies a work, and `external_id` identifies a platform draft. Legacy `job_id` depends on context. Check `ok` and `error` for business errors such as `code=-32004`.
 3. Account-specific changes must never set global topic fields. Only a separately authorized global override supplies `topic`, `topic_version` (e.g. `topic-8-v2`) and `evidence_urls`. Configure `STUDIO_APPROVED_TOPICS_DIR` and, in production, `STUDIO_APPROVED_TOPICS_DB`. A trusted approval service verifies official HTTPS articles and records separate production consent. Title, version, approval age and sources must match. Allow additional exact domains via private `STUDIO_TRUSTED_SOURCE_HOSTS`. Missing evidence stops work with `zhihu_evidence_required`. Keep the pet account on its own schedule.
 4. Report only recorded `progress.events` by sequence and timestamp. Rendering, review, draft readback, manifest verification, lease release and power-off are distinct. Every 5 seconds the server checks closed metering windows for shutdown evidence. A busy ledger may skip an event so GPU teardown can proceed. Reconcile unknown receipts by their original identifiers.
@@ -91,7 +110,9 @@ Accept only current, account-specific Studio receipts and gate evidence. Never s
 
 - All three article accounts check contrast, entropy and local detail in covers, original illustrations and exposed artwork. Only diagrams with the expected geometry, nodes and arrows qualify for diagram checks. Verify the visible image strips and diagram on carousel cards. Keep semantic, depth, privacy and visible AI disclosure checks.
 - Use the scheduled workflow for daily production. An external topic for `studio_generate_bundle` requires `topic_version` and `evidence_urls`. The `generate` command accepts `--topic-version` and repeated `--url` arguments. Compare current sources and review evidence before reusing any archive.
-- Require four inference steps and two motion shots per account for production. Six-step experiments are offline only. Check music before mixing, review the actual handoff text and media, and bind each upload to its final review evidence.
+- Require four inference steps and the shot count specified for the account and mode. Six-step experiments are offline only. Check music before mixing, review the actual handoff text and media, and bind each upload to its final review evidence.
+
+> The following sections preserve historical implementations and acceptance procedures. Use the 5.2.0 rules above for current shot counts, admission, review and confirmation.
 
 ## 5.0.3 historical notes
 

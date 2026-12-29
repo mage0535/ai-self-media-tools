@@ -31,7 +31,7 @@ class StrictBatchTests(TestCase):
 
         def stages(account):
             events.append(("prepare", account))
-            yield Mock(spec=shoot.Film, complete=True) if account in video.VIDEO_PLATFORMS else None
+            yield Mock(spec=shoot.Film, complete=True, pack={}) if account in video.VIDEO_PLATFORMS else None
             events.append(("gpu" if account in video.VIDEO_PLATFORMS else "local", account))
             yield
             return {"job_id": account, "gate_passed": True}

@@ -402,3 +402,34 @@ class SelectionTests(TestCase):
         with patch.object(jobs._POOL, "submit") as submit:
             self.assertEqual(self.submit(old)["error"], "plan_changed")
             submit.assert_not_called()
+
+    def test_nightly_day_replay_next_day_binding_and_wrong_owner(self):
+        from content_platform.studio import nightly
+        now = datetime.now(CST)
+        args = dict(self.request(), production_part="articles", schedule_id="night-"+"b"*32,
+                    plan_date=now.date().isoformat(), client_request_id="day-1")
+        video = dict(args, production_part="videos", client_request_id="night-1")
+        with patch.object(jobs._POOL, "submit") as submit:
+            day = self.submit(args)["workflow_id"]
+            self.assertEqual(self.submit(args)["workflow_id"], day)
+            self.assertEqual(self.submit(video)["error"], "outside_nightly_window")
+            due = (now + timedelta(days=1)).replace(hour=2, minute=0)
+            with patch.object(nightly, "datetime") as clock:
+                clock.now.return_value = due
+                self.assertEqual(self.submit(video)["error"], "schedule_not_ready")
+                with self.ledger._tx() as db:
+                    db.execute("UPDATE studio_workflow_jobs SET status='succeeded' WHERE job_id=?", (day,))
+                self.assertEqual(self.submit(dict(video, account_overrides={"wechat":self.version}))["error"],
+                                 "schedule_not_ready")
+                wid = self.submit(video)["workflow_id"]
+                self.assertNotEqual(day, wid)
+                self.assertEqual(self.submit(video)["workflow_id"], wid)
+                key = topic_selection.digest(args["schedule_id"])
+                rest = ("videos", args["plan_date"], "all", args["plan_digest"], self.mapping)
+                with self.assertRaisesRegex(ValueError, "schedule_not_authorized"):
+                    nightly.snapshot(self.ledger, key, day, *rest)
+                self.assertEqual(len(nightly.snapshot(self.ledger, key, wid, *rest)), 11)
+                clock.now.return_value = due + timedelta(minutes=15)
+                with self.assertRaisesRegex(ValueError, "outside_nightly_window"):
+                    nightly.snapshot(self.ledger, key, wid, *rest)
+            self.assertEqual(submit.call_count, 2)

@@ -190,7 +190,11 @@ def _verify_action_clips(root, pack, record, draft):
 
     platform = pack["platform"]
     scenes = pack["scenes"]
-    indices = motion_indices(platform, scenes)
+    mode = pack.get("motion_mode", "acceptance")
+    indices = motion_indices(platform, scenes, mode=mode)
+    if (record.get("motion_mode", "acceptance") != mode
+            or ("motion_mode" in pack and (not indices or len(indices) != pack.get("i2v_shots_count")))):
+        return False
     shots = record["scene_manifest"]["scenes"]
     materials = draft["materials"]["videos"]
     segments = next(t["segments"] for t in draft["tracks"] if t["type"] == "video")

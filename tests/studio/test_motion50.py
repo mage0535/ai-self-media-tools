@@ -42,7 +42,14 @@ class MotionContractTests(unittest.TestCase):
                             vlm_motion_score=8.5)
                 self.assertFalse(gates._motion_telemetry(live))
                 for i in expected:
-                    shots[i].update(motion_reviews=[dict(passed=True, score=8.5)])
+                    shots[i].update(start_frame_sha256="f"*64, start_pose_verified=True)
+                    proof = dict(accepted(dimensions=dict(anatomy=8.5, action=8.5, continuity=8.5)),
+                                 passed=True, score=8.5, model=poster._MODEL, sha256=str(i)*64,
+                                 scene_sha256=motion_review._scene_hash(shots[i]), strip_sha256="d"*64,
+                                 start_frame_sha256="f"*64, start_pose_verified=True,
+                                 indices=[0, 32, 64], fps=16, frames=65, duration_s=65/16,
+                                 uniform_indices=list(range(0, 65, 8)), uniform_delta=[2]*8)
+                    shots[i].update(motion_reviews=[proof])
                 self.assertEqual(motion_review.motion_indices(account, shots), expected)
                 self.assertTrue(gates._motion_telemetry(live))
                 self.assertFalse(gates._motion_telemetry(fallback))
@@ -186,7 +193,13 @@ class MotionSignalTests(unittest.TestCase):
             motion_review._frames(changed)
 
     def test_mixed_timeline_and_jianying_keep_approved_actions(self):
-        shots = [scene(i) for i in range(5)]
+        self.check_edit("acceptance", (0, 3))
+
+    def test_daily_one_action_and_four_stills_survive_edit_and_recheck(self):
+        self.check_edit("daily", (0,))
+
+    def check_edit(self, mode, actions):
+        shots = [dict(scene(i), motion_mode=mode, i2v=i in actions) for i in range(5)]
         account = "douyin_ai"
         spec = dict(get_playbook(account), width=180, height=320)
         recipe = resolve_recipe(None, account)
@@ -195,7 +208,7 @@ class MotionSignalTests(unittest.TestCase):
         keyframes = [art] * len(shots)
         (self.root / "keyframes").mkdir()
         with patch.object(poster, "_visual", return_value=accepted()):
-            for i in (0, 3):
+            for i in actions:
                 keyframes[i] = self.root / "keyframes" / f"initial-{i}.png"
                 Image.new("RGB", (720, 1280), (i+8, 88, 98)).save(keyframes[i])
                 shots[i].update(start_frame_sha256=cinema_review.digest(keyframes[i]), start_pose_verified=True)
@@ -225,7 +238,8 @@ class MotionSignalTests(unittest.TestCase):
                                       srt_text=(self.root/"captions.srt").read_text())
         doc = json.loads(Path(draft["draft_content_path"]).read_bytes())
         self.assertEqual([t["type"] for t in doc["tracks"]], ["video", "audio", "text"])
-        self.assertEqual([t["type"] for t in doc["materials"]["videos"]], ["video", "photo", "photo", "video", "photo"])
+        self.assertEqual([t["type"] for t in doc["materials"]["videos"]],
+                         ["video" if i in actions else "photo" for i in range(5)])
         self.assertEqual(doc["duration"], 25_000_000)
         files = {str(f.relative_to(self.root)): cinema_review.digest(f)
                  for d in (dest, self.root/"evidence") for f in d.rglob("*") if f.is_file()}
@@ -234,14 +248,22 @@ class MotionSignalTests(unittest.TestCase):
                                  tail=cinema_review._visible_tail(movie, s["motion_paths"][0], s, account))
                      if s["i2v"] else {})
                 for i, s in enumerate(shots)]
-        record = dict(files=files, scene_manifest={"scenes": rows}, visual_recipe=recipe)
-        pack = dict(platform=account, scenes=shots, video=dict(path=str(movie)), frame_paths=keyframes)
+        stats = dict(render_backend="digital_24g_wan22", motion_mode=mode,
+                     i2v_shots_count=len(actions), vlm_motion_score=9)
+        record = dict(files=files, scene_manifest={"scenes": rows}, visual_recipe=recipe, **stats)
+        pack = dict(platform=account, scenes=shots, video=dict(path=str(movie)), frame_paths=keyframes, **stats)
         self.assertTrue(cinema_review._verify_action_clips(self.root, pack, record, doc))
-        with self.assertRaisesRegex(ValueError, "master_tail_not_visible"):
-            cinema_review._visible_tail(movie, shots[3]["motion_paths"][0], shots[0], account)
+        self.assertTrue(motion_review.valid_manifest(account, record))
+        self.assertTrue(gates._motion_telemetry(pack))
+        if mode == "acceptance":
+            with self.assertRaisesRegex(ValueError, "master_tail_not_visible"):
+                cinema_review._visible_tail(movie, shots[3]["motion_paths"][0], shots[0], account)
+        else:
+            self.assertFalse(cinema_review._verify_action_clips(
+                self.root, pack, dict(record, motion_mode="acceptance"), doc))
         swapped = dict(pack, frame_paths=[keyframes[3], *keyframes[1:]])
         self.assertFalse(cinema_review._verify_action_clips(self.root, swapped, record, doc))
-        doc["tracks"][0]["segments"][3]["material_id"] = "unrelated"
+        doc["tracks"][0]["segments"][actions[-1]]["material_id"] = "unrelated"
         self.assertFalse(cinema_review._verify_action_clips(self.root, pack, record, doc))
 
     def test_full_hd_source_tail_matches_center_crop_in_both_orientations(self):

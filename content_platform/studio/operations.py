@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from .composer import compose_master_and_adaptations
@@ -142,13 +142,16 @@ def video_delivery(config, ledger, *, topic, platform="douyin_pet", sync_onedriv
         pack = dict(platform=platform, ok=False, gate_passed=False, status="blocked", error=problem)
     else:
         pack = build_video_pack(config, topic=topic, platform=platform, **kwargs)
-    return _deliver_video(config, ledger, pack, topic, platform, sync_onedrive)
+    return _deliver_video(config, ledger, pack, topic, platform, sync_onedrive,
+                          _motion_mode=kwargs.get("_motion_mode", "acceptance"))
 
 
-def _deliver_video(config, ledger, pack, topic, platform, sync_onedrive, *, _defer_send=False):
+def _deliver_video(config, ledger, pack, topic, platform, sync_onedrive, *, _defer_send=False, _motion_mode="acceptance"):
+    from .motion_review import required_shots
     if (pack.get("ok")
             and (pack.get("render_backend") != "digital_24g_wan22"
-                 or type(pack.get("i2v_shots_count")) is not int or pack["i2v_shots_count"] != 2
+                 or type(pack.get("i2v_shots_count")) is not int or pack["i2v_shots_count"] != required_shots(platform, _motion_mode)
+                 or pack.get("motion_mode", "acceptance") != _motion_mode
                  or type(pack.get("vlm_motion_score")) not in (int, float)
                  or not 8.5 <= pack["vlm_motion_score"] <= 10)):
         pack.update(ok=False, gate_passed=False, gate_score=0, status="blocked", error="wan_motion_required",
@@ -306,7 +309,7 @@ def _preflight(config, platforms, *, zhihu_topic=None, evidence_urls=(), topic_v
 
 
 def _prepare_account(config, ledger, slot, strategy, *, deferred, use_llm, external=False,
-                     topic="", sources=(), topic_version=""):
+                     topic="", sources=(), topic_version="", mode="acceptance"):
     """Shared preparation boundary. Deferred callers own and must close the returned stages."""
     platform = slot["platform"]
     override = external and platform != "douyin_pet"
@@ -322,7 +325,7 @@ def _prepare_account(config, ledger, slot, strategy, *, deferred, use_llm, exter
             if override:
                 prompt = "Approved references, do not invent claims or display URLs: " + " ".join(sources)
             kwargs = dict(platform=platform, topic=subject, use_llm=use_llm,
-                          guidance=prompt, _strategy_snapshot=strategy)
+                          guidance=prompt, _strategy_snapshot=strategy, _motion_mode=mode)
             work = (build_video_pack(config, **kwargs, _defer=True) if deferred
                     else video_delivery(config, ledger, **kwargs))
         else:
@@ -353,7 +356,9 @@ def _prepare_account(config, ledger, slot, strategy, *, deferred, use_llm, exter
         return (item, slot, subject, None), False, {"error": item["error"]}
 
 def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evidence_urls=(), topic_version="",
-                 mode=None, resume_from=None, accounts=None, plan_digest=None, account_overrides=None) -> dict:
+                 mode=None, resume_from=None, accounts=None, plan_digest=None, account_overrides=None,
+                 production_part=None, plan_date=None, schedule_id=None) -> dict:
+    from . import nightly
     if scope not in ("today", "all"):
         raise ValueError("unknown scope")
     control.check()
@@ -370,7 +375,10 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
             account_overrides = topic_selection.normalize(
                 plan_digest, {} if account_overrides is None else account_overrides, single=external)
         strategy = topic_selection.active(config) if plan_digest else current_strategy(config, ledger)
-        started_on = datetime.now(CST).date()
+        if production_part and (mode != "daily" or not plan_digest or external or resume_from or accounts
+                                or production_part not in ("articles", "videos") or not use_llm):
+            raise topic_selection.SelectionError("invalid_schedule")
+        started_on = date.fromisoformat(plan_date) if production_part else datetime.now(CST).date()
         calendar = topic_selection.slots_for(strategy, scope, started_on)
         slots = calendar
         # A legacy one-off calendar without a strategy style book has no
@@ -381,10 +389,24 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
                 if s.get("blocked") and (not accounts or s["platform"] in accounts):
                     raise topic_selection.SelectionError(s["reason"])
         if plan_digest:
-            confirmed, _ = topic_selection.selection(config, strategy, scope, started_on)
+            if production_part:
+                confirmed = nightly.snapshot(ledger, schedule_id, control.workflow_id(), production_part,
+                                             plan_date, scope, plan_digest, account_overrides)
+            else:
+                confirmed, _ = topic_selection.selection(config, strategy, scope, started_on)
             slots = confirmed
-            overrides = topic_selection.resolve(config, strategy, slots, scope, mode, plan_digest,
-                                                account_overrides, repair=accounts if resume_from else None)
+            if production_part:
+                slots = [s for s in confirmed if (s["platform"] in VIDEO_PLATFORMS) == (production_part == "videos")]
+                names = {s["platform"] for s in slots}
+                account_overrides = {k: v for k, v in account_overrides.items() if k in names}
+            overrides = topic_selection.resolve(config, strategy, confirmed, scope, mode, plan_digest,
+                                                account_overrides, repair=accounts if resume_from else None,
+                                                started_on=started_on if production_part else None)
+            if production_part:
+                nightly.verify_history(config, slots, overrides)
+                slots = [dict(s, fallbacks=nightly.fresh_reserves(config, s.get("fallbacks", []))) for s in slots]
+                if not slots and production_part == "articles":
+                    return dict(ok=True, scope=scope, mode=mode, items=[], total=0, succeeded=0)
             # checkpoints.plan hashes each entire slot. Keep approvals bound without storing raw references.
             slots = [dict(s, override_digest=topic_selection.digest(overrides[s["platform"]]))
                      if s["platform"] in overrides else s for s in slots]
@@ -455,7 +477,7 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
             with (checkpoints.bind(name, cached, fallback=index) if scope == "all" and deferred else nullcontext()):
                 entry, accepted, details = _prepare_account(
                     config, ledger, slot, strategy, deferred=deferred, use_llm=use_llm,
-                    external=fixed, topic=subject, sources=proof, topic_version=version)
+                    external=fixed, topic=subject, sources=proof, topic_version=version, mode=mode)
             item, _, _, work = entry
             reason = ""
             if not accepted and work is not None and index < len(backups) and not work.error:
@@ -552,7 +574,7 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
                     raise ValueError("local_generation_failed")
                 bundle = work.result
                 if platform in VIDEO_PLATFORMS:
-                    approval = _deliver_video(config, ledger, bundle, subject, platform, True, _defer_send=True)
+                    approval = _deliver_video(config, ledger, bundle, subject, platform, True, _defer_send=True, _motion_mode=mode)
                 elif bundle.get("gate_passed"):
                     approval = push_platform_draft(platform, bundle, config, ledger=ledger, _defer_send=True)
                 else:
@@ -587,7 +609,7 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
         try:
             if platform in VIDEO_PLATFORMS:
                 result = (approvals[platform].deliver() if strict_batch else
-                          _deliver_video(config, ledger, work.result, subject, platform, True) if deferred else work)
+                          _deliver_video(config, ledger, work.result, subject, platform, True, _motion_mode=mode) if deferred else work)
                 jid = result["job_id"]
             else:
                 bundle = work.result if deferred else work
@@ -600,6 +622,9 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
                 else:
                     result = (approvals[platform].deliver() if strict_batch else
                               push_platform_draft(platform, bundle, config, ledger=ledger))
+            sync = result.get("onedrive_sync") or {}
+            if sync.get("synced") and result.get("archive_status") == "verified":
+                item["archive_path"] = sync.get("remote_path", "").partition(":")[2]
             item.update(job_id=jid, content_id=jid, gates=_annotate(ledger, jid, slot),
                         external_id=_external_id(platform, result.get("external_id")))
             if platform in DRAFTS:

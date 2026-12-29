@@ -30,9 +30,13 @@ class BatchTests(TestCase):
 
         def stages(index):
             events.append(("text", index))
-            session = yield Mock(spec=shoot.Film, complete=True)
-            self.assertEqual(session, "exclusive")
-            events.append(("gpu", index))
+            session = yield Mock(spec=shoot.Film, complete=True, pack={}) if index < 7 else None
+            if index < 7:
+                self.assertEqual(session, "exclusive")
+                events.append(("gpu", index))
+            else:
+                self.assertIsNone(session.client)
+                events.append(("cpu", index))
             yield
             events.append(("local", index))
             return index
@@ -42,7 +46,8 @@ class BatchTests(TestCase):
             jobs = [production.produce(cfg, stages(i), True) for i in range(11)]
             self.assertEqual(production.run_batch(cfg, jobs), list(range(11)))
         self.assertEqual(events[:11], [("text", i) for i in range(11)])
-        self.assertEqual(events[11:24], ["wake", *[("gpu", i) for i in range(11)], "release"])
+        self.assertEqual(events[11:15], [("cpu", i) for i in range(7, 11)])
+        self.assertEqual(events[15:24], ["wake", *[("gpu", i) for i in range(7)], "release"])
         self.assertEqual(sorted(events[24:]), [("local", i) for i in range(11)])
 
     def test_single_failed_title_does_not_abort_its_peers(self):
@@ -111,7 +116,7 @@ class BatchTests(TestCase):
         order = []
         def stages(kind):
             order.append(kind)
-            gpu = yield Mock(spec=shoot.Film, complete=True) if kind == "video" else None
+            gpu = yield Mock(spec=shoot.Film, complete=True, pack={}) if kind == "video" else None
             self.assertEqual(gpu.reason, "not_configured" if kind == "video" else "")
             yield
             order.append("finish")

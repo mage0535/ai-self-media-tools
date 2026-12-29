@@ -69,6 +69,11 @@ def _shots(db, since: datetime, now: datetime) -> int | None:
         count = item.get("i2v_shots_count")
         if type(count) is not int or not 0 < count <= 1e12:
             return None
+        if "motion_mode" in item:
+            from .motion_review import required_shots
+            if (item["motion_mode"] not in ("daily", "acceptance")
+                    or count != required_shots(item.get("platform"), item["motion_mode"])):
+                return None
         total += count
     return total
 

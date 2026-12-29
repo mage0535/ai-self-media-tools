@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -34,6 +35,8 @@ def _scene_hash(scene):
     values = [scene.get("scene"), scene["narration"], scene.get("keyframe_prompt", ""),
               scene["motion_prompt"], scene.get("anchor"), scene.get("action"),
               scene.get("start_pose_verified"), scene.get("start_frame_sha256")]
+    if "motion_mode" in scene:
+        values.append(scene["motion_mode"])
     return hashlib.sha256(json.dumps(values, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -116,11 +119,12 @@ def review_motion(config, path, scene):
             raise ValueError("motion_brief")
         try:
             reply = poster._visual(config, strip, _INSTRUCTION, context)
-        except (TimeoutError, ConnectionError):
+        except (TimeoutError, ConnectionError, poster.TransientVisionError):
             # The transport layer normally retries internally. Only an unhandled
             # network interruption can ask the caller to re-read these same pixels.
             if _digest(path) == original and _scene_hash(scene) == brief and strip.read_bytes() == pixels:
-                return dict(passed=False, score=0, feedback="", error="motion_review_unavailable")
+                return dict(passed=False, score=0, feedback="", error="motion_review_unavailable",
+                            sha256=original, scene_sha256=brief, strip_sha256=hashlib.sha256(pixels).hexdigest())
             raise ValueError("motion_changed") from None
         dimensions = {k: reply["dimensions"][k] for k in _DIMENSIONS}
         score = _score(dimensions)
@@ -139,6 +143,18 @@ def review_motion(config, path, scene):
         return dict(passed=False, score=0, feedback="", error="motion_review_failed")
 
 
+def verified_motion(proof):
+    """An average alone never substitutes for the three actual observations."""
+    return (proof.get("passed") is True and proof.get("model") == poster._MODEL
+            and proof.get("score") == _score(proof["dimensions"]) and _qualifies(proof)
+            and proof.get("indices") == [0, 32, 64] and proof.get("fps") == WAN_FPS
+            and proof.get("frames") == WAN_FRAMES and proof.get("duration_s") == WAN_FRAMES / WAN_FPS
+            and proof.get("uniform_indices") == list(range(0, WAN_FRAMES, 8))
+            and len(proof.get("uniform_delta", [])) == 8
+            and all(re.fullmatch("[a-f0-9]{64}", proof.get(k, "")) for k in (
+                "sha256", "strip_sha256", "scene_sha256")))
+
+
 def approved_clips(root, scene, wide):
     """Re-open the source, not just an in-memory pass flag, before rendering and before archiving."""
     paths = scene.get("motion_paths") or ([scene["motion_path"]] if scene.get("motion_path") else [])
@@ -151,13 +167,8 @@ def approved_clips(root, scene, wide):
         strip = src.with_suffix(".triptych.png")
         if (src.parent != root / "motion" or src.resolve() != src or strip.resolve() != strip
                 or src.suffix != ".mp4" or not src.is_file() or not strip.is_file()
-                or proof.get("passed") is not True or proof.get("model") != poster._MODEL
-                or proof.get("score") != _score(proof["dimensions"]) or not _qualifies(proof)
+                or not verified_motion(proof)
                 or (proof["width"], proof["height"]) != (WAN_SIZE[::-1] if wide else WAN_SIZE)
-                or proof.get("indices") != [0, 32, 64] or proof.get("fps") != WAN_FPS
-                or proof.get("frames") != WAN_FRAMES or proof.get("duration_s") != WAN_FRAMES / WAN_FPS
-                or proof.get("uniform_indices") != list(range(0, WAN_FRAMES, 8))
-                or len(proof.get("uniform_delta", [])) != 8
                 or proof.get("start_frame_sha256") != scene.get("start_frame_sha256")
                 or proof.get("start_pose_verified") is not (scene.get("start_pose_verified") is True)
                 or _scene_hash(scene) != proof.get("scene_sha256")
@@ -167,17 +178,63 @@ def approved_clips(root, scene, wide):
     return clips
 
 
-def motion_indices(platform, scenes):
+def required_shots(platform, mode="acceptance"):
+    """Unmarked, pre-policy material remains subject to the two-shot contract."""
+    if mode not in ("daily", "acceptance"):
+        raise ValueError("motion_mode_invalid")
+    return 2 if platform == "bilibili" or mode == "acceptance" else 1
+
+
+def planned_indices(platform, scenes, mode=None):
+    """The plan determines the count, independently of which files survived."""
+    if mode is None:
+        mode = scenes[0].get("motion_mode", "acceptance")
+    if any(s.get("motion_mode", "acceptance") != mode for s in scenes):
+        raise ValueError("motion_mode_mismatch")
+    if mode == "daily" and platform != "bilibili" and len(scenes) != 5:
+        raise ValueError("motion_plan_incomplete")
+    return {0, len(scenes) - 2} if required_shots(platform, mode) == 2 else {0}
+
+
+def motion_indices(platform, scenes, *, mode=None):
     """A fallback contains no Wan clips. A partially rendered Wan plan must never pass as complete."""
     actual = {i for i, scene in enumerate(scenes)
               if any(scene.get(k) for k in ("motion_paths", "motion_path", "motion_reviews", "motion_edit"))}
     if not actual:
+        if any("motion_mode" in scene for scene in scenes):
+            raise ValueError("motion_plan_incomplete")
         return set()
     n = len(scenes)
-    expected = {0, n - 2}
+    expected = planned_indices(platform, scenes, mode)
     if (actual != expected or n not in ((5, 6) if platform == "bilibili" else (4, 5))
             or any(s.get("i2v") is not (i in expected) for i, s in enumerate(scenes))
+            or any("motion_mode" in scenes[i] and len(scenes[i].get("motion_paths", [])) != 1 for i in expected)
             or any(len(scenes[i].get("motion_reviews", [])) != 1
                    or len(scenes[i].get("motion_paths", [])) > 1 for i in expected)):
         raise ValueError("motion_plan_incomplete")
     return expected
+
+
+def valid_manifest(platform, evidence):
+    """Bind the delivered minimum score and shot count to portable evidence."""
+    mode = evidence["motion_mode"]
+    count = required_shots(platform, mode)
+    rows = evidence["scene_manifest"]["scenes"]
+    if len(rows) not in ((5, 6) if platform == "bilibili" else (5,) if count == 1 else (4, 5)):
+        return False
+    expected = {0, len(rows)-2} if count == 2 else {0}
+    scores = {}
+    for i, row in enumerate(rows):
+        clips = row["motion"].get("clips", [])
+        if len(clips) != int(i in expected):
+            return False
+        for proof in clips:
+            name = f"evidence/shot_{i+1:02d}_01.triptych.png"
+            if (not verified_motion(proof) or proof.get("start_pose_verified") is not True
+                    or (proof["width"], proof["height"]) != (WAN_SIZE[::-1] if platform == "bilibili" else WAN_SIZE)
+                    or not re.fullmatch("[a-f0-9]{64}", proof["start_frame_sha256"])
+                    or proof.get("strip") != name or evidence["files"].get(name) != proof["strip_sha256"]):
+                return False
+            scores[proof["sha256"]] = proof["score"]
+    return (len(scores) == count == evidence["i2v_shots_count"]
+            and min(scores.values()) == evidence["vlm_motion_score"])

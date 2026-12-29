@@ -137,7 +137,7 @@ _GPU_REASONS = {
 }
 _EVENT_STAGES = frozenset("""
     preflight prepare topic_fallback checkpoint article storyboard draft_save draft_readback
-    gpu comfy keyframe motion gpu_cleanup gpu_power tts compose video_review cinema_final local_review
+    gpu gpu_wave comfy keyframe motion gpu_cleanup gpu_power tts compose video_review cinema_final local_review
     delivery onedrive cancel_requested cancelled reconcile_required
 """.split())
 _EVENT_STATES = frozenset("""
@@ -151,7 +151,7 @@ _EVENT_ERRORS = _GPU_REASONS.union("""
     duplicate_draft duplicate_delivery zhihu_evidence_required content_gate_failed storyboard_rejected
     topic_not_authorized master_too_short master_too_long
     batch_preflight_failed batch_local_gate_failed cancel_requested unconfirmed_delivery
-    motion_review_unavailable keyframe_failed unverified_keyframe narration_length:pace_the_story comfy_transport_failed
+    motion_review_unavailable review_aborted keyframe_failed unverified_keyframe narration_length:pace_the_story comfy_transport_failed
 """.split())
 
 
@@ -184,6 +184,9 @@ def _dashboard_job(job):
         for key in ("score", "anatomy", "action", "continuity", "gpu_inference_s", "gpu_transfer_s", "vlm_review_s"):
             if type(raw.get(key)) in (int, float) and 0 <= raw[key] <= (86400 if key.endswith("_s") else 10):
                 event[key] = round(raw[key], 3)
+        for key in ("subject_matches", "prop_visible", "no_pseudo_text", "anatomy_ok"):
+            if type(raw.get(key)) is bool:
+                event[key] = raw[key]
         if type(raw.get("relevance")) in (int, float) and 0 <= raw["relevance"] <= 1:
             event["relevance"] = round(raw["relevance"], 3)
         events.append(event)
@@ -202,6 +205,12 @@ def _render_stats(row):
         if (type(value) not in (int, float) or not 0 <= value <= (10 if key == "vlm_motion_score" else 1e12)
                 or (key.endswith("_count") and type(value) is not int)):
             data[key] = None
+    if "motion_mode" in data:
+        from .motion_review import required_shots
+        mode = data["motion_mode"]
+        if (mode not in ("daily", "acceptance") or data.get("render_backend") == "digital_24g_wan22"
+                and data["i2v_shots_count"] != required_shots(row.get("platform"), mode)):
+            data.update(motion_mode=None, i2v_shots_count=None, vlm_motion_score=None)
     reason = data.get("gpu_fallback_reason")
     if not isinstance(reason, str) or reason not in _GPU_REASONS:
         data["gpu_fallback_reason"] = "gpu_unavailable" if reason else ""

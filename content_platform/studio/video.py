@@ -39,9 +39,6 @@ def _backgrounds(config, root, account, topic, scenes):
         target = folder / f"scene_{scene['scene']:02d}.png"
         composition = scene.get("keyframe_prompt", scene["prompt"])
         layout = "Place the main subject in the middle third. "
-        if scene.get("keyframe_prompt") and director.uses_bar_card(scene):
-            composition = director.frame_brief(scene)["composition"]
-            layout = ""
         prompt = f"{composition}. {ACCOUNTS[account][3]}. {layout}No text."
         result = background(config, account, topic, prompt, target, storyboard=True,
                             skip_stock=redraw or account in ("douyin_pet", "douyin_ai"))
@@ -84,6 +81,10 @@ _FRAME_FIXES = {
     "prop_matches": "Keep the specified prop fully visible in its exact starting position.",
     "room_to_move": "Leave clear space around the subject for the entire movement.",
     "target_pending": "Show only the resting start, before any movement toward the target.",
+    "subject_matches": "Keep the approved subject alone in the foreground.",
+    "prop_visible": "Show the entire object in sharp focus, separated from the background.",
+    "no_pseudo_text": "Turn all printed surfaces away; use unmarked textures.",
+    "anatomy_ok": "Separate hands and body, relaxed natural grip and visible joints.",
     "keyframe_relevance_low": "Emphasize the specified subject and activity; remove unrelated objects.",
     "duplicate_keyframe": "Make this specific starting pose distinct from the previous frame.",
 }
@@ -114,7 +115,7 @@ def _frame_review(path, original, phase, audit, event):
         return result
 
 
-def _action_frame(config, root, platform, topic, scenes, gpu, index, attempt, frames, seed, *, feedback=None):
+def _action_frame(config, root, platform, topic, scenes, gpu, index, attempt, frames, seed, *, feedback=None, defer_review=False):
     """Verify the real starting pose before admitting an expensive action."""
     from PIL import Image, ImageStat
     from .poster import review_relevance
@@ -131,45 +132,55 @@ def _action_frame(config, root, platform, topic, scenes, gpu, index, attempt, fr
         # Generation-only fixed hints. No returned prose, no change to the frozen review brief.
         hints = [hint for k, hint in _FRAME_FIXES.items()
                  if feedback.get(k) is False or feedback.get("reason") == k]
+        motion = scene.get("motion") or {}
+        if motion and hints:
+            hints.append("Show the " + motion["prop_id"].replace("_", " ") + " at " + motion["start_state"]
+                         + ", ready to " + motion["action"] + ". Leave clear space toward " + motion["end_state"] + ".")
         prompt += " " + " ".join(hints)
     gpu.keyframe(prompt, dst, wide=platform == "bilibili", reference=reference, seed=seed + attempt)
-    if dst.resolve() != dst or dst.is_symlink():
-        raise ValueError("keyframe_location")
-    with Image.open(dst) as image:
-        if min(image.size) < 720 or max(ImageStat.Stat(image.convert("RGB").resize((160,160))).stddev) < 12:
-            raise ValueError("empty_keyframe")
-    key = digest(dst)
-    event = dict(platform=platform, scene=index + 1, shot=1 + sum(bool(s.get("i2v")) for s in scenes[:index]),
-                 attempt=attempt + 1, keyframe_redraws_used=attempt, redraws_used=0)
-    review = _frame_review(dst, key, "relevance", lambda: review_relevance(
-        config, dst, topic, scene["narration"], keyframe=brief), event)
-    if type(review.get("score")) not in (int, float) or not 0 <= review["score"] <= 1:
-        raise ValueError("unverified_keyframe")
-    if review.get("image_observed") is not True:
-        raise ValueError("unverified_keyframe")
-    checks = dict(relevance=review["score"], relevance_verified=review["score"] >= .85 and review.get("passed") is True)
-    # The original image stays local even on a rejection. Store only verifiable
-    # measurements and fingerprints, never untrusted VLM prose or narration.
-    frozen = json.dumps([brief, topic, scene["narration"]], ensure_ascii=False, sort_keys=True)
-    evidence = dict(image_sha256=key, brief_sha256=hashlib.sha256(frozen.encode()).hexdigest(),
-                    prompt_sha256=hashlib.sha256(prompt.encode()).hexdigest(), seed=seed + attempt,
-                    image_observed=True, model=review["model"])
-    try:
-        if review["score"] < .85:
-            raise FrameRejected("keyframe_relevance_low", checks)
-        if not checks["relevance_verified"]:
+    def review():
+        if dst.resolve() != dst or dst.is_symlink():
+            raise ValueError("keyframe_location")
+        with Image.open(dst) as image:
+            if min(image.size) < 720 or max(ImageStat.Stat(image.convert("RGB").resize((160,160))).stddev) < 12:
+                raise ValueError("empty_keyframe")
+        key = digest(dst)
+        event = dict(platform=platform, scene=index + 1, shot=1 + sum(bool(s.get("i2v")) for s in scenes[:index]),
+                     attempt=attempt + 1, keyframe_redraws_used=attempt, redraws_used=0)
+        review = _frame_review(dst, key, "relevance", lambda: review_relevance(
+            config, dst, topic, scene["narration"], keyframe=brief), event)
+        if type(review.get("score")) not in (int, float) or not 0 <= review["score"] <= 1:
             raise ValueError("unverified_keyframe")
-        if key in {digest(path) for path in frames.values()}:
-            raise FrameRejected("duplicate_keyframe", checks)
-        passed = _frame_review(dst, key, "pose", lambda: director.check_start_pose(
-            config, scene, dst, evidence=checks), event)
-        if passed is not True:
-            raise FrameRejected("keyframe_pose_rejected", checks)
-    finally:
-        atomic_write_text(dst.with_suffix(".review.json"), json.dumps(dict(evidence, **checks)))
-    scene.update(source="z_image_turbo", relevance=review["score"], start_pose_verified=True,
-                 start_frame_sha256=key, start_frame_attempt=attempt)
-    return dst
+        if review.get("image_observed") is not True:
+            raise ValueError("unverified_keyframe")
+        checks = dict(relevance=review["score"], relevance_verified=review["score"] >= .72 and review.get("passed") is True)
+        # The original image stays local even on a rejection. Store only verifiable
+        # measurements and fingerprints, never untrusted VLM prose or narration.
+        frozen = json.dumps([brief, topic, scene["narration"]], ensure_ascii=False, sort_keys=True)
+        evidence = dict(image_sha256=key, brief_sha256=hashlib.sha256(frozen.encode()).hexdigest(),
+                        prompt_sha256=hashlib.sha256(prompt.encode()).hexdigest(), seed=seed + attempt,
+                        image_observed=True, model=review["model"])
+        try:
+            checks.update(review.get("defects", {}))
+            if review["score"] < .72 or False in review.get("defects", {}).values():
+                raise FrameRejected("keyframe_relevance_low", checks)
+            if not checks["relevance_verified"]:
+                raise ValueError("unverified_keyframe")
+            if key in {digest(path) for path in frames.values()}:
+                raise FrameRejected("duplicate_keyframe", checks)
+            passed = _frame_review(dst, key, "pose", lambda: director.check_start_pose(
+                config, scene, dst, evidence=checks), event)
+            if passed is not True:
+                raise FrameRejected("keyframe_pose_rejected", checks)
+        finally:
+            atomic_write_text(dst.with_suffix(".review.json"), json.dumps(dict(evidence, **checks)))
+        scene.update(source="z_image_turbo", relevance=review["score"], start_pose_verified=True,
+                     start_frame_sha256=key, start_frame_attempt=attempt)
+        return dst
+    if defer_review:
+        from .shoot import PendingFrame
+        return PendingFrame(review)
+    return review()
 
 
 def _music(config, account, spec, job_id, topic, script):
@@ -260,7 +271,7 @@ def _video_stages(
     render_video: bool = True, use_edge_tts: bool = True, fetch_stock: bool = False,
     export_jianying: bool = True, run_qc: bool = True, platform: str = "douyin_pet",
     use_llm: bool | None = None, offline_only: bool = False, guidance: str = "", previous_cover: Path | None = None,
-    _strategy_snapshot: dict | None = None,
+    _strategy_snapshot: dict | None = None, _motion_mode="acceptance",
 ) -> dict:
     """Build manual assets only. No network publishers. A preview cannot cross the delivery gate."""
     if platform not in VIDEO_PLATFORMS:
@@ -291,7 +302,9 @@ def _video_stages(
         else:
             from .cinema_script import revalidate
             story = revalidate(config, platform, topic, spec, saved["story"])
-        director.validate(story, platform)
+        approved_story = story
+        story = director.for_render(story, platform, _motion_mode)
+        pack["motion_mode"] = _motion_mode
         pack.update(bible=story["bible"], director_digest=story["director_digest"])
         if story.get("storyboard_issues"):
             pack["storyboard_issues"] = story["storyboard_issues"]
@@ -383,18 +396,18 @@ def _video_stages(
 
             def draw(session, index, attempt, frames, *, feedback=None):
                 return _action_frame(config, root, platform, topic, scenes, session, index, attempt, frames, seed,
-                                     feedback=feedback)
+                                     feedback=feedback, defer_review=True)
 
             control.check()
-            checkpoints.save(dict(story=story, gate_score=report["overall_score"], passed=True),
+            checkpoints.save(dict(story=approved_story, gate_score=report["overall_score"], passed=True),
                              assets=(script_path, card))
             film = Film(pack, draw)
             gpu = yield film
             shots, score = 0, None
-            reason = film.error or (gpu.reason if len(film.accepted) != 2 else "")
+            reason = film.error or (gpu.reason if len(film.accepted) != len(film.actions) else "")
             if not reason:
                 shots, score = film.result()
-            if shots != 2:
+            if shots != len(film.actions):
                 return _missing_motion(pack, root, reason, film.seconds, film.images)
             pack.update(gpu_worker.metrics(film.seconds, shots=shots, score=score, reason=reason, images=film.images))
             yield

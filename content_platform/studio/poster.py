@@ -190,7 +190,10 @@ def review_relevance(config, image: Path, topic: str, context: str, *, keyframe=
             "and the specific spoken example. The editorial topic gives context, not required screen text "
             "or a demand to depict an abstract outcome in this still. Reject irrelevant, obscured, barely "
             "visible or misleading props, artifacts, pseudo-writing and completed actions. A blank sheet "
-            "alone does not establish a notice or a checklist. Describe only what the pixels support."
+            "alone does not establish a notice or a checklist. Describe only what the pixels support. "
+            "Also provide four JSON booleans subject_matches, prop_visible, no_pseudo_text and anatomy_ok. "
+            "Each is true only if supported by visible evidence; anatomy_ok requires no deformation. "
+            "The presenter interaction precedes separate vector instructions; do not expect diagrams in a photo."
         )
         brief = json.dumps(dict(keyframe, narration=context, editorial_topic=topic),
                            ensure_ascii=False, separators=(",", ":"))
@@ -198,7 +201,13 @@ def review_relevance(config, image: Path, topic: str, context: str, *, keyframe=
             raise ValueError("keyframe_brief_oversize")
     result = _visual(config, image, instruction, brief)
     verdict = asset_semantic_review.validate(result)
-    return dict(verdict, passed=verdict["score"] >= (.85 if keyframe is not None else .72), model=_MODEL)
+    checks = {}
+    if keyframe is not None:
+        checks = {k: result[k] for k in ("subject_matches", "prop_visible", "no_pseudo_text", "anatomy_ok")
+                  if type(result.get(k)) is bool}
+        if len(checks) != 4 and verdict["score"] >= .72:
+            raise ValueError("vision_result_missing")
+    return dict(verdict, defects=checks, passed=verdict["score"] >= .72 and all(checks.values()), model=_MODEL)
 
 
 def _director(config, image, brief):

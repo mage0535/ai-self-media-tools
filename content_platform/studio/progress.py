@@ -24,6 +24,7 @@ _NUMBERS = frozenset("""
     lease_started_at lease_released_at gpu_window_s gpu_elapsed_s gpu_cost_cny
 """.split())
 _FLAGS = frozenset(("trusted_source_verified", "image_integrity_verified", "qr_destination_verified",
+                    "subject_matches", "prop_visible", "no_pseudo_text", "anatomy_ok",
                     "pose_matches", "prop_matches", "room_to_move", "target_pending", "relevance_verified"))
 
 

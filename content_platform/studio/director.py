@@ -86,7 +86,7 @@ def bible_for(platform: str, topic: str) -> dict:
                 camera="35mm lens with shallow depth of field", style=style)
 
 
-def instructions(platform: str, *, embedded_anchor: bool = False, bar_cards=False) -> str:
+def instructions(platform: str, *, embedded_anchor: bool = False) -> str:
     anchor = ("Use the middle narration fragment as the exact physical cue. " if embedded_anchor
               else "For each scene add anchor (a short exact phrase from that narration identifying the physical cue). ")
     limit = "six English words" if platform in ENGLISH else "ten Chinese characters"
@@ -115,8 +115,8 @@ def instructions(platform: str, *, embedded_anchor: bool = False, bar_cards=Fals
         + "Use the provided cast and location without restating appearance. "
         "In each prompt give only the visible still composition in English: viewpoint, pose and light. "
         "Vary the angle by scene. Example: Overhead close-up, relaxed fingertips in soft daylight. "
-        + ("Use unlabeled geometric shapes on physical chart cards. " if bar_cards else
-           "Use blank surfaces, plain unmarked objects, device backs facing the camera. ") +
+        "Photograph everyday physical objects, people or animals only. Keep device backs facing camera. "
+        "Exact data, digital controls, diagrams and comparisons belong exclusively to vector overlays. "
         "Use positive descriptions only. Omit every exclusion or negative instruction, even during repairs. "
         "The renderer supplies its own exclusions. A negated forbidden term still fails validation."
     )
@@ -248,6 +248,11 @@ def compile_motion(raw, pose, platform, index):
         errors.append(StoryboardError("invalid_motion", f"{prefix}.{key}", reason))
 
     prop, verb = motion["prop_id"], motion["action"]
+    for field in ("prop_id", "start_state", "end_state"):
+        if requires_vector(motion[field]):
+            error(field, "physical_object_only_vector_layer_handles_graphics")
+    if requires_vector(pose):
+        errors.append(StoryboardError("invalid_pose", f"scenes[{index}].prompt", "physical_scene_only"))
     if isinstance(verb, str):
         forms = {present: base for base, present in _VERBS.items()}
         verb = motion["action"] = forms.get(verb.lower(), verb.lower())
@@ -408,40 +413,35 @@ def _direction(scene: dict, act: str, bible: dict, index: int) -> dict:
                 **({"hook_seconds": 3.0} if act == "hook" else {}))
 
 
-def uses_bar_card(scene):
-    parts = set((scene.get("motion") or {}).get("prop_id", "").split("_"))
-    if not parts.intersection({"chart", "graph"}) and not {"comparison", "sheet"}.issubset(parts):
-        return False
-    if {"graph", "paper"}.issubset(parts):
-        return False
-    if parts.intersection({"line", "pie", "flow", "scatter", "gantt"}):
-        return False
-    return ("bar" in parts or "bars" in parts
-            or bool(re.search(r"柱状|柱形|柱子|条形图|\bbar (?:chart|graph)s?\b", scene.get("narration", ""), re.I)))
+_GRAPHICS = re.compile(
+    r"\b(?:charts?|graphs?|graphs?paper|histograms?|dashboards?|spreadsheets?|columns?|diagrams?|"
+    r"sorted|ranking|infographic|bar\s+card|screen|interface|ui|webpage|software|comparison\s+sheet|"
+    r"data\s+table|graphic|slideshow|axis|bars|widgets?|panels?|menu|excel|toolbar|icons?)\b", re.I)
 
 
-def bar_order(scene):
-    """The spoken result overrides a generic prop name, never the approved physical action."""
-    prop = (scene.get("motion") or {}).get("prop_id", "")
-    line = scene.get("narration", "")
-    if scene.get("act") == "hook" and re.search(r"乱|高低不一|unsorted|out of order", line, re.I):
-        return "mixed"
-    if "ascending" in prop or re.search(r"低到高|矮到高|小到大|升序|ascending|shortest to tallest", line, re.I):
-        return "ascending"
-    if "sorted" in prop.split("_") or re.search(r"高到低|高到矮|大到小|降序|descending|tallest to shortest", line, re.I):
-        return "descending"
-    return "mixed"
+def requires_vector(value):
+    return isinstance(value, str) and bool(_GRAPHICS.search(value.replace("_", " ")))
 
 
-def _bar_pattern(scene, parts):
-    if "comparison" in parts:
-        return "two groups of vertical bars side by side, irregular on the left and descending on the right"
-    order = bar_order(scene)
-    if order == "descending":
-        return "four vertical bars descending like stairs from left to right, tallest at left, shortest at right"
-    if order == "ascending":
-        return "four vertical bars ascending like stairs from left to right, shortest at left, tallest at right"
-    return "four vertical bars in irregular order, short then tall then short then tall, a zigzag silhouette"
+def for_render(story, platform, mode):
+    """Bind a render policy to a verified storyboard, leaving its checkpoint intact."""
+    from copy import deepcopy
+    from .motion_review import planned_indices
+    validate(story, platform)
+    out = deepcopy(story)
+    scenes = out["scenes"]
+    for scene in scenes:
+        scene["motion_mode"] = mode
+    indices = planned_indices(platform, scenes, mode)
+    for index, scene in enumerate(scenes):
+        scene["i2v"] = index in indices
+        if any(requires_vector(x) for x in (scene.get("prompt"), scene.get("prop"),
+                *((scene.get("motion") or {}).get(k) for k in ("prop_id", "start_state", "end_state")))):
+            raise ValueError("vector_layer_only")
+    out["motion_mode"] = mode
+    out["director_digest"] = _digest(out, platform)
+    validate(out, platform)
+    return out
 
 
 def frame_brief(scene):
@@ -452,29 +452,8 @@ def frame_brief(scene):
     # Add distinguishing physical features, never a request for lettering or a screen UI.
     parts = set(prop.split("_"))
     cue = ""
-    if motion.get("start_state") and uses_bar_card(scene):
-        # The signed shot and the pending action stay intact. Only the generic
-        # blank-surface styling competes with the visible information on this prop.
-        card = (f"A stiff white chart card with {_bar_pattern(scene, parts)}. Separate solid teal rectangles "
-                "on one horizontal baseline. Sharp, fully visible artwork facing camera. "
-                f"Starting position: {motion['start_state']}. ")
-        composition = composition.replace("Blank surfaces, no typography.", "")
-        composition = composition.replace("Keep the subject in the middle third and the lower quarter clear.",
-                                          "Keep the lower quarter clear.")
-        if motion.get("action") in ("lift", "raise"):
-            composition = composition.removeprefix("Close-up. ")
-            card = ("Medium view including the presenter's entire torso. Both hands hold a small upright card "
-                    "by its edges, with ample clear space above it. " + card)
-        elif motion.get("action") == "slide":
-            composition = composition.removeprefix("Close-up. ")
-            if "left" in motion["start_state"]:
-                card = ("Asymmetric overhead framing. A small card lies flat entirely in the left third "
-                        "of a wide desk. The right two thirds are empty tabletop. " + card)
-            elif "near" in motion["start_state"]:
-                card = ("Overhead desk view. Small card lying flat near the viewer, centered horizontally. "
-                        "The far half of the desk is empty. " + card)
-        composition = (card + composition.strip() + " Still before movement. Bare fingertips at the outer margin. "
-                       "Only geometric shapes on the card. No lettering, numbers, logos, pseudo-writing or pens.")
+    if requires_vector(prop):
+        raise ValueError("vector_layer_only")
     elif parts & {"phone", "smartphone", "mobile", "cellphone"}:
         cue = "A prominent phone in clear focus, thin edge, rounded corners and a visible side button."
     elif parts & {"checklist", "checksheet"} or "check_list" in prop:
@@ -527,14 +506,20 @@ def _digest(story: dict, platform: str) -> str:
     # Preserve existing signed briefs that predate structured motion.
     if any("motion" in scene for scene in story["scenes"]):
         keys += ("motion",)
+    if any("motion_mode" in scene for scene in story["scenes"]):
+        keys += ("motion_mode",)
     data = [platform, story["bible"], [[s.get(k) for k in keys] for s in story["scenes"]]]
     return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
 def validate(story: dict, platform: str) -> None:
     """Verify the CPU-approved cast, words and shots before rendering or export."""
-    if (story.get("director_digest") != _digest(story, platform)
-            or [s.get("act") for s in story["scenes"] if s.get("i2v")] != ["hook", "payoff"]):
+    from .motion_review import required_shots
+    mode = story.get("motion_mode", "acceptance")
+    acts = ["hook", "payoff"][:required_shots(platform, mode)]
+    if (any(s.get("motion_mode") != story.get("motion_mode") for s in story["scenes"])
+            or story.get("director_digest") != _digest(story, platform)
+            or [s.get("act") for s in story["scenes"] if s.get("i2v")] != acts):
         raise ValueError("director_plan_changed")
 
 

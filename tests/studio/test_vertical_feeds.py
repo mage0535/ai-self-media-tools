@@ -102,6 +102,24 @@ class VerticalFeeds(TestCase):
         self.assertEqual(rows(result, "github_trending")[0]["score"], 8452)
         self.assertEqual(rows(result, "hackernews")[0]["comments"], 10)
 
+    def test_feed_positions_are_not_rankings_and_only_explicit_counts_are_measured(self):
+        def read(url, *, timeout):
+            if "36kr.com/" in url:
+                return """<rss xmlns:slash="http://purl.org/rss/1.0/modules/slash/"><channel>
+                  <item><title>ＡＩ办公实用教程</title><link>https://36kr.com/p/1</link>
+                  <pubDate>2026-01-12T00:00:00Z</pubDate><comments>https://36kr.com/p/1/comments</comments></item>
+                  <item><title>智能助手同时办多项任务</title><link>https://36kr.com/p/2</link>
+                  <pubDate>2026-01-12T00:00:00Z</pubDate><slash:comments>23</slash:comments></item>
+                  <item><title>Email at work</title><link>https://36kr.com/p/3</link></item>
+                  </channel></rss>""".encode()
+            raise TimeoutError
+        first, second = rows(feeds.collect(fetch=read, now=NOW), "36kr_ai")
+        self.assertEqual(first["title"], "AI办公实用教程")
+        self.assertIsNone(first["rank"])
+        self.assertIsNone(first["comments"])
+        self.assertEqual(second["comments"], 23)
+        self.assertIsNone(second["rank"])
+
     def test_reddit_weekly_questions_use_observed_scores_without_guessing_upvotes(self):
         os.environ.update(STUDIO_REDDIT_APPROVED="1", STUDIO_REDDIT_USER_AGENT="reader",
                           STUDIO_REDDIT_ACCESS_TOKEN="fixture")

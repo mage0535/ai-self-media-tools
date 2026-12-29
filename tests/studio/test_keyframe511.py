@@ -15,7 +15,8 @@ from content_platform.studio.config import load_studio_config
 
 
 FIT = dict(image_observed=True, observed_subject="cup", topic_relation="cup on the table",
-           reason="subject visible", score=.85)
+           reason="subject visible", score=.85, subject_matches=True,
+           prop_visible=True, no_pseudo_text=True, anatomy_ok=True)
 POSE = dict(image_observed=True, pose_matches=True, prop_matches=True, room_to_move=True, target_pending=True)
 
 

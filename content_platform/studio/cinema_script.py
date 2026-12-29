@@ -439,26 +439,6 @@ def _merge_corrections(original, reply, errors, supplements=None):
     return result
 
 
-def _chart_conflict(line, motion):
-    """Only direct contradictions with the pictured movement, not general discussion of labels."""
-    for clause in re.split(r"[，。！？；,;.!?]", line):
-        if re.search(r"不必|别|不用|不要|无需|不需|没有|不能|不该|不可|不拿|不抬|不举|不提|无须|勿|\b(?:never|not|avoid|without|don't)\b", clause, re.I):
-            continue
-        card = r"(?:这张|那张|手中(?:的)?|桌上(?:的)?)?(?:柱状图|条形图|图卡|卡片|卡纸)"
-        if motion["action"] == "slide" and re.search(
-                r"(?:(?:拿起|举起|抬起|提起|拾起)" + card + r"|\b(?:pick up|lift) (?:the |a )?(?:bar chart |chart )?card\b)",
-                clause, re.I):
-            return "slide_card_without_lifting"
-        if motion["action"] in ("lift", "raise") and re.search(
-                r"(?:(?:平推|平移|滑动)" + card + r"|\bslide the (?:chart )?card\b)", clause, re.I):
-            return "raise_card_without_sliding"
-        if re.search(r"(?:两张|两个)(?:图卡|卡片|图表|图|卡).{0,5}并排(?:放|摆)|place both cards side by side", clause, re.I):
-            return "one_card_one_motion"
-        if re.search(r"(?:每根柱子|图卡上|卡片上)[^，。！？]{0,8}(?:数量标签|数字标签|标注的数字)", clause):
-            return "compare_visible_heights"
-    return ""
-
-
 def _inspect(data, platform, english, strict, comparison, budget=None):
     """Collect independent errors in one pass, then run the complete director on the merged plan."""
     errors, shots, pairs, motions = [], [], [], []
@@ -545,11 +525,6 @@ def _inspect(data, platform, english, strict, comparison, budget=None):
         if strict and _copied_example(line):
             errors.append(director.StoryboardError("cadence_sample_copied", prefix + ".narration",
                                                    "write_original_for_topic"))
-        if (strict and visual_ok and motion and i in (0, len(rows) - 2)
-                and director.uses_bar_card(dict(motion=motion, narration=line))):
-            conflict = _chart_conflict(line, motion)
-            if conflict:
-                errors.append(director.StoryboardError("chart_narration_conflict", prefix + ".narration", conflict))
         if visual_ok:
             try:
                 director._direction(dict(row, narration=line, anchor=anchor), "hook", director.bible_for(platform, ""), i)
@@ -828,8 +803,6 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
     if comparison:
         comparison += " both grounded in its narration and each at most 12 Chinese characters. "
     opening = "6 English words" if english else "10 characters including punctuation and spaces"
-    bar_cards = (strict and platform != "douyin_pet"
-                 and re.search(r"柱状图|柱形图|条形图|\bbar (?:chart|graph)s?\b", topic, re.I) is not None)
     instructions = (
         f"Write in {language} for absolute beginners. Begin narration with a question of at most {opening} "
         "before its question mark. Ask "
@@ -843,7 +816,7 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
         f"Return JSON only: title, subtitle, tags (3 strings), scenes (5 objects with {fields}). "
         f"{comparison}Each prompt describes a distinct English-language visual composition illustrating this claim. "
         "No URLs, credentials, formatting codes, contact details, line breaks or braces in string values. "
-        + director.instructions(platform, embedded_anchor=strict, bar_cards=bar_cards)
+        + director.instructions(platform, embedded_anchor=strict)
     )
     if strict:
         low, high = _bounds(target)
@@ -874,12 +847,7 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
         if platform == "douyin_pet":
             pose = "Wide view, owner's hands at rest in warm daylight."
             movement = dict(prop_id="cushion", action="slide", start_state="the rug", end_state="the quiet corner")
-        if bar_cards:
-            # Supply visual structure only. The narration format is already specified above.
-            pose = "Overhead view, fingertips at rest in soft daylight."
-            movement = dict(prop_id="bar_chart_card", action="slide", start_state="the near edge of the desk",
-                            end_state="the far edge of the desk")
-        example_fields = {} if bar_cards else {"narration": sample}
+        example_fields = {"narration": sample}
         example = json.dumps({**example_fields, "prompt": pose, "motion": movement}, ensure_ascii=False)
         instructions += (
             f" Count joined spoken narration only. {counting} Required total {low}-{high} {units}. "
@@ -905,18 +873,13 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
             "arrays have exactly three strings before replying. "
             f"Last scene checklist: {invitation}"
         )
-        if bar_cards:
-            instructions += (
-                " Use rigid, high-contrast unlabeled bar chart cards with visible unequal bars as physical props. "
-                "For scene 1 use bar_chart_card. Slide it flat from the near edge of the desk to the far "
-                "edge of the desk in overhead view. Describe uneven heights, never picking it up. "
-                "In scene 4 lift a separate upright chart card from the desktop to shoulder height. "
-                "Keep both endpoints in frame. For descending order use sorted_bar_chart_card, "
-                "for ascending use ascending_bar_chart_card. Compare heights on these two wordless props. "
-                "Show just one card per shot, with only the approved movement. Compare heights within this card. "
-                "Reserve any discussion of numeric labels or screen controls for other scenes. "
-                "Narrate the visible example. Keep the middle anchor literal. Use only the base verb in action."
-            )
+        instructions += (
+            " Use a real everyday prop for the hook, e.g. an unmarked computer mouse on the desk, "
+            "or a natural animal action on the pet channel. Make the movement itself support the spoken idea. "
+            "Limit each still to a natural physical setup. Office screens, tables, charts, control positions, "
+            "sorting and labels are solely drawn by a separate vector layer. Never use diagram cards, comparison "
+            "sheets or bars as props. Narrate the method separately from the physical gesture."
+        )
     request = json.dumps(dict(platform=platform, topic=topic, guidance=guidance, audience=spec.get("audience"),
                               bible=director.bible_for(platform, topic)), ensure_ascii=False)
     issues, errors, data, supplements = [], [], {}, {}

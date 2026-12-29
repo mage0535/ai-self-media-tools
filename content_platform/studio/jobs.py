@@ -390,6 +390,8 @@ def _canonical(action, params):
                     or len(set(accounts)) != len(accounts)):
                 raise ValueError("invalid accounts")
             request["accounts"] = sorted(accounts)
+        from . import nightly
+        nightly.normalize(request, params, mode)
         return request
     if action == "review":
         return {"automatic": params.get("automatic", False), "use_llm": params.get("use_llm", True)}
@@ -416,7 +418,7 @@ def enqueue(config: StudioConfig, ledger: StudioLedger, action: str,
         raise TypeError("object expected")
     allowed = {"review": {"use_llm", "automatic"}, "sync_metrics": set()}.get(
         action, {"topic", "use_llm", "evidence_urls", "topic_version", "client_request_id", "mode", "resume_from",
-                 "accounts", "plan_digest", "account_overrides"})
+                 "accounts", "plan_digest", "account_overrides", "production_part", "schedule_id", "plan_date"})
     if set(params) - allowed or any(type(params[k]) is not bool for k in {"automatic", "use_llm"} & params.keys()):
         raise ValueError("invalid action parameters")
     key = _client_key(params["client_request_id"]) if "client_request_id" in params else None
@@ -434,7 +436,8 @@ def enqueue(config: StudioConfig, ledger: StudioLedger, action: str,
     # Check the private cards outside the writer lock. Preserve replay of an existing
     # request even after its preview has expired or an approval has been revoked.
     rejected = None
-    if "plan_digest" in params:
+    slots = None
+    if "plan_digest" in params and params.get("production_part") != "videos":
         try:
             plan = topic_selection.active(config)
             slots, _ = topic_selection.selection(config, plan, action, datetime.fromisoformat(day).date())
@@ -479,6 +482,12 @@ def enqueue(config: StudioConfig, ledger: StudioLedger, action: str,
             return _read(active)
         if rejected:
             return {"ok": False, "error": rejected, "code": -32009}
+        if "production_part" in params:
+            from . import nightly
+            try:
+                nightly.bind(db, config, action, params, job_id, slots)
+            except topic_selection.SelectionError as exc:
+                return {"ok": False, "error": str(exc), "code": -32009}
         db.execute("""INSERT INTO studio_workflow_jobs (job_id, action, request_hash, status, owner, created_at,
                       updated_at, client_request_ids, mode, business_date, resume_from) VALUES (?,?,?,'queued',?,?,?,?,?,?,?)""",
                    (job_id, action, request_hash, os.getpid(), now, now, json.dumps([key] if key else []), mode, day, params.get("resume_from")))

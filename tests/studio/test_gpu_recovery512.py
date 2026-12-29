@@ -164,7 +164,7 @@ class FrameContextTests(TestCase):
                 scene = dict(i2v=True, keyframe_prompt=f"Initial placement, the {obj} at {place}.",
                              action=f"The presenter lifts the {obj} from {place} to shoulder height.",
                              motion=dict(prop_id=obj, start_state=place), narration="A specific spoken example")
-                report = dict(image_observed=True, observed_subject=obj, score=.84, topic_relation="example",
+                report = dict(image_observed=True, observed_subject=obj, score=.71, topic_relation="example",
                               reason="private model text")
                 with (patch.object(poster, "_visual", return_value=report) as inspect,
                       patch.object(director, "check_start_pose") as pose,
@@ -185,35 +185,16 @@ class FrameContextTests(TestCase):
                 self.assertNotIn("private model text", raw)
                 self.assertNotIn("Editorial topic", raw)
                 proof = json.loads(raw)
-                self.assertEqual(proof["relevance"], .84)
+                self.assertEqual(proof["relevance"], .71)
                 self.assertEqual(proof["image_sha256"], video.digest(gpu.keyframe.call_args.args[1]))
 
-    def test_bar_cards_preserve_approved_shot_without_blank_surface_or_false_labels(self):
-        cases = [
-            ("chart", "the desk surface", "柱子顺序乱了", "irregular order"),
-            ("comparison_sheet", "the left edge of the desk", "对比两组柱子", "two groups"),
-            ("bar_chart_card", "the left side of the desk", "Check the order", "horizontal baseline"),
-            ("sorted_bar_chart_card", "waist height", "核对数量", "descending"),
-        ]
-        for prop, place, text, cue in cases:
-            with self.subTest(prop=prop):
-                action = "lift" if "waist" in place else "slide"
-                scene = dict(keyframe_prompt="Close-up. Soft light. Blank surfaces, no typography.",
-                             narration=text, motion=dict(prop_id=prop, start_state=place, action=action),
-                             action="An approved motion.")
-                before = json.dumps(scene)
-                brief = director.frame_brief(scene)
-                composition = brief["composition"]
-                for expected in (place, cue, "No lettering", "Soft light", "visible"):
-                    self.assertIn(expected, composition)
-                for excluded in ("Blank surfaces", "No marks", scene["action"]):
-                    self.assertNotIn(excluded, composition)
-                self.assertEqual(brief["next_action"], scene["action"])
-                self.assertEqual(json.dumps(scene), before)
-        for other in ("line_chart", "pie_chart", "graph_paper", "chocolate_bar", "phone"):
-            self.assertFalse(director.uses_bar_card(dict(motion=dict(prop_id=other), narration="Other example")))
-        self.assertNotIn("plain unmarked", director.instructions("douyin_ai", bar_cards=True))
-        self.assertIn("plain unmarked", director.instructions("douyin_pet"))
+    def test_chart_visuals_only_go_to_the_vector_layer(self):
+        for prop in ("sorted_bar_chart_card", "graph", "excel_screen", "comparison_sheet", "dashboard"):
+            with self.assertRaisesRegex(ValueError, "vector_layer_only"):
+                director.frame_brief(dict(motion=dict(prop_id=prop), keyframe_prompt="Still"))
+        self.assertFalse(director.requires_vector("wireless_mouse"))
+        self.assertFalse(director.requires_vector("chocolate_bar"))
+        self.assertIn("vector overlays", director.instructions("douyin_ai"))
 
     def test_full_example_echo_is_rejected_but_shared_prop_is_fine(self):
         for _, sample in cinema_script._ZH_CADENCE.values():
@@ -222,28 +203,11 @@ class FrameContextTests(TestCase):
         self.assertFalse(cinema_script._copied_example("拿起收纳袋，把左边口袋的卡片取出来。"))
         self.assertFalse(cinema_script._copied_example("柱子乱了？先看柱子高低，再核对排序结果。"))
 
-    def test_actual_chart_order_and_motion_conflicts_before_render(self):
-        motion = dict(prop_id="bar_chart_card", action="slide", start_state="the left side of the desk")
-        scene = dict(motion=motion, keyframe_prompt="Close-up. Overhead view. Blank surfaces, no typography.",
-                     narration="图表顺序乱了？先按从高到低排好。", action="Slide the card.", act="hook")
-        before = json.dumps(scene)
-        first = director.frame_brief(scene)["composition"]
-        self.assertIn("left third", first)
-        self.assertIn("irregular order", first)
-        self.assertNotIn("Close-up.", first)
-        self.assertEqual(json.dumps(scene), before)
-        second = dict(scene, act="payoff", narration="排好后柱子从高到低。", action="Lift the card.",
-                      motion=dict(motion, action="lift", start_state="waist height"))
-        self.assertIn("descending", director.frame_brief(second)["composition"])
-        self.assertIn("ascending", director.frame_brief(dict(second, narration="从低到高"))["composition"])
-        conflict = cinema_script._chart_conflict
-        self.assertEqual(conflict("拿起柱状图卡片，对照每根柱子的数量标签。", motion), "slide_card_without_lifting")
-        self.assertEqual(conflict("对照每根柱子的数量标签。", motion), "compare_visible_heights")
-        self.assertEqual(conflict("不要拿起卡片，向前推就行。", motion), "")
-        self.assertEqual(conflict("拿起手机，核对表格。", motion), "")
-        self.assertEqual(conflict("拿起图，把两张图并排放在桌上。", second["motion"]), "one_card_one_motion")
-        self.assertEqual(conflict("把卡片推远一点，看看柱子高低。", motion), "")
-        self.assertEqual(conflict("举起图卡，看看最高的柱子在哪边。", second["motion"]), "")
+    def test_screen_action_repair_precedes_any_render(self):
+        motion = dict(prop_id="bar_chart_card", action="slide", start_state="the left side of the desk",
+                      end_state="the right side of the desk")
+        _, _, errors = director.compile_motion(motion, "Daylight", "douyin_ai", 0)
+        self.assertTrue(any(e.field.endswith(".prop_id") for e in errors))
 
     def test_pet_question_and_conflicting_placement_repair_only_unlocked_fields(self):
         platform = "douyin_pet"

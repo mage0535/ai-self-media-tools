@@ -231,6 +231,66 @@ const layouts = {
   yt_clean_tech:CleanTech, tiktok_kinetic_pop:KineticPop,
 };
 
+// The demonstration is a vector layer. Labels travel with their own values,
+// including during a sort. No frame produced by a diffusion model supplies data.
+function Demonstration({s,scenes,account,phase,enter,accent}) {
+  const {width,height} = useVideoConfig();
+  if (s.i2v || !scenes.some(scene => scene.i2v)) return null;
+  const wide = width > height;
+  const en = ["youtube_shorts","youtube","tiktok"].includes(account);
+  const context = scenes.map(x => x.narration || "").join(" ");
+  const hasChart = /柱状|柱形|条形图|柱子|排序|降序|升序|bar (?:chart|graph)|sort by/i.test(context);
+  const direction = text => {
+    const asc = /升序|从小到大|ascending/i.test(text);
+    const desc = /降序|从大到小|descending/i.test(text);
+    return asc && desc ? "both" : asc ? "ascending" : desc ? "descending" : "";
+  };
+  const order = direction(s.narration) || direction(context);
+  const chart = hasChart && order !== "both";
+  const ascend = order === "ascending";
+  const sample = [{id:"A",value:40},{id:"B",value:80},{id:"C",value:20},{id:"D",value:60}];
+  const sorted = [...sample].sort((a,b)=>(ascend?1:-1)*(a.value-b.value));
+  const step = scenes.indexOf(s);
+  const mix = step === 1 ? 0 : step > 2 ? 1 : clamp((phase-.15)*1.55);
+  const eased = mix*mix*(3-2*mix);
+  const heading = chart ? (en ? "Example" : "示例") + "   /   " +
+    (step === 1 ? (en?"Input":"原始顺序") : (ascend?(en?"Ascending":"升序"):(en?"Descending":"降序"))) :
+    (en ? "Step " : "步骤 ") + number(step) + "   /   " + s.headline;
+  const rows = (s.mistake && s.correction ? [s.mistake,s.correction] :
+    [s.headline,s.anchor || s.headline]).filter((x,i,a)=>x && a.indexOf(x)===i);
+  const panelWidth = wide ? 832 : 812;
+  const a = accent || "#65E3D0";
+  return <svg width={panelWidth} height={panelWidth*0.52} viewBox="0 0 800 416"
+    style={{position:"absolute", left:wide?808:120, top:wide?255:735,
+      fontFamily:en?latin:sans, opacity:enter,transform:"translateY("+((1-enter)*25)+"px)"}}>
+    <rect width="800" height="416" rx="34" fill="#102235" fillOpacity=".96"/>
+    <text x="42" y="66" fill="white" fontWeight="700" fontSize={fitted(heading,37,702)}>{heading}</text>
+    <rect x="42" y="94" height="4" width={716*phase} rx="2" fill={a}/>
+    {chart ? sample.map((r,i)=>{
+      const rank=sorted.indexOf(r);
+      const x=71+178*(i+(rank-i)*eased);
+      const h=r.value*2.15*(step===1?clamp(phase*3):1);
+      return <g key={r.id} transform={"translate("+x+" 0)"}>
+        <rect y={339-h} width="119" height={h} fill={r.value===80?a:"#7B9DBE"} rx="8"/>
+        <text x="59" y={325-h} textAnchor="middle" fontSize="32" fill="white">{r.value}</text>
+        <text x="59" y="385" textAnchor="middle" fontSize="30" fill="#DCE9FD">{r.id}</text>
+      </g>;
+    }) : rows.map((word,i)=>{
+      const active=clamp((phase*rows.length-i)*2.3);
+      const y=135+119*i+(rows.length===1?53:0);
+      const bad=s.mistake && i===0;
+      const tint=bad?"#FFA391":a;
+      return <g key={i} transform={"translate(40 "+y+")"}>
+        <rect width="720" height="94" rx="16" fill="#1C354D" stroke={active>.5?tint:"#34536A"} strokeWidth="3"/>
+        <circle cx="51" cy="47" r={23*active} fill={tint}/>
+        <path d={bad?"M42 38L60 56 M42 56L60 38":"M38 47L48 56L64 38"} stroke="#0C2335"
+              opacity={active} strokeWidth="6" fill="none" strokeLinecap="round"/>
+        <text x="101" y="61" fontSize={fitted(word,41,578)} fill="white" fontWeight="700">{word}</text>
+      </g>;
+    })}
+  </svg>;
+}
+
 function Overlay(props) {
   const {scenes,cues,recipe} = props;
   const {fps} = useVideoConfig();
@@ -246,6 +306,7 @@ function Overlay(props) {
   const Layout=layouts[recipe.template_id];
   return <AbsoluteFill style={{fontFamily:sans,color:"white"}}>
     <Layout {...props} s={s} cue={cue} t={t} enter={enter} age={age} phase={phase}/>
+    <Demonstration {...props} s={s} phase={phase} enter={enter}/>
   </AbsoluteFill>;
 }
 

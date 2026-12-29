@@ -9,6 +9,7 @@ import html
 import json
 import os
 import re
+import unicodedata
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -37,7 +38,8 @@ _YT = {
 }
 _NOISE = re.compile(r"融资|融得|募资|估值超|领投|跟投|A轮|B轮|独角兽|明星|娱乐圈|绯闻|恋情|八卦|票房|"
                     r"\b(?:celebrity|gossip|funding round|raises? \$|series [A-F] funding)\b", re.I)
-_AI = re.compile(r"人工智能|大模型|智能体|机器学习|深度学习|生成式|机器人|AI|GPT|LLM|DeepSeek|Claude|Gemini", re.I)
+_AI = re.compile(r"人工智能|大模型|智能体|机器学习|深度学习|生成式|机器人|智能助手|豆包|通义千问|"
+                 r"(?<![a-z])(?:AI|LLM|Copilot|Kimi)(?![a-z])|OpenAI|GPT|DeepSeek|Claude|Gemini", re.I)
 
 
 class _Skip(Exception):
@@ -162,11 +164,14 @@ def _rss(get, name):
     entries = root.findall("./channel/item")
     rows = []
     for item in entries[:100]:
-        title = item.findtext("title") or ""
+        title = unicodedata.normalize("NFKC", item.findtext("title") or "")
         if name == "36kr_ai" and not _AI.search(title):
             continue
         url = _link((item.findtext("link") or "").strip(), domain)
-        rows.append(_row(title, url, date=_time(item.findtext("pubDate"))))
+        # A chronological feed position and the RSS <comments> *link* are not popularity.
+        # The optional slash:comments element is an actual count.
+        comments = item.findtext("{http://purl.org/rss/1.0/modules/slash/}comments")
+        rows.append(_row(title, url, date=_time(item.findtext("pubDate")), comments=comments))
     return len(entries), rows
 
 

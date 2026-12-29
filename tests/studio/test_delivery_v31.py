@@ -119,7 +119,8 @@ class DeliveryTests(unittest.TestCase):
                     movie = "feature_16x9.mp4" if platform == "bilibili" else "short_9x16.mp4"
                     names = ["cover.png", "cover.review.json", movie, "captions.srt", "发布粘贴卡.md",
                              "script.md", "cinema_evidence.json", "jianying_draft/draft_content.json",
-                             "jianying_draft/assets/cover.png"]
+                             "jianying_draft/assets/cover.png", "evidence/shot_01_01.triptych.png",
+                             "evidence/shot_04_01.triptych.png"]
                     if platform == "shipinhao":
                         names.append("evidence/shot_outro.png")
                 elif platform == delivery.XHS:

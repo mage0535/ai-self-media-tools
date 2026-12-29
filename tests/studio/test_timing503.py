@@ -93,7 +93,8 @@ class TimingTests(TestCase):
 
         films = [self.film(i) for i in range(7)]
         with patch.object(poster, "http_fetch", side_effect=review):
-            shoot.run_rounds(self.gpu, films)
+            # Keep this shared fake clock serial. Real overlap has separate wall-clock tests.
+            shoot.run_rounds(self.gpu, films, pipeline=False)
         self.assertEqual(len(self.jobs), 14)
         self.assertEqual(len(packets), 15)
         self.assertEqual(packets[1], packets[2])
@@ -116,10 +117,10 @@ class TimingTests(TestCase):
         with patch.object(poster, "http_fetch", side_effect=fail) as request:
             shoot.run_rounds(self.gpu, [film])
         self.assertEqual(film.error, "motion_review_failed")
-        self.assertEqual(request.call_count, 2)
+        self.assertEqual(request.call_count, 4)  # two HTTP tries, then one re-audit of the same file
         self.assertEqual(len(self.jobs), 1)
         self.assertEqual(len(list(film.root.glob("*.mp4"))), 1)
-        self.assertEqual(film.pack["vlm_review_s"], 39)
+        self.assertEqual(film.pack["vlm_review_s"], 78)
 
     def test_protected_shots_and_cleanup_limit_audit(self):
         timing = gpu_worker.ShotTiming(reserved=120)

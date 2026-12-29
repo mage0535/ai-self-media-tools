@@ -15,7 +15,7 @@ import sqlite3
 import unicodedata
 from urllib.parse import unquote_plus, urlsplit
 
-from . import evergreen, trends, vertical_feeds
+from . import evergreen, sources, trends, vertical_feeds
 from .articles import zhihu_source_ready
 from .gates import EnterprisePIIGate, PlainLanguageGate, unsupported_testimony
 from .ledger import _CST, metric_score
@@ -25,20 +25,50 @@ OFFICE, TOOLS, LIFE, PET = LANES = (
     "enterprise_admin_ai", "opensource_automation", "manufacturing_ai", "douyin_pet")
 TARGET = {1: 6, 2: 10, 3: 4}
 # A matched term is a signal for an original question, never proof of its answer.
+_ASSISTANT = (r"(?:DeepSeek|ChatGPT|OpenAI|Claude|Gemini|Copilot|通义千问|豆包|智能助手|大模型|"
+              r"(?<![a-z])(?:AI|Kimi)(?![a-z]))")
 _SIGNALS = (
     (PET, r"猫砂|litter box", "猫砂盆", "猫咪不爱用猫砂盆，怎么逐项检查摆放位置？"),
     (PET, r"(?:幼犬|小狗|pupp(?:y|ies)).{0,22}(?:窝|睡|到家|环境|settle|sleep|new home)", "幼犬", "幼犬换了新环境，怎么布置安静的休息区？"),
     (PET, r"遛狗|牵引|dog walk|leash", "遛狗", "遛狗总被拽着跑，出门前怎么检查牵引装备？"),
     (PET, r"(?:养猫|猫咪|小猫|家猫|\b(?:cats?|kittens?)\b).{0,22}(?:躲|窝|独处|角落|hiding|hide)", "养猫", "家猫总找地方躲，怎么观察它偏爱哪种角落？"),
     (PET, r"(?:养狗|狗狗|家犬|\bdogs?\b).{0,22}(?:独处|喜欢什么|观察|alone|behavior)", "养狗", "狗狗独处时在做什么，怎么记下每天的变化？"),
+    # Pair a product with an actual task or user-visible problem. Brand mentions alone are noise.
+    (OFFICE, _ASSISTANT + r"(?:\s*(?:服务|网页版|客户端|应用|助手|平台|网站|又|突然|大面积|is|goes)){0,3}\s*"
+     r"(?:崩了|宕机|打不开|用不了|服务中断|无法登录|无响应|不可用|outage\b|down\b)",
+     "写稿中断", "AI 助手突然用不了，怎么保住写到一半的文稿？"),
+    (OFFICE, _ASSISTANT + r".{0,22}(?:设备检查|设备扫描|设备信息|文件访问权限|device check|device scan)",
+     "设备权限", "AI 办公助手能看到哪些设备信息？先核对权限说明"),
+    (OFFICE, _ASSISTANT + r".{0,16}(?:调用量|使用量|usage ranking|usage chart)",
+     "工具选择", "AI 调用量高就好用吗？拿同一份周报做对比"),
+    (OFFICE, _ASSISTANT + r".{0,16}(?:账单|计费|用量明细|这笔账|billing|usage costs?)",
+     "办公账单", "AI 账单看不懂？按一份文稿核对用量"),
+    (OFFICE, _ASSISTANT + r".{0,18}(?:多任务|并行任务|多模型分工|任务分配|parallel tasks)",
+     "多项待办", "AI 同时办几件事会漏项吗？逐条对照原始待办"),
+    (OFFICE, _ASSISTANT + r".{0,14}(?:数学能力|计算出错|算错|算术错误|math errors?)",
+     "核算结果", "AI 算的总额对不对？用表格独立复算"),
+    (OFFICE, _ASSISTANT + r"\s*(?:办公|写周报|写汇报|做周报|做汇报|at work\b|in the workplace\b)",
+     "办公用时", "AI 办公能省多少时间？别漏算核对和改稿"),
     (OFFICE, r"(?:电子表格|Excel|spreadsheet|报表).{0,24}(?:核对|匹配|漏|合并|merge|compare)", "表格", "AI 合并表格会漏掉哪一行？用原表核对"),
     (OFFICE, r"会议记录|会议纪要|会议待办|meeting notes", "纪要", "AI 写的会议纪要，谁来核对负责人？"),
     (OFFICE, r"(?:邮件|收件箱|电子邮箱|inbox|e-?mail).{0,24}(?:待办|整理|提取|截止|deadline|action item)", "邮件", "AI 提取邮件待办，怎么复核截止日期？"),
     (OFFICE, r"(?:PDF|长文|文档|报告).{0,20}(?:摘要|总结|复核|漏掉|summar)|(?:摘要|summari[zs]).{0,16}(?:核对|漏掉|PDF|document)", "摘要", "AI 摘要漏掉例外条款，怎么回原文复核？"),
     (OFFICE, r"(?:ChatGPT|OpenAI|DeepSeek|豆包|通义千问|Kimi\b).{0,28}(?:回答|幻觉|出错|核实|answer|hallucinat)", "AI 答复", "AI 答复里哪句话最值得回到原文核验？"),
     (OFFICE, r"(?:Gemini|Copilot|智能助手|AI 助手).{0,28}(?:对比|问答|核实|错误|准确|answers?)", "AI 助手", "AI 助手给出两种答案，怎么核实依据？"),
-    (OFFICE, r"(?:Claude|Anthropic|AI).{0,28}(?:引用|来源|citations?|references?)", "AI 引用", "AI 列出的引用可靠吗？先核对出处和日期"),
+    (OFFICE, r"(?:Claude|Anthropic|(?<![a-z])AI(?![a-z])).{0,28}(?:引用|来源|citations?|references?)", "AI 引用", "AI 列出的引用可靠吗？先核对出处和日期"),
     (OFFICE, r"(?:智能体|AI agent|AI 管家).{0,28}(?:权限|文件|access|files?|permission)", "自动任务", "交给 AI 办事前，怎样核对它能改哪些文件？"),
+    (LIFE, r"(?:台式机|电脑|desktop pc).{0,14}(?:费电|用电|耗电|电费|功耗|power usage)",
+     "电脑耗电", "电脑费电吗？怎么比较待机和使用时的耗电"),
+    (LIFE, r"(?:手机换机|换手机|新手机|旧手机).{0,16}(?:备份|迁移|转移|导入|丢失|换机助手)",
+     "手机迁移", "换手机怕漏掉照片？先核对三个相册"),
+    (LIFE, r"自动续费|取消续订|订阅扣款|重复扣费|subscription renewal",
+     "订阅扣款", "忘了哪些订阅在自动续费？按账单逐项核对"),
+    (LIFE, r"(?:高铁|航班|火车票|机票).{0,18}(?:延误|改签|晚点|退票|候补)",
+     "出行变动", "行程临时变了怎么办？先核对车票和住宿日期"),
+    (LIFE, r"(?:手机|相机).{0,16}(?:摄影日记|摄影日志|拍摄记录)|(?:日志|记录).{0,20}(?:胶片|手机)摄影",
+     "拍摄记录", "拍了照片忘了参数？怎么用手机记下拍摄条件"),
+    (LIFE, r"(?:衣物|厨房|家里|家具|水壶|地板|沙发).{0,16}(?:水垢|油渍|污渍|灰尘)",
+     "清洁用品", "家里有污渍怎么处理？先看材质和清洁标签"),
     (LIFE, r"(?:照片|相册|photos?).{0,20}(?:整理|搜索|找不到|归类|search|sort|organi[zs])", "照片", "照片太多找不到，怎么用日期和地点整理？"),
     (LIFE, r"耗电|手机电池|省电|battery (?:life|usage|drain)", "手机", "手机电量不够用，怎么找出耗电最多的应用？"),
     (LIFE, r"(?:行李|出行|返乡|春运).{0,12}(?:物品|整理|忘|清单|收拾)|packing (?:tips|list)", "出行", "出门总忘东西，怎么按行程核对随身物品？"),
@@ -130,7 +160,7 @@ _PROJECTS = (
 
 
 def _signal(item):
-    title = item["title"]
+    title = unicodedata.normalize("NFKC", item["title"])
     if trends.excluded(title) or _NOISE.search(title):
         return None
     if item["source"] == "github_trending":
@@ -167,6 +197,10 @@ def _heat(record):
 def _live(items, now, matched):
     for item in items:
         stamp = item.get("published_at")
+        if item["source"] in ("uapi_zhihu", "uapi_weibo") and not sources._uapi_fresh(item.get("as_of"), now):
+            continue  # Replayed snapshots must still satisfy the live board freshness check.
+        if not stamp and item["source"] in vertical_feeds._RSS:
+            continue  # An undated feed item cannot establish a seven-day signal.
         if stamp:
             try:
                 if not now - timedelta(days=7) <= datetime.fromisoformat(stamp) <= now:
@@ -332,6 +366,13 @@ def _pool(rows, history, config, now, reserves=None):
     choose(OFFICE, lambda r: r["topic"] in verifiable)
     for _ in range(2):
         choose(LIFE, lambda r: bool(r.get("topic_en")))
+    # A seasonal item must not hide the only evidenced local news question
+    # behind both English slots. Keep the verified Zhihu slot and both English slots.
+    local = {"uapi_zhihu", "uapi_weibo", *vertical_feeds._RSS}
+    for lane in (OFFICE, LIFE):
+        if not any(r["lane"] == lane and r["tier"] == 1 for r in selected):
+            local_available = any(r["lane"] == lane and r["tier"] == 1 and r["source"] in local for r in candidates)
+            choose(lane, lambda r: r["tier"] == 1 and (not local_available or r["source"] in local))
     for lane in (PET, LIFE, OFFICE, TOOLS):
         for _ in range(3 - sum(r["lane"] == lane for r in selected)):
             choose(lane)
@@ -368,7 +409,9 @@ def recommend(config, *, now=None, history=(), offline_only=False, feeds=None, _
         feeds = ({"items": [], "sources": []} if offline_only else vertical_feeds.collect(now=now))
     source_counts = Counter()
     items = list(_live(feeds["items"], now, source_counts))
-    board = [dict(r, matched=source_counts[r["source"]]) for r in feeds["sources"]]
+    hot = Counter(r["source"] for r in items)
+    board = [dict(r, matched=source_counts[r["source"]], heat_qualified=hot[r["source"]])
+             for r in feeds["sources"]]
     catalog = evergreen.catalog(now.month)
     items.extend(dict(c, tier=2, heat=0, source="evergreen") for c in catalog)
     derived = list(_derivatives(metrics))

@@ -81,6 +81,7 @@ def remember(ledger: StudioLedger, detail: dict) -> None:
 def _verify_video_copy(folder, platform, checks, receipt):
     """Compare the staged files with the exact inventory approved by the final reviewer."""
     from .cinema_review import _qc_ok
+    from .motion_review import valid_manifest
     from .gpu_worker import telemetry
 
     name = "cinema_evidence.json"
@@ -98,6 +99,7 @@ def _verify_video_copy(folder, platform, checks, receipt):
             if checks.get("outro_qr_embedded") is not True or evidence.get("outro_qr_embedded") is not True:
                 raise PolicyViolationError("unverified video outro")
         if (evidence["platform"] != platform or telemetry(evidence) != telemetry(checks)
+                or telemetry(receipt) != telemetry(checks) or not valid_manifest(platform, evidence)
                 or not _qc_ok(platform, evidence["qc"])
                 or any(checks.get(key) is not True for key in evidence["qc"])
                 or evidence["visual_recipe"] != receipt["visual_recipe"] or evidence["bgm"] != checks["bgm"]
@@ -126,6 +128,7 @@ def archive(config: StudioConfig, ledger: StudioLedger, *, job_id: str, platform
         raise PolicyViolationError("manual-only delivery")
     if platform in VIDEO_PLATFORMS:
         from .cinema_render import remotion_complete, validate_recipe
+        from .motion_review import required_shots
         from .playbooks import get_playbook
 
         if not visual_recipe or not remotion_complete(checks or {}):
@@ -140,7 +143,9 @@ def archive(config: StudioConfig, ledger: StudioLedger, *, job_id: str, platform
             score = checks.get("vlm_motion_score")
             if (not any(g.get("name") == "cinema_final" for g in gates)
                     or checks.get("render_backend") != "digital_24g_wan22"
-                    or type(checks.get("i2v_shots_count")) is not int or checks["i2v_shots_count"] != 2
+                    or checks.get("motion_mode") not in ("daily", "acceptance")
+                    or type(checks.get("i2v_shots_count")) is not int
+                    or checks["i2v_shots_count"] != required_shots(platform, checks["motion_mode"])
                     or type(score) not in (float, int) or not 8.5 <= score <= 10
                     or not checks.get("evidence_sha256") or "cinema_evidence.json" not in files):
                 raise PolicyViolationError("missing video final review")

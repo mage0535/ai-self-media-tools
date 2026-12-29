@@ -801,20 +801,28 @@ def audit_xhs_delivery(config, *, bundle, spec, cards, offline_only=False):
 
 def _motion_telemetry(video):
     """A fallback must not advertise GPU shots and a GPU receipt needs positive per-clip proof."""
-    from .motion_review import motion_indices
+    from .motion_review import _scene_hash, motion_indices, verified_motion
 
     try:
         scenes = video.get("scenes", [])
-        indices = motion_indices(video["platform"], scenes)
+        if video.get("motion_mode", "acceptance") not in ("daily", "acceptance"):
+            return False
+        indices = motion_indices(video["platform"], scenes, mode=video.get("motion_mode", "acceptance"))
         count = video.get("i2v_shots_count", 0)
         score = video.get("vlm_motion_score")
         if type(count) is not int or count != len(indices):
             return False
         if not indices:
-            return video.get("render_backend", "v42_fallback") == "v42_fallback" and score in (0, None)
+            return "motion_mode" not in video and video.get("render_backend", "v42_fallback") == "v42_fallback" and score in (0, None)
         proofs = [p for i in indices for p in scenes[i]["motion_reviews"]]
         return (video["render_backend"] == "digital_24g_wan22"
-                and all(p["passed"] is True and 8.5 <= p["score"] <= 10 for p in proofs)
+                and len({p["sha256"] for p in proofs}) == count
+                and all(verified_motion(p) for p in proofs)
+                and all(scenes[i]["motion_reviews"][0]["scene_sha256"] == _scene_hash(scenes[i])
+                        and scenes[i]["motion_reviews"][0]["start_pose_verified"] is True
+                        and scenes[i].get("start_pose_verified") is True
+                        and scenes[i]["motion_reviews"][0]["start_frame_sha256"] == scenes[i]["start_frame_sha256"]
+                        for i in indices)
                 and score == min(p["score"] for p in proofs))
     except (KeyError, TypeError, ValueError, AttributeError):
         return False

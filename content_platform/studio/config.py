@@ -95,6 +95,7 @@ class StudioConfig:
     gpu_poster_model: str = "z_image"
     gpu_budget_seconds: int = 2700
     gpu_max_batch_seconds: int = 2700
+    gpu_retry_rejected_start: bool = True
     gpu_admission_lock: Path | None = None
     gpu_billing_path: Path | None = None
     require_wan_motion: bool = False

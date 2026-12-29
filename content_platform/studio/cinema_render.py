@@ -106,10 +106,11 @@ def timeline(spec, scenes, voice_cues, platform, *, recipe=None):
     speed = raw / (target - silence)
     if not 0.82 <= speed <= 1.24:
         raise ValueError("speech_duration_out_of_range")
-    # A short narration may leave less than one action. Keep both slots out of
+    # A short narration may leave less than one action. Keep the planned shots out of
     # incoming transitions and reserve every decoded frame before GPU admission.
     action = {i for i, scene in enumerate(scenes) if scene.get("i2v")}
-    if action and action != {0, len(scenes) - 2}:
+    from .motion_review import planned_indices
+    if action and action != planned_indices(platform, scenes):
         raise ValueError("motion_plan_incomplete")
     minimums = {i: (_ACTION_FRAMES / FPS + (_PACE[recipe["pacing"]][0] if i else 0)) for i in action}
 

@@ -21,8 +21,22 @@ def archive_proof(platform, root, files, recipe):
     evidence = root / f"{platform}.json"
     checks = dict(renderer="remotion+ffmpeg", fallback_reason="", bgm={"category": recipe["bgm_mood"]},
                   transitions=recipe["transitions"], render_backend="digital_24g_wan22",
-                  i2v_shots_count=2, vlm_motion_score=9, outro_qr_embedded=platform == "shipinhao")
+                  i2v_shots_count=2, vlm_motion_score=9, motion_mode="acceptance",
+                  outro_qr_embedded=platform == "shipinhao")
+    rows = [dict(motion={}) for _ in range(5)]
+    for i in (0, 3):
+        name = f"evidence/shot_{i+1:02d}_01.triptych.png"
+        files.setdefault(name, files["cover.png"])
+        rows[i]["motion"]["clips"] = [dict(
+            passed=True, score=9, model="gpt-6.2-sol", image_observed=True,
+            width=832 if platform == "bilibili" else 480, height=480 if platform == "bilibili" else 832,
+            consistent_identity=True, natural_anatomy=True, matches_action=True,
+            dimensions=dict(anatomy=9, action=9, continuity=9), start_pose_verified=True,
+            indices=[0, 32, 64], fps=16, frames=65, duration_s=65/16, uniform_delta=[2]*8,
+            uniform_indices=list(range(0, 65, 8)), start_frame_sha256="f"*64, sha256=str(i)*64,
+            scene_sha256="e"*64, strip=name, strip_sha256=video.digest(files[name]))]
     evidence.write_text(json.dumps(dict(platform=platform, visual_recipe=recipe, qc=qc, **checks,
+                                        scene_manifest=dict(scenes=rows),
                                         files={k: video.digest(p) for k, p in files.items()
                                                if k != "cinema_evidence.json"})))
     files["cinema_evidence.json"] = evidence
