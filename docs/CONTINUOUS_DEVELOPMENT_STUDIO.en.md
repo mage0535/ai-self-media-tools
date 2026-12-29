@@ -8,6 +8,8 @@ For new production, set `motion.prop_id` to `person` or `pet`. Prefer a natural 
 
 Each native Wan shot spans 49 frames at 16 fps (3.0625 seconds). Verify the starting pose at frame 0, an unmistakable intermediate pose at frame 24 and a stable final pose at frame 48. Also sample nine frames at six-frame intervals from frame 0. Check that the transition leaves the final action frame visible in the master. Reject visible reversal, deformation or camera motion over a static subject. Three samples cannot rule out a reversal between frames. Anatomy, action and continuity must each score at least 8.5. Every Boolean check must pass.
 
+Inspect the submitted image-to-video graph. At runtime, `_graph` sets `VAEDecodeTiled.temporal_size` to 64 to decode the 49 frames in one time window while retaining spatial tiling. The output still contains 49 frames. When investigating periodic flicker, compare a stationary background at frames 12, 24 and 36 with the preceding frame. Keep the review indices fixed. In a portrait turn, the face must still be at an angle halfway through and make eye contact only at the end. Redraws may change the generation prompt while the review brief stays fixed.
+
 ## 5.2.5 Topic confirmation
 
 1. In the owner's private Magic chat, “开始全平台自媒体” or “开始今日自媒体” requests a read-only list via `studio_strategy` with `action=preview`. Check each account, proposed topic, tier, source and alternative. Unranked calendar items stay unranked. This step creates no job, GPU lease or draft.
