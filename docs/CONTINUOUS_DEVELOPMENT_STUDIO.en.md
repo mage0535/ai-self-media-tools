@@ -4,7 +4,7 @@
 
 ## 5.1.2 Topic confirmation
 
-Bar chart scenes use wordless cards with distinct bar heights, a common baseline and room to move. Generation and review share the same composition brief. The signed storyboard, relevance, pose and three-frame checks still apply.
+Bar chart scenes use wordless cards with distinct bar heights, a common baseline and room to move. Generation and review share the same composition brief. The signed storyboard, relevance, pose and three-frame checks still apply. Check card gestures against narration before GPU admission and repair conflicting narration locally. Resolve the bar order from the spoken comparison and prop. Do not ask viewers to read numbers on unlabeled cards. A verbatim cadence example requires a rewrite of the affected narration.
 
 1. In the owner's private Magic chat, “开始全平台自媒体” or “开始今日自媒体” requests a read-only list via `studio_strategy` with `action=preview`. Check each account, proposed topic, tier, source and alternative. Unranked calendar items stay unranked. This step creates no job, GPU lease or draft.
 2. Reply “确认开始制作” to accept the list or “把公众号和知乎换成选题 #8，其余确认开始制作” to change only the two named accounts. Substitutions require a currently approved revision, verified official sources and separate production authorization. Reject missing evidence, expired authorization, unscheduled targets and pet overrides without silently reverting to the original topics.

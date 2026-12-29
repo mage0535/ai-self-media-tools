@@ -420,6 +420,30 @@ def uses_bar_card(scene):
             or bool(re.search(r"柱状|柱形|柱子|条形图|\bbar (?:chart|graph)s?\b", scene.get("narration", ""), re.I)))
 
 
+def bar_order(scene):
+    """The spoken result overrides a generic prop name, never the approved physical action."""
+    prop = (scene.get("motion") or {}).get("prop_id", "")
+    line = scene.get("narration", "")
+    if scene.get("act") == "hook" and re.search(r"乱|高低不一|unsorted|out of order", line, re.I):
+        return "mixed"
+    if "ascending" in prop or re.search(r"低到高|矮到高|小到大|升序|ascending|shortest to tallest", line, re.I):
+        return "ascending"
+    if "sorted" in prop.split("_") or re.search(r"高到低|高到矮|大到小|降序|descending|tallest to shortest", line, re.I):
+        return "descending"
+    return "mixed"
+
+
+def _bar_pattern(scene, parts):
+    if "comparison" in parts:
+        return "two groups of vertical bars side by side, irregular on the left and descending on the right"
+    order = bar_order(scene)
+    if order == "descending":
+        return "four vertical bars descending like stairs from left to right, tallest at left, shortest at right"
+    if order == "ascending":
+        return "four vertical bars ascending like stairs from left to right, shortest at left, tallest at right"
+    return "four vertical bars in irregular order, short then tall then short then tall, a zigzag silhouette"
+
+
 def frame_brief(scene):
     """Ground ambiguous props without changing the approved pose or any action."""
     motion = scene.get("motion") or {}
@@ -431,21 +455,24 @@ def frame_brief(scene):
     if motion.get("start_state") and uses_bar_card(scene):
         # The signed shot and the pending action stay intact. Only the generic
         # blank-surface styling competes with the visible information on this prop.
-        stripes = ("two groups of vertical bars side by side, irregular on the left and descending on the right"
-                   if "comparison" in parts else
-                   "vertical bars of different heights descending from left to right" if "sorted" in parts else
-                   "vertical bars of visibly different heights in irregular order")
-        card = (f"Prominent rigid white bar chart card with {stripes}. Large solid teal and orange rectangles "
-                "on one horizontal baseline, artwork facing camera, sharp focus. Entire card visible. "
+        card = (f"A stiff white chart card with {_bar_pattern(scene, parts)}. Separate solid teal rectangles "
+                "on one horizontal baseline. Sharp, fully visible artwork facing camera. "
                 f"Starting position: {motion['start_state']}. ")
         composition = composition.replace("Blank surfaces, no typography.", "")
         composition = composition.replace("Keep the subject in the middle third and the lower quarter clear.",
-                                          "Leave the entire travel path open in frame and the lower quarter clear.")
-        if motion.get("action") in ("lift", "raise") and "waist" in motion["start_state"]:
+                                          "Keep the lower quarter clear.")
+        if motion.get("action") in ("lift", "raise"):
             composition = composition.removeprefix("Close-up. ")
-            card += "Medium shot including hips and head, front-facing card held upright at the waist. "
-        if motion.get("action") == "slide" and "left" in motion["start_state"]:
-            card += "Flat on the left, fingertips at the left edge, empty tabletop on the right. "
+            card = ("Medium view including the presenter's entire torso. Both hands hold a small upright card "
+                    "by its edges, with ample clear space above it. " + card)
+        elif motion.get("action") == "slide":
+            composition = composition.removeprefix("Close-up. ")
+            if "left" in motion["start_state"]:
+                card = ("Asymmetric overhead framing. A small card lies flat entirely in the left third "
+                        "of a wide desk. The right two thirds are empty tabletop. " + card)
+            elif "near" in motion["start_state"]:
+                card = ("Overhead desk view. Small card lying flat near the viewer, centered horizontally. "
+                        "The far half of the desk is empty. " + card)
         composition = (card + composition.strip() + " Still before movement. Bare fingertips at the outer margin. "
                        "Only geometric shapes on the card. No lettering, numbers, logos, pseudo-writing or pens.")
     elif parts & {"phone", "smartphone", "mobile", "cellphone"}:

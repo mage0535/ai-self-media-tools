@@ -439,6 +439,26 @@ def _merge_corrections(original, reply, errors, supplements=None):
     return result
 
 
+def _chart_conflict(line, motion):
+    """Only direct contradictions with the pictured movement, not general discussion of labels."""
+    for clause in re.split(r"[，。！？；,;.!?]", line):
+        if re.search(r"不必|别|不用|不要|无需|不需|没有|不能|不该|不可|不拿|不抬|不举|不提|无须|勿|\b(?:never|not|avoid|without|don't)\b", clause, re.I):
+            continue
+        card = r"(?:这张|那张|手中(?:的)?|桌上(?:的)?)?(?:柱状图|条形图|图卡|卡片|卡纸)"
+        if motion["action"] == "slide" and re.search(
+                r"(?:(?:拿起|举起|抬起|提起|拾起)" + card + r"|\b(?:pick up|lift) (?:the |a )?(?:bar chart |chart )?card\b)",
+                clause, re.I):
+            return "slide_card_without_lifting"
+        if motion["action"] in ("lift", "raise") and re.search(
+                r"(?:(?:平推|平移|滑动)" + card + r"|\bslide the (?:chart )?card\b)", clause, re.I):
+            return "raise_card_without_sliding"
+        if re.search(r"(?:两张|两个)(?:图卡|卡片|图表|图|卡).{0,5}并排(?:放|摆)|place both cards side by side", clause, re.I):
+            return "one_card_one_motion"
+        if re.search(r"(?:每根柱子|图卡上|卡片上)[^，。！？]{0,8}(?:数量标签|数字标签|标注的数字)", clause):
+            return "compare_visible_heights"
+    return ""
+
+
 def _inspect(data, platform, english, strict, comparison, budget=None):
     """Collect independent errors in one pass, then run the complete director on the merged plan."""
     errors, shots, pairs, motions = [], [], [], []
@@ -522,6 +542,14 @@ def _inspect(data, platform, english, strict, comparison, budget=None):
             # Diagnose intelligible speech even when its JSON layout needs repair.
             lines[i] = (_spoken_text(row) or "").strip()
             line = anchor = "cue"
+        if strict and _copied_example(line):
+            errors.append(director.StoryboardError("cadence_sample_copied", prefix + ".narration",
+                                                   "write_original_for_topic"))
+        if (strict and visual_ok and motion and i in (0, len(rows) - 2)
+                and director.uses_bar_card(dict(motion=motion, narration=line))):
+            conflict = _chart_conflict(line, motion)
+            if conflict:
+                errors.append(director.StoryboardError("chart_narration_conflict", prefix + ".narration", conflict))
         if visual_ok:
             try:
                 director._direction(dict(row, narration=line, anchor=anchor), "hook", director.bible_for(platform, ""), i)
@@ -550,6 +578,11 @@ def _inspect(data, platform, english, strict, comparison, budget=None):
 
 
 _REPAIR_NOTES = {
+    "write_original_for_topic": "Write three original fragments about the requested topic and this shot's prop.",
+    "one_card_one_motion": "Use a single card. Describe only its one approved movement and the visible heights.",
+    "slide_card_without_lifting": "The card stays flat. Describe sliding it and looking at the uneven heights.",
+    "raise_card_without_sliding": "The presenter lifts the sorted card. Describe the visible order of the bars.",
+    "compare_visible_heights": "Compare heights only on this wordless physical card. No visible numeric labels.",
     "include_vet_disclaimer": "末场口播同时保留具体问句和安全提示，提示须明确包含执业兽医。",
     "choose_single_supported_action": "Only one of: " + ", ".join(director._VERBS) + ". Prefer slide, lift or move.",
     "use_still_initial_pose": "Give camera angle and lighting only, with relaxed hands at rest.",
@@ -727,6 +760,22 @@ _ZH_CADENCE = {
 }
 
 
+_EN_EXAMPLE = ["Lost a cable? Lift ", "the pouch", " and match each cord to a device."]
+
+
+def _example_text(text):
+    return "".join(letter for letter in text.casefold() if letter.isalnum())
+
+
+_EXAMPLE_LINES = tuple(_example_text("".join(sample)) for sample in
+                       [_EN_EXAMPLE, *(row[1] for row in _ZH_CADENCE.values())])
+
+
+def _copied_example(line):
+    normalized = _example_text(line)
+    return any(sample in normalized for sample in _EXAMPLE_LINES)
+
+
 def _speech_target(spec, english, strict):
     seconds = spec["min_seconds"] + 4 if strict else (spec["min_seconds"] + spec["max_seconds"]) / 2
     return round(seconds * (2.4 if english else 4.4))
@@ -735,7 +784,8 @@ def _speech_target(spec, english, strict):
 def _speech_only(errors):
     # No additional calls for malformed JSON, visual, safety or metadata failures.
     return bool(errors) and all(
-        e.code in {"narration_length", "opening_must_fit_hook", "plain_language_required",
+        e.code in {"narration_length", "chart_narration_conflict", "cadence_sample_copied",
+                   "opening_must_fit_hook", "plain_language_required",
                    "platform_cta_mismatch", "specific_invitation_required", "ai_solution_required"}
         and re.fullmatch(r"scenes\[\d+\]\.narration", e.field)
         for e in errors
@@ -806,7 +856,7 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
                     if platform == "douyin_pet" else
                     "In scenes[2].narration (third scene) explicitly name AI as a standalone word. "
                     "AI in the headline, visuals or a different scene does not count.")
-        sample = ["Lost a cable? Lift ", "the pouch", " and match each cord to a device."]
+        sample = _EN_EXAMPLE
         cadence = (f"Use about {round(target/5)} words for each entire spoken line. "
                    "Use one compact sentence, or two short clauses per line. Never add a second call to action. "
                    "Scene 5 must itself be a short, specific question ending in ? "
@@ -824,7 +874,13 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
         if platform == "douyin_pet":
             pose = "Wide view, owner's hands at rest in warm daylight."
             movement = dict(prop_id="cushion", action="slide", start_state="the rug", end_state="the quiet corner")
-        example = json.dumps({"narration": sample, "prompt": pose, "motion": movement}, ensure_ascii=False)
+        if bar_cards:
+            # Supply visual structure only. The narration format is already specified above.
+            pose = "Overhead view, fingertips at rest in soft daylight."
+            movement = dict(prop_id="bar_chart_card", action="slide", start_state="the near edge of the desk",
+                            end_state="the far edge of the desk")
+        example_fields = {} if bar_cards else {"narration": sample}
+        example = json.dumps({**example_fields, "prompt": pose, "motion": movement}, ensure_ascii=False)
         instructions += (
             f" Count joined spoken narration only. {counting} Required total {low}-{high} {units}. "
             f"On every draft including repairs: {solution} "
@@ -852,10 +908,13 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
         if bar_cards:
             instructions += (
                 " Use rigid, high-contrast unlabeled bar chart cards with visible unequal bars as physical props. "
-                "For scene 1 use bar_chart_card, slide horizontally from the left side of the desk to the right "
-                "side in overhead view. Scene 4 uses a distinct bar_chart_card held facing the camera, "
-                "lift from waist height to shoulder height in low front view. Keep both endpoints in frame. "
-                "When teaching descending sorting use sorted_bar_chart_card for scene 4 and compare bar heights. "
+                "For scene 1 use bar_chart_card. Slide it flat from the near edge of the desk to the far "
+                "edge of the desk in overhead view. Describe uneven heights, never picking it up. "
+                "In scene 4 lift a separate upright chart card from the desktop to shoulder height. "
+                "Keep both endpoints in frame. For descending order use sorted_bar_chart_card, "
+                "for ascending use ascending_bar_chart_card. Compare heights on these two wordless props. "
+                "Show just one card per shot, with only the approved movement. Compare heights within this card. "
+                "Reserve any discussion of numeric labels or screen controls for other scenes. "
                 "Narrate the visible example. Keep the middle anchor literal. Use only the base verb in action."
             )
     request = json.dumps(dict(platform=platform, topic=topic, guidance=guidance, audience=spec.get("audience"),

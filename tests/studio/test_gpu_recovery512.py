@@ -215,6 +215,36 @@ class FrameContextTests(TestCase):
         self.assertNotIn("plain unmarked", director.instructions("douyin_ai", bar_cards=True))
         self.assertIn("plain unmarked", director.instructions("douyin_pet"))
 
+    def test_full_example_echo_is_rejected_but_shared_prop_is_fine(self):
+        for _, sample in cinema_script._ZH_CADENCE.values():
+            self.assertTrue(cinema_script._copied_example(" ".join(sample) + "再检查一次。"))
+        self.assertTrue(cinema_script._copied_example("lost A cable? Lift the pouch and match each cord to a device!"))
+        self.assertFalse(cinema_script._copied_example("拿起收纳袋，把左边口袋的卡片取出来。"))
+        self.assertFalse(cinema_script._copied_example("柱子乱了？先看柱子高低，再核对排序结果。"))
+
+    def test_actual_chart_order_and_motion_conflicts_before_render(self):
+        motion = dict(prop_id="bar_chart_card", action="slide", start_state="the left side of the desk")
+        scene = dict(motion=motion, keyframe_prompt="Close-up. Overhead view. Blank surfaces, no typography.",
+                     narration="图表顺序乱了？先按从高到低排好。", action="Slide the card.", act="hook")
+        before = json.dumps(scene)
+        first = director.frame_brief(scene)["composition"]
+        self.assertIn("left third", first)
+        self.assertIn("irregular order", first)
+        self.assertNotIn("Close-up.", first)
+        self.assertEqual(json.dumps(scene), before)
+        second = dict(scene, act="payoff", narration="排好后柱子从高到低。", action="Lift the card.",
+                      motion=dict(motion, action="lift", start_state="waist height"))
+        self.assertIn("descending", director.frame_brief(second)["composition"])
+        self.assertIn("ascending", director.frame_brief(dict(second, narration="从低到高"))["composition"])
+        conflict = cinema_script._chart_conflict
+        self.assertEqual(conflict("拿起柱状图卡片，对照每根柱子的数量标签。", motion), "slide_card_without_lifting")
+        self.assertEqual(conflict("对照每根柱子的数量标签。", motion), "compare_visible_heights")
+        self.assertEqual(conflict("不要拿起卡片，向前推就行。", motion), "")
+        self.assertEqual(conflict("拿起手机，核对表格。", motion), "")
+        self.assertEqual(conflict("拿起图，把两张图并排放在桌上。", second["motion"]), "one_card_one_motion")
+        self.assertEqual(conflict("把卡片推远一点，看看柱子高低。", motion), "")
+        self.assertEqual(conflict("举起图卡，看看最高的柱子在哪边。", second["motion"]), "")
+
     def test_pet_question_and_conflicting_placement_repair_only_unlocked_fields(self):
         platform = "douyin_pet"
         spec = get_playbook(platform)
