@@ -185,6 +185,8 @@ def _tool_definitions() -> list[dict[str, Any]]:
             "production_part": {"type": "string", "enum": ["articles", "videos"],
                                 "description": "Private scheduler only. Day and night share one approved preview."},
             "plan_date": {"type": "string", "format": "date"},
+            "schedule_due": {"type": "integer", "description": "Private scheduler only. Confirmed Unix seconds."},
+            "schedule_timezone": {"type": "string", "enum": ["America/Los_Angeles", "Asia/Shanghai"]},
             "schedule_id": {"type": "string", "pattern": "^night-[0-9a-f]{32}$"},
             "account_overrides": {"type": "object", "minProperties": 1, "maxProperties": 10,
                                   "additionalProperties": {"type": "string",

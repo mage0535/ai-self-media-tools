@@ -403,6 +403,103 @@ class SelectionTests(TestCase):
             self.assertEqual(self.submit(old)["error"], "plan_changed")
             submit.assert_not_called()
 
+    def test_schedule_window_is_bound_at_submission_and_execution(self):
+        from zoneinfo import ZoneInfo
+        from content_platform.studio import nightly
+
+        day = datetime.now(CST).replace(hour=12, minute=0, second=0, microsecond=0)
+        local = ZoneInfo("America/Los_Angeles")
+        due = day.astimezone(local).replace(hour=0, minute=10) + timedelta(days=1)
+        self.assertEqual(due.astimezone(CST).date(), day.date())
+        params = dict(self.request(), production_part="articles", plan_date=day.date().isoformat(),
+                      schedule_id="night-"+"a"*32, schedule_timezone=local.key,
+                      schedule_due=int(due.timestamp()), client_request_id="register")
+        video = dict(params, production_part="videos", client_request_id="run")
+        now = day
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now.astimezone(tz)
+
+        with patch.object(jobs._POOL, "submit") as submit, patch.object(nightly, "datetime", Clock):
+            for key in ("schedule_due", "schedule_timezone"):
+                invalid = params.copy()
+                invalid.pop(key)
+                self.assertEqual(self.submit(invalid)["error"], "invalid_schedule")
+            for bad in (dict(schedule_due=True), dict(schedule_due=params["schedule_due"]+1),
+                        dict(schedule_timezone="UTC"), dict(schedule_due=params["schedule_due"]+3*86400),
+                        dict(schedule_due=int(due.replace(hour=12).timestamp()))):
+                self.assertEqual(self.submit(dict(params, **bad))["error"], "invalid_schedule")
+            submit.assert_not_called()
+            registered = self.submit(params)["workflow_id"]
+            with self.ledger._tx() as db:
+                db.execute("UPDATE studio_workflow_jobs SET status='succeeded' WHERE job_id=?", (registered,))
+            now = due - timedelta(seconds=1)
+            self.assertEqual(self.submit(video)["error"], "outside_nightly_window")
+            now = due + timedelta(minutes=4)
+            tamper = dict(video, schedule_due=params["schedule_due"]+60)
+            self.assertEqual(self.submit(tamper)["error"], "schedule_not_ready")
+            wid = self.submit(video)["workflow_id"]
+            self.assertEqual(self.submit(video)["workflow_id"], wid)
+            self.assertEqual(self.submit(tamper)["error"], "client_request_conflict")
+            self.assertEqual(submit.call_count, 2)
+            key = topic_selection.digest(params["schedule_id"])
+            rest = ("videos", params["plan_date"], "all", params["plan_digest"], self.mapping)
+            when = (params["schedule_due"], local.key)
+            self.assertEqual(len(nightly.snapshot(self.ledger, key, wid, *rest, *when)), 11)
+            with self.assertRaisesRegex(ValueError, "schedule_not_authorized"):
+                nightly.snapshot(self.ledger, key, wid, *rest, tamper["schedule_due"], local.key)
+            now = due + timedelta(minutes=15)
+            with self.assertRaisesRegex(ValueError, "outside_nightly_window"):
+                nightly.snapshot(self.ledger, key, wid, *rest, *when)
+
+    def test_low_peak_closes_at_six_even_after_slow_preparation(self):
+        from zoneinfo import ZoneInfo
+        from content_platform.studio import gpu_worker, nightly
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now.astimezone(tz)
+
+        for zone in ("America/Los_Angeles", "Asia/Shanghai"):
+            due = datetime(2030, 3, 10, 5, 55, tzinfo=ZoneInfo(zone))
+            day = due.astimezone(CST).date().isoformat()
+            params = dict(production_part="videos", plan_date=day, schedule_timezone=zone,
+                          schedule_due=int(due.timestamp()))
+            session = gpu_worker.Session(self.cfg)
+            now = due
+            with self.subTest(zone=zone), patch.object(nightly, "datetime", Clock), \
+                    patch.object(gpu_worker.subprocess, "run") as run, patch.object(session, "_live", return_value=90):
+                self.assertEqual(nightly.window("videos", day, int(due.timestamp()), zone).isoformat(), day)
+                for minute in range(56, 60):
+                    with self.assertRaisesRegex(ValueError, "invalid_night_slot"):
+                        nightly.window("articles", day, int(due.replace(minute=minute).timestamp()), zone)
+
+                def prepare(*args, **kwargs):
+                    nonlocal now
+                    self.assertTrue(nightly.may_wake())
+                    now += timedelta(minutes=5)
+                    with self.assertRaisesRegex(ValueError, "outside_nightly_window"):
+                        nightly.window("videos", day, int(due.timestamp()), zone)
+                    with self.assertRaisesRegex(gpu_worker.Unavailable, "outside_nightly_window"):
+                        session.open()
+                    with self.assertRaisesRegex(gpu_worker.Unavailable, "outside_nightly_window"):
+                        session._control("start", {b"starting"})
+                    run.assert_not_called()
+                    self.assertFalse(session.wake_sent)
+                    # Work already in progress may still reach readiness or release.
+                    run.return_value = Mock(returncode=0, stdout=b"ready")
+                    self.assertEqual(session._control("ready", {b"ready"}), b"ready")
+
+                with patch.object(operations, "run_workflow", side_effect=prepare):
+                    jobs._execute(self.cfg, self.ledger, "all", params)
+                # The single-threaded executor must not retain the previous batch's restriction.
+                self.assertTrue(nightly.may_wake())
+                run.return_value = Mock(returncode=0, stdout=b"starting")
+                self.assertEqual(session._control("start", {b"starting"}), b"starting")
+
     def test_nightly_day_replay_next_day_binding_and_wrong_owner(self):
         from content_platform.studio import nightly
         now = datetime.now(CST)

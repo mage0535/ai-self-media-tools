@@ -252,6 +252,12 @@ def motion_indices(platform, scenes, *, mode=None):
     """A fallback contains no Wan clips. A partially rendered Wan plan must never pass as complete."""
     actual = {i for i, scene in enumerate(scenes)
               if any(scene.get(k) for k in ("motion_paths", "motion_path", "motion_reviews", "motion_edit"))}
+    from .visual_sync import DEMO, KNOWLEDGE
+    if any(s.get("board", {}).get("route") == DEMO for s in scenes):
+        if (platform not in KNOWLEDGE | {"kuaishou"} or actual
+                or any(s.get("i2v") is not False or s.get("board", {}).get("route") != DEMO for s in scenes)):
+            raise ValueError("motion_plan_incomplete")
+        return set()
     if not actual:
         if any("motion_mode" in scene for scene in scenes):
             raise ValueError("motion_plan_incomplete")
@@ -269,6 +275,11 @@ def motion_indices(platform, scenes, *, mode=None):
 
 def valid_manifest(platform, evidence):
     """Bind the delivered minimum score and shot count to portable evidence."""
+    from .visual_sync import DEMO, verified, demo_metrics
+    if evidence.get("render_backend") == DEMO:
+        return demo_metrics(platform, evidence) and verified(platform, evidence)
+    if "visual_sync" in evidence and not verified(platform, evidence):
+        return False
     mode = evidence["motion_mode"]
     count = required_shots(platform, mode)
     rows = evidence["scene_manifest"]["scenes"]

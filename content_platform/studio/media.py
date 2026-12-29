@@ -309,6 +309,8 @@ def synthesize_tts_segments(
     ai_tag: str = "",
     keep_segments: bool = False,
     rate: str = "+0%",
+    prosody: list[dict[str, str]] | None = None,
+    budget_s: float | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Synthesize `(text, voice, default_dur_s)` segments concurrently via edge-tts or fallback to WAV."""
     out_audio.parent.mkdir(parents=True, exist_ok=True)
@@ -341,7 +343,11 @@ def synthesize_tts_segments(
 
                 async def _stream(idx: int, txt: str, voice: str, default_dur: float) -> float:
                     seg_mp3 = seg_files[idx]
-                    comm = edge_tts.Communicate(txt, voice=voice, **options)
+                    stream_options = options.copy()
+                    if prosody:
+                        stream_options.update({k: v for k, v in prosody[idx].items()
+                                               if k in ("pitch", "rate") and k in supported})
+                    comm = edge_tts.Communicate(txt, voice=voice, **stream_options)
                     marks[idx].clear()
                     est_dur = default_dur
                     with seg_mp3.open("wb") as fh:
@@ -392,7 +398,8 @@ def synthesize_tts_segments(
 
                 tasks = [asyncio.create_task(_one(i, *part)) for i, part in enumerate(segments)]
                 group = asyncio.gather(*tasks)
-                budget = asyncio.timeout(_TTS_BATCH_SECONDS)
+                budget = asyncio.timeout(_TTS_BATCH_SECONDS if budget_s is None
+                                         else min(_TTS_BATCH_SECONDS, budget_s))
                 try:
                     async with budget:
                         while not group.done():
@@ -411,6 +418,9 @@ def synthesize_tts_segments(
                     await asyncio.gather(group, *tasks, return_exceptions=True)
 
             durations = asyncio.run(_gen_all())
+            if keep_segments and prosody:
+                from .voice import compact_edge
+                return compact_edge(segments, marks, seg_files)
             cues: list[dict[str, Any]] = []
             cursor = 0.0
             for (txt, _, _), dur in zip(segments, durations):

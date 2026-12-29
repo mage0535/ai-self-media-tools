@@ -231,8 +231,10 @@ def list_jobs(ledger: StudioLedger, limit: int = 30, *, active=False) -> list[di
 
 def _execute(config: StudioConfig, ledger: StudioLedger, action: str, params: dict[str, Any]) -> dict[str, Any]:
     if action in {"today", "all"}:
+        from . import nightly
         from .operations import run_workflow
-        return run_workflow(config, ledger, scope=action, **params)
+        with nightly.wake_window(params):
+            return run_workflow(config, ledger, scope=action, **params)
     if action == "review":
         from .strategy import review_week
         return review_week(config, ledger, **params)
@@ -418,7 +420,8 @@ def enqueue(config: StudioConfig, ledger: StudioLedger, action: str,
         raise TypeError("object expected")
     allowed = {"review": {"use_llm", "automatic"}, "sync_metrics": set()}.get(
         action, {"topic", "use_llm", "evidence_urls", "topic_version", "client_request_id", "mode", "resume_from",
-                 "accounts", "plan_digest", "account_overrides", "production_part", "schedule_id", "plan_date"})
+                 "accounts", "plan_digest", "account_overrides", "production_part", "schedule_id", "plan_date",
+                 "schedule_due", "schedule_timezone"})
     if set(params) - allowed or any(type(params[k]) is not bool for k in {"automatic", "use_llm"} & params.keys()):
         raise ValueError("invalid action parameters")
     key = _client_key(params["client_request_id"]) if "client_request_id" in params else None

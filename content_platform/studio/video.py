@@ -349,6 +349,13 @@ def _video_stages(
             story = revalidate(config, platform, topic, spec, saved["story"])
         approved_story = story
         story = director.for_render(story, platform, _motion_mode)
+        from . import visual_sync
+        demo = False
+        if story.get("retention"):
+            pack["retention"] = story["retention"]
+            demo = visual_sync.route(platform, story["retention"]) == visual_sync.DEMO
+            if not demo and not offline_only:
+                visual_sync.ground_action(config, platform, story)
         pack["motion_mode"] = _motion_mode
         pack.update(bible=story["bible"], director_digest=story["director_digest"])
         if story.get("storyboard_issues"):
@@ -387,7 +394,7 @@ def _video_stages(
         from .poster import create_poster
 
         stage = "preflight"
-        if config.gpu_mode != "auto":
+        if not demo and config.gpu_mode != "auto":
             return _stop(pack, "wan_motion_required")
         if any(s.get("i2v") and not director._subject(s.get("motion")) for s in scenes):
             return _stop(pack, "natural_subject_required")
@@ -399,23 +406,30 @@ def _video_stages(
             except Exception:
                 return _stop(pack, "official_code_unreadable")
         stage = "narration"
+        from . import voice
         pace = {"tiktok": "+9%", "douyin_ai": "+4%", "shipinhao": "-3%", "douyin_pet": "-2%"}.get(platform, "+0%")
         with tempfile.TemporaryDirectory(dir=root) as temp:
             for take in range(2):
                 control.check()
-                speech, cues = synthesize_tts_segments(
+                speech, cues = voice.synthesize(config, synthesize_tts_segments,
                     [(s["narration"], spec["voice"], 0.0) for s in scenes],
                     Path(temp) / ("voice-retake.mp3" if take else "voice.mp3"),
-                    use_edge_tts=True, keep_segments=True, rate=pace,
+                    rate=pace,
                 )
                 pieces = [Path(p) for p in speech.get("segments", [])]
-                if len(pieces) != len(scenes) or speech.get("engine") != "edge-tts-concurrent":
+                if len(pieces) != len(scenes) or speech.get("engine") not in voice.ENGINES:
                     issue = speech.get("tts_issue") or {"error": "tts_incomplete"}
                     pack["tts_issue"] = issue
                     progress.emit("tts", state="blocked", platform=platform, **issue)
                     return _stop(pack, "speech_failed")
-                pack["tts"] = {"engine": speech["engine"], "voice": spec["voice"], "rate": pace,
-                               "seconds": [round(c["duration_s"], 3) for c in cues]}
+                label = spec["voice"] if speech["engine"] == "edge-tts-concurrent" else "approved-local"
+                pack["voice"] = label
+                pack["tts"] = {"engine": speech["engine"], "voice": label, "rate": pace,
+                               "seconds": [round(c["duration_s"], 3) for c in cues],
+                               "pause_cut_ms": sum(c.get("pause_cut_ms", 0) for c in cues),
+                               "fallback": speech.get("fallback", "")}
+                for scene in scenes:
+                    scene["voice_engine"] = speech["engine"]
                 try:
                     captions = timeline(spec, scenes, cues, platform, recipe=recipe)
                     break
@@ -427,6 +441,8 @@ def _video_stages(
                     # take's measured timings and word boundaries for the final mix.
                     raw = sum(c["duration_s"] for c in cues)
                     pace = "-12%" if raw < spec["min_seconds"] else "+12%"
+            if story.get("retention"):
+                visual_sync.bind_cues(scenes, captions)
             from .shoot import Film
             stage = "preflight"
             director.validate(story, platform)
@@ -448,15 +464,19 @@ def _video_stages(
             control.check()
             checkpoints.save(dict(story=approved_story, gate_score=report["overall_score"], passed=True),
                              assets=(script_path, card))
-            film = Film(pack, draw)
-            gpu = yield film
-            shots, score = 0, None
-            reason = film.error or (gpu.reason if len(film.accepted) != len(film.actions) else "")
-            if not reason:
-                shots, score = film.result()
-            if shots != len(film.actions):
-                return _missing_motion(pack, root, reason, film.seconds, film.images)
-            pack.update(gpu_worker.metrics(film.seconds, shots=shots, score=score, reason=reason, images=film.images))
+            if demo:
+                yield None
+                pack.update(dict(gpu_worker.metrics(), render_backend=visual_sync.DEMO))
+            else:
+                film = Film(pack, draw)
+                gpu = yield film
+                shots, score = 0, None
+                reason = film.error or (gpu.reason if len(film.accepted) != len(film.actions) else "")
+                if not reason:
+                    shots, score = film.result()
+                if shots != len(film.actions):
+                    return _missing_motion(pack, root, reason, film.seconds, film.images)
+                pack.update(gpu_worker.metrics(film.seconds, shots=shots, score=score, reason=reason, images=film.images))
             yield
             # The lease has ended. Covers and demonstrations must not consume
             # time reserved for other accounts' mandatory actions.
@@ -469,9 +489,13 @@ def _video_stages(
                     or cover.is_symlink() or Path(poster["path"]).resolve() != cover):
                 return _stop(pack, "poster_rejected")
             stage = "backgrounds"
-            chosen = dict(film.frames)
+            chosen = {} if demo else dict(film.frames)
             other = [i for i in range(len(scenes)) if i not in chosen]
-            stills = _backgrounds(config, root, platform, topic, [scenes[i] for i in other])
+            if demo:
+                from .cinema_render import render_plates
+                stills = render_plates(root, scenes, platform, spec, recipe)
+            else:
+                stills = _backgrounds(config, root, platform, topic, [scenes[i] for i in other])
             chosen.update(zip(other, stills, strict=True))
             visuals = [chosen[i] for i in range(len(scenes))]
             if len({digest(p) for p in visuals}) != len(visuals):
@@ -490,7 +514,7 @@ def _video_stages(
         stage = "video_review"
         progress.emit("compose", state="rendered" if remotion_complete(movie) else "preview", platform=platform)
         progress.emit("video_review", state="started", platform=platform)
-        result = _finish_pack(pack, len(captions))
+        result = _finish_pack(pack, len(captions), config=config)
         progress.emit("video_review", state="local_passed" if result.get("gate_passed") else "rejected",
                       platform=platform)
         return result
@@ -505,7 +529,7 @@ def _video_stages(
         return _stop(pack, f"{stage}:{code}")
 
 
-def _finish_pack(pack, caption_count):
+def _finish_pack(pack, caption_count, *, config=None):
     """Run the same export and final review after initial rendering or mastering corrections."""
     if not remotion_complete(pack["video"]):
         return _stop(pack, "remotion_preview_only")
@@ -546,11 +570,19 @@ def _finish_pack(pack, caption_count):
     evidence = {k: pack[k] for k in ("platform", "voice", "renderer", "transitions", "visual_recipe",
                                      "bgm", "cinema", "body_visual",
                                      "probe", "scene_manifest", "evidence", "qc")}
+    if "retention" in pack:
+        from . import visual_sync
+        proof = visual_sync.audit(config, pack)
+        pack["visual_sync"] = proof
+        # The public pack's files list is for the UI. Bind validation to actual file digests.
+        pack["visual_inventory"] = inventory(root, Path(movie["path"]))
+        pack["qc"]["visual_verbal_sync"] = visual_sync.verified(platform, pack, initial=True)
+        evidence.update(visual_sync=proof, retention=pack["retention"], presenter=movie["presenter"])
     evidence.update(outro)
     evidence.update(gpu_worker.telemetry(pack))
     if pack.get("bible"):
         evidence.update(bible=pack["bible"], director_digest=pack["director_digest"])
-    evidence["files"] = inventory(root, Path(movie["path"]))
+    evidence["files"] = pack.get("visual_inventory") or inventory(root, Path(movie["path"]))
     evidence.update(poster_score=poster["score"], audio=movie["audio"], fallback_reason=movie["fallback_reason"])
     pack["evidence_path"] = str(atomic_write_text(root/"cinema_evidence.json",
                                                    json.dumps(evidence, ensure_ascii=False, indent=2)))

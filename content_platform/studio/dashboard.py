@@ -124,7 +124,7 @@ def _delivery_metrics(ledger: StudioLedger, items: list[dict]) -> None:
         item["metrics"]["score"] = metric_score(fields) if fields else None
 
 
-_RENDERERS = ("digital_24g_wan22", "digital_24g_t2i", "v42_fallback")
+_RENDERERS = ("digital_24g_wan22", "digital_24g_t2i", "v42_fallback", "remotion_demo")
 
 _GPU_REASONS = {
     "unknown_gpu_owner", "comfy_render_failed", "unsupported_comfy_version", "comfy_prompt_rejected",
@@ -239,6 +239,8 @@ def _gpu_24h(db):
     if not rows:
         return None
     counts = {name: sum(r["render_backend"] == name for r in rows) for name in _RENDERERS}
+    if not counts["remotion_demo"]:
+        counts.pop("remotion_demo")
     scores = [r["vlm_motion_score"] for r in rows if r["render_backend"] == "digital_24g_wan22"]
     summary = {"backend_counts": counts, "vlm_motion_score": min(scores) if scores and None not in scores else None}
     for key in ("gpu_images_count", "i2v_shots_count", "gpu_elapsed_s", "gpu_cost_cny"):

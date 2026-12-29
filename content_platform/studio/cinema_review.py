@@ -84,6 +84,26 @@ def probe_video(path):
                 loudness_lufs=loudness, true_peak_dbtp=peak, sha256=digest(path))
 
 
+def _action_sample(capture, scene, body):
+    """Sample the first coded frame showing native source mid-action, clear of fade handles."""
+    import cv2
+    from .cinema_render import FPS, _ACTION_FRAMES, _ACTION_TAIL
+
+    window = scene["motion_window"]
+    offset = window["start_frame"]
+    if (type(offset) is not int or offset < 0 or window["fps"] != FPS or window["frames"] != _ACTION_FRAMES
+            or window["tail_frame"] != offset + _ACTION_TAIL or offset + _ACTION_FRAMES > round(body * FPS)
+            or capture.get(cv2.CAP_PROP_FPS) != FPS):
+        raise ValueError("motion_sample_window")
+    frame_no = round(scene["start_s"] * FPS) + offset + _ACTION_TAIL // 2
+    if not capture.set(cv2.CAP_PROP_POS_FRAMES, frame_no):
+        raise ValueError("motion_sample_seek")
+    ok, sample = capture.read()
+    if not ok or capture.get(cv2.CAP_PROP_POS_FRAMES) != frame_no + 1:
+        raise ValueError("motion_sample_seek")
+    return sample
+
+
 def _motion(path, scenes, transitions):
     import cv2
 
@@ -106,6 +126,10 @@ def _motion(path, scenes, transitions):
                 crop = frame[round(h*.36):round(h*.63), round(w*.1):round(w*.9)]
                 crops.append(cv2.resize(crop, (240, 120), interpolation=cv2.INTER_AREA))
                 if len(crops) == 1:
+                    # Keep the historic delta probes intact. Only the board VLM sees
+                    # the exact action sample instead of a possibly stationary lead.
+                    if scene.get("board") and scene.get("i2v"):
+                        frame = _action_sample(capture, scene, body)
                     target = folder / f"shot_{i+1:02d}.png"
                     success, encoded = cv2.imencode(".png", frame)
                     if not success:
@@ -188,6 +212,47 @@ def _visible_tail(master, source, scene, account):
     return dict(source_frame=WAN_FRAMES-1, master_frame=index, mean_error=round(error, 3), visible=True)
 
 
+def _verified_board_track(scenes, shots, indices, draft, files, outro):
+    """Bind a board timeline to the same ordered, approved editable assets."""
+    from .cinema_render import FPS, OUTRO_SECONDS
+    try:
+        materials = draft["materials"]["videos"]
+        segments, = [track["segments"] for track in draft["tracks"] if track["type"] == "video"]
+        count = len(scenes) + int(outro)
+        if (draft["fps"] != FPS or len(shots) != len(scenes)
+                or not abs(draft["duration"] - scenes[-1]["end_s"] * 1e6) <= 1
+                or len(segments) != count or len(materials) != count
+                or len({m["id"] for m in materials}) != count):
+            return False
+        cursor = 0
+        for i, (media, segment) in enumerate(zip(materials, segments)):
+            if i == len(scenes):
+                end = draft["duration"]
+                sha = files["evidence/shot_outro.png"]
+            else:
+                end = round((scenes[i]["end_s"] - (OUTRO_SECONDS if outro and i == len(scenes)-1 else 0)) * 1e6)
+                sha = shots[i]["asset"]["sha256"]
+                if not abs(cursor - scenes[i]["start_s"] * 1e6) <= 1:
+                    return False
+            length = end - cursor
+            video = i in indices
+            ref = Path("assets") / f"scene_{i+1:02d}.{'mp4' if video else 'png'}"
+            if (not sha or length <= 0 or Path(media["path"]) != ref
+                    or files["jianying_draft/" + ref.as_posix()] != sha
+                    or media["type"] != ("video" if video else "photo")
+                    or segment["material_id"] != media["id"] or segment["speed"] != 1
+                    or segment["visible"] is not True or segment["reverse"] is not False
+                    or segment["clip"]["alpha"] != 1
+                    or segment["source_timerange"] != {"start": 0, "duration": length}
+                    or segment["target_timerange"] != {"start": cursor, "duration": length}
+                    or (not video and media["duration"] != length)):
+                return False
+            cursor = end
+        return cursor == draft["duration"]
+    except (AttributeError, TypeError, KeyError, IndexError, ValueError, OverflowError):
+        return False
+
+
 def _verify_action_clips(root, pack, record, draft):
     """Bind accepted sources, their contact sheets, and the edited JianYing assets to the master."""
     from .cinema_render import FPS, motion_seconds, motion_window
@@ -197,8 +262,19 @@ def _verify_action_clips(root, pack, record, draft):
     scenes = pack["scenes"]
     mode = pack.get("motion_mode", "acceptance")
     indices = motion_indices(platform, scenes, mode=mode)
+    from . import visual_sync
+    demo = record.get("render_backend") == visual_sync.DEMO
+    if demo or any("board" in s for s in scenes):
+        if not _verified_board_track(scenes, record["scene_manifest"]["scenes"], indices, draft,
+                                     record["files"], platform == "shipinhao"):
+            return False
+        if (record["files"] != pack["visual_inventory"] or record["presenter"] != pack["video"]["presenter"]
+                or not visual_sync.verified(platform, record) or not visual_sync.verified(platform, pack)
+                or record["visual_sync"] != pack["visual_sync"] or record["retention"] != pack["retention"]
+                or demo and not visual_sync.demo_metrics(platform, pack)):
+            return False
     if (record.get("motion_mode", "acceptance") != mode
-            or ("motion_mode" in pack and (not indices or len(indices) != pack.get("i2v_shots_count")))):
+            or ("motion_mode" in pack and ((not indices and not demo) or len(indices) != pack.get("i2v_shots_count")))):
         return False
     shots = record["scene_manifest"]["scenes"]
     materials = draft["materials"]["videos"]
@@ -206,9 +282,9 @@ def _verify_action_clips(root, pack, record, draft):
     if ({i for i, shot in enumerate(shots) if shot["motion"].get("clips")} != indices
             or {i for i, m in enumerate(materials) if m["type"] == "video"} != indices):
         return False
-    if not indices:
-        return True
     expected = len(scenes) + int(platform == "shipinhao")
+    if not indices:
+        return not demo or (len(segments) == len(materials) == expected and len(shots) == len(scenes))
     if (len(shots) != len(scenes) or len(segments) != expected or len(materials) != expected
             or draft["fps"] != FPS or abs(draft["duration"] - scenes[-1]["end_s"] * 1e6) > 1):
         return False
@@ -519,7 +595,8 @@ def final_video_check(config, pack):
         if (spoken != pack["script"] or spoken not in script or
                 "".join(spoken.split()) != "".join("".join(c["text"] for c in cues).split())):
             failures.append("script_caption_mismatch")
-        if record["voice"] != spec["voice"] or pack["tts"]["voice"] != spec["voice"]:
+        from .voice import verified_take
+        if not verified_take(config, spec, pack, record):
             failures.append("voice_mismatch")
         if spec["language"] == "en":
             if CJK.search(script + srt):

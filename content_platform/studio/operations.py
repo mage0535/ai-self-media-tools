@@ -148,7 +148,9 @@ def video_delivery(config, ledger, *, topic, platform="douyin_pet", sync_onedriv
 
 def _deliver_video(config, ledger, pack, topic, platform, sync_onedrive, *, _defer_send=False, _motion_mode="acceptance"):
     from .motion_review import required_shots
+    from .visual_sync import demo_metrics, verified
     if (pack.get("ok")
+            and not (demo_metrics(platform, pack) and pack["motion_mode"] == _motion_mode and verified(platform, pack))
             and (pack.get("render_backend") != "digital_24g_wan22"
                  or type(pack.get("i2v_shots_count")) is not int or pack["i2v_shots_count"] != required_shots(platform, _motion_mode)
                  or pack.get("motion_mode", "acceptance") != _motion_mode
@@ -206,6 +208,7 @@ def _deliver_video(config, ledger, pack, topic, platform, sync_onedrive, *, _def
                             visual_recipe=pack["visual_recipe"],
                             checks={**pack["qc"], **gpu_worker.telemetry(pack), "cover_score": pack["poster"]["score"],
                                     "fallback_reason": pack["video"]["fallback_reason"],
+                                    "retention": pack.get("retention"),
                                     "evidence_sha256": pack["evidence_sha256"],
                                     **{key: pack[key] for key in ("outro_qr_embedded", "outro_qr_size",
                                                                   "outro_duration_s", "outro_evidence") if key in pack},
@@ -357,7 +360,8 @@ def _prepare_account(config, ledger, slot, strategy, *, deferred, use_llm, exter
 
 def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evidence_urls=(), topic_version="",
                  mode=None, resume_from=None, accounts=None, plan_digest=None, account_overrides=None,
-                 production_part=None, plan_date=None, schedule_id=None) -> dict:
+                 production_part=None, plan_date=None, schedule_id=None,
+                 schedule_due=None, schedule_timezone=None) -> dict:
     from . import nightly
     if scope not in ("today", "all"):
         raise ValueError("unknown scope")
@@ -391,7 +395,8 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
         if plan_digest:
             if production_part:
                 confirmed = nightly.snapshot(ledger, schedule_id, control.workflow_id(), production_part,
-                                             plan_date, scope, plan_digest, account_overrides)
+                                             plan_date, scope, plan_digest, account_overrides,
+                                             schedule_due, schedule_timezone)
             else:
                 confirmed, _ = topic_selection.selection(config, strategy, scope, started_on)
             slots = confirmed

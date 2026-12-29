@@ -50,6 +50,10 @@ def _karaoke(phrase, start, end, offsets, offset, speech_start, english):
     """Retain punctuation and line breaks. Use word marks when aligned, then interpolate within gaps."""
     pattern = r"[a-zA-Z0-9]+(?:['’\-][a-zA-Z0-9]+)*" if english else r"[a-zA-Z0-9]+|[\u3400-\u9fff]{1,2}"
     spans = list(re.finditer(pattern, phrase))
+    if offsets and not english:
+        # Split CJK groups on real word starts, even when the boundary is
+        # inside a fixed-width pair. Punctuation still belongs to the phrase.
+        spans = list(re.finditer(r"[a-zA-Z0-9]+|[\u3400-\u9fff]", phrase))
     if not spans:
         return [dict(leading="", word=phrase, tail="", start=start)]
     tokens, anchors = [], {0: start, len(spans): end}
@@ -66,11 +70,61 @@ def _karaoke(phrase, start, end, offsets, offset, speech_start, english):
     for a, b in zip(markers, markers[1:]):
         for i in range(a, b):
             tokens[i]["start"] = anchors[a] + (anchors[b] - anchors[a]) * (i - a) / (b - a)
+    if offsets and not english:
+        # Keep each timed Chinese word highlighted as one unit, without
+        # combining across punctuation or a wrapped subtitle line.
+        groups = []
+        for i, current in enumerate(tokens):
+            if i not in anchors and not groups[-1]["tail"]:
+                groups[-1]["word"] += current["word"]
+                groups[-1]["tail"] = current["tail"]
+            else:
+                groups.append(current)
+        return groups
     return tokens
+
+
+def _beats(tokens, end):
+    """Split long captions at word boundaries, preferring balanced phrase lengths."""
+    first = tokens[0]["start"]
+    if end - first > 3.5 and len(tokens) > 1:
+        mid = (first + end) / 2
+        def distance(i):
+            punctuation = tokens[i-1]["tail"].strip()
+            return abs(tokens[i]["start"] - mid) - (.35 if punctuation else 0)
+        split = min(range(1, len(tokens)), key=distance)
+        yield from _beats(tokens[:split], tokens[split]["start"])
+        yield from _beats(tokens[split:], end)
+        return
+    text = "".join(t["leading"] + t["word"] + t["tail"] for t in tokens).strip()
+    yield dict(text=text, start=first, end=end, tokens=tokens)
 
 
 def split_caption(text: str, english: bool, wide: bool) -> list[str]:
     """Caption changes follow phrases and whole words, with at most two lines per beat."""
+    if not english:
+        # Prefer real punctuation to character counts. Never wrap across a sentence boundary.
+        phrases = re.findall(r"[^，。！？；：,!?;:]+[，。！？；：,!?;:]*", text)
+        if phrases and "".join(phrases) == text:
+            lines = []
+            for raw in phrases:
+                part = raw.strip()
+                if not part:
+                    continue
+                if lines and len(lines[-1]) <= 4 and len(lines[-1]+part) <= 12 and lines[-1][-1] not in "。！？!?":
+                    lines[-1] += part
+                elif len(part) <= (21 if wide else 12):
+                    lines.append(part)
+                else:
+                    mid = len(part)//2
+                    options = [j for j in range(4, len(part)-3) if part[j:j+1] in "让再把从和用按给在或最去到还那你" or part[j-1] in "、的"]
+                    cut = min(options, key=lambda j: abs(mid-j), default=mid)
+                    if max(cut,len(part)-cut) > 12:
+                        break
+                    lines.append(part[:cut]+"\n"+part[cut:])
+            else:
+                if lines:
+                    return lines
     units = text.split() if english else re.findall(r"[a-zA-Z0-9_]+|[^\s]", text)
     limit = 20 if english else (21 if wide else 11)
     lines, line = [], ""
@@ -159,17 +213,27 @@ def timeline(spec, scenes, voice_cues, platform, *, recipe=None):
             if word:
                 offsets[n] = t / speed
                 n += len(word)
+        scene["speech_timing"] = dict(engine=scene.get("voice_engine"), pause_cut_ms=cue.get("pause_cut_ms", 0),
+                                      alignment="word" if words and aligned else "phrase",
+                                      word_marks=len(offsets) if aligned else 0)
+        # A wrapped line may divide a word. Interpolate only between the
+        # nearest observed boundaries rather than across the whole sentence.
+        boundaries = {**offsets, 0: 0, sum(weights): length} if aligned else {0: 0, sum(weights): length}
         prev = start
         for j, phrase in enumerate(phrases):
             count = sum(weights[:j+1])
-            estimate = start + length * count / sum(weights)
-            until = start + offsets[count] if aligned and count in offsets else estimate
+            if count in boundaries:
+                until = start + boundaries[count]
+            else:
+                a = max(n for n in boundaries if n < count)
+                b = min(n for n in boundaries if n > count)
+                until = start + boundaries[a] + (boundaries[b] - boundaries[a]) * (count - a) / (b - a)
             if j == len(phrases) - 1:
                 until = stop
             if until <= prev or until > stop + 0.001:
                 raise ValueError("invalid_caption_boundaries")
             tokens = _karaoke(phrase, prev, until, offsets if aligned else {}, count-weights[j], start, english)
-            captions.append({"text": phrase, "start": prev, "end": until, "tokens": tokens})
+            captions.extend(_beats(tokens, until))
             prev = until
         cursor = end
     return captions
@@ -234,6 +298,29 @@ Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
     atomic_write_text(root/"captions.srt", "\n".join(srt))
 
 
+def render_plates(root, scenes, platform, spec, recipe):
+    """Render editable, narration-specific source plates in one short local pass."""
+    from .visual_sync import DEMO
+    folder = root / "frames"
+    folder.mkdir(exist_ok=True)
+    outputs = []
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        scratch = Path(tmp)
+        result, reason = _overlay(scratch, dict(plates=True, width=spec["width"], height=spec["height"],
+                                                frames=len(scenes), scenes=scenes, account=platform,
+                                                english=spec["language"] == "en", recipe=recipe))
+        if not result:
+            raise ValueError(reason)
+        for scene, source in zip(scenes, sorted(result.parent.glob("*.png")), strict=True):
+            dest = folder / f"scene_{scene['scene']:02d}.png"
+            if dest.is_symlink() or folder.is_symlink():
+                raise ValueError("unsafe_plate")
+            shutil.copyfile(source, dest)
+            scene["source"] = DEMO
+            outputs.append(dest)
+    return outputs
+
+
 def _overlay(scratch, data):
     package = Path(os.getenv("STUDIO_REMOTION_DIR") or Path(__file__).resolve().parents[2] / "remotion_studio")
     cli = package / "node_modules/.bin/remotion"
@@ -252,7 +339,13 @@ def _overlay(scratch, data):
             return None, "remotion_incomplete"
         from PIL import Image
         with Image.open(sorted(dest.glob("*.png"))[data["frames"] // 3]) as check:
-            if check.size != (data["width"], data["height"]) or "A" not in check.getbands() or check.getextrema()[3] != (0, 255):
+            if check.size != (data["width"], data["height"]):
+                return None, "overlay_size_invalid"
+            if data.get("plates"):
+                from PIL import ImageStat
+                if max(ImageStat.Stat(check.convert("RGB")).stddev) < 12:
+                    return None, "empty_background"
+            elif "A" not in check.getbands() or check.getextrema()[3] != (0, 255):
                 return None, "overlay_alpha_invalid"
         return dest / "*.png", ""
     except (OSError, subprocess.SubprocessError):
@@ -304,6 +397,9 @@ def _mix(scenes, speech, music, scratch):
     total = round(scenes[-1]["end_s"] * 44100)
     fade_out = scenes[-1].get("outro_duration_s", .85)
     args.extend(["-threads", "1", "-stream_loop", "-1", "-i", str(music)])
+    from .voice import transition_track
+    ui = transition_track(scenes, scratch / "ui.wav", total)
+    args.extend(["-threads", "1", "-i", str(scratch / "ui.wav")])
     voices = "".join(f"[voice{i}]" for i in range(n))
     filters += [
         f"{voices}concat=n={n}:v=0:a=1,loudnorm=I=-16:TP=-2:LRA=9,aresample=44100,"
@@ -313,7 +409,7 @@ def _mix(scenes, speech, music, scratch):
         f"afade=t=out:st={total/44100-fade_out:.4f}:d={fade_out},asetpts=N/SR/TB[bed]",
         "[bed][key]sidechaincompress=threshold=0.022:ratio=7:attack=10:release=350:link=maximum,"
         "asplit=2[ducked][music_check]",
-        "[voice][ducked]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=9,"
+        f"[voice][ducked][{n+1}:a]amix=inputs=3:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=9,"
         f"aresample=44100,apad,atrim=end_sample={total},asetpts=N/SR/TB[mix]",
     ]
     args += ["-filter_complex_threads", "2", "-filter_complex", ";".join(filters)]
@@ -339,6 +435,8 @@ def _mix(scenes, speech, music, scratch):
         raise ValueError("inaudible_stem")
     levels["mastering"] = master_mix(scratch / "mix.wav")
     levels["sidechaincompress"] = True
+    levels["ui_sfx"] = ui
+    levels["speech"] = [s.get("speech_timing", {}) for s in scenes]
     return levels
 
 
@@ -530,12 +628,14 @@ def _picture(inputs, scenes, transitions, data, enhanced, root, scratch, target)
         prev = f"m{i}"
     n = len(inputs)
     args += ["-i", str(scratch / "mix.wav")]
-    filters.append(f"[{prev}]{_GRADES[data['account']]}[base]")
+    grade = "null" if all(s.get("board", {}).get("route") == "remotion_demo" for s in scenes) else _GRADES[data["account"]]
+    filters.append(f"[{prev}]{grade}[base]")
     prev = "base"
     if enhanced:
         args.extend(["-threads", "1", "-framerate", "12", "-pattern_type", "glob", "-i", str(enhanced)])
         filters.append(f"[base][{n+1}:v]overlay=eof_action=repeat[enhanced]")
-        prev = "enhanced"
+        from .presenter import composite
+        prev = composite(args, filters, data, scratch, n+2, "enhanced")
     filters.append(f"[{prev}]ass=overlay.ass,format=yuv420p[final]")
     args += ["-filter_complex_threads", "3", "-filter_complex", ";".join(filters),
              "-map", "[final]", "-map", f"{n}:a", "-c:v", "libx264", "-threads:v", "4",
@@ -575,11 +675,23 @@ def render(root, spec, account, scenes, inputs, speech, music, cues, *, recipe=N
     with tempfile.TemporaryDirectory(dir=root) as tmp:
         scratch = Path(tmp)
         audio = _mix(scenes, speech, music, scratch)
+        from . import presenter
+        presentation = presenter.prepare(data, scratch, FPS)
         overlay, reason = _overlay(scratch, data)
         if overlay and outro:
             _seal_outro(overlay, outro, qr_file)
         write_subtitles(root, data, bool(overlay))
-        rendered = _picture(inputs, scenes, transitions, data, overlay, root, scratch, dest)
+        rendered = False
+        if data.get("presenter") and overlay:
+            try:
+                rendered = _picture(inputs, scenes, transitions, data, overlay, root, scratch, dest)
+            except subprocess.TimeoutExpired:
+                pass
+            if not rendered:
+                data.pop("presenter")
+                presentation = dict(state="composition_failed")
+        if not rendered:
+            rendered = _picture(inputs, scenes, transitions, data, overlay, root, scratch, dest)
         if not rendered and overlay:
             overlay, reason = None, "overlay_composition_failed"
             write_subtitles(root, data, False)
@@ -589,6 +701,7 @@ def render(root, spec, account, scenes, inputs, speech, music, cues, *, recipe=N
         shutil.copyfile(scratch / "mix.wav", root / "mix.wav")
     return {"path": str(dest), "width": spec["width"], "height": spec["height"], "duration_s": scenes[-1]["end_s"],
             "rendered": True, "burned_subtitles": True, "fps": FPS, "transitions": transitions, "audio": audio,
+            "presenter": presentation if overlay else dict(state="renderer_unavailable"),
             "visual_recipe": recipe if overlay else None,
             "outro": outro if overlay else None,
             "renderer": "remotion+ffmpeg" if overlay else "ffmpeg_enhanced",

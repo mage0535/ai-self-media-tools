@@ -244,6 +244,9 @@ def _latest(db) -> dict | None:
 
 
 def _store(config: StudioConfig, ledger: StudioLedger, plan: dict, *, expected: int, automatic: bool) -> dict:
+    from . import retention
+
+    plan.setdefault("pre_analysis_report", {})["creative_pools"] = retention.report(config)
     # The DB serializes writers across CLI and HTTP; no LLM/network calls inside the transaction.
     _validate_editorial(plan, EnterprisePIIGate(config.pii_blocklist_file))
     with ledger._tx() as db:

@@ -55,7 +55,7 @@ class Cinema506(TestCase):
         broken["scenes"][1]["narration"] = ["一段", "二段"]
         story = self.run_plan(account, broken, good)
         observed = {i["field"]: i for i in story["storyboard_issues"]}
-        self.assertEqual(observed["scenes[0].narration"]["shape"], dict(type="str", fragments=0, expected=3))
+        self.assertEqual(observed["scenes[0].narration"]["shape"], dict(type="str", anchor_missing=True))
         self.assertEqual(observed["scenes[1].narration"]["shape"], dict(type="list", fragments=2, expected=3))
         self.assertIn("length_466_exceeds_360", observed["scenes[0].prompt"]["error"])
         correction = self.complete.call_args.kwargs
@@ -328,7 +328,7 @@ class Cinema506(TestCase):
                 self.assertEqual([e.field for e in errors], [f"scenes[{i}].narration" for i in opened])
                 prompt = script._speech_feedback(budget, errors, script._supplements(data, budget, errors))
                 for i in opened:
-                    self.assertIn(f"scenes[{i}]已有{counts[i]}字，三段合计建议", prompt)
+                    self.assertIn(f"scenes[{i}]已有{counts[i]}字，口播全文建议", prompt)
                 for boundary in script._bounds(target):
                     self.assertEqual(script._pace_issues(dict(budget, actual=boundary)), [])
 
@@ -338,7 +338,8 @@ class Cinema506(TestCase):
             lead = ["晚餐怎么搭？", "查看", "问 AI", "搭配", "还缺什么？"][i]
             spoken = [lead, "食材", "。"]
             current = script._speech_budget({"scenes": [dict(narration=spoken)] * 5}, False, 150)
-            spoken[-1] = "菜" * (count - current["counts"][0]) + "。"
+            # Keep lines distinct so this pacing fixture does not also trip the repetition gate.
+            spoken[-1] = "菜汤鱼盐面"[i] * (count - current["counts"][0]) + "。"
             row["narration"] = spoken
         extra = {"scenes": [dict(supplemental_sentence=ch * size + "。")
                             for ch, size in zip("甲乙丙丁戊", [15, 16, 17, 17, 16], strict=True)]}

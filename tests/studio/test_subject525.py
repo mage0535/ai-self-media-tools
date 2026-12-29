@@ -42,7 +42,15 @@ class Subjects(TestCase):
                 checked = cinema_script.revalidate(cfg, platform, topic, spec, story)
                 for mode in ("daily", "acceptance"):
                     prepared = director.for_render(checked, platform, mode)
-                    self.assertEqual(sum(s["i2v"] for s in prepared["scenes"]), 1 if mode == "daily" else 2)
+                    expected = 1 if mode == "daily" else 2
+                    self.assertEqual(sum(s["i2v"] for s in prepared["scenes"]),
+                                     expected if platform == "douyin_pet" else 0)
+                    self.assertTrue(all(s["board"]["speech"] == s["narration"] for s in prepared["scenes"]))
+                    legacy = deepcopy(checked)
+                    legacy.pop("retention")
+                    legacy["director_digest"] = director._digest(legacy, platform)
+                    old = director.for_render(legacy, platform, mode)
+                    self.assertEqual(sum(s["i2v"] for s in old["scenes"]), expected)
                 first = prepared["scenes"][0]
                 self.assertIn("turns the head", first["action"])
                 self.assertIn("Frame 24:", first["motion_prompt"])
@@ -94,8 +102,17 @@ class Subjects(TestCase):
             story = cinema_script.plan(None, name, ACCOUNT_SEEDS[name][0], get_playbook(name), False, {})
             result = director.for_render(story, name, "acceptance")
             actual = [s["motion"]["prop_id"] for s in result["scenes"] if s["i2v"]]
-            self.assertEqual(actual, ["pet" if name == "douyin_pet" else "person"] * 2)
+            subject = "pet" if name == "douyin_pet" else "person"
+            animated = name == "douyin_pet" or (
+                name == "kuaishou" and story["retention"]["archetype"] in {"postmortem", "reversal"})
+            self.assertEqual(actual, [subject] * 2 if animated else [])
             self.assertNotIn("motion", story["scenes"][0])
+            legacy = deepcopy(story)
+            legacy.pop("retention")
+            legacy["director_digest"] = director._digest(legacy, name)
+            prepared = director.for_render(legacy, name, "acceptance")
+            retained = [s["motion"]["prop_id"] for s in prepared["scenes"] if s["i2v"]]
+            self.assertEqual(retained, [subject] * 2)
 
     def test_auto_repair_replaces_old_handling_before_gpu(self):
         plan = subject_plan("douyin_ai")

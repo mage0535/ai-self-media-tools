@@ -1,10 +1,28 @@
-# AI Self-Media Tools · Studio v2 → v5.2.7 Continuous Development & Handover Guide (English)
+# AI Self-Media Tools · Studio v2 → v5.3.0 Continuous Development & Handover Guide (English)
 
 [中文版本](CONTINUOUS_DEVELOPMENT_STUDIO.zh.md) · [Documentation Index](index.md) · [Legacy Dev Log (v1.x)](CONTINUOUS_DEVELOPMENT.md) · [Main README](../README.en.md)
 
+## 5.3.0 Match each scene to its spoken line before allocating compute
+
+Knowledge videos use Remotion to show steps, prompts, comparisons and sources. Keep `headline` for the screen, `narration` for complete punctuated speech and `anchor` for an exact phrase from that speech. Use only narration for voice and SRT. Name a consequence, contrast or missing detail in the first three seconds. Reject pasted titles, redundant passages, generic introductions and empty sign-offs. Both the picture and the explanation must advance within 3.5 seconds.
+
+Run `studio_strategy` with `action=recommend` and inspect `pre_analysis_report.creative_pools`. Each account draws from six narrative structures and eight opening angles. Exclude its latest verified structure within 14 days. Only recent measured views linked to that account's work affect hook weights. Start with equal weights when data is missing. Check `retention` in the checkpoint and delivery evidence.
+
+Edge-TTS is the default. Check pause trimming, word or phrase highlighting, transition sounds and a final mix targeting −14 LUFS. Expressive voices and presenters require separate authorization and working adapters. Busy, unconfigured or timed-out presenters leave the demonstration intact. Use the [voice and presenter integration guide (Chinese)](STUDIO_VOICE_BRIDGE.zh.md) to check the actual engine and presenter state. Report simulations separately from live evidence.
+
+### Migration and acceptance from 5.2.7
+
+1. `cinema_script.py` accepts legacy three-part narration. New scripts start with the complete spoken line and extract a verbatim anchor. Correct only failed fields and preserve approved scenes. Inspect `pasted_label`, `empty_hook`, `empty_filler` and `repeated_sentence` under `retention_required`. Check the original digest and fields before recompiling an old checkpoint.
+2. `retention.py` reads verified archives by account. Compare `qc.retention` with the `recent_archetypes`, `measured_works` and `hook_weights` in `creative_pools`. Prefer less-used structures within 14 days and reject consecutive reuse. Apply bounded log weighting to recent views joined by account and work ID within 30 days. These are creative preferences. Audience retention still requires actual observations. For older weekly snapshots, use `recommend` for live advice until the next authorized review.
+3. Compare the two versions on one topic, such as tracing a report cited by AI. Check every line against `script.md`, `captions.srt`, the soundtrack and the visible demonstration. Time the first question, copy the complete prompt and compare source wording with the conclusion. Inspect `visual_sync` in `cinema_evidence.json` against master frames, scores, legibility and new information in each scene. Reject unseen, irrelevant or below-0.72 visuals. Verify the downloaded package independently. One master cannot establish an improvement in audience retention.
+4. New schedules bind `schedule_due` in whole Unix seconds aligned to the minute and `schedule_timezone` across both phases. Changing a time zone cannot replay claimed work. Accept local times from 18:00 through 05:55. Reject skipped and ambiguous times during daylight saving transitions. Older entries without these fields keep their existing window. Test defaults, custom times, explicit Beijing time, cancellation, busy deferral, expiry and duplicate claims offline.
+5. Never submit a production job to probe presenter availability. Verify the voice adapter, presenter and final delivery separately. Read `presenter.state` before claiming presenter use. Reconcile the generation lock, lease and power state. Record legitimate avatar takeover as `shared_reused` and leave that session running.
+
+### Requirements for native Wan shots
+
 Use eye-level framing and specify the subject, starting pose, single action and final pose. Extreme viewpoints fail before rendering. For a rejected pose, check `pose_reason` in the frame receipt. Each redraw uses different guidance while the review brief stays fixed. Verify distinct `prompt_sha256` values and one `brief_sha256` across takes.
 
-For new production, set `motion.prop_id` to `person` or `pet`. Prefer a natural head turn from a side view toward the camera, ending in a steady gaze. Each shot needs one clear action. Hand and object displacement are unnecessary. Do not reuse legacy directions to push or lift props. Narration explains the topic. Remotion adds charts, text and software interfaces.
+For new production, set `motion.prop_id` to `person` or `pet`. Specify the subject, the emotion behind the spoken problem and a visible cause in the setting. Reject unrelated head turns. Each shot needs one clear action. Hand and object displacement are unnecessary. Do not reuse legacy directions to push or lift props. Narration explains the topic. Remotion adds charts, text and software interfaces.
 
 Each native Wan shot spans 49 frames at 16 fps (3.0625 seconds). Verify the starting pose at frame 0. Only `person` and `pet` shots allow a natural ease-out. Shoulders may follow the movement. By frame 24, the subject must show clear progress toward the target or have nearly reached it. Legacy object shots still require a distinct intermediate position at frame 24. Frame 48 must show a stable final pose. Also sample nine frames at six-frame intervals from frame 0. Check that the transition leaves the final action frame visible in the master. Reject movement in the wrong direction, reversal, flicker, deformation, drift or camera motion over a static subject. Three samples cannot rule out a reversal between frames. Anatomy, action and continuity must each score at least 8.5. Every Boolean check must pass.
 
@@ -14,7 +32,7 @@ When a daily batch has just one motion shot and it is a human head turn, allow o
 
 Count the entire power window. Set aside the time from lease release to confirmed shutdown. Within the lease, reserve teardown once at 20% of the lease duration or 60 seconds, whichever is smaller. Admission, inference, review and the cutoff thread share that work deadline. Confirm shutdown separately from lease release.
 
-## 5.2.7 Topic confirmation
+## 5.3.0 Topic confirmation
 
 1. In the owner's private Magic chat, “开始全平台自媒体” or “开始今日自媒体” requests a read-only list via `studio_strategy` with `action=preview`. Check each account, proposed topic, tier, source and alternative. Unranked calendar items stay unranked. This step creates no job, GPU lease or draft.
 2. Reply “确认开始制作” to accept the list or “把公众号和知乎换成选题 #8，其余确认开始制作” to change only the two named accounts. Substitutions require a currently approved revision, verified official sources and separate production authorization. Reject missing evidence, expired authorization, unscheduled targets and pet overrides without silently reverting to the original topics.
@@ -24,19 +42,22 @@ Count the entire power window. Set aside the time from lease release to confirme
 ### Immediate and overnight production
 
 - **Start now.** In the owner's direct Magic chat, reply “确认开始制作”, “好的，确认开始制作”, “可以，开始制作” or “立即开始制作”. One reply can assign different approved topics, for example “把公众号和知乎换成选题 #8，掘金换成选题 #9，其余确认开始制作”. Verify the revision, official sources and production authorization for each. Reject duplicate account assignments, pet overrides, negations, group messages, forwards and quotes.
-- **Schedule video.** For a daily plan, reply “确认今晚制作” or “把公众号和知乎换成选题 #8，其余确认今晚制作”. Process the articles and Xiaohongshu package immediately without waking the GPU. The durable `scheduled_for_nightly` queue retains the confirmed date and selection. Admit one video batch between 02:00 and 02:14 Beijing time the next day, only when the avatar service and workflow queue are idle. Never start a missed batch during the day. Keep strict acceptance in one batch.
-- **Cancel and reconcile.** “取消今晚排单” withdraws unclaimed video work only. Explicitly cancel a running job by its workflow ID and retain existing drafts and receipts. At 08:30 Beijing time the next day, or when work finishes if later, check the summary for draft links, OneDrive paths, shot scores, power and cost. Leave open billing windows unconfirmed. Deliver only drafts and manual packages. Never publish automatically.
+- **Schedule video.** Reply “确认今晚制作” for the default 00:10 in `America/Los_Angeles`, “确认今晚 00:30 制作” for a custom local time, or “确认北京时间 00:10 制作” for `Asia/Shanghai`. Private settings `nightly_timezone` and `nightly_time` control defaults. Confirm the date, zone and time. Keep the Beijing editorial date. Process articles and Xiaohongshu first and queue videos as `scheduled_for_nightly`. Keep strict acceptance in one batch.
+- **Admission.** Poll every five minutes. An empty or not-yet-due queue never wakes the GPU. The latest slot is 05:55 local time. Reject 05:56–05:59 because the next poll falls outside the window. Claim due work within 15 minutes and before 06:00 local time, only when the avatar service and workflow queue are idle. If preparation crosses 06:00, block new GPU starts and let running inference finish. If busy, wait for the next poll. Never replay a missed window during the day.
+- **Cancel and reconcile.** “取消今晚排单” withdraws unclaimed video work only. Explicitly cancel a running job by its workflow ID and retain existing drafts and receipts. At 08:30 in the selected zone, or when work finishes if later, check the summary for draft links, OneDrive paths, shot scores, power and cost. Leave open billing windows unconfirmed. Deliver only drafts and manual packages. Never publish automatically.
 
-### 5.2.7 video and topic checks
+### 5.3.0 video and topic checks
 
-| Mode | Required Wan shots per video | Total with all seven accounts |
+| Account or narrative | Daily `daily` | Strict `acceptance` |
 | --- | --- | --- |
-| Daily `daily` | Six accounts use one opening shot and four Remotion animations. Bilibili uses the opening and penultimate scenes | 8 shots |
-| Strict `acceptance` | Opening and penultimate scenes for every account | 14 shots |
+| Douyin AI, Bilibili, WeChat Channels, YouTube Shorts, TikTok and non-story Kuaishou | `remotion_demo` with zero Wan shots | Same route with scene-by-scene visual and pacing checks |
+| Douyin Pet and Kuaishou `postmortem` or `reversal` | One opening Wan shot | Opening and penultimate Wan shots |
+
+Verify the creative choice, actual backend and `visual_verbal_sync`. Each demonstration needs frames from the master, corresponding speech, components and beat evidence. Require `i2v_shots_count=0` and leave motion scores unset. Reserve `digital_24g_wan22` for real Wan footage. Both routes require full final review and verified manual packages.
 
 Reserve Z-Image and Wan 2.2 for natural movement by a person or pet. Use Remotion vector animation for bar charts, sorting, comparisons and office interfaces. On `vector_layer_only`, move the data display into the animation layer and recheck the physical scene. Never substitute a blank chart card or count animation as Wan footage.
 
-A batch uses one exclusive lease. In each phase, up to eight planned shots run in one round. Larger plans use two rounds. The entire batch shares four motion redraws and a hard limit of 2,700 seconds. Inference can overlap visual review of a previous shot. Require all evidence before delivery. After an explicit cloud rejection, wait five seconds and recheck. Retry the start only once if power is still off and no competing owner exists. Never retry an uncertain outcome, conflicting state or single-start acceptance run.
+A batch with Wan shots uses one exclusive lease. In each phase, up to eight planned shots run in one round. Larger plans use two rounds. The entire batch shares four motion redraws and a hard limit of 2,700 seconds. Inference can overlap visual review of a previous shot. Require all evidence before delivery. After an explicit cloud rejection, wait five seconds and recheck. Retry the start only once if power is still off and no competing owner exists. Never retry an uncertain outcome, conflicting state or single-start acceptance run.
 
 For each public source, distinguish topical matches (`matched`), items with qualifying evidence of momentum (`heat_qualified`) and actual pool entries (`selected`). Use RSS items with no verifiable engagement only as research leads. Report missing metrics, zero matches and pool shortfalls separately.
 
@@ -96,7 +117,7 @@ Record the two runs separately. Neither counts as `single_11` or `resumed_11`. I
 
 - Open with one concrete question, problem or benefit. Count 4–28 units, one per Chinese character or contiguous alphanumeric group. The normalized sentence may contain up to 30 characters including spaces and punctuation. Accept Chinese commas, list separators and colons. Give the writer measured lengths and specific repair reasons. Preserve approved copy and recheck the whole draft. Only the exact old lead instruction is eligible for 5.0.5 source digest compatibility. Repeat all source and quality checks.
 - Normalize heading indentation and full-width spaces outside code blocks. Require an executable example for Juejin. Check Zhihu tables for headers, column separators and at least two data rows. Outer pipes are optional. Privacy, authenticity, sources and AI disclosure remain independent gates.
-- Count joined narration only. When the total is outside its limits, reopen the outlying scenes and recheck the full script after correction. Scene three must name AI in the spoken line for non-pet accounts. Keep the pet channel separate with its safety guidance.
+- Count the complete spoken line once, excluding the headline and the separate anchor. When the total is outside its limits, reopen the outlying scenes and recheck the full script after correction. Scene three must name AI in the spoken line for non-pet accounts. Keep the pet channel separate with its safety guidance.
 - Describe what the frame should show. Normalize camera notation, curly quotes and full-width punctuation. Use the same subject, action and poses in the first frame and motion brief. Keep blocking contradictory poses, extra actions, visible text, watermarks, identity changes, control characters and links. Model settings, the 8.5 minimum for each three-frame review criterion, code checks and pixel checks stay unchanged.
 
 ## Production control and recovery
@@ -108,7 +129,7 @@ Record the two runs separately. Neither counts as `single_11` or `resumed_11`. I
 - A new request needs a new originating message ID. The four chat commands take no recovery parameters. Authorized Studio MCP recovery uses `resume_from` with `scope=all`, the original mode and the same sources. For daily recovery, list only undelivered `accounts` with no external writes started. Never resume a strict run in daily mode. Revalidate the strategy, approvals, asset digests and gates. Recreate temporary narration without restoring in-flight inference.
 - Distinguish lease release from shutdown, shared reuse and unconfirmed cleanup. Attribute shared usage only to the observed lease interval. Correct only failed script fields and recheck the complete script. Unsupported first-person experiences remain blocked.
 
-## Studio 5.2.7 production entry and receipts
+## Studio 5.3.0 production entry and receipts
 
 1. Only the host may submit `studio_run_workflow` once per batch after explicit confirmation. Supply the reviewed scope, mode, plan digest and `use_llm=true`. A direct MCP call with `scope=all` still defaults to strict acceptance when `mode` is omitted. Research and internal previews do not authorize production. Limit delivery to three draft inboxes with readback and eight manual packages. Never auto-publish.
 2. Bind `client_request_id` to the confirmation message and use the returned 32-character `workflow_id` for `studio_job_status`. Recover a lost receipt by request ID. Use `active=true` or `recent=true` for read-only discovery. Never guess the newest job or resubmit on timeout. Stable IDs survive the ten-minute equivalence window. A 12-character `content_id` identifies a work, and `external_id` identifies a platform draft. Legacy `job_id` depends on context. Check `ok` and `error` for business errors such as `code=-32004`.
@@ -124,7 +145,7 @@ Accept only current, account-specific Studio receipts and gate evidence. Never s
 - Use the scheduled workflow for daily production. An external topic for `studio_generate_bundle` requires `topic_version` and `evidence_urls`. The `generate` command accepts `--topic-version` and repeated `--url` arguments. Compare current sources and review evidence before reusing any archive.
 - Require four inference steps and the shot count specified for the account and mode. Six-step experiments are offline only. Check music before mixing, review the actual handoff text and media, and bind each upload to its final review evidence.
 
-> The following sections preserve historical implementations and acceptance procedures. Use the 5.2.7 rules above for current shot counts, admission, review and confirmation.
+> The following sections preserve historical implementations and acceptance procedures. Use the 5.3.0 rules above for current shot counts, admission, review and confirmation.
 
 ## 5.0.3 historical notes
 

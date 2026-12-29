@@ -188,7 +188,7 @@ function trigger(action){
  controls('确认执行',async()=>{await api('jobs',{action});modal.close();await load('audit')}))
 }
 
-const gpuBackends={digital_24g_wan22:'Wan 2.2 动态',digital_24g_t2i:'GPU 生图',v42_fallback:'4.2 备用渲染'};
+const gpuBackends={remotion_demo:'内容演示',digital_24g_wan22:'Wan 2.2 动态',digital_24g_t2i:'GPU 生图',v42_fallback:'4.2 备用渲染'};
 const gpuReason={off:'算力卡已停用',budget:'未分配算力预算',not_configured:'算力卡尚未配置',
  unknown_gpu_owner:'无法确认显卡占用方',comfy_render_failed:'推理任务执行失败',
  unsupported_comfy_version:'推理服务版本不兼容',comfy_prompt_rejected:'推理请求被拒绝',

@@ -813,6 +813,9 @@ def _motion_telemetry(video):
         if type(count) is not int or count != len(indices):
             return False
         if not indices:
+            from .visual_sync import demo_metrics, verified
+            if demo_metrics(video["platform"], video):
+                return verified(video["platform"], video)
             return "motion_mode" not in video and video.get("render_backend", "v42_fallback") == "v42_fallback" and score in (0, None)
         proofs = [p for i in indices for p in scenes[i]["motion_reviews"]]
         return (video["render_backend"] == "digital_24g_wan22"

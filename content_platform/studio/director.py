@@ -755,11 +755,15 @@ def for_render(story, platform, mode):
     scenes = out["scenes"]
     for scene in scenes:
         scene["motion_mode"] = mode
-    indices = planned_indices(platform, scenes, mode)
+    from .visual_sync import binding, route, DEMO
+    choice = out.get("retention")
+    demo = choice and route(platform, choice) == DEMO
+    indices = set() if demo else planned_indices(platform, scenes, mode)
     house = _BRIEFS[ACCOUNT_SEEDS[platform][0]][4]
     for index, scene in enumerate(scenes):
-        scene["i2v"] = index in indices
-        if scene["i2v"]:
+        if choice:
+            scene["board"] = binding(scene, platform, choice)
+        if index in planned_indices(platform, scenes, mode):
             if not _subject(scene.get("motion")):
                 _require_supported_motion(scene, index)
                 # Only the exact built-in editorial compositions may be re-directed.
@@ -780,6 +784,7 @@ def for_render(story, platform, mode):
                 rebuilt = _direction(scene, scene["act"], out["bible"], index)
                 if any(rebuilt[k] != scene[k] for k in ("keyframe_prompt", "motion_prompt", "negative_prompt")):
                     raise ValueError("director_plan_changed")
+        scene["i2v"] = index in indices
         if scene.get("motion"):
             check_prop_cue(scene["motion"], scene["narration"], index, required=index in indices)
         if any(requires_vector(x) for x in (scene.get("prompt"), scene.get("prop"),
@@ -876,7 +881,11 @@ def _digest(story: dict, platform: str) -> str:
         keys += ("motion",)
     if any("motion_mode" in scene for scene in story["scenes"]):
         keys += ("motion_mode",)
+    if any("board" in s for s in story["scenes"]):
+        keys += ("board",)
     data = [platform, story["bible"], [[s.get(k) for k in keys] for s in story["scenes"]]]
+    if "retention" in story:
+        data.append(story["retention"])
     return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -885,6 +894,14 @@ def validate(story: dict, platform: str) -> None:
     from .motion_review import required_shots
     mode = story.get("motion_mode", "acceptance")
     acts = ["hook", "payoff"][:required_shots(platform, mode)]
+    if any("board" in s for s in story["scenes"]):
+        from .visual_sync import binding, route, DEMO
+        choice = story["retention"]
+        for scene in story["scenes"]:
+            if not binding(scene, platform, choice).items() <= scene["board"].items():
+                raise ValueError("director_plan_changed")
+        if route(platform, choice) == DEMO:
+            acts = []
     if (any(s.get("motion_mode") != story.get("motion_mode") for s in story["scenes"])
             or story.get("director_digest") != _digest(story, platform)
             or [s.get("act") for s in story["scenes"] if s.get("i2v")] != acts):

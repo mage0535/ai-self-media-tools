@@ -81,9 +81,17 @@ class StrictBatchTests(TestCase):
         speech = dict(engine="edge-tts-concurrent", segments=["narration"] * 5)
         cues = [{"duration_s": 8}] * 5
         topic = ACCOUNT_SEEDS["douyin_ai"][0]
+        # Legacy GPU workflows must still fail closed. A new demo is tested separately.
+        from content_platform.studio import director
+        def legacy(*args, **kwargs):
+            story = original(*args, **kwargs)
+            story.pop("retention")
+            story["director_digest"] = director._digest(story, "douyin_ai")
+            return story
+        original = video.plan
         for reason, available in (("gpu_batch_timeout_capped", False), ("disk_low", False),
                                    ("motion_rejected", True)):
-            with (self.subTest(reason=reason),
+            with (self.subTest(reason=reason), patch.object(video, "plan", side_effect=legacy),
                   patch.object(video, "synthesize_tts_segments", return_value=(speech, cues)),
                   patch.object(video, "_backgrounds") as fallback, patch.object(video, "render") as render,
                   patch.object(video, "_music", return_value=(None, {"category":"tech_pulse", "bgm_match_reason":"ok"})),

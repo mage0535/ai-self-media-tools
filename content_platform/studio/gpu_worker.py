@@ -264,6 +264,10 @@ class Session:
             if action not in ("preflight", "release"):
                 timeout = min(timeout, self._live())
             if action == "start":
+                # Recheck inside the command lock, including after a rejected-start backoff.
+                from . import nightly
+                if not nightly.may_wake():
+                    raise Unavailable("outside_nightly_window")
                 self.wake_sent = True
             try:
                 result = subprocess.run([str(self.config.gpu_control), action, self.lease_id],
@@ -410,6 +414,10 @@ class Session:
         cfg = self.config
         if cfg.gpu_mode != "auto":
             raise Unavailable("off")
+        # A long voice or script preparation may have crossed the local morning cutoff.
+        from . import nightly
+        if not nightly.may_wake():
+            raise Unavailable("outside_nightly_window")
         if not (cfg.gpu_lease_dir and cfg.gpu_admission_lock and cfg.gpu_activity_file and cfg.gpu_control
                 and _local(cfg.gpu_avatar_url) and _local(cfg.studio_comfy_url)):
             raise Unavailable("not_configured")

@@ -140,13 +140,15 @@ def archive(config: StudioConfig, ledger: StudioLedger, *, job_id: str, platform
                 or checks.get("bgm", {}).get("category") != visual_recipe["bgm_mood"]):
             raise PolicyViolationError("video template mismatch")
         if sync:
+            from .visual_sync import demo_metrics
             score = checks.get("vlm_motion_score")
             if (not any(g.get("name") == "cinema_final" for g in gates)
-                    or checks.get("render_backend") != "digital_24g_wan22"
-                    or checks.get("motion_mode") not in ("daily", "acceptance")
-                    or type(checks.get("i2v_shots_count")) is not int
-                    or checks["i2v_shots_count"] != required_shots(platform, checks["motion_mode"])
-                    or type(score) not in (float, int) or not 8.5 <= score <= 10
+                    or (not demo_metrics(platform, checks) and (
+                        checks.get("render_backend") != "digital_24g_wan22"
+                        or checks.get("motion_mode") not in ("daily", "acceptance")
+                        or type(checks.get("i2v_shots_count")) is not int
+                        or checks["i2v_shots_count"] != required_shots(platform, checks["motion_mode"])
+                        or type(score) not in (float, int) or not 8.5 <= score <= 10))
                     or not checks.get("evidence_sha256") or "cinema_evidence.json" not in files):
                 raise PolicyViolationError("missing video final review")
     if any(Path(k).is_absolute() or ".." in Path(k).parts or Path(k).as_posix() != k

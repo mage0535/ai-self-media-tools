@@ -438,6 +438,7 @@ def recommend(config, *, now=None, history=(), offline_only=False, feeds=None, _
 
 def strategy_report(config, *, offline_only=False, _reserves=None):
     """Advisory slots only. A recommendation neither approves a topic nor edits the calendar."""
+    from . import retention
     from .strategy import ENGLISH, PLATFORMS, _ACCOUNT_LANE
 
     report = recommend(config, offline_only=offline_only, **({'_reserves': _reserves} if _reserves is not None else {}))
@@ -459,5 +460,6 @@ def strategy_report(config, *, offline_only=False, _reserves=None):
             accounts[platform] = row
             break
     return {"ok": report["ok"] and set(accounts) == set(PLATFORMS),
-            "pre_analysis_report": {"recommendations": report, "account_topics": accounts},
+            "pre_analysis_report": {"recommendations": report, "account_topics": accounts,
+                                    "creative_pools": retention.report(config)},
             "account_topics": accounts}
