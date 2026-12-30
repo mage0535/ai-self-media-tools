@@ -51,6 +51,25 @@ class RetentionTests(TestCase):
         with self.assertRaisesRegex(ValueError, "invalid_creative_choice"):
             retention.validate_choice(config, platform, first)
 
+    def test_retention_ratios_boost_hook_weights_beyond_views(self):
+        config = self.config
+        platform = "douyin_ai"
+        ledger = StudioLedger(config.db_path)
+        now = datetime.now(timezone.utc)
+        hooks = list(retention.HOOKS)
+        h_views, h_ret = hooks[0], hooks[1]
+        for job, hook in (("j1", h_views), ("j2", h_ret)):
+            delivery.remember(ledger, dict(job_id=job, title="t", platform=platform,
+                              archive_status="verified",
+                              qc={"retention": {"archetype": "walkthrough", "hook": hook}},
+                              created_at=(now - timedelta(days=1)).isoformat()))
+        ledger.record_metrics(platform=platform, job_id="j1", views=1000)
+        ledger.record_metrics(platform=platform, job_id="j2", views=1000,
+                              saves=120, completion_rate=0.65)
+        weights = retention.report(config)[platform]["hook_weights"]
+        self.assertGreater(weights[h_ret], weights[h_views])
+        self.assertGreater(weights[h_views], 1.0)
+
     def test_reject_pasted_screen_label_and_legacy_fragment_without_natural_boundary(self):
         for cue, rest in (("AI 可能编造", "把推荐语拆成关键词"), ("先查证再用", "查不到原文就换来源"),
                           ("让 AI 给线索", "请它列出作者、年份和出处")):

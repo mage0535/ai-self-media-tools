@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.1 — Exhibit repair guidance and retention-ratio hook weighting
+
+- Preserve rejected-exhibit repair context across all retry attempts on 5-scene videos
+  and provide explicit cell-length and JSON-schema guidance on `example_cells` /
+  `example_shape` retries.
+- Extend `retention.py` creative-pool weighting to combine real retention metrics
+  (`completion_rate`, `hook_retention_3s`, `save_rate`) with log-views while keeping
+  equal exploration during cold start and full backward compatibility with view-only logs.
+
 ## 1.1.0 — Studio production workflows and verified handoff
 
 The public package advances from `1.0.0` to `1.1.0`. Studio still reports engine

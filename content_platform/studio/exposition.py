@@ -603,11 +603,16 @@ def _repair_data(item, platform, guard):
     return {"rows": pairs}
 
 
-def _repair_hint(reason, failed, needs_figures):
+def _repair_hint(reason, failed, needs_figures, english=False):
     hint = _EXAMPLE_HELP[reason]
     if reason == "example_shape" and failed:
         hint += (f" Previous exhibit has {len(failed['rows'])} rows. Combine related values into two "
-                 "or three pairs including any total. Do not discard or change spoken amounts.")
+                 "or three pairs including any total. For grid/diff/contrast use {kind,columns,rows,focus}; "
+                 "for flow/list/device/timeline use {kind,first,second,third,focus}. "
+                 "Do not discard or change spoken amounts.")
+    elif reason == "example_cells":
+        limit = 16 if english else 9
+        hint += f" Hard limit per cell is {limit} chars including spaces/punctuation; abbreviate labels and recount."
     if needs_figures:
         hint += (" Include at least one Arabic digit. When searching text use a numbered source row "
                  "or a numbered query, not a made-up sum. Keep the exact words.")
@@ -748,7 +753,7 @@ def examples(config, platform, story, *, proposed_rows=None, require_matrix=Fals
     for attempt in range(max_attempts):
         corrections = [
             dict(index=i, reason=faults[i], rejected=rejected.get(i),
-                 fix=_repair_hint(faults[i], rejected.get(i), brief[i]["needs_figures"]),
+                 fix=_repair_hint(faults[i], rejected.get(i), brief[i]["needs_figures"], platform in ENGLISH),
                  forbidden_cells=brief[i]["forbidden_cells"], conflicts=conflicts.get(i, []))
             for i in order if i in faults]
         # Never supply a ready-made table to the writer during local repair.
@@ -790,8 +795,8 @@ def examples(config, platform, story, *, proposed_rows=None, require_matrix=Fals
                 faults[index] = str(error) if str(error) in (*_EXAMPLE_REASONS, "example_cells", "example_shape") else "unsafe"
                 if isinstance(error, _RepeatedLabel) and error.conflicts[0]["source"] == "same_panel":
                     continue
-                if not attempt and faults[index] in ("example_shape", "example_cells", "repeated_label",
-                                                     "missing_example", "wrong_math"):
+                if attempt < max_attempts - 1 and faults[index] in (
+                        "example_shape", "example_cells", "repeated_label", "missing_example", "wrong_math"):
                     rejected[index] = _repair_data(item, platform, guard)
             else:
                 submitted[index] = item

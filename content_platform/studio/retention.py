@@ -56,16 +56,17 @@ def _history(config):
     with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='studio_archives'").fetchone():
             return
-        views = {}
+        metrics = {}
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='studio_metric_fields'").fetchone():
-            for platform, job, count in db.execute("""
-                SELECT m.platform,m.job_id,f.value FROM studio_metrics m JOIN studio_metric_fields f
+            for platform, job, field, count in db.execute("""
+                SELECT m.platform,m.job_id,f.field,f.value FROM studio_metrics m JOIN studio_metric_fields f
                     ON m.id=f.metric_id AND m.recorded_at=f.recorded_at
-                 WHERE f.field='views' AND m.job_id <> '' AND f.value >= 0
+                 WHERE f.field IN ('views','saves','completion_rate','hook_retention_3s','save_rate')
+                   AND m.job_id <> '' AND f.value >= 0
                    AND lower(m.source) NOT IN ('mock','test','demo','legacy','')
                    AND julianday(f.recorded_at) BETWEEN julianday('now','-30 days') AND julianday('now')
                  ORDER BY f.recorded_at"""):
-                views[platform, job] = count
+                metrics.setdefault((platform, job), {})[field] = count
         # Keep large delivery manifests and unrelated legacy data out of Python.
         rows = db.execute("""
             SELECT platform,job_id,json_extract(detail,'$.created_at'),json_extract(detail,'$.qc.retention')
@@ -81,19 +82,46 @@ def _history(config):
                 except (ValueError, TypeError):
                     continue
                 if stamp.tzinfo is not None:
-                    yield platform, stamp, choice, views.get((platform, job))
+                    yield platform, stamp, choice, metrics.get((platform, job))
+
+
+def _signal_score(entry):
+    """Combine retention ratios (when present) with log-views; return None if unmeasured."""
+    if not entry:
+        return None
+    if isinstance(entry, (int, float)):
+        return math.log1p(entry)
+    views = entry.get("views")
+    has_retention = any(k in entry for k in ("completion_rate", "hook_retention_3s", "save_rate"))
+    if views is None and not has_retention:
+        return None
+    score = math.log1p(views) if views is not None else 0.0
+    # Normalize ratio metrics (accept 0..1 or 0..100 percentages) into bounded retention bonus.
+    def norm(val):
+        return min(1.0, max(0.0, val / 100.0 if val > 1.0 else val))
+    save_ratio = (
+        norm(entry["save_rate"]) if "save_rate" in entry
+        else (min(1.0, entry["saves"] / views) if "saves" in entry and views and views > 0 else 0.0)
+    )
+    bonus = (
+        (4.0 * norm(entry["completion_rate"]) if "completion_rate" in entry else 0.0)
+        + (3.0 * norm(entry["hook_retention_3s"]) if "hook_retention_3s" in entry else 0.0)
+        + 3.0 * save_ratio
+    )
+    return score + bonus
 
 
 def report(config):
-    """No history means equal exploration. One latest measured view count per verified work."""
+    """No history means equal exploration. Weight hooks by retention ratios + log-views."""
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(days=14)
     recent, performance = {}, {}
-    for platform, created, choice, views in _history(config):
+    for platform, created, choice, entry in _history(config):
         if cutoff <= created <= now:
             recent.setdefault(platform, []).append((created, choice["archetype"]))
-        if views is not None:
-            performance.setdefault(platform, {}).setdefault(choice["hook"], []).append(math.log1p(views))
+        val = _signal_score(entry)
+        if val is not None:
+            performance.setdefault(platform, {}).setdefault(choice["hook"], []).append(val)
     result = {}
     for platform in _CONTEXT:
         samples = performance.get(platform, {})
