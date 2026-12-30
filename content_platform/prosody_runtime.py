@@ -30,12 +30,17 @@ def _is_transient_tts_error(exc:Exception)->bool:
  mod=str(getattr(type(exc),'__module__','') or '').casefold()
  return mod.startswith(('aiohttp','edge_tts')) or str(exc)=='edge_actual_audio_missing'
 
+def edge_controls(row: dict) -> dict:
+    """Pass only native controls. Pauses are applied on the real audio timeline."""
+    if row.get("instructions") or row.get("ssml") or row.get("emotion_prompt"):
+        raise RuntimeError("edge_freeform_instructions_unsupported")
+    return {k: row[k] for k in ("rate", "pitch")}
+
 async def synthesize_edge_plan(segments:list[str],plan:list[dict],output_dir:str,
                                current_capability_resolver:Callable[[],dict],*,proxy:str|None=None,connector_factory:Callable|None=None)->dict:
  import edge_tts,importlib.metadata
  rows=build_voice_plan(segments,segment_styles=plan)
- if any(row.get('instructions') or row.get('ssml') or row.get('emotion_prompt') for row in rows):
-  raise RuntimeError('edge_freeform_instructions_unsupported')
+ controls=[edge_controls(row) for row in rows]
  if proxy and connector_factory:raise RuntimeError('edge_proxy_and_connector_mutually_exclusive')
  initial=capability(current_capability_resolver());out=Path(output_dir)
  if not out.is_absolute() or out.is_symlink():raise RuntimeError('prosody_output_directory_invalid')
@@ -48,7 +53,7 @@ async def synthesize_edge_plan(segments:list[str],plan:list[dict],output_dir:str
   for attempt in range(3):
    words=[];chunks=[]
    connector=connector_factory() if connector_factory else None
-   communicate=edge_tts.Communicate(row['text'],initial['voice'],rate=row['rate'],pitch=row['pitch'],
+   communicate=edge_tts.Communicate(row['text'],initial['voice'],**controls[index],
               boundary='WordBoundary',proxy=proxy,connector=connector,connect_timeout=15,receive_timeout=45)
    try:
     async for chunk in communicate.stream():

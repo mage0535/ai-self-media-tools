@@ -363,8 +363,8 @@ shared_trend_only: false
     def test_kuaishou_video_proxy_args_use_configured_cn_proxy(self):
         from scripts import validate_kuaishou_video as validator
 
-        self.assertEqual(validator._curl_proxy_args("socks5://127.0.0.1:2080"), ["--socks5", "127.0.0.1:2080"])
-        self.assertEqual(validator._curl_proxy_args("socks5h://127.0.0.1:2080"), ["--socks5-hostname", "127.0.0.1:2080"])
+        self.assertEqual(validator._curl_proxy_args("socks5://localhost:2080"), ["--socks5", "localhost:2080"])
+        self.assertEqual(validator._curl_proxy_args("socks5h://localhost:2080"), ["--socks5-hostname", "localhost:2080"])
 
 
 if __name__ == "__main__":

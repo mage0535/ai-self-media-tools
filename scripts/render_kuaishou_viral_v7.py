@@ -4,7 +4,7 @@ import json, math, shutil, subprocess, sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
-ROOT=Path('/root/.ai-self-media-tools')
+ROOT=(Path.home() / '.ai-self-media-tools')
 OUT=ROOT/'data/artifacts/video_toolchain/20260914_kuaishou_v7'
 BG=ROOT/'data/artifacts/video_toolchain/20260914_kuaishou/backgrounds'
 TTS=ROOT/'data/artifacts/video_toolchain/20260914_kuaishou/tts'

@@ -1,3 +1,4 @@
+from . import native_layout as _site_paths
 import json
 import hashlib
 import os
@@ -2195,7 +2196,7 @@ class DraftGenerator:
                     'import contextlib,io;captured=io.StringIO();'
                     'exec(\"with contextlib.redirect_stdout(captured):\\n result=_bounded_native_text_run(sys.stdin.read(),json.loads(sys.argv[4]),budget_seconds=int(sys.argv[5]),usage_path=sys.argv[6],stage=sys.argv[7])\");'
                     'print(result)')
-            command = ['/srv/hermes-agent/.venv/bin/python', '-I', '-B', '-c', code, str((home/'hermes-agent').resolve()), str(home),
+            command = [str(_site_paths.AGENT_BIN / 'python'), '-I', '-B', '-c', code, str((home/'hermes-agent').resolve()), str(home),
                        str(Path(__file__).resolve().parents[1]), json.dumps(route), str(timeout), str(usage_path), bounded_stage]
             if bounded_max_tokens is not None:
                 command[4]=command[4].replace('stage=sys.argv[7])','stage=sys.argv[7],max_tokens=int(sys.argv[8]))')

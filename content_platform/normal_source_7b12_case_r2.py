@@ -1,4 +1,5 @@
 """仅真实normal7b12的一次明确追加Source；不借F8、不创建任务、不批准发布。"""
+from . import native_layout as _site_paths
 import copy,json,math,os,signal,threading,time
 from datetime import datetime,timedelta,timezone
 from pathlib import Path
@@ -14,9 +15,9 @@ TOPIC_SHA='8f46a37bcb7044621e8d40b420ce9b0caa0a4f2892ee631bf06889509421180a'
 ROW_SHA='1936d95a23d6f8c93f3fd41fba7069a621831a7f2c4e9e03f7f981fcff3a1a1b'
 PINS={5220:'33f6a4474a4a7ecb3ab80d4ec0b1d6496d7c2a294073af63f9ce2170dc3eb698',5221:'bc7c0786adbdee569fec20545b80729db5766df7e49fcfb826421ab47d5e4c9c',5222:'7af62545c516cde781cdff36545c992b90eb2cae06ccfe4292963814039354cf'}
 TOTAL=1800;PRIOR_SPENT=42;REMAINING=1758;SOURCE_LIMIT=45;RENDER_LIMIT=900
-ROOT=Path('/srv/ai-self-media-tools')
-ROLE_READY=Path('/srv/hermes-worker/staging/media-normal-ai-customer-service-authority-20261012-r1/ACTUAL-CURRENT-NORMAL-ROLE-READY.private.json')
-FIRST=Path('/srv/hermes-worker/staging/media-normal-ai-customer-service-20261012-r1')
+ROOT=_site_paths.PROJECT
+ROLE_READY=(_site_paths.location("role_authority") / 'ACTUAL-CURRENT-NORMAL-ROLE-READY.private.json')
+FIRST=_site_paths.location("role_archive")
 
 class SourceWindowExpired(BaseException):pass
 class TotalWindowExpired(BaseException):pass

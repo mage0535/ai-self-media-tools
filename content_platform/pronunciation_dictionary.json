@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "rules": [
+    {"source": "API", "alias": "A P I", "priority": 30, "contexts": ["tech"]},
+    {"source": "TTS", "alias": "语音合成", "priority": 30, "contexts": ["tech"]},
+    {"source": "AI", "alias": "人工智能", "priority": 20, "contexts": ["tech"], "edge_alias": "A I"},
+    {"source": "FFmpeg", "alias": "FFmpeg", "priority": 10, "contexts": ["tech"]},
+    {"source": "PDF", "alias": "P D F", "priority": 30, "contexts": ["tech"]},
+    {"source": "CPU", "alias": "C P U", "priority": 30, "contexts": ["tech"]},
+    {"source": "GPU", "alias": "G P U", "priority": 30, "contexts": ["tech"]},
+    {"source": "USB", "alias": "U S B", "priority": 30, "contexts": ["tech"]},
+    {"source": "URL", "alias": "U R L", "priority": 30, "contexts": ["tech"]},
+    {"source": "OCR", "alias": "O C R", "priority": 30, "contexts": ["tech"]},
+    {"source": "BGM", "alias": "B G M", "priority": 30, "contexts": ["tech"]},
+    {"source": "SQL", "alias": "S Q L", "priority": 30, "contexts": ["tech"]},
+    {"source": "PPT", "alias": "P P T", "priority": 30, "contexts": ["tech"]},
+    {"source": "CSV", "alias": "C S V", "priority": 30, "contexts": ["tech"]},
+    {"source": "GPS", "alias": "G P S", "priority": 30, "contexts": ["tech"]},
+    {"source": "重新", "reading": "chong2", "at": 0, "priority": 10, "contexts": ["tech"]},
+    {"source": "重做", "reading": "chong2", "at": 0, "priority": 10, "contexts": ["tech"]},
+    {"source": "重复", "reading": "chong2", "at": 0, "priority": 10, "contexts": ["tech"]},
+    {"source": "重量", "reading": "zhong4", "at": 0, "priority": 10, "contexts": ["tech"]},
+    {"source": "重要", "reading": "zhong4", "at": 0, "priority": 10, "contexts": ["tech"]},
+    {"source": "银行", "reading": "hang2", "at": 1, "priority": 10, "contexts": ["tech"]},
+    {"source": "逐行", "reading": "hang2", "at": 1, "priority": 10, "contexts": ["tech"]},
+    {"source": "行号", "reading": "hang2", "at": 0, "priority": 10, "contexts": ["tech"]},
+    {"source": "行走", "reading": "xing2", "at": 0, "priority": 10, "contexts": ["tech"]},
+    {"source": "执行", "reading": "xing2", "at": 1, "priority": 10, "contexts": ["tech"]},
+    {"source": "行业", "reading": "hang2", "at": 0, "priority": 10, "contexts": ["tech"]},
+    {"source": "执行力", "reading": "xing2", "at": 1, "priority": 10, "contexts": ["tech"]}
+  ]
+}

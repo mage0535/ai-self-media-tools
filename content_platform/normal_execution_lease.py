@@ -1,4 +1,5 @@
 """只把已核验正常首轮作业租约同步到原生执行预算；不续旧失败或修改截止。"""
+from . import native_layout as _site_paths
 import hashlib,json,math,os,re,time
 from pathlib import Path
 
@@ -65,7 +66,7 @@ def normal_job_claim(store,job_id):
     """(seconds, renewable). Only the plain fixed 900 s claim may be renewed by its live owner (MED46); deadline-bound,
     historical and migration-held claims are exact."""
     home=Path(os.environ.get('HERMES_HOME','/unavailable'))
-    if home.parent!=Path('/srv/hermes-worker/authority-runtime-homes'):
+    if home.parent!=(_site_paths.WORKER / 'authority-runtime-homes'):
         return 900,True
     receipt,_=_private(home/'old-runtime-authority.private.json')
     cid=receipt.get('task_id')
@@ -73,7 +74,7 @@ def normal_job_claim(store,job_id):
     if not re.fullmatch('[a-f0-9]{32}',str(cid or '')):return 900,False
     if store.migration_held(job_id):return 900,False
     import sys,urllib.request
-    if '/srv/hermes-worker'not in sys.path:sys.path.insert(0,'/srv/hermes-worker')
+    if str(_site_paths.WORKER) not in sys.path:sys.path.insert(0,str(_site_paths.WORKER))
     from current_task_runtime import official_verify_current
     from new_media_authority_consumer_r5 import require_role
     raw=(home/'old-runtime-authority.private.json').read_bytes();receipt['authority_receipt_sha256']=hashlib.sha256(raw).hexdigest()
@@ -83,7 +84,7 @@ def normal_job_claim(store,job_id):
             or proof.get('actual_access_sha256')!=receipt.get('access_sha256')or proof.get('provenance')!=receipt.get('provenance')):
         raise PermissionError('normal_claim_actual_sdk_scope_not_verified')
     base=os.environ.get('HERMES_WORKER_CONTROL_URL');worker=os.environ.get('HERMES_WORKER_ID');token=os.environ.get('HERMES_WORKER_CONTROL_TOKEN')
-    if base!='http://127.0.0.1:22120'or not worker or not token:raise PermissionError('normal_claim_live_control_missing')
+    if base!=_site_paths.CONTROL_URL or not worker or not token:raise PermissionError('normal_claim_live_control_missing')
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self,*args,**kwargs):raise PermissionError('normal_claim_control_redirect_forbidden')
     opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
@@ -106,10 +107,10 @@ def normal_job_claim(store,job_id):
     control=control_job(cid)
     if control.get('task_type')=='channel_cycle':
         if os.environ.get('CONTENT_PLATFORM_ENABLE_LIVE_PUBLISH')!='0':raise PermissionError('normal_cycle_NoPub_required')
-        stage=Path('/srv/hermes-worker-media/jobs')/cid
+        stage=(_site_paths.MEDIA / 'jobs')/cid
         ready,_=_private(stage/'media-authority-ready.private.json')
         job=store.get_job(job_id);origin=(job.get('brief')or{}).get('legacy_channel_origin')or{}
-        root=Path('/srv/channel-runtime/.hermes/data/channel-cycle-normal')/hashlib.sha256(str(control.get('request_id')).encode()).hexdigest()
+        root=(_site_paths.location("channel") / '.hermes/data/channel-cycle-normal')/hashlib.sha256(str(control.get('request_id')).encode()).hexdigest()
         journal,_=_private(root/(hashlib.sha256(b'twitter_50152965').hexdigest()+'.json'))
         original,_=_private(stage/'channel-input.json')
         if (original.get('job',{}).get('job_id')!=cid or original['job'].get('payload')!=control.get('payload')
@@ -119,12 +120,12 @@ def normal_job_claim(store,job_id):
         req=urllib.request.Request(base+'/v1/channel-cycle/writer/check',data=canonical(check),
             headers={'X-Hermes-Worker-Token':token,'Content-Type':'application/json'})
         with opener.open(req,timeout=12)as response:fence=json.load(response)
-        if fence!={'ok':True,'owner':'heros','ownership_epoch':check['ownership_epoch']}:
+        if fence!={'ok':True,'owner':_site_paths.worker_id(),'ownership_epoch':check['ownership_epoch']}:
             raise PermissionError('normal_cycle_live_writer_fence_unconfirmed')
         return _channel_claim_seconds(job,control,ready,receipt,journal,worker,time.time()),False
     if control.get('task_type')!='media_run':return 900,True
     created=control_job(control.get('payload',{}).get('create_control_job_id'))
-    root=Path('/srv/hermes-worker-media/jobs');stage=root/cid;parent=root/created['job_id']
+    root=(_site_paths.MEDIA / 'jobs');stage=root/cid;parent=root/created['job_id']
     for directory in(root,stage,parent,home):
         if directory.is_symlink()or directory.resolve()!=directory:raise PermissionError('normal_claim_stage_binding_invalid')
     run_map,_=_private(stage/'media-run-mapping.json');create_map,_=_private(parent/'media-create-mapping.json')
@@ -145,7 +146,7 @@ def _channel_claim_seconds(job,control,ready,receipt,journal,worker,now):
     cid=control.get('job_id');payload=control.get('payload')or{};brief=job.get('brief')or{}
     origin=brief.get('legacy_channel_origin')or{};binding=ready.get('current_runtime_binding')or{}
     if (control.get('task_type')!='channel_cycle' or control.get('status')!='running'
-            or worker!='heros' or control.get('worker_id')!=worker or control.get('claim_lane')!='media'
+            or worker!=_site_paths.worker_id() or control.get('worker_id')!=worker or control.get('claim_lane')!='media'
             or type(control.get('lease_until'))not in(int,float) or control['lease_until']<=now
             or receipt.get('task_id')!=cid or receipt.get('profile_id')!=cid or receipt.get('business_budget_seconds')!=3600
             or job.get('state')!='created' or job.get('attempts')!=0 or job.get('lease_owner') or job.get('lease_expires_at')

@@ -14,22 +14,18 @@ import subprocess
 import time
 import wave
 
-from . import control
+from ..prosody_runtime import edge_controls
+from ..tts_text_compiler import TTSTextCompiler
+from ..voice_plan import semantic_plan
+from . import control, speech_segments
 
 _RATE = 24000
 _LOCAL = ("indextts", "cosyvoice")
 ENGINES = ("edge-tts-concurrent", *_LOCAL)
 
 
-def _profile(index, total, text, rate):
-    # Small changes around the account rate preserve the original voice.
-    opening = index == 0
-    question = any(q in text for q in "？?")
-    closing = index == total - 1
-    change = 2 if opening else -2 if closing else 1 if index % 2 else 0
-    speed = min(14, max(-14, int(rate.rstrip("%")) + change))
-    pitch = 3 if opening or question else -2 if closing else 0
-    return {"rate": f"{speed:+d}%", "pitch": f"{pitch:+d}Hz"}
+def cache_signature(config):
+    return speech_segments.signature(config, TTSTextCompiler.default())
 
 
 def local_request(endpoint, request, deadline, limit=4_000_000):
@@ -69,16 +65,16 @@ def local_request(endpoint, request, deadline, limit=4_000_000):
     raise ValueError("voice_reply")
 
 
-def _cpu_take(engine, segments, profiles, dst):
+def _cpu_take(engine, segments, plans, dst):
     voice = os.environ["STUDIO_TTS_VOICE_ID"]
     if not re.fullmatch(r"[\w.-]{1,64}", voice):
         raise ValueError("voice_profile")
     deadline = time.monotonic() + 18
     pieces, cues = [], []
-    for i, ((text, _, _), profile) in enumerate(zip(segments, profiles, strict=True)):
+    for i, ((text, _, _), profile) in enumerate(zip(segments, plans, strict=True)):
         control.check()
         response = local_request("STUDIO_TTS_SOCKET", dict(
-                               engine=engine, voice_id=voice, text=text, **profile,
+                               engine=engine, voice_id=voice, text=text, **edge_controls(profile),
                                format="s16le", sample_rate=_RATE, channels=1, cpu_only=True,
                                wake_gpu=False, word_boundaries=True), deadline)
         if (response["engine"] != engine or response["voice_id"] != voice
@@ -95,7 +91,7 @@ def _cpu_take(engine, segments, profiles, dst):
                 or _lex("".join(w for _, w in words)) != _lex(text)):
             raise ValueError("voice_timing")
         path = dst.with_name(f"{dst.stem}_cpu_{i}.wav")
-        cue = _trim(pcm, words, text, path)
+        cue = _trim(pcm, words, text, path, profile["pause_after_ms"])
         if not cue["words"]:
             raise ValueError("voice_timing")
         cues.append(cue)
@@ -115,24 +111,108 @@ def _positioned(cues):
     return cues
 
 
-def synthesize(config, edge, segments, out, rate):
+def _display_words(compiled, marks):
+    """Map measured spoken offsets to display tokens. Never invent interior word times."""
+    spoken, display = compiled.spoken_text, compiled.display_text
+    if not marks or _lex("".join(s for _, s in marks)) != _lex(spoken):
+        return []
+    # Alias expansion/contraction is atomic. For unchanged spans preserve precise word starts.
+    positions = []
+    out = 0
+    for a, b, c, d in compiled.alignment_map:
+        source, read = _lex(display[a:b]), _lex(spoken[c:d])
+        positions.extend(range(out, out + len(read)) if source == read else [out] * len(read))
+        out += len(source)
+    starts, cursor = {}, 0
+    for t, word in marks:
+        length = len(_lex(word))
+        if length:
+            starts.setdefault(positions[cursor], t)
+        cursor += length
+    if 0 not in starts:
+        return []
+    offsets = [*starts, out]
+    letters = re.sub(r"\W+", "", display)
+    if len(letters) != out:
+        return []  # Unicode case folding changed the number of characters.
+    return [(starts[a], letters[a:b]) for a, b in zip(offsets, offsets[1:]) if a < b]
+
+
+def _pause_estimates(text, pauses, total):
+    """Match sentence-level punctuation to observed silence, never claim ASR."""
+    if not pauses:
+        return []
+    letters = re.sub(r"\W+", "", text)
+    if not letters:
+        return []
+    starts = {0: 0.}
+    for point in re.finditer(r"[。！？，；：!?;:]|[.,](?!\d)", text):
+        pos = len(re.sub(r"\W+", "", text[:point.start()]))
+        if not 0 < pos < len(letters) or pos in starts:
+            continue
+        target = pos * total / len(letters)
+        candidates = [t for t in pauses if max(starts.values()) + .15 < t < total - .15]
+        if candidates:
+            match = min(candidates, key=lambda t: abs(t-target))
+            if abs(match-target) <= min(.7, total*.2):
+                starts[pos] = match
+    if len(starts) < 2:
+        return []
+    anchors = [*starts, len(letters)]
+    return [(starts[a], letters[a:b]) for a, b in zip(anchors, anchors[1:])]
+
+
+def _annotate(result, cues, compiled, plans, languages):
+    if not result.get("ok") or len(cues) != len(plans):
+        return result, cues
+    for cue, item, plan, lang in zip(cues, compiled, plans, languages, strict=True):
+        cue["text"] = item.display_text
+        cue["words"] = _display_words(item, cue.get("words", []))
+        pause_times = cue.pop("pauses", [])
+        if not cue["words"]:
+            cue["pause_estimates"] = _pause_estimates(item.display_text, pause_times, cue["duration_s"])
+        timing = ("word_boundary" if cue["words"] else
+                  "pause_estimate" if cue.get("pause_estimates") else "phrase_allocation")
+        cue["compilation"] = dict(display_text=item.display_text, spoken_text=item.spoken_text,
+                                  alignment_map=item.alignment_map, readings=item.readings,
+                                  ambiguous_positions=item.ambiguous, timing_source=timing,
+                                  language=lang, style=plan["style"], rate=plan["rate"], pitch=plan["pitch"],
+                                  pause_after_ms=plan["pause_after_ms"])
+    return result, cues
+
+
+def synthesize(config, edge, segments, out, rate, *, platform=""):
     """Use one engine for the whole take. A failed bridge never mixes voices."""
     from .media import _TTS_BATCH_SECONDS
     start = time.monotonic()
-    profiles = [_profile(i, len(segments), s[0], rate) for i, s in enumerate(segments)]
+    compiler = TTSTextCompiler.default()
+    plans = semantic_plan([t for t, _, _ in segments], account=platform, rate=rate)
+    languages = [locale.split("-", 1)[0].lower() for _, locale, _ in segments]
+
+    def prepare(engine):
+        scripts = [compiler.compile(t, context="tech", platform=platform, language=lang, engine=engine)
+                   for (t, _, _), lang in zip(segments, languages, strict=True)]
+        parts = [(s.spoken_text, v, d) for s, (_, v, d) in zip(scripts, segments, strict=True)]
+        return scripts, parts
+
     engine = getattr(config, "tts_engine", "auto")
     fallback = False
-    if engine in _LOCAL and all(s[1].startswith("zh-") for s in segments):
+    if engine in _LOCAL and all(lang == "zh" for lang in languages):
         try:
-            return _cpu_take(engine, segments, profiles, out)
+            scripts, parts = prepare(engine)
+            speech, cues = _cpu_take(engine, parts, plans, out)
+            return _annotate(speech, cues, scripts, plans, languages)
         except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
             fallback = True
     control.check()
-    speech, cues = edge(segments, out, use_edge_tts=True, keep_segments=True, rate=rate,
-                        prosody=profiles, budget_s=max(0, _TTS_BATCH_SECONDS - (time.monotonic() - start)))
+    scripts, parts = prepare("edge")
+    cache = speech_segments.Segments(config, compiler, platform, plans, parts)
+    speech, cues = edge(parts, out, use_edge_tts=True, keep_segments=True, rate=rate,
+                        prosody=plans, segment_cache=cache, budget_s=max(0, _TTS_BATCH_SECONDS - (time.monotonic() - start)))
+    speech["segment_cache"] = cache.report()
     if fallback:
         speech["fallback"] = "local_voice_unavailable"
-    return speech, cues
+    return _annotate(speech, cues, scripts, plans, languages)
 
 
 def verified_take(config, spec, pack, record):
@@ -151,7 +231,7 @@ def verified_take(config, spec, pack, record):
                     for cue, scene in zip(speech, pack["scenes"])))
 
 
-def _trim(pcm, words, text, dest):
+def _trim(pcm, words, text, dest, pause_ms=0):
     """Delete only sustained quiet samples and map all marks over the very same cuts."""
     import numpy as np
     data = np.frombuffer(pcm, dtype="<i2")
@@ -173,6 +253,13 @@ def _trim(pcm, words, text, dest):
     for a, b in cuts:
         kept[a:b] = False
     shortened = data[kept]
+    # Guarantee a small, bounded breath only when the source ends too abruptly.
+    # Never add a second full break after a natural pause.
+    tail = (len(blocks) - ranges[-1, 0]) * step if len(ranges) and ranges[-1, 1] == len(blocks) else 0
+    tail = (9 * step if tail > 18 * step else tail)
+    pad = max(0, round(pause_ms * _RATE / 1000) - tail)
+    if pad:
+        shortened = np.pad(shortened, (0, pad))
     with wave.open(str(dest), "wb") as handle:
         handle.setparams((1, 2, _RATE, 0, "NONE", ""))
         handle.writeframes(shortened.tobytes())
@@ -185,19 +272,28 @@ def _trim(pcm, words, text, dest):
     if (any(not 0 <= t < duration for t, _ in adjusted)
             or any(a[0] >= b[0] for a, b in zip(adjusted, adjusted[1:]))):
         adjusted = []
-    return dict(text=text, words=adjusted, duration_s=duration,
-                pause_cut_ms=round((len(data) - len(shortened))*1000/_RATE))
+    pauses = [mapped(float(b*step/_RATE)) for a, b in ranges if 0 < a and b-a >= 12 and b < len(blocks)]
+    return dict(text=text, words=adjusted, duration_s=duration, pauses=pauses,
+                pause_cut_ms=round((len(data) - len(shortened) + pad)*1000/_RATE))
 
 
-def compact_edge(segments, marks, files):
+def decode_segment(path):
+    import numpy as np
+    audio = subprocess.run(["ffmpeg", "-nostdin", "-xerror", "-v", "error", "-f", "mp3", "-i", str(path),
+                            "-ac", "1", "-ar", str(_RATE), "-f", "s16le", "pipe:1"],
+                           capture_output=True, timeout=10, check=True)
+    pcm = np.frombuffer(audio.stdout, dtype="<i2")
+    if not len(pcm) or len(pcm) > _RATE*45 or not np.any(np.abs(pcm.astype("int32")) > 100):
+        raise ValueError("empty_voice")
+    return audio.stdout
+
+
+def compact_edge(segments, marks, files, decoded, plans):
     paths, cues = [], []
-    for (text, _, _), words, path in zip(segments, marks, files, strict=True):
+    for (text, _, _), words, path, pcm, plan in zip(segments, marks, files, decoded, plans, strict=True):
         control.check()
-        audio = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "mp3", "-i", str(path),
-                                "-ac", "1", "-ar", str(_RATE), "-f", "s16le", "pipe:1"],
-                               capture_output=True, timeout=10, check=True)
         wav = path.with_suffix(".wav")
-        cues.append(_trim(audio.stdout, words, text, wav))
+        cues.append(_trim(pcm, words, text, wav, plan.get("pause_after_ms", 0)))
         paths.append(str(wav))
     return {"ok": True, "engine": "edge-tts-concurrent", "segments": paths}, _positioned(cues)
 

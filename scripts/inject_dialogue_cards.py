@@ -1,7 +1,7 @@
 import json, re
 from pathlib import Path
 
-run_dir = Path('/root/.ai-self-media-tools/data/runs/douyin_ai/20260921_wechat_voice_dialogue_r1')
+run_dir = (Path.home() / '.ai-self-media-tools/data/runs/douyin_ai/20260921_wechat_voice_dialogue_r1')
 html_dir = run_dir / 'html'
 
 dialogue_cards_data = [

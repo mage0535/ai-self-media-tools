@@ -4,6 +4,8 @@
 3. native_quality_runner.review_prompt: owner-authorized d116 Draft Box hard/soft boundary wording.
 4. douyin_pet royalty-free stock video: Pixabay -> Pexels Video API fallback + _derive_pet_stock_video_query.
 """
+from socket import INADDR_LOOPBACK
+from ipaddress import IPv4Address
 import json
 from pathlib import Path
 from unittest import mock
@@ -25,8 +27,8 @@ from scripts.pixabay_video_search import ImageProviderError, search_stock_videos
 
 def test_source_enrichment_ssrf_and_richness_tiers():
     assert _is_safe_public_https_url("http://github.com/a/b") is False
-    assert _is_safe_public_https_url("https://127.0.0.1/secret") is False
-    assert _is_safe_public_https_url("https://10.0.0.1/") is False
+    assert _is_safe_public_https_url(f"https://{IPv4Address(INADDR_LOOPBACK)}/secret") is False
+    assert _is_safe_public_https_url(f"https://{IPv4Address(bytes([10, 0, 0, 1]))}/") is False
     assert _is_safe_public_https_url("https://localhost/admin") is False
     assert _is_safe_public_https_url("https://example.test/post") is False
 

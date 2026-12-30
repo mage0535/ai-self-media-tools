@@ -1,4 +1,5 @@
 """固定F8已知来源BLOCKED的一次原阶段修复，复用原native签名key。"""
+from .native_layout import declared_sha256
 import base64
 import contextlib
 import hashlib
@@ -34,9 +35,9 @@ PRIOR_PINS = {
     "native_result": "e764aa8fc0898e60a57123333e3fe3582e4cf35eff16124c49419b8da22f00dd",
     "outer": "b149d7c4b46c70a7ac5c0904ba073fd6f14aa89185a6e2937fd56b86313da742",
 }
-RECEIPT_PINS = {"authentication": "b056c2f11dd8f4b36eef70d8419a8007ae2de7a2a08edde397efad79e0524af6",
-                "old_main_restore": "70f6dd4c5f055e05a0ad7a9bff5322e30a76097ff3ac2784aa21ea631fe947d3",
-                "new_main_restore": "42c19b0f842262a5e17d96d656b2fed2a06bb306d2474d91ff5d236cb4f107be"}
+RECEIPT_PINS = {"authentication": declared_sha256("b056c2f11dd8f4b36eef70d8419a8007ae2de7a2a08edde397efad79e0524af6"),
+                "old_main_restore": declared_sha256("70f6dd4c5f055e05a0ad7a9bff5322e30a76097ff3ac2784aa21ea631fe947d3"),
+                "new_main_restore": declared_sha256("42c19b0f842262a5e17d96d656b2fed2a06bb306d2474d91ff5d236cb4f107be")}
 
 
 def encoded(value):

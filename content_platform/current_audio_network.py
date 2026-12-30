@@ -1,5 +1,6 @@
 """Use the current Hermes process network policy without leaking proxy values."""
 from __future__ import annotations
+from . import native_layout as _site_paths
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -38,5 +39,5 @@ def current_edge_transport(*, isolated_packages: str | None = None) -> dict:
 
 def normal_proxy_options()->dict:
     """Production caller uses the isolated installed SOCKS dependency target."""
-    result=current_edge_transport(isolated_packages='/srv/hermes-worker/staging/edge-current-proxy-runtime-20261014-r1/packages')
+    result=current_edge_transport(isolated_packages=str(_site_paths.location("audio_transport") / 'packages'))
     return {k:result[k] for k in ('proxy','connector_factory')}

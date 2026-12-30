@@ -1,6 +1,7 @@
 """Credential-free public metadata snapshots for explicitly supplied work URLs."""
 from __future__ import annotations
 
+from . import native_layout as _site_paths
 import hashlib
 import json
 import subprocess
@@ -14,8 +15,8 @@ from urllib.request import Request,urlopen
 
 
 Runner = Callable[..., Any]
-_FIXTURE_PARENT=Path('/srv/hermes-worker-media/fixtures')
-_NATIVE_DATA=Path('/srv/ai-self-media-tools/data')
+_FIXTURE_PARENT=(_site_paths.MEDIA / 'fixtures')
+_NATIVE_DATA=(_site_paths.PROJECT / 'data')
 _ALLOWED_HOSTS = {
     "youtube": ("youtube.com", "youtu.be"),
     "tiktok": ("tiktok.com",),

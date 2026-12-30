@@ -3,6 +3,7 @@
 Flags in a packet are never quality evidence. Source bytes, the native review
 query/result/session and the final artifact are checked again at handoff.
 """
+from . import native_layout as _site_paths
 import hashlib
 import json
 import os
@@ -43,7 +44,7 @@ def file_record(path, expected=None):
 def _skill_file(name):
     root = Path(__file__).resolve().parents[1]
     homes = [Path(os.environ.get('HERMES_HOME') or Path.home()/'.hermes')/'skills',
-        Path('/srv/hermes-runtime/skills'), root/'skills']
+        (_site_paths.RUNTIME / 'skills'), root/'skills']
     for base in homes:
         candidate = base/name/'SKILL.md'
         if candidate.is_file():

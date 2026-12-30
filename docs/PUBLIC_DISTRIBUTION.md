@@ -1,132 +1,47 @@
-# Public Distribution Guide
+# Public distribution guide
 
-Use this guide when sharing the project with another operator while keeping the
-current owner's cookies, account data, generated works, logs, databases, and
-runtime state private.
+**AI Self-Media Tools 1.1.0** ships the Python package and the open Studio source.
+MCP clients still identify the Studio engine as `5.3.1`. Public source does not confer access
+to accounts, storage, voice profiles, models, imagery, music or a hosted production service.
 
-## What To Share
+## Export the reviewed revision
 
-Share only a clean release bundle generated from Git-tracked project files:
+Use a separate clean Git worktree at the approved commit. Keep the virtual environment,
+build output, scan reports and all runtime data outside that worktree.
+Run from its root after installing the build prerequisites.
 
 ```bash
-python scripts/release_bundle.py --target /tmp/ai-self-media-tools-public
+git rev-parse --verify HEAD
+git status --porcelain=v1 --untracked-files=all
+python scripts/release_bundle.py --target ../ai-self-media-tools-1.1.0-source
 ```
 
-The bundle script audits the source tree first, copies only tracked files, skips
-private runtime paths, and audits the generated bundle again.
+The status command must print nothing. The target must be a new directory outside the checkout.
+The exporter reads a Git archive of the commit, filters unsafe names and runtime files,
+audits the exported tree and rechecks the source. Compare the returned commit with the
+reviewed revision. If a check fails, resolve it in a new reviewed commit and export again.
+Never patch the exported files in place.
 
-Safe bundle contents include:
+## Verify each public artifact
 
-- `content_platform/`
-- `scripts/`
-- `skills/`
-- `config/`
-- `docs/`
-- `tests/`
-- `README*.md`
-- `config.example.json`
-- `config.yaml.example`
-- `requirements.txt`
-- `pyproject.toml`
+1. Review the committed tree independently of the filtered bundle. A public Git tag also exposes
+   files omitted by export filters. Review history and third-party notices before first publication.
+2. Build the wheel and source distribution from the same reviewed revision in a separate clean
+   environment. Keep any local credentials, caches and untracked overrides out of the build.
+3. Scan the commit, extracted source archives and unpacked wheel for secrets and deployment details.
+   Include examples, tests, package metadata and generated files. The exporter alone cannot detect
+   every private reference. Stop on any unresolved finding. Never paste a secret into a report.
+4. In separate fresh environments, test the [light installation and offline demo](INSTALL.en.md)
+   from the wheel and the video setup from the source bundle. Check relative links, required assets,
+   package data and CLI entry points. An offline fixture cannot establish provider authorization.
+5. Record the exact revision, artifact checksums and test results. Publish only the reviewed files
+   and release notes. Keep existing tags immutable. Never attach a working directory, a live ledger,
+   a private adapter, a session file, an account QR image or licensed media.
 
-## What Not To Share
+## Operator setup
 
-Never share these local or server runtime paths:
-
-- `.codex-server-runtime/`
-- `.codex-tmp/`
-- `.codex/`
-- `.agents/`
-- `.omx/`
-- `data/`
-- `secrets/`
-- `logs/`
-- `artifacts/`
-- `outbox/`
-- `tmp/`
-- `local-ops-lab/`
-- `cookies/`
-- `config.json`
-- `.env` or `.env.*`
-- `*.db`, `*.sqlite`, `*.log`
-- generated videos, screenshots, platform proofs, drafts, publish manifests, and account analytics exports
-
-Do not copy private Hermes runtime files, social-auto-upload cookies, browser
-profiles, proxy URLs, API keys, or platform account storage-state files into the
-public bundle.
-
-## New Operator Setup
-
-Each friend should create their own runtime state:
-
-1. Install Python 3.11+.
-2. Install dependencies:
-
-   ```bash
-   pip install -r requirements.txt
-   pip install -e .
-   ```
-
-3. Copy `config.example.json` to `config.json`.
-4. Fill only their own local paths, account aliases, proxy settings, and API keys.
-5. Keep credentials in `.env`, `secrets/`, platform cookie folders, or their own external runtime. These paths are ignored and must not be committed.
-6. Run validation before any real channel work:
-
-   ```bash
-   python -m content_platform project-audit
-   python scripts/validate_channel_rulebook.py
-   pytest -q
-   ```
-
-## Platform Runtime Notes
-
-- Domestic channels must use the operator's own domestic proxy and account state.
-- International channels must use the operator's own international proxy and account state.
-- Browser-login platforms require the operator to create their own cookies or
-  browser profiles.
-- Semi-automatic platforms should generate review packages first; the operator
-  publishes manually unless their own verified publisher route is configured.
-- Direct public publishing should remain disabled until the operator has current
-  channel health, quality-gate pass, asset-license evidence, and postcheck proof.
-
-## Recommended Sharing Workflow
-
-1. Commit all intended source changes.
-2. Run:
-
-   ```bash
-   python -m content_platform project-audit
-   python scripts/validate_channel_rulebook.py
-   pytest -q
-   ```
-
-3. Create a clean bundle:
-
-   ```bash
-   python scripts/release_bundle.py --target /tmp/ai-self-media-tools-public
-   ```
-
-4. Inspect the bundle root. It should not contain runtime, data, cookie, secret,
-   log, or artifact directories.
-5. Zip or publish that bundle, not the working directory.
-
-## GitHub Sharing
-
-For public GitHub sharing, push only committed source files to GitHub and create
-a release from the same commit. Do not upload local runtime folders as release
-assets.
-
-Recommended release version for the current public-ready line: `1.0.0`.
-
-Safe release assets:
-
-- source archive generated by GitHub from the release tag
-- optional clean bundle generated by `scripts/release_bundle.py`
-
-Unsafe release assets:
-
-- runtime zips from `.codex-server-runtime/`
-- browser profile folders
-- cookie JSON files
-- `config.json`
-- databases, screenshots, generated works, logs, analytics exports
+Start with the [README](../README.en.md). Provision fresh workspace and service credentials
+under your own control. Verify each provider independently using the
+[provider checklist](CONTINUOUS_DEVELOPMENT_STUDIO.en.md#provider-requirements-and-verification).
+Keep the authenticated service private. The Studio workflow saves verified drafts or creates
+manual handoff packages. Public social posting remains outside this release workflow.

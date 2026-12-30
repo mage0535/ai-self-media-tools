@@ -30,7 +30,7 @@ try:
 except ImportError:
     sync_playwright = None
 
-BASE_DIR = Path('/root/.ai-self-media-tools')
+BASE_DIR = (Path.home() / '.ai-self-media-tools')
 ASSET_POOL = BASE_DIR / 'data/assets/dialogue_pool'
 BG_POOL = ASSET_POOL / 'backgrounds'
 BGM_POOL = ASSET_POOL / 'bgm'
@@ -1170,7 +1170,7 @@ if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser(description="Run Fast Dialogue Video Pipeline.")
     parser.add_argument("--scenario-json", default="", help="Path to scenario beats JSON file")
-    parser.add_argument("--out-dir", default="/root/.ai-self-media-tools/data/runs/benchmark_v2_fast", help="Output directory")
+    parser.add_argument("--out-dir", default=str(BASE_DIR / "data/runs/benchmark_v2_fast"), help="Output directory")
     parser.add_argument("--bg-dir", default="", help="Directory with background images")
     parser.add_argument("--platform", default="douyin_ai", help="Platform name (douyin_ai or kuaishou)")
     parser.add_argument("--visual-style", default="auto", choices=["auto", "evidence_card", "vibrant_sticker", "terminal_code", "minimal_blueprint"], help="Visual design style")

@@ -130,7 +130,7 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-SCENE_KEY_SCHEMA = "film-scene-key-v1"
+SCENE_CACHE_SCHEMA = "film-scene-key-v1"
 SHOT_CACHE_MANIFEST_VERSION = "film-shot-cache-v1"
 FINAL_RENDER_CACHE_VERSION = "film-final-cache-v1"
 FINAL_CACHE_EVIDENCE_FILES = (
@@ -251,7 +251,7 @@ def build_scene_key(
     if not background.is_file():
         raise ValueError(f"scene background missing: {background}")
     payload = {
-        "schema": SCENE_KEY_SCHEMA,
+        "schema": SCENE_CACHE_SCHEMA,
         "scene_id": str(scene_id),
         "shots": canonical_shots,
         "background_sha256": _sha256_file(background),

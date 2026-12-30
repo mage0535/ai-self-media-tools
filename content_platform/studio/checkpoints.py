@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -140,4 +141,72 @@ def save(payload, *, assets=()):
         context = db.execute("SELECT context FROM studio_preparation WHERE workflow_id=? AND platform=?", key).fetchone()[0]
         db.execute("UPDATE studio_preparation SET payload=?,digest=? WHERE workflow_id=? AND platform=?",
                    (raw, _sha((context + raw).encode()), *key))
-        progress.append(db, key[0], "checkpoint", platform=platform, state="revalidated" if previous else "saved")
+        state = "revalidated" if previous else "saved"
+        if payload.get("stage") in ("story", "demonstrations"):
+            state = "cached_" + payload["stage"]
+        progress.append(db, key[0], "checkpoint", platform=platform, state=state)
+
+
+def stage_key(kind, *inputs):
+    return _sha(_encode([kind, *inputs]).encode())
+
+
+def partial(stage, story, *, demonstrations=None, assets=()):
+    """Keep independently reviewed inputs on a failed take, never mark them ready."""
+    if _SLOT.get() and control.workflow_id():
+        save(dict(story=story, demonstrations=demonstrations, stage=stage, passed=False),
+             assets=assets)
+
+
+def cover_key(platform, script, card, recipe, demonstrations):
+    from .poster import _MODEL
+    return stage_key("poster-v1", platform, _sha(script.read_bytes()), _sha(card.read_bytes()),
+                     recipe, demonstrations, _MODEL, os.environ.get("STUDIO_ART_AUTHORIZATION_REVISION", ""))
+
+
+def previous_cover(saved, key, root):
+    """Only reuse a verified sibling, and still go through the poster proof gate."""
+    record = (saved or {}).get("approved_cover")
+    if not record or record.get("key") != key:
+        return None
+    image = Path(record["path"])
+    review = image.with_suffix(".review.json")
+    script = image.parent / "script.md"
+    try:
+        if (image.parent.parent != root.parent or image.name != "cover.png" or image.parent == root
+                or image.parent.is_symlink() or any(p.is_symlink() or not p.is_file()
+                                                   for p in (image, review, script))
+                or _sha(image.read_bytes()) != record["image"] or _sha(review.read_bytes()) != record["review"]
+                or script.read_bytes() != (root / "script.md").read_bytes()):
+            return None
+    except OSError:
+        return None
+    return image
+
+
+def remember_cover(platform, key, image):
+    """Attach immutable proof to this attempt only, after the generator resumed."""
+    wid = control.workflow_id()
+    if not wid:
+        return
+    proof = image.with_suffix(".review.json")
+    if not proof.is_file() or proof.is_symlink():
+        return
+    record = dict(path=str(image), key=key, image=_sha(image.read_bytes()), review=_sha(proof.read_bytes()))
+    with control.transaction(write=True) as db:
+        control.check(db)
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='studio_preparation'").fetchone():
+            return
+        row = db.execute("SELECT context,payload,digest FROM studio_preparation WHERE workflow_id=? AND platform=?",
+                         (wid, platform)).fetchone()
+        if not row or not row["payload"]:
+            return
+        if _sha((row["context"] + row["payload"]).encode()) != row["digest"]:
+            raise ValueError("checkpoint_corrupt")
+        payload = json.loads(row["payload"])
+        if not payload["payload"].get("passed") or str(image.parent / "script.md") not in payload["assets"]:
+            return
+        payload["payload"]["approved_cover"] = record
+        raw = _encode(payload)
+        db.execute("UPDATE studio_preparation SET payload=?,digest=? WHERE workflow_id=? AND platform=?",
+                   (raw, _sha((row["context"] + raw).encode()), wid, platform))

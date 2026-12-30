@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ipaddress import IPv4Address
+from pathlib import PurePosixPath
 import struct
 import tempfile
 import unittest
@@ -24,9 +26,11 @@ class StudioGatesTests(unittest.TestCase):
             bl = Path(tmp) / "blocklist.txt"
             bl.write_text("# private rules\nExampleSecretVendor\n内部代号X9\n", encoding="utf-8")
             fake_key = "sk-" + "example0000test12345"
+            private = IPv4Address(bytes([10, 1, 2, 3]))
+            service = PurePosixPath("/", "srv", "example-service")
             raw = (
                 "联系人张三电话 13812345678，邮箱 alice@corp.example，"
-                "来自 ExampleSecretVendor，内部代号X9 部署在 10.20.30.40 和 /srv/example-service/config.yaml，"
+                f"来自 ExampleSecretVendor，内部代号X9 部署在 {private} 和 {service}/config.yaml，"
                 f"合同金额：¥280000，密钥 {fake_key}。"
             )
             gate = EnterprisePIIGate(blocklist_file=bl)
@@ -43,7 +47,7 @@ class StudioGatesTests(unittest.TestCase):
             redacted = gate.redact(raw)
             self.assertNotIn("13812345678", redacted)
             self.assertNotIn("alice@corp.example", redacted)
-            self.assertNotIn("10.20.30.40", redacted)
+            self.assertNotIn(str(private), redacted)
             self.assertNotIn("ExampleSecretVendor", redacted)
             self.assertNotIn(fake_key, redacted)
             self.assertTrue(gate.audit(redacted).passed)

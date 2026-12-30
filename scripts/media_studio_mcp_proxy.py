@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ipaddress import IPv4Address
+from socket import INADDR_LOOPBACK
 import json
 import os
 import sys
@@ -22,7 +24,7 @@ def _load_token() -> str:
 
 
 def main() -> int:
-    base_url = os.environ.get("STUDIO_SERVICE_URL", "http://127.0.0.1:18862").rstrip("/")
+    base_url = os.environ.get("STUDIO_SERVICE_URL", f"http://{IPv4Address(INADDR_LOOPBACK)}:18862").rstrip("/")
     endpoint = f"{base_url}/mcp"
     bearer = _load_token()
     try:

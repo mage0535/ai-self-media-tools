@@ -70,9 +70,11 @@ def main():
     parser.add_argument('--size', default='1024x1024')
     parser.add_argument('--input-image', default='')
     args = parser.parse_args()
-    worker = Path('/srv/hermes-agent/source/root/.hermes/hermes-agent')
-    code = worker if worker.is_dir() else Path('/root/.hermes/hermes-agent')
-    os.environ['HERMES_HOME'] = '/srv/hermes-runtime' if worker.is_dir() else '/root/.hermes'
+    home = Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes").expanduser()
+    code = Path(os.environ.get("HERMES_AGENT_DIR") or home / "hermes-agent").expanduser()
+    if not home.is_absolute() or not code.is_absolute():
+        raise ValueError("Agent directories must be absolute")
+    os.environ["HERMES_HOME"] = str(home)
     sys.path.insert(0, str(code))
     plugin = code / 'plugins/image_gen/openai-codex/__init__.py'
     try:

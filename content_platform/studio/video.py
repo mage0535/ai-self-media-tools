@@ -388,6 +388,8 @@ def _video_stages(
                             or not all(s.get("component") and s.get("semantic_review") for s in story["scenes"])):
             return _stop(pack, "reviewed_storyboard_required")
         approved_story = story
+        if not preview and saved is None:
+            checkpoints.partial("story", approved_story)
         story = director.for_render(story, platform, _motion_mode)
         from . import visual_sync
         demo = False
@@ -451,6 +453,9 @@ def _video_stages(
                     return _stop(pack, "official_code_unreadable")
             except Exception:
                 return _stop(pack, "official_code_unreadable")
+        if not saved or not saved.get("demonstrations"):
+            checkpoints.partial("demonstrations", approved_story, demonstrations=demonstrations,
+                                assets=(script_path, card))
         stage = "narration"
         from . import voice
         pace = {"tiktok": "+9%", "douyin_ai": "+4%", "shipinhao": "-3%", "douyin_pet": "-2%"}.get(platform, "+0%")
@@ -460,11 +465,12 @@ def _video_stages(
                 speech, cues = voice.synthesize(config, synthesize_tts_segments,
                     [(s["narration"], spec["voice"], 0.0) for s in scenes],
                     Path(temp) / ("voice-retake.mp3" if take else "voice.mp3"),
-                    rate=pace,
+                    rate=pace, platform=platform,
                 )
                 pieces = [Path(p) for p in speech.get("segments", [])]
                 if len(pieces) != len(scenes) or speech.get("engine") not in voice.ENGINES:
                     issue = speech.get("tts_issue") or {"error": "tts_incomplete"}
+                    pack["segment_cache"] = speech.get("segment_cache", {})
                     pack["tts_issue"] = issue
                     progress.emit("tts", state="blocked", platform=platform, **issue)
                     return _stop(pack, "speech_failed")
@@ -473,6 +479,7 @@ def _video_stages(
                 pack["tts"] = {"engine": speech["engine"], "voice": label, "rate": pace,
                                "seconds": [round(c["duration_s"], 3) for c in cues],
                                "pause_cut_ms": sum(c.get("pause_cut_ms", 0) for c in cues),
+                               "segment_cache": speech.get("segment_cache", {}),
                                "fallback": speech.get("fallback", "")}
                 for scene in scenes:
                     scene["voice_engine"] = speech["engine"]
@@ -492,6 +499,9 @@ def _video_stages(
             from .shoot import Film
             stage = "preflight"
             director.validate(story, platform)
+            cover_key = checkpoints.cover_key(platform, script_path, card, recipe, demonstrations)
+            if not previous_cover:
+                previous_cover = checkpoints.previous_cover(saved, cover_key, root)
             if previous_cover:
                 old = assert_in_workspace(previous_cover, config)
                 if (old.parent.parent != root.parent or old.name != "cover.png"
@@ -509,7 +519,8 @@ def _video_stages(
 
             control.check()
             checkpoints.save(dict(story=approved_story, gate_score=report["overall_score"], passed=True,
-                                  demonstrations=demonstrations),
+                                  demonstrations=demonstrations,
+                                  speech_signature=voice.cache_signature(config)),
                              assets=(script_path, card))
             if demo:
                 yield None
@@ -536,6 +547,7 @@ def _video_stages(
             if (not poster.get("passed") or not float(poster["score"]) >= 8.5 or not cover.is_file()
                     or cover.is_symlink() or Path(poster["path"]).resolve() != cover):
                 return _stop(pack, "poster_rejected")
+            checkpoints.remember_cover(platform, cover_key, cover)
             stage = "backgrounds"
             chosen = {} if demo else dict(film.frames)
             other = [i for i in range(len(scenes)) if i not in chosen]

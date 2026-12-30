@@ -9,6 +9,8 @@ raw observation is stored so the breakdown can be re-verified from bytes.
 
 from __future__ import annotations
 
+import sys
+from . import native_layout as _site_paths
 import hashlib
 import http.cookiejar
 import json
@@ -29,13 +31,11 @@ BENCHMARK_CONCURRENCY = max(1, min(4, int(os.environ.get("VIDEO_BENCHMARK_WORKER
 # never spinlock OpenMP/ctranslate2 while keeping network downloads and VLM vision calls 3x parallel (d97b).
 _ASR_LOCK = threading.Lock()
 
-MEDIA_PYTHON = "/srv/media-runtime/venv/bin/python3"  # has yt_dlp
-ASR_PYTHON = "/srv/media-runtime/asr-venv/bin/python3"  # has faster_whisper
-ASR_MODEL = "/srv/media-runtime/asr-models/faster-whisper-small"
-# YouTube and TikTok read public pages through NEW's media egress (xray-media.service, http 2091): the
-# subscription nodes that pass a daily yt-dlp YouTube + TikTok test (media-egress-refresh.timer).
-# NEW's own US exit gets YouTube's bot check; OLD's egress over NetBird (100.93.72.152:21080) is the slow fallback.
-PROXIES = {"bilibili": None, "tiktok": "http://127.0.0.1:2091", "youtube": "http://127.0.0.1:2091"}
+MEDIA_PYTHON = os.environ.get("CONTENT_PLATFORM_MEDIA_PYTHON") or sys.executable
+ASR_PYTHON = os.environ.get("CONTENT_PLATFORM_ASR_PYTHON") or sys.executable
+ASR_MODEL = os.environ.get("CONTENT_PLATFORM_ASR_MODEL") or str(Path.home() / ".cache/faster-whisper-small")
+_MEDIA_PROXY = f"http://{_site_paths.LOOPBACK}:2091"
+PROXIES = {"bilibili": None, "tiktok": _MEDIA_PROXY, "youtube": _MEDIA_PROXY}
 # Public AI-product accounts verified 10-29 (posting within 30 days); hashtag pages need login.
 TIKTOK_ACCOUNTS = ("openai", "chatgpt", "microsoft", "google", "capcut", "canva")
 # Public pet accounts posting within 30 days, checked 11-02 (views 10^4-10^6); pubity is general viral, kept to its pet posts.

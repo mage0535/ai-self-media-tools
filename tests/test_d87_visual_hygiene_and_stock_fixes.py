@@ -6,6 +6,7 @@
 """
 
 import random
+import re
 from pathlib import Path
 from unittest.mock import patch
 
@@ -206,7 +207,7 @@ def test_d89_hook_strength_and_all_11_platforms_rulebook_and_image_rubric():
         defs = rulebook["channel_rules"][plat].get("quality_gate_definitions") or {}
         assert len(defs) >= 5, f"{plat} missing quality_gate_definitions"
     assert "manual_handoff" in rulebook["channel_rules"]["twitter"]["publish_policy"]
-    assert "/srv/" not in json.dumps(rulebook, ensure_ascii=False)
+    assert not re.search(r"/(?:srv|opt)/", json.dumps(rulebook, ensure_ascii=False))
 
     # 4) All 12 operating accounts have LANE_COLLECTORS and all 7 video lanes have multi-source REFERENCE_COLLECTORS
     from content_platform.overnight_benchmarks import LANE_COLLECTORS, REFERENCE_COLLECTORS

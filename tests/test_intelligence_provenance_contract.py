@@ -1,3 +1,4 @@
+import secrets
 from datetime import datetime, timezone
 
 from content_platform.intelligence_provenance import can_use, validate_envelope
@@ -28,7 +29,7 @@ def test_public_observation_can_support_topic_planning_but_not_owned_strategy_or
 
 
 def test_provenance_rejects_naive_timestamp_and_sensitive_key():
-    result = validate_envelope(_envelope(observed_at="2026-09-15T12:00:00", cookie="must-not-enter"))
+    result = validate_envelope(_envelope(observed_at="2026-09-15T12:00:00", cookie=secrets.token_urlsafe(18)))
     assert result["passed"] is False
     assert "observed_at_timezone_invalid" in result["reason_codes"]
     assert "sensitive_field_forbidden" in result["reason_codes"]

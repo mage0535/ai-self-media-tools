@@ -1,82 +1,68 @@
-# Installation Guide
+# Installation guide
 
-[中文](INSTALL.md) | [English](INSTALL.en.md)
+[中文](INSTALL.md) · [English](INSTALL.en.md) · [Home](../README.en.md)
 
-Version: `1.0.0`
+Public release `1.1.0` uses Studio engine `5.3.1`. These Bash examples require Python 3.11 or later.
+Use separate environments for lightweight installation and video production. Keep tests away from live account data.
 
-## 1. Short Path
+## 1. Lightweight installation and offline demo
 
-```bash
-python scripts/install.py
-python -m content_platform health
-python -m content_platform content-readiness
-python -m content_platform project-audit
-```
-
-## 2. Before Installation
-
-Confirm:
-
-- Python 3.11+
-- whether Hermes CLI is available
-- whether an OpenAI-compatible API is available
-- whether media scripts already exist
-- whether this is a dry-run environment or a real delivery environment
-
-## 3. Environment Variables
-
-- `CONTENT_PLATFORM_HOME`
-- `CONTENT_PLATFORM_STYLE_GUIDE`
-- `CONTENT_PLATFORM_TREND_CACHE_DIR`
-- `SOCIAL_AUTO_UPLOAD_HOME`
-
-## 4. User Decisions
-
-### 4.1 Install Root
-
-Default install root is `.ai-self-media-tools` under the user home directory.
-
-### 4.2 Generation Provider
-
-Choose between:
-
-- Hermes CLI
-- OpenAI-compatible provider
-- fallback-only mode
-
-### 4.3 Media Scripts
-
-Reserved script paths:
-
-- `external/scripts/image_gen.py`
-- `external/scripts/video_pipeline.py`
-- `external/scripts/ocr_pipeline.py`
-- `external/scripts/transcribe_pipeline.py`
-- `external/scripts/multimodal_analyze.py`
-
-### 4.4 Delivery Mode
-
-Recommended default:
-
-- file drafts first
-- real publishers later
-
-### 4.5 Notification Mode
-
-Choose whether to use:
-
-- local log only
-- Hermes notify
-- Telegram / webhook
-
-### 4.6 Management Console Password
-
-Start the console with:
+Start at the root of an extracted source archive or checkout. Installation requires a package index or local dependency mirror.
 
 ```bash
-python -m content_platform admin-serve --password "<admin-password>"
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install .
+content-platform --version
+python -c "from content_platform.studio import __version__; print(__version__)"
+content-studio demo --output ../studio-example --no-video
 ```
 
-The command prints a one-time access URL.
+To test a wheel instead, install the actual wheel file in a clean environment in place of `python -m pip install .`.
+The example uses an isolated sample note, offline sources and simulated delivery.
+Look for `mode=offline_mock_demo` and inspect the files at `brief_path` and `bundle_dir`.
+This command does not render a production video, connect an account or save a remote draft.
+An offline pass does not establish production readiness.
 
-The session is browser-session scoped and becomes invalid after browser close.
+## 2. Full video environment from source
+
+Use a complete checkout and a separate virtual environment. Install Node.js and npm, Chromium or Chrome, FFmpeg and FFprobe.
+Remote delivery also requires rclone and separate authorization. Install fonts for the required languages.
+
+```bash
+python3 -m venv .venv-video
+source .venv-video/bin/activate
+python -m pip install -e '.[studio-media]' playwright
+python -m playwright install chromium
+npm ci --prefix remotion_studio
+node --version
+ffmpeg -version
+ffprobe -version
+rclone version
+python -c "from PIL import Image; import cv2, onnxruntime, edge_tts, playwright"
+```
+
+The frontend source tree supplies `remotion_studio/index.jsx`. Install the Node dependencies separately.
+Covers and cards use the Playwright Chromium build. These path settings apply to Remotion.
+If the project lives elsewhere, set `STUDIO_REMOTION_DIR`. Set `STUDIO_CHROMIUM` when the browser is outside the executable search path.
+Keep both settings local. A full video test needs a reviewed storyboard, real speech, model review, authorized media and a render receipt.
+
+## 3. Private service and storage
+
+- Place `STUDIO_WORKSPACE` outside the checkout. Keep personal notes read-only. Isolate demos, tests and production.
+- A local host can manage `content-studio mcp-stdio`. For HTTP, configure `STUDIO_AUTH_TOKEN_FILE` privately for the service and proxy, limit access to the file and restrict the listening interface.
+- Verify the engine version with `initialize` and the 16 tool definitions with `tools/list`. Keep credentials out of commands, examples, logs and release bundles.
+- Authorize speech, review services, account sessions, official code images and cloud storage separately. See [provider requirements](CONTINUOUS_DEVELOPMENT_STUDIO.en.md#provider-requirements-and-verification) and the [voice contract](STUDIO_VOICE_BRIDGE.zh.md).
+- Narrative rendering requires configured compute. CPU demonstrations can still involve paid authoring, speech or review services.
+
+## 4. Troubleshooting
+
+| Symptom | Next step |
+| --- | --- |
+| Output overlaps protected data or a linked path | Use a new ordinary directory away from notes and production data. |
+| Frontend or renderer unavailable | Check the source tree, npm dependencies, browser permissions and local paths. |
+| Code image, source or authorization rejected | Supply approved evidence. Do not substitute text or placeholders. |
+| Missing response after submission | Recover the workflow by the original request ID, then reconcile the external receipt. |
+
+Preserve historical records and checkpoints. Test recovery on a separate copy before migration.
+For the earlier toolkit, see the [legacy guide](PROJECT_GUIDE.en.md).

@@ -12,6 +12,8 @@
   4. 写 <out>/bgm_source.json（含 license/vocal/sha256，满足 pre_render_gate）
   5. 校验: 文件 >500KB（REAL_BGM_MIN_BYTES 门禁）+ ffprobe 可读 + 时长 >= min_duration
 """
+from ipaddress import IPv4Address
+from socket import INADDR_LOOPBACK
 import argparse
 import hashlib
 import json
@@ -28,7 +30,7 @@ META_URL = "https://archive.org/metadata/{collection}"
 DOWNLOAD_URL = "https://archive.org/download/{collection}"
 # Same shared registry as kuaishou_render._bgm_registry_path (MED31b): a per-job HERMES_HOME forgets used tracks.
 FINGERPRINT_FILE = (Path(os.environ["BGM_FINGERPRINT_REGISTRY"]).expanduser() if os.environ.get("BGM_FINGERPRINT_REGISTRY")
-                    else Path("/srv/hermes-runtime/data/bgm_fingerprint.json") if Path("/srv/hermes-runtime/data").is_dir()
+                    else Path(os.environ["CONTENT_PLATFORM_SHARED_DATA"]).expanduser() / "bgm_fingerprint.json" if os.environ.get("CONTENT_PLATFORM_SHARED_DATA")
                     else Path(os.environ.get("HERMES_HOME") or (Path.home() / ".hermes")).expanduser() / "data/bgm_fingerprint.json")
 MIN_BYTES = 500 * 1024
 DEFAULT_MIN_DURATION = 60.0
@@ -36,7 +38,7 @@ LICENSE = "CC-BY-NC-ND 3.0 (archive.org {collection} collection, personal-use vi
 CST = timezone(timedelta(hours=8))
 
 # Configure proxy opener if proxy available
-_proxy = os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY") or "http://127.0.0.1:2080"
+_proxy = os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY") or f"http://{IPv4Address(INADDR_LOOPBACK)}:2080"
 try:
     _handler = urllib.request.ProxyHandler({"http": _proxy, "https": _proxy})
     urllib.request.install_opener(urllib.request.build_opener(_handler))

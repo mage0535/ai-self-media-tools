@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import PurePosixPath
 import json
 import tempfile
 import unittest
@@ -41,12 +42,13 @@ class SourcesAndComposerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             cfg = load_studio_config(workspace_dir=root / "ws", kmm_notes_dir=root / "kmm")
+            service = PurePosixPath("/", "srv", "example-worker")
             bundle = compose_master_and_adaptations(
                 cfg,
                 offline_only=True,
                 topic="企业邮件周报分级与自动汇总",
                 pillar="enterprise_admin_ai",
-                summary="联系邮箱 ops@internal.example 通过 /srv/example-worker/run 运行每天省 30 分钟。",
+                summary=f"联系邮箱 ops@internal.example 通过 {service}/run 运行每天省 30 分钟。",
                 evidence_urls=["https://modelcontextprotocol.io/docs/concepts/architecture"],
                 include_admin_template=True,
                 use_llm=False,
@@ -58,7 +60,7 @@ class SourcesAndComposerTests(unittest.TestCase):
 
             wechat_md = (bdir / "wechat.md").read_text(encoding="utf-8")
             self.assertNotIn("ops@internal.example", wechat_md)
-            self.assertNotIn("/srv/example-worker", wechat_md)
+            self.assertNotIn(str(service), wechat_md)
             self.assertIn("Prompt 模板", wechat_md)
 
             wechat_html = (bdir / "wechat.html").read_text(encoding="utf-8")

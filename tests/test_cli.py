@@ -463,7 +463,7 @@ class CliTests(unittest.TestCase):
             secrets = root / "secrets"
             secrets.mkdir()
             (secrets / "proxy.env").write_text(
-                "US_PROXY=socks5://127.0.0.1:1091\n",
+                "US_PROXY=socks5://localhost:1091\n",
                 encoding="utf-8",
             )
 
@@ -477,7 +477,7 @@ class CliTests(unittest.TestCase):
                 us_proxy = os.environ["US_PROXY"]
 
         self.assertTrue(source.endswith("proxy.env"))
-        self.assertEqual(us_proxy, "socks5://127.0.0.1:1091")
+        self.assertEqual(us_proxy, "socks5://localhost:1091")
 
     def test_performance_source_audit_uses_default_private_collector_config(self):
         with tempfile.TemporaryDirectory() as tmp:

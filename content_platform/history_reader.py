@@ -1,5 +1,6 @@
 """Read-only history overlay. Never construct Store or expose queue tables here."""
 
+from . import native_layout as _site_paths
 import json
 import math
 import os
@@ -39,7 +40,7 @@ def _mirror_path():
     required = os.environ.get("CONTENT_PLATFORM_HISTORY_REQUIRED", "").lower() in {"1", "true", "yes"}
     status_file = os.environ.get("CONTENT_PLATFORM_HISTORY_STATUS_FILE", "").strip()
     if required and not status_file:
-        status_file = "/srv/business-sync/status.json"
+        status_file = str(_site_paths.HISTORY / 'status.json')
     if not value:
         if required or status_file:
             raise HistoryUnavailable("HISTORY_DB_UNAVAILABLE")

@@ -25,7 +25,7 @@ _LOG_LOCK = threading.Lock()
 _DIR_LOCKS_GUARD = threading.Lock()
 _DIR_LOCKS: dict[str, threading.RLock] = {}
 
-_BLOCKED_HOST_SUFFIXES = (".local", ".internal", ".localhost", ".arpa")
+_BLOCKED_TLDS = {"local", "internal", "localhost", "arpa"}
 
 
 def get_logger(name: str = "studio") -> logging.Logger:
@@ -46,7 +46,7 @@ def get_logger(name: str = "studio") -> logging.Logger:
 
 def is_loopback_host(hostname: str) -> bool:
     cf = hostname.strip().casefold()
-    if cf in {"localhost", "127.0.0.1", "::1"}:
+    if cf == "localhost":
         return True
     try:
         return ipaddress.ip_address(cf).is_loopback
@@ -74,7 +74,7 @@ def assert_public_http_url(url: str, *, allow_loopback: bool = False) -> str:
     host = parsed.hostname.strip().casefold()
     if allow_loopback and is_loopback_host(host):
         return cleaned
-    if host in {"localhost", "localhost.localdomain"} or any(host.endswith(suf) for suf in _BLOCKED_HOST_SUFFIXES):
+    if host in {"localhost", "localhost.localdomain"} or host.rstrip(".").rsplit(".", 1)[-1] in _BLOCKED_TLDS:
         raise PolicyViolationError(f"SSRF blocked private hostname: {host}")
     try:
         ip_lit = ipaddress.ip_address(host)

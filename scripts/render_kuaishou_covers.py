@@ -3,10 +3,10 @@ import base64
 from pathlib import Path
 from playwright.async_api import async_playwright
 
-OUT_DIR = Path('/root/.ai-self-media-tools/data/runs/kuaishou/20260922_dialogue_r1/covers')
+OUT_DIR = (Path.home() / '.ai-self-media-tools/data/runs/kuaishou/20260922_dialogue_r1/covers')
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
-BG_PATH = Path('/root/.ai-self-media-tools/data/runs/douyin_ai/20260921_wechat_voice_dialogue_r1/backgrounds/bg_01.jpg')
+BG_PATH = (Path.home() / '.ai-self-media-tools/data/runs/douyin_ai/20260921_wechat_voice_dialogue_r1/backgrounds/bg_01.jpg')
 BG_B64 = base64.b64encode(BG_PATH.read_bytes()).decode('utf-8')
 
 # Option 1: 极度冲突警示风（职场翻车+醒目黄黑红大字对比，适合快手双列信息流点击率）

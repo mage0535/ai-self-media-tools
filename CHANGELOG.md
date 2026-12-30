@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.1.0 — Studio production workflows and verified handoff
+
+The public package advances from `1.0.0` to `1.1.0`. Studio still reports engine
+`5.3.1` over MCP. The 16-tool interface and checkpoint policy `5.0.5` remain
+compatible. No bulk rewrite of existing ledgers or checkpoints is required.
+Earlier entries also include subsystem versions on their own numbering tracks.
+
+### Plan and recover work
+
+- Preview separate topics for eleven account profiles, filter recent duplicates and
+  distinguish external evidence, reproducible demonstrations and labeled examples.
+  Rotate narrative formats and opening hooks across articles, cards and video.
+- Separate strict acceptance from daily runs. Isolate account-level failures in daily
+  mode, keep shared safety failures blocking, and expose progress, request recovery
+  and checkpoint validation. Reconcile uncertain external writes before any retry.
+- Document the optional host contract for owner confirmation, scoped topic replacement,
+  cooperative cancellation and night scheduling with independent CPU and GPU queues.
+
+### Produce and review
+
+- Select a knowledge demonstration, optional authorized presenter or narrative scene
+  before prompting. Bind seven types of structured visual evidence to spoken claims.
+  Keep anatomy, action and continuity at 8.5 or higher individually for generated motion.
+- Compile narration with separate display text, spoken text and a position map.
+  Record ambiguous readings and distinguish observed speech boundaries from estimates.
+  Apply deterministic pacing and reuse validated segments after transient speech failures.
+- Deliver a clean motion track, editable captions and separate audio stems alongside
+  the final video. Keep QR identity, image fidelity and destination checks distinct.
+  Three article platforms use draft verification. The other eight accounts use manual handoff.
+
+### Install and distribute
+
+- Separate offline examples, source video installation, third-party requirements and
+  private adapters in the bilingual guides. Preserve the legacy English README link.
+- Remove internal path assumptions, harden the release exporter to use a clean committed
+  revision and correct the CI dependency expression. See the [distribution checklist](docs/PUBLIC_DISTRIBUTION.md).
+
 ## 1.0.0 - 2026-08-01 - Public Sharing And Operator Onboarding
 
 - Unified public package version to `1.0.0`.

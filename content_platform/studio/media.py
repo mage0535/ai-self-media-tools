@@ -309,7 +309,8 @@ def synthesize_tts_segments(
     ai_tag: str = "",
     keep_segments: bool = False,
     rate: str = "+0%",
-    prosody: list[dict[str, str]] | None = None,
+    prosody: list[dict[str, Any]] | None = None,
+    segment_cache=None,
     budget_s: float | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Synthesize `(text, voice, default_dur_s)` segments concurrently via edge-tts or fallback to WAV."""
@@ -324,6 +325,10 @@ def synthesize_tts_segments(
             import edge_tts  # type: ignore[import-not-found]
 
             marks: list[list[tuple[float, str]]] = [[] for _ in segments]
+
+            decoded = [b""] * len(segments)
+            if keep_segments and prosody:
+                from .voice import decode_segment
 
             async def _gen_all() -> list[float]:
                 # Bound each account's outstanding requests so later accounts
@@ -365,6 +370,20 @@ def synthesize_tts_segments(
                 async def _one(idx: int, txt: str, voice: str, default_dur: float) -> float:
                     # The batch deadline always covers queueing and backoff. Only
                     # failures before the first byte may use the spare connection budget.
+                    if keep_segments and prosody and segment_cache is not None:
+                        control.check()
+                        cached = segment_cache.read(idx)
+                        if cached:
+                            words, raw = cached
+                            seg_files[idx].write_bytes(raw)
+                            try:
+                                decoded[idx] = await asyncio.to_thread(decode_segment, seg_files[idx])
+                            except (OSError, ValueError, subprocess.SubprocessError):
+                                seg_files[idx].unlink(missing_ok=True)
+                            else:
+                                marks[idx] = words
+                                segment_cache.hits[idx] = True
+                                return len(decoded[idx]) / 48_000
                     before_audio_only = True
                     for attempt in range(1, 7):
                         phase = "stream"
@@ -373,6 +392,8 @@ def synthesize_tts_segments(
                             async with local, _tts_slot():
                                 await asyncio.to_thread(control.check)
                                 async with asyncio.timeout(_TTS_ATTEMPT_SECONDS) as clock:
+                                    if segment_cache is not None:
+                                        segment_cache.attempts[idx] += 1
                                     est_dur = await _stream(idx, txt, voice, default_dur)
                             if not seg_files[idx].stat().st_size:
                                 phase = "empty"
@@ -381,8 +402,13 @@ def synthesize_tts_segments(
                             # Local probes share the attempt deadline but no network slot.
                             async with asyncio.timeout_at(clock.when()):
                                 probed = await asyncio.to_thread(probe_duration, seg_files[idx])
+                                if keep_segments and prosody and probed > 0:
+                                    decoded[idx] = await asyncio.to_thread(decode_segment, seg_files[idx])
                             if keep_segments and probed <= 0:
                                 raise ValueError("empty or unreadable speech segment")
+                            if keep_segments and prosody and segment_cache is not None:
+                                control.check()
+                                segment_cache.save(idx, marks[idx], seg_files[idx])
                             return (probed or est_dur) if keep_segments else round(max(2.2, probed or est_dur), 2)
                         except Exception as exc:
                             segment = seg_files[idx]
@@ -390,7 +416,7 @@ def synthesize_tts_segments(
                             segment.unlink(missing_ok=True)
                             code = _tts_error(exc, phase)
                             before_audio_only = (before_audio_only and empty and phase == "stream"
-                                                 and code in {"tts_closed_before_audio", "tts_connect_timeout"})
+                                                 and code in {"tts_closed_before_audio", "tts_connect_timeout", "tts_stream_timeout"})
                             limit = 6 if before_audio_only else 3
                             _LOG.warning("Speech segment %d attempt %d failed (%s)", idx + 1, attempt, code)
                             if attempt >= limit:
@@ -423,7 +449,7 @@ def synthesize_tts_segments(
             durations = asyncio.run(_gen_all())
             if keep_segments and prosody:
                 from .voice import compact_edge
-                return compact_edge(segments, marks, seg_files)
+                return compact_edge(segments, marks, seg_files, decoded, prosody)
             cues: list[dict[str, Any]] = []
             cursor = 0.0
             for (txt, _, _), dur in zip(segments, durations):

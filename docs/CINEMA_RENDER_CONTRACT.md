@@ -58,7 +58,7 @@ second independent timeline format.
 
 `display_text` remains the source for subtitles and publish copy. Before any
 provider call, `scripts/voice_engine.py` compiles it into provider-safe
-`tts_text` using `config/pronunciation_dictionary.json`. The output records the
+`tts_text` using `content_platform/pronunciation_dictionary.json` (an explicit source-tree config override still takes priority). The output records the
 rules used, provider, voice, duration, and unhandled Latin tokens in
 `tts_config.json` and `tts_normalization_report.json`.
 

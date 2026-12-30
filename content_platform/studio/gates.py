@@ -33,7 +33,7 @@ _PII_PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
     ),
     (
         "internal_server_path",
-        re.compile(r"(?:/srv/[A-Za-z0-9_.-]+(?:/[^\s\"')]*)?|/opt/[A-Za-z0-9_.-]+(?:/[^\s\"')]*)?)"),
+        re.compile(r"/(?:srv|opt)/[A-Za-z0-9_.-]+(?:/[^\s\"')]*)?"),
         "[已脱敏服务路径]",
     ),
     (

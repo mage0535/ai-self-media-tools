@@ -79,7 +79,7 @@ def test_route_config_sets_openai_codex_billing_provider_and_keeps_cloudflare_fa
     cfg.write_text(
         json.dumps({
             "generator": {
-                "hermes_command": "/srv/hermes-agent/.venv/bin/hermes",
+                "hermes_command": "hermes",
                 "hermes_provider": "openai-codex",
                 "hermes_model": "gpt-6.2-sol",
                 "vision_provider": "openai-codex",

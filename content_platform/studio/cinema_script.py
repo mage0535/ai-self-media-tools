@@ -1017,6 +1017,18 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
                          "same conditions and state what remains uncertain. Include a practical next step.")
     params = dict(platform=platform, topic=topic, guidance=guidance, audience=spec.get("audience"),
                   verified_excerpts=[v["quote"] for v in evidence_sources])
+    if demo:
+        instructions += (
+            " Design for an actual TWO-column example with only two or three rows per scene. "
+            "Use one named record and one small change throughout. Put the records and result on screen. "
+            "Show a different useful view each time: source pair, operation, result, failure case, corrected case. "
+            "Do not prescribe a grid shape, quote a row count, rely on blank cells, or invent reasons for a change. "
+            "Avoid more facts than those cells can demonstrate. Keep your independent check on the SAME case. "
+            "When showing only changes, omit unchanged records in the result. If a new input changes the outcome, "
+            "explicitly introduce the new hypothetical in that line. Explain the final check on that example. "
+            "Use branch only for an actual if-then outcome stated in the speech, and steps for instructions. "
+            "Never mix a failure outcome and its remedy under the same label. "
+            "Open with one concrete consequence in the first clause, not a general title or mere setup.")
     if not demo:
         params.update(bible=director.bible_for(platform, topic), reactions=director.subject_actions(platform))
         instructions += (" Write a scene-driven story. Let the opening and payoff each name a specific visible "

@@ -1,4 +1,5 @@
 """Compose existing native collectors/planner into a new task's internal brief."""
+from . import native_layout as _site_paths
 import hashlib
 import json
 import os
@@ -1041,8 +1042,8 @@ def persist_task_source_inputs(store,job,owner,brief):
     return store.get_job(job['id'])
 
 
-_NORMAL_RUNTIME_ALIAS=Path('/srv/channel-runtime')
-_NORMAL_RUNTIME_CANONICAL=Path('/srv/channel-runtime.staging-20260928')
+_NORMAL_RUNTIME_ALIAS=_site_paths.location("channel")
+_NORMAL_RUNTIME_CANONICAL=_site_paths.location("canonical_channel")
 
 
 def normal_cycle_scope(request_id,*,expected_home=None):
@@ -1080,13 +1081,13 @@ def _normal_source_ref(path):
 
 def _normal_cycle_source_guard(store, *, payload=None, control_id=None):
     from .native_quality_runner import current_active_role
-    project=Path('/srv/ai-self-media-tools')
+    project=_site_paths.PROJECT
     if os.geteuid()!=0 or store.path.resolve()!=project/'data/state.db' or os.environ.get('CONTENT_PLATFORM_ENABLE_LIVE_PUBLISH')!='0':
         raise SourceInputsBlocked('normal_source_managed_canonical_NoPub_required')
     home,task,route=current_active_role(0)
     if control_id is not None and task!=control_id:
         raise SourceInputsBlocked('normal_source_current_control_mismatch')
-    stage=Path('/srv/hermes-worker-media/jobs')/task
+    stage=(_site_paths.MEDIA / 'jobs')/task
     ready=json.loads(_normal_source_private(stage/'media-authority-ready.private.json'))
     if payload is None:
         original=json.loads(_normal_source_private(stage/'channel-input.json'))['job']
@@ -1094,9 +1095,9 @@ def _normal_cycle_source_guard(store, *, payload=None, control_id=None):
             raise SourceInputsBlocked('normal_source_original_channel_job_required')
         payload=original['payload']
     import sys
-    cycle_path=Path('/srv/hermes-worker/channel_cycle/cycle_contract.py')
+    cycle_path=(_site_paths.WORKER / 'channel_cycle/cycle_contract.py')
     cycle_ref=_normal_source_ref(cycle_path)
-    media_path=Path('/srv/hermes-worker/media_dispatch/media_contract.py')
+    media_path=(_site_paths.WORKER / 'media_dispatch/media_contract.py')
     media_ref=_normal_source_ref(media_path)
     if str(cycle_path.parent)not in sys.path:sys.path.insert(0,str(cycle_path.parent))
     if str(media_path.parent)not in sys.path:sys.path.insert(0,str(media_path.parent))
@@ -1107,7 +1108,7 @@ def _normal_cycle_source_guard(store, *, payload=None, control_id=None):
     if Path(media_contract.__file__).resolve()!=media_path.resolve():
         raise SourceInputsBlocked('normal_source_media_contract_import_changed')
     validate_payload=cycle_contract.validate_payload;steps_for=cycle_contract.steps_for
-    policy_path=Path('/etc/hermes/channel-cycle-policy.json')
+    policy_path=(_site_paths.CONFIG / 'channel-cycle-policy.json')
     checked=validate_payload(payload,json.loads(_normal_source_private(policy_path)))
     allowed=(checked['cycle']=='channel' and 'content_generator'in steps_for(checked['cycle'],checked['scheduled_at'],checked.get('native_stage')))
     allowed=allowed or (checked['cycle']=='stage' and checked.get('native_stage')=='content_generator'
@@ -3191,7 +3192,7 @@ def read_normal_topic_continuation(store,payload,context,ref):
             or payload.get('arguments')!={}or payload.get('options')!={}or intent.get('no_publish')is not True
             or intent.get('no_topic_analysis_replay')is not True):
         raise SourceInputsBlocked('normal_topic_continuation_exact_root_main_required')
-    if not Path(ref['path']).is_relative_to(Path('/srv/hermes-worker/staging')):
+    if not Path(ref['path']).is_relative_to((_site_paths.WORKER / 'staging')):
         raise SourceInputsBlocked('normal_topic_continuation_root_staging_required')
     checkpoint=_read_normal_continuation_pin(intent['checkpoint_ref'])
     rebuilt=build_completed_topic_analysis_checkpoint(checkpoint['origin'])
@@ -3631,7 +3632,7 @@ def _normal_bilibili_registered_identity(account):
     from contextlib import contextmanager
     from .admin_store import AdminStore
     from .registered_account_identity import resolve_registered_account_identity
-    project=Path('/srv/ai-self-media-tools');admin=object.__new__(AdminStore);admin.path=project/'data/state.db'
+    project=_site_paths.PROJECT;admin=object.__new__(AdminStore);admin.path=project/'data/state.db'
     @contextmanager
     def readonly():
         connection=sqlite3.connect(admin.path.as_uri()+'?mode=ro',uri=True);connection.row_factory=sqlite3.Row;connection.execute('PRAGMA query_only=ON')

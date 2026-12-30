@@ -41,7 +41,7 @@ def test_search_passes_the_cookie_file_by_environment_and_reads_stored_rows(tmp_
     cookies = tmp_path / "zhihu.json"
     cookies.write_text("{}")
     monkeypatch.setitem(mc.COOKIE_FILES, "zhihu", cookies)
-    monkeypatch.setenv("ALL_PROXY", "socks5://127.0.0.1:1"); monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+    monkeypatch.setenv("ALL_PROXY", "socks5://localhost:1"); monkeypatch.setenv("HTTPS_PROXY", "http://localhost:1")
     seen = {}
 
     def run(command, **kwargs):

@@ -3,13 +3,14 @@
 Authority remains with the existing registered caller. This leaf does not create a
 role, alter a deadline, authenticate, publish, or retry any started observation.
 """
+from . import native_layout as _site_paths
 from pathlib import Path
 from datetime import datetime, timezone
 from contextlib import contextmanager
 import copy,fcntl,hashlib,json,math,os,re,sqlite3,stat,time
-PROJECT=Path('/srv/ai-self-media-tools')
-ORIGINAL_COOKIE=Path('/srv/hermes-runtime/data/cookies/twitter.json')
-COOKIE_PRIVATE_ROOT=Path('/srv/hermes-runtime')
+PROJECT=_site_paths.PROJECT
+ORIGINAL_COOKIE=(_site_paths.RUNTIME / 'data/cookies/twitter.json')
+COOKIE_PRIVATE_ROOT=_site_paths.RUNTIME
 ORIGINAL_COLLECTOR_SHA='73911661120ed3b631f13ded9348421a48ce0ae76add9f148dcacde2de6678d9'
 sha=lambda value:hashlib.sha256(value).hexdigest()
 

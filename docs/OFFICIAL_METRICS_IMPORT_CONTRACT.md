@@ -4,10 +4,10 @@
 
 ## 导入命令
 
+安装本项目后，将 `METRICS_EXPORT_FILE` 指向仓库外、授权范围内的导出文件。执行前先确认目标数据库。
+
 ```bash
-cd /root/.ai-self-media-tools
-PYTHONPATH=. .venv/bin/python -m content_platform.cli performance-import \
-  /secure/export/platform-metrics.csv --allow-unknown-job
+python -m content_platform.cli performance-import "$METRICS_EXPORT_FILE" --allow-unknown-job
 ```
 
 `--allow-unknown-job` 会为未关联历史内容包的官方导出创建可审计的 `performance-import:<platform>:<external-id-or-title>` 快照任务；不会覆盖已有任务。

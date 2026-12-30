@@ -1,6 +1,9 @@
 import argparse
 import re
-import shutil
+import os
+import stat
+import tarfile
+import tempfile
 import subprocess
 import sys
 from pathlib import Path
@@ -19,20 +22,12 @@ from content_platform.project_audit import (
 
 EXCLUDE_PARTS = set(IGNORED_PARTS) | {".git", "__pycache__", ".pytest_cache", ".mypy_cache"}
 EXCLUDE_SUFFIXES = {".pyc", ".db", ".sqlite", ".sqlite3", ".log"}
-# systemd ExecStart paths must be explicit here: production releases are built
-# from tracked files plus this manifest, while operational scripts can be
-# intentionally untracked in a dirty working tree.
-REQUIRED_RUNTIME_FILES = (
-    Path("scripts/run_platform_hot_refresh.sh"),
-    Path("scripts/run_wechat_blowup_refresh.sh"),
-    Path("config/growth_strategy_distilled_per_account.md"),
-    Path("config/growth_strategy_douyin_ai_20260821.md"),
-)
-RUNTIME_PACKAGE_DIRS = (Path("content_platform"),)
-RUNTIME_CONFIG_DIRS = (Path("config"),)
 
 
 def should_skip(path: Path):
+    # The canonical public rulebook is tracked alongside ignored runtime data.
+    if path == Path("data/platform_rules_2026.md"):
+        return False
     if any(part in EXCLUDE_PARTS for part in path.parts):
         return True
     if path.name in IGNORED_EXACT:
@@ -45,62 +40,56 @@ def should_skip(path: Path):
     return False
 
 
-def tracked_files(source: Path) -> list[Path]:
-    result = subprocess.run(
-        ["git", "-C", str(source), "ls-files", "-z"],
-        check=True,
-        capture_output=True,
-    )
-    return [Path(item.decode("utf-8")) for item in result.stdout.split(b"\0") if item]
-
-
-def release_files(source: Path) -> list[Path]:
-    """Return tracked files plus the small, explicit runtime dependency manifest."""
-    files = set(tracked_files(source))
-    for relative in REQUIRED_RUNTIME_FILES:
-        path = source / relative
-        if not path.is_file():
-            raise SystemExit(f"required runtime file missing: {relative.as_posix()}")
-        files.add(relative)
-    for package_dir in RUNTIME_PACKAGE_DIRS:
-        package_root = source / package_dir
-        if not package_root.is_dir():
-            raise SystemExit(f"required runtime package missing: {package_dir.as_posix()}")
-        files.update(path.relative_to(source) for path in package_root.rglob("*.py"))
-    for config_dir in RUNTIME_CONFIG_DIRS:
-        config_root = source / config_dir
-        if not config_root.is_dir():
-            raise SystemExit(f"required runtime config directory missing: {config_dir.as_posix()}")
-        files.update(path.relative_to(source) for path in config_root.rglob("*.json"))
-    return sorted(files)
+def clean_commit(source: Path) -> str:
+    def git(*args):
+        return subprocess.check_output(["git", "--no-optional-locks", *args], cwd=source)
+    if Path(os.fsdecode(git("rev-parse", "--show-toplevel").strip())).resolve() != source:
+        raise ValueError("source must be a repository root")
+    commit = git("rev-parse", "--verify", "HEAD^{commit}").decode().strip()
+    if git("status", "--porcelain=v1", "--untracked-files=all"):
+        raise ValueError("release requires a clean committed worktree")
+    return commit
 
 
 def export_bundle(source: Path, target: Path):
-    """Copy tracked files, then audit exactly the files eligible for release."""
+    """Stream the exact approved commit. No filesystem glob or untracked overlay."""
+    source = source.resolve(strict=True)
+    commit = clean_commit(source)
+    if target.is_symlink() or target.exists():
+        raise FileExistsError("release destination must be new")
     target = target.resolve()
-    source = source.resolve()
-    if target.exists():
-        shutil.rmtree(target)
+    if target.is_relative_to(source):
+        raise ValueError("keep release output outside source")
+    target.parent.mkdir(parents=True, exist_ok=True)
     copied = 0
-    for relative in release_files(source):
-        if should_skip(relative):
-            continue
-        path = source / relative
-        if not path.is_file():
-            continue
-        try:
-            path.resolve().relative_to(target)
-            continue
-        except ValueError:
-            pass
-        destination = target / relative
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(path, destination)
-        copied += 1
-    target_audit = audit_project(target)
-    if not target_audit["ok"]:
-        raise SystemExit(f"bundle audit failed: {target_audit['issues'][:3]}")
-    return {"ok": True, "source": str(source), "target": str(target), "files": copied}
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+        root = Path(tmp)
+        cmd = ["git", "--no-replace-objects", "archive", "--format=tar", commit]
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE, cwd=source) as proc:
+            with tarfile.open(fileobj=proc.stdout, mode="r|") as archive:
+                for item in archive:
+                    relative = Path(item.name)
+                    if relative.is_absolute() or ".." in relative.parts or "\\" in item.name:
+                        raise ValueError("invalid archive path")
+                    if item.isdir() or should_skip(relative):
+                        continue
+                    if not item.isfile():
+                        raise ValueError("archive must contain regular files only")
+                    path = root / relative
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    with archive.extractfile(item) as src, path.open("xb") as dst:
+                        while block := src.read(1024 * 1024):
+                            dst.write(block)
+                    path.chmod(0o755 if item.mode & stat.S_IXUSR else 0o644)
+                    copied += 1
+            if proc.wait():
+                raise ValueError("git archive failed")
+        if not copied or not audit_project(root)["ok"]:
+            raise ValueError("release audit failed")
+        if clean_commit(source) != commit:
+            raise ValueError("source changed during export")
+        root.rename(target)
+    return {"ok": True, "commit": commit, "files": copied}
 
 
 def main():

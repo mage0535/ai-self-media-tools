@@ -6,6 +6,7 @@ Official Account packets instead of relying on prompt-only discipline.
 
 from __future__ import annotations
 
+from . import native_layout as _site_paths
 import hashlib
 import json
 import os
@@ -244,7 +245,7 @@ def _hermes_writer_route(cfg: dict[str, Any]) -> dict[str, str]:
     provider, model = cfg.get("hermes_provider"), cfg.get("hermes_model")
     if (not isinstance(provider, str) or provider not in {"custom:go", "deepseek", "openai-codex"}
             or not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", model)
-            or cfg.get("hermes_bin") != "/srv/hermes-agent/.venv/bin/hermes"):
+            or cfg.get("hermes_bin") != str(_site_paths.AGENT_BIN / 'hermes')):
         raise ValueError("explicit_pinned_hermes_writer_route_required")
     return {"provider": provider, "model": model}
 

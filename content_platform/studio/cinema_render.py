@@ -205,7 +205,9 @@ def timeline(spec, scenes, voice_cues, platform, *, recipe=None):
             scene["motion_window"] = motion_window(scene, recipe, i)
         phrases = split_caption(scene["narration"], english, spec["width"] > spec["height"])
         weights = [max(1, len(re.sub(r"\W+", "", p))) for p in phrases]
-        words = [(float(t), re.sub(r"\W+", "", word)) for t, word in cue.get("words", [])]
+        measured = bool(cue.get("words"))
+        anchors = cue.get("words") or cue.get("pause_estimates", [])
+        words = [(float(t), re.sub(r"\W+", "", word)) for t, word in anchors]
         # Match lexical offsets, otherwise apportion only within this measured utterance.
         aligned = "".join(w for _, w in words).casefold() == re.sub(r"\W+", "", scene["narration"]).casefold()
         offsets, n = {}, 0
@@ -214,8 +216,12 @@ def timeline(spec, scenes, voice_cues, platform, *, recipe=None):
                 offsets[n] = t / speed
                 n += len(word)
         scene["speech_timing"] = dict(engine=scene.get("voice_engine"), pause_cut_ms=cue.get("pause_cut_ms", 0),
-                                      alignment="word" if words and aligned else "phrase",
-                                      word_marks=len(offsets) if aligned else 0)
+                                      alignment="word" if measured and aligned else "phrase",
+                                      word_marks=len(offsets) if measured and aligned else 0)
+        if "compilation" in cue:
+            scene["speech_timing"].update(cue["compilation"])
+            if not aligned:
+                scene["speech_timing"]["timing_source"] = "phrase_allocation"
         # A wrapped line may divide a word. Interpolate only between the
         # nearest observed boundaries rather than across the whole sentence.
         boundaries = {**offsets, 0: 0, sum(weights): length} if aligned else {0: 0, sum(weights): length}

@@ -1931,7 +1931,7 @@ def _duplication_policy() -> dict:
         return {}
 
 
-SHARED_VISUAL_RECIPE_REGISTRY = Path("/srv/hermes-runtime/data/visual_recipe_fingerprints.json")
+SHARED_VISUAL_RECIPE_REGISTRY = Path(os.environ.get("CONTENT_PLATFORM_SHARED_DATA") or Path.home() / ".hermes/data").expanduser() / "visual_recipe_fingerprints.json"
 
 
 def _visual_recipe_registry_path() -> Path:

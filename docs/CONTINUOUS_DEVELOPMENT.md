@@ -1,8 +1,8 @@
 # Continuous Development
 
-> **Studio v2 → v3.0.0 新版持续开发与架构交接文档已独立成卷（中英文双语）：**  
-> - 中文完整版：[CONTINUOUS_DEVELOPMENT_STUDIO.zh.md](CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)  
-> - English Complete Guide: [CONTINUOUS_DEVELOPMENT_STUDIO.en.md](CONTINUOUS_DEVELOPMENT_STUDIO.en.md)
+> 本文保留历史开发记录。AI Self-Media Tools 1.1.0 与 Studio 5.3.1 的当前规则见[中文交接文档](CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)。
+>
+> This file preserves historical development notes. Use the [current Studio handover guide](CONTINUOUS_DEVELOPMENT_STUDIO.en.md) for release 1.1.0.
 
 ## 2026-12-22 to 2026-12-23: Studio v2.0 → v3.0.0 Decoupled Architecture & Refactor
 
@@ -97,10 +97,10 @@ ops repository; this entry covers the code.
     registry (`SHARED_VISUAL_RECIPE_REGISTRY`) when `VISUAL_RECIPE_FINGERPRINT_REGISTRY` is unset; a configured
     missing path still fails closed. Open: that registry's newest entry is 10-13 and nothing in this repo
     appends to it, so the seven-day comparison currently has no recent entries.
-  - MED31b: the BGM fingerprint registry (`scripts/kuaishou_render.py`, `scripts/fetch_bgm_archive.py`) had the
-    same per-job-home defect: reuse was never detected and the history was discarded. Without
-    `BGM_FINGERPRINT_REGISTRY` both use `/srv/hermes-runtime/data/bgm_fingerprint.json` when that dir exists.
-    Tests must set the env var to a temp path (they would otherwise write the shared file on the server).
+  - MED31b: per-job home directories hid the shared BGM fingerprint history from
+    `scripts/kuaishou_render.py` and `scripts/fetch_bgm_archive.py`. Both need access to a durable
+    registry to detect reuse. Configure `BGM_FINGERPRINT_REGISTRY` explicitly and direct tests to
+    a temporary file so they cannot modify the production history.
 - Provider switch leak (MED32, 11-04, staging r104 on d43): in `MediaBridge._generate_image` a repeated image
   switched `--provider auto` to pollinations (attempt 1) / cloudflare (attempt 2) by rebinding the shared
   `extra_args`, so every later image of the article was forced to flux and the stock/go_gemini chain was ignored
@@ -2707,7 +2707,7 @@ The referenced server-only 2026-07-13 handoff document is not present in this ch
 - Focused tests: `python -m pytest tests/test_strategy.py tests/test_pipeline.py tests/test_publishers_v2.py tests/test_social_auto_upload_runtime.py`
 - Compile check: `python -m compileall content_platform`
 - Full tests: `python -m pytest` -> 168 passed
-- Proxy-stability fix: local admin/metrics HTTP tests now disable external proxy handlers for `127.0.0.1` requests.
+- Proxy-stability fix: local admin/metrics HTTP tests now disable external proxy handlers for loopback requests.
 - Publish-safe scan: no hits for known server paths, old account aliases, concrete local Open Notebook endpoint, or previously removed secret placeholders.
 
 ### Remaining Backfill

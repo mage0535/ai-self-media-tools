@@ -3,12 +3,12 @@ import base64
 from pathlib import Path
 from playwright.async_api import async_playwright
 
-OUT_DIR = Path('/root/.ai-self-media-tools/data/runs/kuaishou/20260922_dialogue_r1/covers')
+OUT_DIR = (Path.home() / '.ai-self-media-tools/data/runs/kuaishou/20260922_dialogue_r1/covers')
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 # Read downloaded real photo assets
-meeting_img = Path('/root/.ai-self-media-tools/data/runs/kuaishou/20260922_dialogue_r1/covers/unsplash_meeting.jpg')
-work_img = Path('/root/.ai-self-media-tools/data/runs/kuaishou/20260922_dialogue_r1/covers/unsplash_frustrated_work.jpg')
+meeting_img = (Path.home() / '.ai-self-media-tools/data/runs/kuaishou/20260922_dialogue_r1/covers/unsplash_meeting.jpg')
+work_img = (Path.home() / '.ai-self-media-tools/data/runs/kuaishou/20260922_dialogue_r1/covers/unsplash_frustrated_work.jpg')
 
 b64_meeting = base64.b64encode(meeting_img.read_bytes()).decode('utf-8')
 b64_work = base64.b64encode(work_img.read_bytes()).decode('utf-8')

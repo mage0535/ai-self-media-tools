@@ -1,4 +1,5 @@
 """One-shot pixel review on the task's pinned Hermes route; no fallback."""
+from . import native_layout as _site_paths
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -15,7 +16,7 @@ import tempfile
 import time
 import uuid
 
-TRUSTED_RUNTIME_ROOT = Path('/srv/hermes-runtime')
+TRUSTED_RUNTIME_ROOT = _site_paths.RUNTIME
 NORMAL_ASSET_EVENT = 'native_normal_asset_review_executed'
 
 
@@ -28,7 +29,7 @@ def normal_native_asset_identity(context, *, require_active=False):
     if not isinstance(context,dict):raise ValueError('semantic_normal_context_required')
     allowed={'store','job_id','lease_owner','original_knowledge_ref','task_job_id'}
     if set(context)-allowed:raise ValueError('semantic_normal_context_fields_invalid')
-    canonical=Path('/srv/ai-self-media-tools/data/state.db')
+    canonical=(_site_paths.PROJECT / 'data/state.db')
     store=context.get('store')
     if store is None:store=Store(canonical)
     if not isinstance(store,Store)or store.path.resolve()!=canonical:
@@ -63,7 +64,7 @@ def normal_asset_evidence_identity(reference, *, image_path=None):
     from .original_knowledge import EVENT,verify_revision_generation,revision_source_context,verify_native_execution_window,verify_original_revision_history
     if not isinstance(reference,dict)or set(reference)!={'job_id','execution_id'}:
         raise ValueError('semantic_normal_history_reference_invalid')
-    store=Store('/srv/ai-self-media-tools/data/state.db');job=store.get_job(reference['job_id'])
+    store=Store(str(_site_paths.PROJECT / 'data/state.db'));job=store.get_job(reference['job_id'])
     events=[strict_json(row['detail_json'])for row in store.events(job['id'])if row['event']==NORMAL_ASSET_EVENT]
     found=[r for r in events if r.get('execution_id')==reference['execution_id']]
     if len(found)!=1:raise ValueError('semantic_normal_actual_execution_event_missing_or_ambiguous')
@@ -114,7 +115,7 @@ def session_database(native_context=None, evidence_ref=None):
     root = TRUSTED_RUNTIME_ROOT
     if not home.is_absolute() or '..' in home.parts:
         raise ValueError('trusted_hermes_home_invalid')
-    authority_parent=Path('/srv/hermes-worker/authority-runtime-homes')
+    authority_parent=(_site_paths.WORKER / 'authority-runtime-homes')
     media_home=home.parent==authority_parent and re.fullmatch(r'media-[a-f0-9]{32}',home.name)
     if media_home and os.environ.get('MEDIA_QUALIFIED_VISION_SCOPE_PATH'):
         from .store import Store
@@ -122,7 +123,7 @@ def session_database(native_context=None, evidence_ref=None):
         ref_path=Path(os.environ.get('MEDIA_QUALIFIED_VISION_SCOPE_PATH',''))
         ref=strict_json(_bytes(ref_path,private=True).decode())
         store_path=Path(os.environ.get('NATIVE_VIDEO_STORE_PATH',''))
-        if store_path!=Path('/srv/ai-self-media-tools/data/state.db'):
+        if store_path!=(_site_paths.PROJECT / 'data/state.db'):
             raise ValueError('semantic_supplement_actual_store_required')
         proof=read_original_inputs(Store(store_path),ref['job_id'],ref)
         supplement=proof.get('supplement') or {}
@@ -130,10 +131,10 @@ def session_database(native_context=None, evidence_ref=None):
         if recipe.get('quality_home')!=str(home):raise ValueError('semantic_supplement_authority_home_mismatch')
         binding=home/'old-runtime-authority.private.json'
         _bytes(binding,recipe.get('quality_authority_sha256'),private=True)
-        verifier=Path('/srv/hermes-worker/staging/old-authority-role-runtime-20261011-r1/verify_role_cli_nohttp_r4.py')
+        verifier=(_site_paths.location("verifiers") / 'verify_role_cli_nohttp_r4.py')
         if digest(verifier.read_bytes())!='484319947dc97f40cae5db53a8de0ef99fd79f1d8ec87c1a96ed149ab12cb326':
             raise ValueError('semantic_authority_verifier_changed')
-        proc=subprocess.run(['/srv/hermes-agent/.venv/bin/python','-B',str(verifier),'--home',str(home)],capture_output=True,text=True,timeout=20)
+        proc=subprocess.run([str(_site_paths.AGENT_BIN / 'python'),'-B',str(verifier),'--home',str(home)],capture_output=True,text=True,timeout=20)
         if proc.returncode:raise ValueError('semantic_native_authority_verification_failed')
         verified=strict_json(proc.stdout)
         if (verified.get('authority_receipt_sha256')!=recipe['quality_authority_sha256']
@@ -224,7 +225,7 @@ def route_config():
     return path, raw, route
 
 
-MEDIA_BATCH_JOBS = Path('/srv/hermes-worker-media/jobs')
+MEDIA_BATCH_JOBS = (_site_paths.MEDIA / 'jobs')
 
 
 def _private_root_file(path):
@@ -525,7 +526,7 @@ def review_asset(path, topic, section, provider_result=None, *, invoke=None, che
             from .store import Store
             store=native_context['store'];current=store.get_job(identity['job_id'])
             normal_native_asset_identity(dict(native_context,task_job_id=identity['task_job_id']))
-            policy=Path('/srv/ai-self-media-tools/config/channel_content_rulebook.json')
+            policy=(_site_paths.PROJECT / 'config/channel_content_rulebook.json')
             record={'execution_id':uuid.uuid4().hex,'job_id':current['id'],'lease_owner':current['lease_owner'],
                 'lease_expires_at':current['lease_expires_at'],'task_job_id':identity['task_job_id'],
                 'original_knowledge_ref':identity['original_knowledge_ref'],'session_id':session,

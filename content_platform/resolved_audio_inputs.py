@@ -1,4 +1,5 @@
 """Bind B resolver's exact admitted input files; never select another track."""
+from . import native_layout as _site_paths
 import hashlib
 import json
 from pathlib import Path
@@ -86,7 +87,7 @@ def _preserved_revision_changes(root,video,plan,path):
             or value.get('candidate_sha256')!='733d65daee0843636d29efb67c69ddb7e6d5b6fd2e10cf91575870ea05615e55'
             or hashlib.sha256(video.read_bytes()).hexdigest()!=value['candidate_sha256']
             or not video.is_relative_to(root)
-            or not root.is_relative_to(Path('/srv/ai-self-media-tools/data/artifacts/940c5334ccb445a0'))):
+            or not root.is_relative_to(_site_paths.location("legacy_artifact"))):
         raise ValueError('audio_revision_exact_same_entity_required')
     source=Path(value['original_mix_evidence_path']);original=Path(value['original_video_path'])
     if any(p.is_symlink() for target in (source,original) for p in (target,*target.parents)):

@@ -1,4 +1,5 @@
 """媒体专用私有 Source 快照与 SDK 初始化后传输映射；导入没有外部副作用。"""
+from . import native_layout as _site_paths
 import contextlib
 import hashlib
 import ipaddress
@@ -11,11 +12,11 @@ import time
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
-RUNTIME=Path('/etc/hermes/channel-cycle-runtime.json')
+RUNTIME=(_site_paths.CONFIG / 'channel-cycle-runtime.json')
 LEGACY_LIMIT=65536
 PRIVATE_LIMIT=262144
-TASK_ROOTS=(Path('/srv/hermes-worker-media/jobs'),Path('/srv/hermes-worker/jobs'))
-MEDIA_HOME_ROOT=Path('/srv/hermes-worker/authority-runtime-homes')
+TASK_ROOTS=((_site_paths.MEDIA / 'jobs'),(_site_paths.WORKER / 'jobs'))
+MEDIA_HOME_ROOT=(_site_paths.WORKER / 'authority-runtime-homes')
 VERSION='hermes-media-transport-adapter-v1'
 SNAPSHOT='hermes-media-access-snapshot-v1'
 SHA=re.compile(r'[a-f0-9]{64}\Z')
@@ -90,7 +91,7 @@ def _loopback(value):
     if not isinstance(value,str)or any(ord(c)<=32 for c in value):_fail('media_transport_proxy_invalid')
     try:
         parsed=urlsplit(value);port=parsed.port
-        if (parsed.scheme!='http'or parsed.hostname not in {'127.0.0.1','::1'}or port is None
+        if (parsed.scheme!='http'or parsed.hostname not in {_site_paths.LOOPBACK,'::1'}or port is None
                 or not 0<port<65536 or parsed.username or parsed.password or parsed.query or parsed.fragment
                 or parsed.path not in ('','/v1')):_fail('media_transport_proxy_invalid')
     except ValueError:_fail('media_transport_proxy_invalid')
@@ -426,7 +427,7 @@ def refresh_sdk_authentication(home,*,reader=read_private,runtime_path=RUNTIME,n
     if config.get('media_transport_adapter_ref')is None:return
     # 仍走4817原loopback认证Source/HMAC及两次lease门；不重新建Role或改签名.env。
     import sys
-    stage=Path('/srv/hermes-worker/staging/old-authority-role-runtime-20261011-r1')
+    stage=_site_paths.location("verifiers")
     source=stage/'new_media_authority_consumer_r5.py'
     pin=(config.get('normal_release_dependencies')or{}).get(str(source))
     if not isinstance(pin,str)or not SHA.fullmatch(pin)or sha(source.read_bytes())!=pin:
@@ -625,7 +626,7 @@ def wrap_current_cli_command(command,timeout):
         'from hermes_constants import set_hermes_home_override;set_hermes_home_override(pathlib.Path(sys.argv[2]));'
         'sys.path.insert(0,sys.argv[3]);from content_platform.media_transport_runtime import run_original_hermes_cli;'
         'run_original_hermes_cli(json.loads(sys.argv[4]),json.loads(sys.argv[5]),sys.argv[2],required_seconds=float(sys.argv[6]))')
-    return ['/srv/hermes-agent/.venv/bin/python','-I','-B','-c',code,str((home/'hermes-agent').resolve()),str(home),
+    return [str(_site_paths.AGENT_BIN / 'python'),'-I','-B','-c',code,str((home/'hermes-agent').resolve()),str(home),
         str(Path(__file__).resolve().parents[1]),json.dumps(command[1:]),json.dumps(route),str(timeout)]
 
 

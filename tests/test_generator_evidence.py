@@ -170,8 +170,8 @@ def test_generation_selection_uses_runtime_capability_snapshot():
 def test_model_written_remote_images_are_removed_but_local_markers_kept():
     from content_platform.generator import strip_model_image_links
 
-    body = "## 分层记忆\n\n![架构示意图](https://cdn.example.com/a.png)\n正文一\n\n![](/srv/assets/section-01.png)\n正文二"
-    assert strip_model_image_links(body) == "## 分层记忆\n\n正文一\n\n![](/srv/assets/section-01.png)\n正文二"
+    body = "## 分层记忆\n\n![架构示意图](https://cdn.example.com/a.png)\n正文一\n\n![](/example/assets/section-01.png)\n正文二"
+    assert strip_model_image_links(body) == "## 分层记忆\n\n正文一\n\n![](/example/assets/section-01.png)\n正文二"
 
 
 def test_empty_bound_audio_plan_keeps_resolved_library_bgm(monkeypatch):

@@ -1,11 +1,12 @@
 """Finite current-role review of already produced bytes; no generation replay."""
+from . import native_layout as _site_paths
 import copy,hashlib,json,math,os,re,time
 from datetime import datetime
 from pathlib import Path
 from .factual_candidate_revision import private_read,write_once,registered_current_scope,digest
 JOB='25110343c3354385'
 NORMALIZED='499741e1e77470353f7ed83f1c9ea0bd9d344152e30dc75b9e97b8ffc63b0518'
-GENREF={'path':'/srv/hermes-worker-media/jobs/42f5bbd84ef64a75a37673d621acc559/factual-revision-363f142632b082635779fd983ae2a313.generation.private.json','sha256':'c0dc812e7cbd8394c3dfae3fc1c48fe39455a38ad162edfd2bd54ee3bdfb838f'}
+GENREF={'path':str(_site_paths.location("generation_evidence")),'sha256':'c0dc812e7cbd8394c3dfae3fc1c48fe39455a38ad162edfd2bd54ee3bdfb838f'}
 from .target_adaptation import read_target_adaptation
 
 VERSION='twitter-existing-rendered-candidate-review-v1'
@@ -47,7 +48,7 @@ def validate(pipeline,proof,initial=True):
     audio=steps.get(5440)or{}
     if (audio.get('step_name')!='generate_audio__same_draft_'+OLD_NONCE or audio.get('status')!='FAILED_RETRYABLE'
             or audio.get('reason_code')!='exception' or audio.get('message')!='voice_plan_missing'):raise PermissionError('rendered_tail_original_audio_failure_changed')
-    previous=private_read(Path('/srv/ai-self-media-tools/data/quality_runtime')/('same-draft-'+OLD_NONCE+'.invocation.private.json'))
+    previous=private_read((_site_paths.PROJECT / 'data/quality_runtime')/('same-draft-'+OLD_NONCE+'.invocation.private.json'))
     if previous.get('task_id')!=ORIGIN or previous.get('job_id')!=JOB or previous.get('no_publish')is not True:
         raise PermissionError('rendered_tail_previous_nonce_not_consumed')
     failure=events.get(7583)or{}
@@ -84,7 +85,7 @@ def validate(pipeline,proof,initial=True):
         if any(p.is_symlink()for p in(path,*path.parents))or not path.is_file()or not path.resolve().is_relative_to(Path(pipeline.data_dir).resolve()):
             raise PermissionError('rendered_tail_original_artifact_owned_path_required')
         if hashlib.sha256(path.read_bytes()).hexdigest()!=row['checksum']:raise ValueError('rendered_tail_original_artifact_bytes_changed')
-    required={'/srv/ai-self-media-tools/content_platform/'+name+'.py'for name in('rendered_candidate_resume','target_adaptation','pipeline','formatters','generator','content_depth')}
+    required={str(_site_paths.PROJECT / 'content_platform') + '/'+name+'.py'for name in('rendered_candidate_resume','target_adaptation','pipeline','formatters','generator','content_depth')}
     pins=proof.get('code_pins')or[]
     if len(pins)!=len(required)or {r.get('path')for r in pins}!=required:raise PermissionError('rendered_tail_exact_six_code_pins_required')
     for pin in pins:

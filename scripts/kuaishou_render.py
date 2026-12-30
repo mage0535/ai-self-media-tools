@@ -959,7 +959,7 @@ def _write_bgm_source(video_dir, candidate, style):
     Path(video_dir, "bgm_source.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-SHARED_RUNTIME_DATA = Path("/srv/hermes-runtime/data")
+SHARED_RUNTIME_DATA = Path(os.environ.get("CONTENT_PLATFORM_SHARED_DATA") or Path.home() / ".hermes/data").expanduser()
 
 
 def _bgm_registry_path():

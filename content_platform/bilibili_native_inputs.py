@@ -2,12 +2,13 @@
 No public publisher, login, cross-account credential, model fallback or retry.
 Only a current signed normal control may call effectful functions.
 """
+from . import native_layout as _site_paths
 from pathlib import Path
 from datetime import datetime,timezone
 from contextlib import contextmanager
 import asyncio,base64,collections,copy,fcntl,hashlib,inspect,json,math,os,re,sqlite3,stat,subprocess,sys,time,types,urllib.request,urllib.parse,urllib.error
 from urllib.parse import urlsplit,parse_qs
-PROJECT=Path('/srv/ai-self-media-tools')
+PROJECT=_site_paths.PROJECT
 LEGACY='bilibili_44cdba01468a44d4a925f445bc3cba3a'
 METRICS=('followers','following','posts','views','likes','comments','shares','saves','ctr','completion','watchtime','conversion','revenue')
 ORIGINAL_READER_SHA='648b2e7f15b78ea938e3eaf8104c5ed827afe0252cbea1d7b74c0e5b2afc7df4'
@@ -351,7 +352,7 @@ def _verify_original_audio_transport(material):
 
 
 
-MEDIA_TRANSPORT_RUNTIME=Path('/etc/hermes/channel-cycle-runtime.json')
+MEDIA_TRANSPORT_RUNTIME=(_site_paths.CONFIG / 'channel-cycle-runtime.json')
 
 def _audio_transport_declaration(pointer,route,canonical_provider):
     result={'use_original_aac':False,'reason':'no_adapter_declaration','adapter_ref':None,'adapter_source_ref':None}
@@ -381,7 +382,7 @@ def _audio_transport_declaration(pointer,route,canonical_provider):
             parsed=urlsplit(proxy[field])
             try:port=parsed.port
             except ValueError as error:raise BiliInputsBlocked('bili_audio_adapter_proxy_invalid')from error
-            if (parsed.scheme!='http'or parsed.hostname not in{'127.0.0.1','::1'}or port is None or not 0<port<65536
+            if (parsed.scheme!='http'or parsed.hostname not in{_site_paths.LOOPBACK,'::1'}or port is None or not 0<port<65536
                     or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path not in('','/v1')):raise BiliInputsBlocked('bili_audio_adapter_proxy_invalid')
     endpoint=route.get('endpoint')
     applies=(doc['requested_provider']==route.get('provider')and doc['canonical_provider']==canonical_provider
@@ -769,7 +770,7 @@ def _capture_source_archive(ref):
     expected=ref.get('sha256');original=Path(ref.get('path',''))
     if original!=Path(__file__) and original!=PROJECT/'content_platform/bilibili_native_inputs.py':
         raise BiliSourceExcluded('bili_source_prior_capture_producer_path_changed')
-    paths=[original];archives=list(islice(Path('/srv/hermes-worker/staging').glob('*/candidate/NEW/bilibili_native_inputs.py'),129))
+    paths=[original];archives=list(islice((_site_paths.WORKER / 'staging').glob('*/candidate/NEW/bilibili_native_inputs.py'),129))
     if len(archives)>128:raise BiliSourceExcluded('bili_source_prior_capture_archive_discovery_bound')
     for path in paths+archives:
         try:raw=private(path)
@@ -1034,9 +1035,9 @@ def _capture_complete_media(row,directory,config,deadline,*,reuse_material=None)
 
 # Root R15/R16只读已验官方源码；此精pin由本producer自身Source SHA传递绑定。
 _OFFICIAL_SDK_REFERENCE_PINS={
- '/srv/hermes-agent/source/root/.hermes/hermes-agent/agent/auxiliary_client.py':'8ccec9237ad4511756d8d3089a9f4e3f62d7245274388eaaee96453d00dd34b0',
- '/srv/hermes-agent/source/root/.hermes/hermes-agent/hermes_cli/runtime_provider.py':'8fa2057fb1ed993a3d4f3495dfa9d8b474b17e8fd141ad423129b09e2ad824e2',
- '/srv/hermes-agent/source/root/.hermes/hermes-agent/tools/vision_tools.py':'54186c31cd1add92907759014d97304863447f9d57b456edc3f68d1cb9023dc9'}
+ str(_site_paths.SDK / 'agent/auxiliary_client.py'):'8ccec9237ad4511756d8d3089a9f4e3f62d7245274388eaaee96453d00dd34b0',
+ str(_site_paths.SDK / 'hermes_cli/runtime_provider.py'):'8fa2057fb1ed993a3d4f3495dfa9d8b474b17e8fd141ad423129b09e2ad824e2',
+ str(_site_paths.SDK / 'tools/vision_tools.py'):'54186c31cd1add92907759014d97304863447f9d57b456edc3f68d1cb9023dc9'}
 
 def _official_sdk_reference(path):
     """仅两精pin的官方SDK引用承认Root同权限组；通用fingerprint完全不动。"""
@@ -1280,7 +1281,7 @@ def observe_bilibili_sources(store,guard,rows,directory,*,native_raw_refs=()):
     if current_guard(store,guard['control_id'])['authority_ref']!=guard['authority_ref']:raise BiliInputsBlocked('bili_source_authority_changed')
     request=once(Path(directory).with_suffix('.request.private.json'),{'store':str(store.path),'control_id':guard['control_id'],
         'rows':rows,'native_raw_refs':list(native_raw_refs),'directory':str(directory),'deadline_unix':min(guard['deadline_unix'],time.time()+900),'module_ref':fingerprint(Path(__file__))})
-    code="import sys;sys.path.insert(0,'/srv/ai-self-media-tools');from content_platform.bilibili_native_inputs import run_observation_child;run_observation_child(sys.argv[1])"
+    code=f"import sys;sys.path.insert(0,{str(_site_paths.PROJECT)!r});from content_platform.bilibili_native_inputs import run_observation_child;run_observation_child(sys.argv[1])"
     timeout=_remaining(guard['deadline_unix'],900)
     result=subprocess.run([sys.executable,'-I','-B','-c',code,request['path']],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
         timeout=timeout,check=False)

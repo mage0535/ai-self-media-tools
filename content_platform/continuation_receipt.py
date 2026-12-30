@@ -1,4 +1,5 @@
 """绑定原 claim 前失败实体与当前零制作效果；不恢复旧 token。"""
+from . import native_layout as _site_paths
 import argparse
 import ast
 import hashlib
@@ -10,7 +11,7 @@ import stat
 import time
 
 JOB = "f8bb617683914cbe"
-PRIOR = Path("/srv/hermes-worker/staging/media-f8-internal-make-r3-20261011-r1")
+PRIOR = _site_paths.location("prior_receipts")
 PINS = {
     "native-internal-make-failure.private.json": "be2e143a06beb6a32c601a13cf3b8bc879558f2b58286111e5b390e3aa9afda2",
     "F8-INTERNAL-MAKE-RESULT.private.json": "0c49164d9a0e464907115c6eda93ad84d34f05c0ece555e1eb66cc7667e77f77",

@@ -1,4 +1,5 @@
 """Root-authorized same generated draft, current-role native render/QA; no primary generation."""
+from . import native_layout as _site_paths
 import copy,hashlib,json,math,os,re,sqlite3,threading,time
 from datetime import datetime,timezone
 from pathlib import Path
@@ -17,12 +18,12 @@ JOB='25110343c3354385'
 ORIGIN='42f5bbd84ef64a75a37673d621acc559'
 OLD_NONCE='363f142632b082635779fd983ae2a313'
 SID='20261014_165643_e10b8e'
-GENREF={'path':'/srv/hermes-worker-media/jobs/'+ORIGIN+'/factual-revision-'+OLD_NONCE+'.generation.private.json',
+GENREF={'path':str(_site_paths.MEDIA / 'jobs') + '/'+ORIGIN+'/factual-revision-'+OLD_NONCE+'.generation.private.json',
         'sha256':'c0dc812e7cbd8394c3dfae3fc1c48fe39455a38ad162edfd2bd54ee3bdfb838f'}
 NORMALIZED='499741e1e77470353f7ed83f1c9ea0bd9d344152e30dc75b9e97b8ffc63b0518'
 
 def original_model():
-    home=Path('/srv/hermes-worker/authority-runtime-homes')/('media-'+ORIGIN);db=home/'state.db'
+    home=(_site_paths.WORKER / 'authority-runtime-homes')/('media-'+ORIGIN);db=home/'state.db'
     if any(p.is_symlink()for p in(db,*db.parents)):raise PermissionError('same_draft_original_session_path_changed')
     with sqlite3.connect('file:'+str(db)+'?mode=ro',uri=True)as conn:
         conn.row_factory=sqlite3.Row;s=dict(conn.execute('SELECT * FROM sessions WHERE id=?',(SID,)).fetchone())
@@ -39,7 +40,7 @@ def materialize_original_generated_candidate(store):
     from .humanize import naturalize_copy
     record=original_model();step=next(r for r in store.workflow_steps(JOB)if r['id']==5393)
     out=step['output'];meta=copy.deepcopy(out['draft_meta'])
-    db=Path('/srv/hermes-worker/authority-runtime-homes')/('media-'+ORIGIN)/'state.db'
+    db=(_site_paths.WORKER / 'authority-runtime-homes')/('media-'+ORIGIN)/'state.db'
     with sqlite3.connect('file:'+str(db)+'?mode=ro',uri=True)as conn:
         conn.row_factory=sqlite3.Row
         message=dict(conn.execute('SELECT * FROM messages WHERE session_id=? AND id=6',(SID,)).fetchone())
@@ -100,7 +101,7 @@ def validate(pipeline,proof,initial=True):
             or failed.get('event')!='same_draft_suffix_failed'or json.loads(failed.get('detail_json')or'{}').get('error')!=SIGNATURE_ERROR
             ):
         raise PermissionError('same_draft_only_known_signature_failure_required')
-    failed_home=Path('/srv/hermes-worker/authority-runtime-homes')/('media-'+SIGNATURE_SCOPE)
+    failed_home=(_site_paths.WORKER / 'authority-runtime-homes')/('media-'+SIGNATURE_SCOPE)
     for name in('state.db','state.db-wal','state.db-shm'):
         item=failed_home/name
         if item.exists()or item.is_symlink():raise PermissionError('same_draft_signature_failure_model_effect_unknown')
@@ -112,7 +113,7 @@ def validate(pipeline,proof,initial=True):
     if ({r['id']for r in history['steps']if 5398<r['id']<5409}!={5399}|set(expected)or failure.get('event')!='same_draft_suffix_failed'
             or json.loads(failure.get('detail_json')or'{}').get('error')!=HYGIENE_ERROR):
         raise PermissionError('same_draft_only_known_hygiene_name_failure_required')
-    home=Path('/srv/hermes-worker/authority-runtime-homes')/('media-'+HYGIENE_SCOPE)
+    home=(_site_paths.WORKER / 'authority-runtime-homes')/('media-'+HYGIENE_SCOPE)
     for name in('state.db','state.db-wal','state.db-shm'):
         item=home/name
         if item.exists()or item.is_symlink():raise PermissionError('same_draft_hygiene_failure_native_model_effect_unknown')
@@ -133,10 +134,10 @@ def validate(pipeline,proof,initial=True):
             or detail!={'step':'run_quality_gate__same_draft_'+TARGET_NONCE,'reason_code':'quality_gate_failed','nonce':TARGET_NONCE}
             or {r['id']for r in history['steps']if r['id']>5398}!={5399}|set(expected)|set(target_expected)|{5419}):
         raise PermissionError('same_draft_only_known_target_length_failure_required')
-    home=Path('/srv/hermes-worker/authority-runtime-homes')/('media-'+TARGET_SCOPE)
+    home=(_site_paths.WORKER / 'authority-runtime-homes')/('media-'+TARGET_SCOPE)
     if any((home/name).exists()or(home/name).is_symlink()for name in('state.db','state.db-wal','state.db-shm')):
         raise PermissionError('same_draft_previous_target_model_effect_unknown')
-    invocation=private_read(Path('/srv/ai-self-media-tools/data/quality_runtime')/('same-draft-'+TARGET_NONCE+'.invocation.private.json'))
+    invocation=private_read((_site_paths.PROJECT / 'data/quality_runtime')/('same-draft-'+TARGET_NONCE+'.invocation.private.json'))
     if invocation.get('task_id')!=TARGET_SCOPE or invocation.get('job_id')!=JOB or invocation.get('no_publish')is not True:
         raise PermissionError('same_draft_original_target_nonce_consumption_missing')
     original_model()
@@ -150,7 +151,7 @@ def validate(pipeline,proof,initial=True):
         raise ValueError('same_draft_original_factual_intent_changed')
     for pin in proof.get('code_pins')or[]:
         if hashlib.sha256(Path(pin['path']).read_bytes()).hexdigest()!=pin['sha256']:raise ValueError('same_draft_deployed_code_changed')
-    required_pins={'/srv/ai-self-media-tools/content_platform/'+name+'.py'for name in('generated_candidate_resume','target_adaptation','generator','pipeline','formatters','content_depth')}
+    required_pins={str(_site_paths.PROJECT / 'content_platform') + '/'+name+'.py'for name in('generated_candidate_resume','target_adaptation','generator','pipeline','formatters','content_depth')}
     if {pin.get('path')for pin in proof.get('code_pins')or[]}!=required_pins or len(proof['code_pins'])!=len(required_pins):raise PermissionError('same_draft_six_exact_code_pins_required')
     job=store.get_job(JOB)
     if initial:

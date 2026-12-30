@@ -1,11 +1,12 @@
 """Read Root-admitted original actor identities; never logs in or enables delivery."""
+from . import native_layout as _site_paths
 from pathlib import Path
 from contextlib import contextmanager
 from datetime import datetime
 import hashlib,json,re,sqlite3,stat
 
-PROJECT=Path('/srv/ai-self-media-tools')
-IDENTITY_ROOT=Path('/etc/hermes/registered-account-identities')
+PROJECT=_site_paths.PROJECT
+IDENTITY_ROOT=(_site_paths.CONFIG / 'registered-account-identities')
 IDENTITY_SOURCE='root_verified_original_account_identity_v1'
 PROOF_SCHEMA='registered_account_identity_v1'
 sha=lambda raw:hashlib.sha256(raw).hexdigest()

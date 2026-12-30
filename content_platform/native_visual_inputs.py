@@ -1,5 +1,6 @@
 """Read raw user visual inputs; admit every new beat through real native review."""
 from __future__ import annotations
+from . import native_layout as _site_paths
 import copy, hashlib, json, os, re, shutil
 from pathlib import Path
 from PIL import Image
@@ -85,7 +86,7 @@ def prepare_native_user_assets(job,output_dir,plan,store):
     from .video_asset_semantics import validate_requirement,admit_review,validate_assignments
     from .asset_semantic_review import review_asset
     ref=plan.get('user_visual_materials_source');inputs=read_user_visual_materials_inputs(ref)
-    if store is None or Path(store.path)!=Path('/srv/ai-self-media-tools/data/state.db'):
+    if store is None or Path(store.path)!=(_site_paths.PROJECT / 'data/state.db'):
         raise ValueError('user_visual_canonical_store_required')
     actual=store.get_job(job['id'])
     if (actual.get('state')!='generating' or not actual.get('lease_owner') or actual.get('lease_owner')!=job.get('lease_owner')

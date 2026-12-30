@@ -3,6 +3,7 @@
 The parent and its failed steps remain immutable. A revision is an ordinary
 Store job whose input lineage is visible; only the uncompleted media work runs.
 """
+from . import native_layout as _site_paths
 import copy
 import hashlib
 import json
@@ -350,7 +351,7 @@ def _finish_revision(pipeline, job_id, owner, runner, draft, images, audio_artif
 
 
 def trusted_recipe_registry(expected=None):
-    path = Path('/srv/hermes-runtime/data/visual_recipe_fingerprints.json')
+    path = (_site_paths.RUNTIME / 'data/visual_recipe_fingerprints.json')
     raw, checksum = file_record(path, expected)
     registry = json.loads(raw)
     evidence = registry.get('trust_evidence') or {}
@@ -661,7 +662,7 @@ def source_checkpoint_local_audio_inputs(proof):
                             'record': {'path': source['record_path'], 'sha256': source['record_sha256']}}:
         raise ValueError('source_checkpoint_local_audio_source_pins_conflict')
     script = Path(settings['native_quality_script'])
-    if (script != Path('/srv/ai-self-media-tools/scripts/validate_kuaishou_video.py')
+    if (script != (_site_paths.PROJECT / 'scripts/validate_kuaishou_video.py')
             or not re.fullmatch('[a-f0-9]{64}', str(settings['native_quality_sha256']))):
         raise ValueError('source_checkpoint_current_native_audio_gate_required')
     file_record(script, settings['native_quality_sha256'])

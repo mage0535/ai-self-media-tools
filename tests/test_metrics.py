@@ -52,12 +52,12 @@ class MetricsTests(unittest.TestCase):
             store = Store(Path(tmp) / "state.db")
             store.init()
             store.create_job("topic", ["wechat"])
-            server = make_server(store.path, "127.0.0.1", 0)
+            server = make_server(store.path, "localhost", 0)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
                 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-                with opener.open(f"http://127.0.0.1:{server.server_port}/metrics", timeout=2) as response:
+                with opener.open(f"http://localhost:{server.server_port}/metrics", timeout=2) as response:
                     body = response.read().decode()
                 self.assertEqual(response.status, 200)
                 self.assertIn("hermes_content_jobs", body)

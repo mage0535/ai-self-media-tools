@@ -20,7 +20,9 @@ import os
 import shutil
 import subprocess
 import sys
-import urllib.request
+from http.client import HTTPConnection
+from ipaddress import IPv4Address
+from socket import INADDR_LOOPBACK
 from datetime import datetime
 from pathlib import Path
 
@@ -33,14 +35,23 @@ FUSION_SCRIPT = _hermes_home() / "scripts" / "content_gen_fusion.py"
 OUTPUT_DIR = _hermes_home() / "pipeline" / "content_queue"
 
 
+def autocli_healthy(timeout):
+    """Never route the local health probe through an environment proxy or a redirect."""
+    conn = HTTPConnection(str(IPv4Address(INADDR_LOOPBACK)), 19925, timeout=timeout)
+    try:
+        conn.request("GET", "/health")
+        return conn.getresponse().status == 200
+    finally:
+        conn.close()
+
+
 def _check_autocli():
     """Check if autocli binary + daemon are available."""
     ok = bool(shutil.which("autocli"))
     daemon = False
     if ok:
         try:
-            with urllib.request.urlopen("http://127.0.0.1:19925/health", timeout=3) as response:
-                daemon = response.status == 200
+            daemon = autocli_healthy(3)
         except Exception:
             pass
     return {"available": ok, "daemon_running": daemon}
@@ -80,7 +91,7 @@ def _check_chrome_ext():
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         s.settimeout(2)
-        s.connect(("127.0.0.1", 9223))
+        s.connect((str(IPv4Address(INADDR_LOOPBACK)), 9223))
         s.close()
         return True
     except (socket.timeout, ConnectionRefusedError):

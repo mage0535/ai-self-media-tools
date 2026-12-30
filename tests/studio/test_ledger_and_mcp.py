@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import secrets
 import json
 import subprocess
 import sys
@@ -50,12 +51,13 @@ class LedgerAndMCPTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             tok_file = root / "token"
-            tok_file.write_text("unit-test-token-12345", encoding="utf-8")
+            access = secrets.token_urlsafe(24)
+            tok_file.write_text(access, encoding="utf-8")
             cfg = load_studio_config(
                 workspace_dir=root / "ws",
                 env={
                     "STUDIO_WORKSPACE": str(root / "ws"),
-                    "STUDIO_HTTP_HOST": "127.0.0.1",
+                    "STUDIO_HTTP_HOST": "localhost",
                     "STUDIO_HTTP_PORT": "0",
                     "STUDIO_AUTH_TOKEN_FILE": str(tok_file),
                 },
@@ -76,14 +78,14 @@ class LedgerAndMCPTests(unittest.TestCase):
             try:
                 # Unauthorized request must fail 401
                 with self.assertRaises(urllib.error.HTTPError) as unauth:
-                    urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=5)
+                    urllib.request.urlopen(f"http://localhost:{port}/health", timeout=5)
                 self.assertEqual(unauth.exception.code, 401)
                 unauth.exception.close()
 
                 # Authenticated /health
                 req = urllib.request.Request(
-                    f"http://127.0.0.1:{port}/health",
-                    headers={"Authorization": "Bearer unit-test-token-12345"},
+                    f"http://localhost:{port}/health",
+                    headers={"Authorization": f"Bearer {access}"},
                 )
                 with urllib.request.urlopen(req, timeout=5) as resp:
                     health = json.loads(resp.read().decode("utf-8"))
@@ -100,7 +102,7 @@ class LedgerAndMCPTests(unittest.TestCase):
                     text=True,
                     timeout=15,
                     env={
-                        "STUDIO_SERVICE_URL": f"http://127.0.0.1:{port}",
+                        "STUDIO_SERVICE_URL": f"http://localhost:{port}",
                         "STUDIO_AUTH_TOKEN_FILE": str(tok_file),
                     },
                     check=True,

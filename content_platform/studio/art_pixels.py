@@ -1,7 +1,6 @@
 """Pixel checks for the visible artwork, independent of labels and review scores."""
 from __future__ import annotations
 
-import numpy as np
 from PIL import Image
 
 from .. import cover_quality
@@ -16,6 +15,8 @@ def _opaque(image):
 
 def photo(image, role="photo"):
     """Measure the exposed photo, not the text, grid or contrast overlay."""
+    import numpy as np
+
     _opaque(image)
     w, h = image.size
     if role == "panel":
@@ -59,6 +60,8 @@ def photo(image, role="photo"):
 
 def diagram(image):
     """Only actual node-and-arrow output of the Studio renderer gets the diagram exception."""
+    import numpy as np
+
     _opaque(image)
     image.load()
     # diagrams.render_excalidraw_diagram renders 3–5 nodes at device scale 2.
@@ -89,6 +92,8 @@ def diagram(image):
 
 def _visible(card, patch):
     """Allow vertical layout changes and resampling, but require the reviewed image."""
+    import numpy as np
+
     import cv2
     canvas = np.asarray(card.convert("L").resize((270, 360)))
     patch = np.asarray(patch.convert("L").resize((patch.width // 4, patch.height // 4)))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from . import native_layout as _site_paths
 import base64
 import binascii
 import hashlib
@@ -510,8 +511,13 @@ def _english_stock_query(prompt: str) -> str:
 
 
 def _codex_image(prompt, output, model='', size='1024x1024', quality='low', input_image=None):
-    worker = Path('/srv/hermes-agent/.venv/bin/python')
-    python = worker if worker.is_file() else Path('/root/.hermes/hermes-agent/.venv/bin/python')
+    worker = _site_paths.AGENT_BIN / 'python'
+    agent = _site_paths.location("image_agent_home", Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes"))
+    source = _site_paths.location("image_agent_dir", Path(os.environ.get("HERMES_AGENT_DIR") or agent / "hermes-agent"))
+    if not agent.is_absolute() or not source.is_absolute():
+        raise ImageProviderError("Agent directories must be absolute")
+    python = worker if worker.is_file() else source / ".venv/bin/python"
+    bridge_env = dict(os.environ, HERMES_HOME=str(agent), HERMES_AGENT_DIR=str(source))
     helper = Path(__file__).resolve().parents[1] / 'scripts' / 'hermes_codex_image.py'
     if not python.is_file() or not helper.is_file():
         raise ImageProviderError('Hermes Codex image bridge is not installed')
@@ -521,7 +527,7 @@ def _codex_image(prompt, output, model='', size='1024x1024', quality='low', inpu
         command += ['--input-image', str(input_image)]
     last_error = 'Codex image bridge returned no valid result'
     for attempt in range(3):
-        result = subprocess.run(command, capture_output=True, text=True, timeout=330)
+        result = subprocess.run(command, capture_output=True, text=True, timeout=330, env=bridge_env)
         try:
             info = json.loads(result.stdout)
         except (ValueError, TypeError):

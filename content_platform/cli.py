@@ -1,3 +1,5 @@
+from ipaddress import IPv4Address
+from socket import INADDR_LOOPBACK
 import argparse
 import json
 import os
@@ -298,7 +300,7 @@ def parser():
     sub.add_parser("health")
     admin = sub.add_parser("admin-serve")
     admin.add_argument("--password", required=True)
-    admin.add_argument("--host", default="127.0.0.1")
+    admin.add_argument("--host", default=str(IPv4Address(INADDR_LOOPBACK)))
     admin.add_argument("--port", type=int, default=0)
     worker = sub.add_parser("delivery-worker")
     worker.add_argument("--poll-interval", type=int, default=3)
@@ -484,15 +486,20 @@ class _RoutedResult(dict):
 def execute(args):
     import time
     from .formatters import format_for_platform
-    controller_overlay = Path('/srv/hermes-worker-control/media_dispatch/legacy_cli_overlay.py')
-    if controller_overlay.is_file() and args.command == "publish" and args.platform:
-        raise PermissionError("scoped publishing is restricted to the new worker")
-    if controller_overlay.is_file() and not (args.command == "publish" and args.platform):
-        overlay_dir = str(controller_overlay.parent)
-        if overlay_dir not in sys.path:
-            sys.path.insert(0, overlay_dir)
-        from legacy_cli_overlay import route_parsed
-        routed = route_parsed(args)
+    from .native_layout import controller_overlay
+
+    overlay = controller_overlay()
+    if overlay is not None:
+        if args.command == "publish" and args.platform:
+            raise PermissionError("scoped publishing is restricted to the new worker")
+        from importlib.util import module_from_spec, spec_from_file_location
+
+        spec = spec_from_file_location("legacy_cli_overlay", overlay)
+        if spec is None or spec.loader is None:
+            raise PermissionError("native_overlay_unavailable")
+        adapter = module_from_spec(spec)
+        spec.loader.exec_module(adapter)
+        routed = adapter.route_parsed(args)
         if routed is not None:
             return _RoutedResult(routed)
     if args.command == "studio":

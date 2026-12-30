@@ -1,4 +1,5 @@
 """固定F8已知history env失败的签证只读再观察；原5216与三个旧row永久保。"""
+from . import native_layout as _site_paths
 import base64
 import contextlib
 import hashlib
@@ -61,8 +62,8 @@ def validate(store,policy,evidence_path,evidence_sha,proof_path,proof_sha):
     failure=json.loads(private_bytes(proof['prior_entities']['SOURCE-REPAIR-CONTINUE-FAILURE.private.json']['path']))
     if failure.get('error_type')!='HistoryUnavailable' or not any(v.get('file')=='history_reader.py' and v.get('function')=='_mirror_path' and v.get('line')==45 for v in failure.get('safe_frames',[])):
         raise PermissionError('only_known_history_environment_rejection_allowed')
-    if (os.environ.get('CONTENT_PLATFORM_HISTORY_REQUIRED')!='1' or os.environ.get('CONTENT_PLATFORM_HISTORY_DB')!='/srv/business-sync/current/media/state.db'
-        or os.environ.get('CONTENT_PLATFORM_HISTORY_STATUS_FILE')!='/srv/business-sync/status.json'):raise PermissionError('actual_formal_history_context_required')
+    if (os.environ.get('CONTENT_PLATFORM_HISTORY_REQUIRED')!='1' or os.environ.get('CONTENT_PLATFORM_HISTORY_DB')!=str(_site_paths.HISTORY / 'current/media/state.db')
+        or os.environ.get('CONTENT_PLATFORM_HISTORY_STATUS_FILE')!=str(_site_paths.HISTORY / 'status.json')):raise PermissionError('actual_formal_history_context_required')
     from .history_reader import read_history
     with read_history(store.path,('jobs','topic_history')) as (reader,prefix):
         reader.execute(prefix+'SELECT count(*) FROM read_jobs').fetchone();reader.execute(prefix+'SELECT count(*) FROM read_topic_history').fetchone()

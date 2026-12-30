@@ -241,10 +241,10 @@ class PerformanceCollectorTests(unittest.TestCase):
             report = collect_platform_metrics(
                 ["wechat"],
                 {"wechat": {"app_id": "configured", "app_secret": "configured", "datacube": True,
-                            "api_proxy": "http://100.93.72.152:21081"}},
+                            "api_proxy": "http://proxy.example.test:8888"}},
             )
 
-        self.assertEqual(proxies[:1], ["http://100.93.72.152:21081"])
+        self.assertEqual(proxies[:1], ["http://proxy.example.test:8888"])
         self.assertNotEqual(report["platforms"]["wechat"]["status"], "ok")
 
     def test_wechat_datacube_blocked_uses_backend_browser_when_state_exists(self):
@@ -469,12 +469,12 @@ class PerformanceCollectorTests(unittest.TestCase):
             target={"urls": ["https://example.test"]},
             config={"timeout_ms": 1000, "settle_ms": 1},
             route_name="US_PROXY",
-            proxy_url="socks5h://127.0.0.1:2080",
+            proxy_url="socks5h://localhost:2080",
             diagnostic_only=False,
         )
 
         self.assertEqual(result["status"], "backend_signal")
-        self.assertEqual(launched["proxy"]["server"], "socks5://127.0.0.1:2080")
+        self.assertEqual(launched["proxy"]["server"], "socks5://localhost:2080")
 
     def test_metrics_file_collects_shipinhao_eval_rows(self):
         with tempfile.TemporaryDirectory() as tmp:

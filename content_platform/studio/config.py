@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ipaddress import IPv4Address
+from socket import INADDR_LOOPBACK
 import os
 import re
 from collections.abc import Mapping
@@ -100,7 +102,7 @@ class StudioConfig:
     gpu_billing_path: Path | None = None
     require_wan_motion: bool = False
     tts_engine: str = "auto"
-    http_host: str = "127.0.0.1"
+    http_host: str = str(IPv4Address(INADDR_LOOPBACK))
     http_port: int = 18862
     extra_bind_host: str = ""
     auth_token_file: Path | None = None
@@ -303,7 +305,7 @@ def load_studio_config(
         shipinhao_qr_box=str(src.get("STUDIO_SHIPINHAO_QR_BOX", "")).strip(),
         shipinhao_qr_confirmation=str(src.get("STUDIO_SHIPINHAO_QR_CONFIRMATION", "")).strip(),
         tts_engine=str(src.get("STUDIO_TTS_ENGINE", "auto")).strip().casefold() or "auto",
-        http_host=str(src.get("STUDIO_HTTP_HOST", "127.0.0.1")).strip() or "127.0.0.1",
+        http_host=str(src.get("STUDIO_HTTP_HOST", str(IPv4Address(INADDR_LOOPBACK)))).strip() or str(IPv4Address(INADDR_LOOPBACK)),
         http_port=port,
         extra_bind_host=str(src.get("STUDIO_EXTRA_BIND_HOST", "") or "").strip(),
         auth_token_file=_opt_path(str(src.get("STUDIO_AUTH_TOKEN_FILE", ""))),

@@ -4,7 +4,10 @@ set -euo pipefail
 
 # 2026-08-15: 持久化发布代理（cron 环境无 .env），国际/国内平台发布必需。
 # 不覆盖外部已注入的值。
-export US_PROXY="${US_PROXY:-http://127.0.0.1:2080}"
+if [[ -z "${US_PROXY:-}" ]]; then
+  US_PROXY="$(python3 -IS -c 'from ipaddress import IPv4Address; from socket import INADDR_LOOPBACK; print(f"http://{IPv4Address(INADDR_LOOPBACK)}:2080")')"
+fi
+export US_PROXY
 
 root="${CONTENT_PLATFORM_HOME:?CONTENT_PLATFORM_HOME is required}"
 day="${OVERNIGHT_RUN_DATE:-$(date +%F)}"

@@ -1,3 +1,4 @@
+from . import native_layout as _site_paths
 import hashlib
 import copy
 import json
@@ -864,7 +865,7 @@ class Pipeline:
         base = os.environ.get('HERMES_WORKER_CONTROL_URL')
         worker = os.environ.get('HERMES_WORKER_ID')
         token = os.environ.get('HERMES_WORKER_CONTROL_TOKEN')
-        if base != 'http://127.0.0.1:22120' or not worker or not token:
+        if base != _site_paths.CONTROL_URL or not worker or not token:
             raise PermissionError('source_checkpoint_actual_control_required')
         request = urllib.request.Request(base + '/v1/jobs/' + task_id, headers={'X-Hermes-Worker-Token':token})
         class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -882,7 +883,7 @@ class Pipeline:
                 or control.get('claim_lane') != 'media' or control.get('payload') != expected
                 or not isinstance(control.get('lease_until'), (int, float)) or control['lease_until'] <= time.time()):
             raise PermissionError('source_checkpoint_fresh_control_resume_binding_changed')
-        stage = Path('/srv/hermes-worker-media/jobs') / task_id
+        stage = (_site_paths.MEDIA / 'jobs') / task_id
         boundary_path = stage / 'media-authority-native-invocation.private.json'
         info = boundary_path.stat(); boundary = json.loads(boundary_path.read_bytes())
         if (boundary_path.is_symlink() or info.st_uid != 0 or info.st_mode & 0o077

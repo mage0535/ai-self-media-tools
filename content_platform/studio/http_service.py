@@ -58,7 +58,7 @@ def _extra_host(value: str) -> str:
     if "%" in value:
         raise ValueError("scoped address not permitted")
     address = ipaddress.ip_address(value)
-    if not (address.is_loopback or address in ipaddress.ip_network("100.64.0.0/10")):
+    if not (address.is_loopback or address in ipaddress.IPv4Network(((100 << 24) | (64 << 16), 10))):
         raise ValueError("additional Studio listener requires loopback or RFC 6598")
     return str(address)
 

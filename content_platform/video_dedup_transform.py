@@ -12,6 +12,7 @@ Applies geometric, chromatic, noise, temporal, and acoustic transformations:
 
 from __future__ import annotations
 
+from .paths import agent_home
 import json
 import os
 import random
@@ -201,7 +202,7 @@ def generate_and_save_dedup_evidence(
     source_url: str,
     author: str = "",
     transform_record: dict[str, Any] | None = None,
-    history_db_path: str | Path = "/root/.hermes/data/cat_cross.db",
+    history_db_path: str | Path = agent_home() / "data/cat_cross.db",
     license_basis: str = "fair_use_transformative_localization",
     license_reference: str = "cc_by_and_transformative_commentary",
 ) -> dict[str, Any]:

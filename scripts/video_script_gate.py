@@ -172,10 +172,11 @@ def _bound_original_profile(text):
     import os
     scope=os.environ.get('MEDIA_QUALIFIED_VISION_SCOPE_PATH')
     if not scope:return None
+    from content_platform.native_layout import PROJECT
     from content_platform.original_knowledge import _bytes,read_original_inputs
     from content_platform.store import Store
     ref=json.loads(_bytes(scope,private=True));store=Path(os.environ.get('NATIVE_VIDEO_STORE_PATH',''))
-    if store!=Path('/srv/ai-self-media-tools/data/state.db'):raise ValueError('script_original_actual_store_required')
+    if store!=PROJECT / 'data/state.db':raise ValueError('script_original_actual_store_required')
     proof=read_original_inputs(Store(store),ref['job_id'],ref)
     if text!='\n\n'.join(proof['beats']):raise ValueError('script_original_frozen_narration_changed')
     return validate_original_knowledge_script(text)

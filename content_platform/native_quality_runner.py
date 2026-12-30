@@ -4,6 +4,7 @@ Never creates a model verdict. No publishing, synthetic source/session, DB write
 fixed model/fallback or credential copying. Caller must hold a normal active role.
 """
 from __future__ import annotations
+from . import native_layout as _site_paths
 import argparse,fcntl,hashlib,json,os,re,sqlite3,subprocess,sys,time,uuid
 from pathlib import Path
 from .mandatory_quality_context import (canonical_sha,_pin,_object,_native_task_home,
@@ -32,8 +33,8 @@ def current_active_role(timeout):
     if expiry is not None and expiry-time.time()<timeout+30:raise NativeQualityRunBlocked('current_quality_role_lifetime_insufficient')
     # A legitimate active task is mandatory. Metadata from an ended capability role is not reuse authority.
     import urllib.request
-    base=os.environ.get('HERMES_WORKER_CONTROL_URL','http://127.0.0.1:22120')
-    if base.rstrip('/')!='http://127.0.0.1:22120':raise NativeQualityRunBlocked('normal_authority_tunnel_required')
+    base=os.environ.get('HERMES_WORKER_CONTROL_URL',_site_paths.CONTROL_URL)
+    if base.rstrip('/')!=_site_paths.CONTROL_URL:raise NativeQualityRunBlocked('normal_authority_tunnel_required')
     token=os.environ.get('HERMES_WORKER_CONTROL_TOKEN')
     if not token:raise NativeQualityRunBlocked('normal_quality_task_control_binding_missing')
     req=urllib.request.Request(base.rstrip('/')+'/v1/jobs/'+task_id,headers={'X-Hermes-Worker-Token':token})
@@ -190,7 +191,7 @@ def current_review_phase_ledger():
     source=Path(__file__).with_name('pipeline.py')
     # Candidate-only engineering loads this module under /tmp; the production
     # source remains the formal deployed Pipeline, never a caller-provided text.
-    if not source.exists():source=Path('/srv/ai-self-media-tools/content_platform/pipeline.py')
+    if not source.exists():source=(_site_paths.PROJECT / 'content_platform/pipeline.py')
     raw=source.read_bytes();tree=ast.parse(raw);verified={}
     names=['_prepare_platform_output_sources','_execute_current_native_quality','_quality_gate','_record_platform_outputs']
     for node in ast.walk(tree):
@@ -582,12 +583,12 @@ def native_session_review(home,task_id,route,attempt,material,channel,timeout,*,
           'set_hermes_home_override(pathlib.Path(sys.argv[2]));from hermes_cli.config import load_config_readonly;'
           'from hermes_cli.fallback_config import get_fallback_chain;'
           'assert not get_fallback_chain(load_config_readonly()),"implicit_quality_fallback_forbidden";'
-          'sys.path.insert(0,"/srv/ai-self-media-tools");from content_platform.media_transport_runtime import run_current_media_oneshot as run_oneshot;'
-          'sys.path.insert(0,"/srv/ai-self-media-tools");import run_agent;from content_platform.mandatory_quality_context import _native_task_home;h,r,p=_native_task_home(__import__("os").environ["HERMES_TASK_JOB_ID"]);from content_platform.media_transport_runtime import activate_sdk_child;activate_sdk_child(r,p["provider"],h);import model_tools;'
+          f'sys.path.insert(0,{str(_site_paths.PROJECT)!r});from content_platform.media_transport_runtime import run_current_media_oneshot as run_oneshot;'
+          f'sys.path.insert(0,{str(_site_paths.PROJECT)!r});import run_agent;from content_platform.mandatory_quality_context import _native_task_home;h,r,p=_native_task_home(__import__("os").environ["HERMES_TASK_JOB_ID"]);from content_platform.media_transport_runtime import activate_sdk_child;activate_sdk_child(r,p["provider"],h);import model_tools;'
           'from content_platform.current_audio_review_runtime import register_current_audio_tool;register_current_audio_tool(quality_scope_ref=({"path":sys.argv[8],"sha256":sys.argv[9]} if len(sys.argv)>9 else None));'
           'raise SystemExit(run_oneshot(pathlib.Path(sys.argv[3]).read_text(encoding="utf-8"),model=sys.argv[4],provider=sys.argv[5],toolsets=json.loads(sys.argv[7]),usage_file=sys.argv[6]))')
     code=code.replace('usage_file=sys.argv[6]))','usage_file=sys.argv[6],required_seconds='+repr(float(timeout))+'))')
-    cmd=['/srv/hermes-agent/.venv/bin/python','-I','-B','-c',code,str((home/'hermes-agent').resolve()),str(home),query['path'],route['model'],route['provider'],str(attempt/(channel+'.usage.json')),json.dumps(['vision','video'] if channel in {'auto','vlm'}else ['terminal','file','skills','vision','video'])]
+    cmd=[str(_site_paths.AGENT_BIN / 'python'),'-I','-B','-c',code,str((home/'hermes-agent').resolve()),str(home),query['path'],route['model'],route['provider'],str(attempt/(channel+'.usage.json')),json.dumps(['vision','video'] if channel in {'auto','vlm'}else ['terminal','file','skills','vision','video'])]
     if typed_scope is not None:
         marker='import model_tools;'
         code=code.replace(marker,'from content_platform.quality_review_submission import disable_oneshot_context_compression, register_current_quality_submission;disable_oneshot_context_compression();register_current_quality_submission(sys.argv[8],sys.argv[9]);'+marker,1)

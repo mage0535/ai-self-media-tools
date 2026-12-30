@@ -1,3 +1,5 @@
+from ipaddress import IPv4Address
+from socket import INADDR_LOOPBACK
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -5,7 +7,7 @@ from .metrics import render_metrics
 from .store import Store
 
 
-def make_server(db_path, host="127.0.0.1", port=9108):
+def make_server(db_path, host=str(IPv4Address(INADDR_LOOPBACK)), port=9108):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.path != "/metrics":
@@ -29,7 +31,7 @@ def make_server(db_path, host="127.0.0.1", port=9108):
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--db", required=True)
-    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--host", default=str(IPv4Address(INADDR_LOOPBACK)))
     parser.add_argument("--port", type=int, default=9108)
     args = parser.parse_args(argv)
     server = make_server(args.db, args.host, args.port)

@@ -11,13 +11,14 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from content_platform.native_layout import LOOPBACK
 from content_platform.trend_scanner_11sources import run_11_sources_trend_scan
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Scan 11 platforms for viral trend evidence.")
     parser.add_argument("--keyword", default="猫咪", help="Keyword for domestic search")
-    parser.add_argument("--proxy", default="socks5://127.0.0.1:2080", help="Proxy for foreign platforms")
+    parser.add_argument("--proxy", default=f"socks5://{LOOPBACK}:2080", help="Proxy for foreign platforms")
     parser.add_argument("--output", help="Optional path to output json")
     args = parser.parse_args()
 

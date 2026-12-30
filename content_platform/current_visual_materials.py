@@ -1,4 +1,5 @@
 """Acquire new, task-bound photographs; this module never grants visual QA or publication."""
+from . import native_layout as _site_paths
 import hashlib
 import html
 import io
@@ -15,7 +16,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-DATA_ROOT = Path('/srv/ai-self-media-tools/data')
+DATA_ROOT = (_site_paths.PROJECT / 'data')
 LICENSE_URL = 'https://www.pexels.com/license/'
 SLOT_IDS = ('cover', 'section-01', 'section-02', 'section-03')
 HELP_IDS = ('360042295174', '360042332714', '360042827393')

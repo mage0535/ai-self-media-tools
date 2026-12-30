@@ -1,3 +1,4 @@
+import secrets
 import http.cookiejar
 import json
 import tempfile
@@ -13,6 +14,7 @@ from content_platform.store import Store
 
 class AdminServerTests(unittest.TestCase):
     def setUp(self):
+        self.password = secrets.token_urlsafe(24)
         self.tmp = tempfile.TemporaryDirectory()
         self.db_path = Path(self.tmp.name) / "state.db"
         self.store = Store(self.db_path)
@@ -44,12 +46,12 @@ class AdminServerTests(unittest.TestCase):
         return urllib.request.build_opener(*handlers)
 
     def test_one_time_launch_login_and_platform_binding_flow(self):
-        server = make_admin_server(self.db_path, password="test-password", host="127.0.0.1", port=0)
+        server = make_admin_server(self.db_path, password=self.password, host="localhost", port=0)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
             launch_url = server.launch_url
-            login_url = f"http://127.0.0.1:{server.server_port}/api/auth/login?" + launch_url.split("?", 1)[1]
+            login_url = f"http://localhost:{server.server_port}/api/auth/login?" + launch_url.split("?", 1)[1]
             cookie_jar = http.cookiejar.CookieJar()
             opener = self._local_opener(cookie_jar)
 
@@ -57,11 +59,11 @@ class AdminServerTests(unittest.TestCase):
                 html = response.read().decode()
             self.assertIn("AI Self-Media Control Center", html)
 
-            status, logged_in = self._open_json(opener, login_url, method="POST", payload={"password": "test-password"})
+            status, logged_in = self._open_json(opener, login_url, method="POST", payload={"password": self.password})
             self.assertEqual(status, 200)
             self.assertTrue(logged_in["ok"])
 
-            overview_url = f"http://127.0.0.1:{server.server_port}/api/overview"
+            overview_url = f"http://localhost:{server.server_port}/api/overview"
             status, overview = self._open_json(opener, overview_url)
             self.assertEqual(status, 200)
             self.assertIn("platforms", overview)
@@ -70,7 +72,7 @@ class AdminServerTests(unittest.TestCase):
             self.assertIn("trend", reddit_card["supports"])
             self.assertIn("draft", reddit_card["supports"])
 
-            bind_url = f"http://127.0.0.1:{server.server_port}/api/platforms/wechat/bindings"
+            bind_url = f"http://localhost:{server.server_port}/api/platforms/wechat/bindings"
             status, binding = self._open_json(
                 opener,
                 bind_url,
@@ -88,7 +90,7 @@ class AdminServerTests(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(binding["display_name"], "Main WeChat")
 
-            platform_url = f"http://127.0.0.1:{server.server_port}/api/platforms/wechat"
+            platform_url = f"http://localhost:{server.server_port}/api/platforms/wechat"
             status, platform_detail = self._open_json(opener, platform_url)
             self.assertEqual(status, 200)
             self.assertEqual(platform_detail["platform"]["key"], "wechat")
@@ -97,23 +99,23 @@ class AdminServerTests(unittest.TestCase):
             self.assertIn("llm_analysis", platform_detail)
 
             with self.assertRaises(Exception):
-                self._open_json(self._local_opener(), login_url, method="POST", payload={"password": "test-password"})
+                self._open_json(self._local_opener(), login_url, method="POST", payload={"password": self.password})
         finally:
             server.shutdown()
             server.server_close()
 
     def test_reddit_platform_detail_is_available_for_central_management(self):
-        server = make_admin_server(self.db_path, password="test-password", host="127.0.0.1", port=0)
+        server = make_admin_server(self.db_path, password=self.password, host="localhost", port=0)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
             launch_url = server.launch_url
-            login_url = f"http://127.0.0.1:{server.server_port}/api/auth/login?" + launch_url.split("?", 1)[1]
+            login_url = f"http://localhost:{server.server_port}/api/auth/login?" + launch_url.split("?", 1)[1]
             opener = self._local_opener(http.cookiejar.CookieJar())
             opener.open(launch_url, timeout=5).read()
-            self._open_json(opener, login_url, method="POST", payload={"password": "test-password"})
+            self._open_json(opener, login_url, method="POST", payload={"password": self.password})
 
-            status, detail = self._open_json(opener, f"http://127.0.0.1:{server.server_port}/api/platforms/reddit")
+            status, detail = self._open_json(opener, f"http://localhost:{server.server_port}/api/platforms/reddit")
             self.assertEqual(status, 200)
             self.assertEqual(detail["platform"]["key"], "reddit")
             self.assertIn("oauth_env", detail["platform"]["auth_modes"])
@@ -124,30 +126,30 @@ class AdminServerTests(unittest.TestCase):
             server.server_close()
 
     def test_task_center_and_task_actions_round_trip(self):
-        server = make_admin_server(self.db_path, password="test-password", host="127.0.0.1", port=0)
+        server = make_admin_server(self.db_path, password=self.password, host="localhost", port=0)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
             launch_url = server.launch_url
-            login_url = f"http://127.0.0.1:{server.server_port}/api/auth/login?" + launch_url.split("?", 1)[1]
+            login_url = f"http://localhost:{server.server_port}/api/auth/login?" + launch_url.split("?", 1)[1]
             opener = self._local_opener(http.cookiejar.CookieJar())
             opener.open(launch_url, timeout=5).read()
-            self._open_json(opener, login_url, method="POST", payload={"password": "test-password"})
+            self._open_json(opener, login_url, method="POST", payload={"password": self.password})
 
-            tasks_url = f"http://127.0.0.1:{server.server_port}/api/tasks"
+            tasks_url = f"http://localhost:{server.server_port}/api/tasks"
             status, tasks = self._open_json(opener, tasks_url)
             self.assertEqual(status, 200)
             self.assertTrue(tasks["tasks"])
             task_id = tasks["tasks"][0]["id"]
 
-            detail_url = f"http://127.0.0.1:{server.server_port}/api/tasks/{task_id}"
+            detail_url = f"http://localhost:{server.server_port}/api/tasks/{task_id}"
             status, detail = self._open_json(opener, detail_url)
             self.assertEqual(status, 200)
             self.assertIn("draft_versions", detail)
             self.assertIn("platform_payloads", detail)
             self.assertIn("comparisons", detail)
 
-            approve_url = f"http://127.0.0.1:{server.server_port}/api/tasks/{task_id}/approve"
+            approve_url = f"http://localhost:{server.server_port}/api/tasks/{task_id}/approve"
             status, approved = self._open_json(opener, approve_url, method="POST", payload={"actor": "admin", "note": "checked"})
             self.assertEqual(status, 200)
             self.assertEqual(approved["state"], "approved")

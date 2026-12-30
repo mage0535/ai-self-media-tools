@@ -37,7 +37,7 @@ class ReliabilityTests(unittest.TestCase):
     def test_only_the_fixed_claim_is_renewable(self):
         from unittest.mock import patch
         from content_platform.normal_execution_lease import normal_job_claim, normal_job_claim_seconds
-        with patch.dict("os.environ", {"HERMES_HOME": "/srv/hermes-runtime"}):
+        with patch.dict("os.environ", {"HERMES_HOME": "/example/agent"}):
             self.assertEqual(normal_job_claim(self.store, "j"), (900, True))
             self.assertEqual(normal_job_claim_seconds(self.store, "j"), 900)
 

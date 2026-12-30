@@ -253,8 +253,8 @@ def main():
     bgm_p = args.bgm_path
     if not bgm_p or not os.path.exists(bgm_p):
         candidates = [
-            "/root/.ai-self-media-tools/data/assets/dialogue_pool/bgm/piano_calm.mp3",
-            "/root/.hermes/data/bgm_archive/cat-walk.mp3"
+            str(Path.home() / '.ai-self-media-tools/data/assets/dialogue_pool/bgm/piano_calm.mp3'),
+            str(Path.home() / '.hermes/data/bgm_archive/cat-walk.mp3')
         ]
         for c in candidates:
             if os.path.exists(c):

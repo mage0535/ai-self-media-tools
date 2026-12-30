@@ -4,6 +4,8 @@
 
 Version: `1.0.0`
 
+> This guide preserves the legacy toolbox. Follow the [current release instructions](../README.en.md) and [operator guide](../skills/studio-ops/SKILL.md) for setup, permissions, draft verification and manual handoff. Do not publish from legacy examples.
+
 ## 1. What This Project Is
 
 AI Self-Media Tools is a workflow system that turns content work into a repeatable chain:

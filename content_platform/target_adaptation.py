@@ -1,4 +1,5 @@
 """Current Hermes platform copy, bound to native messages and the original long draft."""
+from . import native_layout as _site_paths
 import hashlib,json,os,re,sqlite3
 from pathlib import Path
 from .factual_candidate_revision import digest,private_read,write_once,current_generation_records
@@ -42,7 +43,7 @@ def _read_legacy_target_adaptation(job,platform):
     record=private_read(ref['path'],ref['sha256'])
     task=record.get('task_id')
     if not isinstance(task,str)or not re.fullmatch('[a-f0-9]{32}',task):raise PermissionError('target_current_scope_reference_invalid')
-    root=Path('/srv/hermes-worker-media/jobs')/task
+    root=(_site_paths.MEDIA / 'jobs')/task
     if Path(ref['path'])!=root/'twitter-target-copy.private.json':raise PermissionError('target_owned_copy_reference_required')
     if (record.get('version')!=VERSION or record.get('job_id')!=JOB or record.get('platform')!='twitter'
             or record.get('source_long_sha256')!=NORMALIZED or record.get('source_generation_ref',{}).get('sha256')!=GENSHA
@@ -54,7 +55,7 @@ def _read_legacy_target_adaptation(job,platform):
     context=private_read(contextref['path'],contextref['sha256'])
     if (context.get('job_id')!=JOB or context.get('source_generation_ref')!=source
             or digest(context.get('long_draft'))!=NORMALIZED or context.get('no_publish')is not True):raise ValueError('target_model_context_changed')
-    home=Path('/srv/hermes-worker/authority-runtime-homes')/('media-'+task)
+    home=(_site_paths.WORKER / 'authority-runtime-homes')/('media-'+task)
     session,messages,raw=native_session(home,record['session_id'])
     if (session.get('model')!=record.get('model')or not session.get('ended_at')or type(session.get('api_call_count'))is not int
             or session['api_call_count']<=0 or session['api_call_count']!=record.get('api_call_count')
@@ -94,7 +95,7 @@ def _generate_legacy_target_adaptation(pipeline,job,draft,prepared,runner):
                  'Include three short concrete checks with line breaks: task ID, file version, recipient; missing evidence stays unconfirmed. Do not paraphrase unrelated TikTok marketing material. Preserve missing evidence as unconfirmed. Do not call tools or publish.\n')
     prompt=instruction+json.dumps(context,ensure_ascii=False,sort_keys=True)
     context['prompt_sha256']=hashlib.sha256(prompt.encode()).hexdigest();context['prompt']=prompt
-    root=Path('/srv/hermes-worker-media/jobs')/task
+    root=(_site_paths.MEDIA / 'jobs')/task
     contextref=write_once(root/'twitter-target-context.private.json',context)
     before={r['id']for r in current_generation_records(home,allow_absent=True)}
     returned=pipeline.generator._call_hermes_text(prompt,prepared)
@@ -123,7 +124,7 @@ def _normal_root(task,job_id):
         raise ValueError('normal_target_job_identifier_invalid')
     if not isinstance(task,str)or not re.fullmatch('[a-f0-9]{32}',task):
         raise ValueError('normal_target_task_identifier_invalid')
-    return Path('/srv/hermes-worker-media/jobs')/task
+    return (_site_paths.MEDIA / 'jobs')/task
 
 def _normal_guard(pipeline,job_id,task=None,owner=None):
     from .native_quality_runner import current_active_role
@@ -202,7 +203,7 @@ def _normal_primary_record(job):
     if Path(inputref['path'])!=root/('normal-primary-'+job_id+'-twitter.input.private.json'):
         raise ValueError('normal_primary_input_reference_invalid')
     private_read(inputref['path'],inputref['sha256'],limit=4194304)
-    home=Path('/srv/hermes-worker/authority-runtime-homes')/('media-'+record['task_id'])
+    home=(_site_paths.WORKER / 'authority-runtime-homes')/('media-'+record['task_id'])
     session,messages,raw=native_session(home,record['session_id'])
     if (session.get('model')!=record.get('model')or not session.get('ended_at')
             or type(session.get('api_call_count'))is not int or session['api_call_count']<=0
@@ -288,7 +289,7 @@ def _read_normal_target(job,ref,record):
     if (context.get('job_id')!=job_id or context.get('source_generation_ref')!=source
             or digest(context.get('long_draft'))!=record['source_long_sha256']or context.get('no_publish')is not True):
         raise ValueError('normal_target_native_context_changed')
-    home=Path('/srv/hermes-worker/authority-runtime-homes')/('media-'+record['task_id'])
+    home=(_site_paths.WORKER / 'authority-runtime-homes')/('media-'+record['task_id'])
     session,messages,raw=native_session(home,record['session_id'])
     prompt=context.get('prompt')
     if (session.get('model')!=record.get('model')or not session.get('ended_at')

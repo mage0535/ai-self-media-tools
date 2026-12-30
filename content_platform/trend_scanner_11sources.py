@@ -15,6 +15,7 @@ Strictly collects and documents trend signals across 11 canonical platforms:
 
 from __future__ import annotations
 
+from . import native_layout as _site_paths
 import json
 import os
 import re
@@ -85,7 +86,7 @@ def scan_douyin(keyword: str = "AI工具") -> dict[str, Any]:
         }
 
 
-def scan_tiktok(keyword: str = "cat", proxy: str = "socks5://127.0.0.1:2080") -> dict[str, Any]:
+def scan_tiktok(keyword: str = "cat", proxy: str = f"socks5://{_site_paths.LOOPBACK}:2080") -> dict[str, Any]:
     """2. TikTok: trending tag/search probe via US proxy."""
     cmd = [
         "curl", "-s", "-I",
@@ -123,7 +124,7 @@ def scan_weibo(keyword: str = "AI工具") -> dict[str, Any]:
     try:
         url = "https://weibo.com/ajax/side/hotSearch"
         headers = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36",
             "Referer": "https://weibo.com/",
             "Accept": "application/json, text/plain, */*",
         }
@@ -348,7 +349,7 @@ def scan_baidu(keyword: str = "猫咪") -> dict[str, Any]:
         }
 
 
-def scan_reddit(keyword: str = "AI", subreddit: str = "", proxy: str = "socks5://127.0.0.1:2080") -> dict[str, Any]:
+def scan_reddit(keyword: str = "AI", subreddit: str = "", proxy: str = f"socks5://{_site_paths.LOOPBACK}:2080") -> dict[str, Any]:
     """11. Reddit: community memes / tech discussions via proxy."""
     if not subreddit:
         is_ai = any(k in keyword.lower() for k in ("ai", "智能", "工具", "tech", "work", "office", "code"))
@@ -387,7 +388,7 @@ def scan_reddit(keyword: str = "AI", subreddit: str = "", proxy: str = "socks5:/
         }
 
 
-def run_11_sources_trend_scan(keyword: str = "AI工具", proxy: str = "socks5://127.0.0.1:2080") -> dict[str, Any]:
+def run_11_sources_trend_scan(keyword: str = "AI工具", proxy: str = f"socks5://{_site_paths.LOOPBACK}:2080") -> dict[str, Any]:
     """Execute full 11-source trend scan and output strict matrix."""
     started_at = datetime.now(timezone(timedelta(hours=8))).isoformat()
     scanners = [

@@ -242,6 +242,21 @@ class WorkedExampleTests(TestCase):
         self.story = dict(retention={"archetype": "comparison", "hook": "pain"},
                           scenes=[self.scene, dict(self.scene, narration="再看有没有漏填日期的记录。")])
 
+    def test_distinguish_physical_search_from_unverified_returns(self):
+        for phrase in ("翻三个柜子", "翻半天", "翻了两遍"):
+            self.assertIsNone(exposition._FACT.search(phrase))
+        for phrase in ("翻三倍", "利润翻了两番", "收益提升百分之十"):
+            self.assertIsNotNone(exposition._FACT.search(phrase))
+
+    def test_worksheet_slots_do_not_drop_records_or_invent_evidence(self):
+        fields = dict(kind="diff", first=["旧通知", "九点开会"],
+                      second=["新通知", "十点开会"], third=None, focus=1)
+        sample = exposition._worksheet(fields)
+        self.assertEqual(sample["rows"], [fields["first"], fields["second"]])
+        self.assertFalse(exposition.cited_cell("旧通知：九点", sample["rows"]))
+        with self.assertRaisesRegex(ValueError, "example_shape"):
+            exposition._worksheet(dict(fields, fourth=["对应", "无"]))
+
     def test_worked_examples_use_all_terms(self):
         exposition._arithmetic([["三行求和", "10＋0＋20＝30"], ["2+4×2", "10"], ["1÷3×3", "1"]])
         for error in ("10＋0＋20＝20", "2+4×2=12", "2/0=0"):
@@ -280,6 +295,11 @@ class WorkedExampleTests(TestCase):
             payload = json.loads(calls.call_args_list[2].kwargs["user_prompt"])
             self.assertEqual(payload["requested_indices"], [1])
             self.assertEqual(payload["approved"], sorted(v for _, v in self.sample["rows"]))
+            for attempt in (1, 3):
+                review = json.loads(calls.call_args_list[attempt].kwargs["user_prompt"])
+                self.assertEqual(review["case_lines"], [s["narration"] for s in self.story["scenes"]])
+            self.assertEqual([r["index"] for r in review["exhibits"]], [1])
+            self.assertEqual(review["context_rows"], [self.sample["rows"]])
             calls.reset_mock()
             calls.side_effect = [first, correction, second, audit(1, issues={1: "fake_interface"})]
             with self.assertRaisesRegex(ValueError, "example_rejected:1:fake_interface"):

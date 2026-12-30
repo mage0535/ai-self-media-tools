@@ -53,8 +53,8 @@
       "zapier",
       "LangChain"
     ],
-    "performance_collector_config": "/srv/ai-self-media-tools/secrets/performance-collector.json",
-    "raw_response_dir": "/srv/ai-self-media-tools/data/intel/twitter-native-raw",
+    "performance_collector_config": "secrets/performance-collector.json",
+    "raw_response_dir": "data/intel/twitter-native-raw",
     "max_total_seconds": 45,
     "account_timeout_seconds": 18,
     "collect_own_account_metrics": false

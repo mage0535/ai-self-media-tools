@@ -1,4 +1,5 @@
 """Build a current source-bound visual plan with licensed task-specific scene materials."""
+from . import native_layout as _site_paths
 import copy,hashlib,os,re,json
 from pathlib import Path
 
@@ -85,7 +86,7 @@ def _prepare_legacy_receipt_visual_plan(pipeline,job,draft):
         'authored_transform':'root_caption_literal_transform','producer':'current_role_deterministic_caption_transform',
         'current_task_id':task_id,'scene_pool_ref':pool_ref,'slots':slots}
     from .visual_policy_gate import file_record
-    inputs_path=Path('/srv/hermes-worker/staging/user-policy-backgrounds-20261013-r1/user_visual_materials_inputs.private.json')
+    inputs_path=(_site_paths.location("visual_policy") / 'user_visual_materials_inputs.private.json')
     source_pin=file_record(inputs_path,'6e09a49515a1b40994e0d760da2d400d3bc93e90124383ab5d59d8142e939d12')
     plan['functional_role_inputs_ref']={k:source_pin[k]for k in ['path','sha256']}
     for slot in plan['slots']:

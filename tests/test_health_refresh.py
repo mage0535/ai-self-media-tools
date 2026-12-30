@@ -99,7 +99,7 @@ class HealthRefreshTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             env_file = Path(tmp) / "channels.env"
             env_file.write_text("DEVTO_API_KEY=secret-value\n", encoding="utf-8")
-            with patch.dict(os.environ, {"US_PROXY": "socks5://127.0.0.1:1091"}, clear=True):
+            with patch.dict(os.environ, {"US_PROXY": "socks5://localhost:1091"}, clear=True):
                 entry = classify_platform_health(
                     "devto",
                     {"type": "devto-draft", "api_key_env": "DEVTO_API_KEY", "env_file": str(env_file)},
@@ -158,7 +158,7 @@ class HealthRefreshTests(unittest.TestCase):
                 json.dumps([{"name": "auth_token", "value": "x"}, {"name": "ct0", "value": "y"}]),
                 encoding="utf-8",
             )
-            with patch.dict(os.environ, {"US_PROXY": "socks5://127.0.0.1:1091"}, clear=True):
+            with patch.dict(os.environ, {"US_PROXY": "socks5://localhost:1091"}, clear=True):
                 with patch("content_platform.health_refresh.importlib.util.find_spec", return_value=object()):
                     entry = classify_platform_health(
                         "twitter",
@@ -169,7 +169,7 @@ class HealthRefreshTests(unittest.TestCase):
         self.assertTrue(entry["can_publish_now"])
 
     def test_manual_only_platforms_override_any_auto_health_route(self):
-        with patch.dict(os.environ, {"US_PROXY": "socks5://127.0.0.1:1091"}, clear=True):
+        with patch.dict(os.environ, {"US_PROXY": "socks5://localhost:1091"}, clear=True):
             for platform in ["bilibili", "douyin", "shipinhao", "tiktok", "xiaohongshu"]:
                 entry = classify_platform_health(
                     platform,

@@ -212,12 +212,16 @@ class SpeechQueueTests(TestCase):
                 if attempts.count(self.text) <= 3:
                     if attempts.count(self.text) % 2:
                         raise ConnectionTimeoutError()
-                    raise ConnectionClosedBeforeAudio()
+                    if self.text == "drop":
+                        raise ConnectionClosedBeforeAudio()
+                    raise TimeoutError()
                 yield {"type": "audio", "data": self.text.encode()}
 
         self.sdk.Communicate = Mixed
         result, _ = self.take("resume", ["drop"])
         self.assertEqual(Path(result["segments"][0]).read_bytes(), b"drop")
+        timed, _ = self.take("empty-stream", ["timeout"])
+        self.assertEqual(Path(timed["segments"][0]).read_bytes(), b"timeout")
         denied, _ = self.take("stop", ["partial"])
         self.assertEqual(denied["tts_issue"]["attempt"], 3)
         self.assertNotIn("segments", denied)

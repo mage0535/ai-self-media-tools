@@ -2,7 +2,7 @@
 
 日期：2026-09-20
 任务：`douyin-ai-finance-20260920-r1`
-真实产物目录：`/root/.ai-self-media-tools/data/runs/douyin_ai/20260920_finance_reconciliation_r1/`
+以下记录仅列制品文件名与复核结论。原始制品不随源码分发。
 
 ## 结论
 
@@ -27,7 +27,7 @@
 
 ## 已实施修复
 
-### 开发目录 `/root/.ai-self-media-tools`
+### 开发目录
 
 - `scripts/video_toolchain_runner.py`
   - 计划工具没有显式 runtime evidence 时标记 `not_invoked`，不再硬编码 `ok`。
@@ -53,7 +53,7 @@
 
 ### production release
 
-实际运行目标 `/root/.ai-self-media-tools-current` 指向的 release 目录已同步：
+部署端已同步以下发行文件。
 
 - `scripts/video_toolchain_runner.py`
 - `scripts/final_delivery_gate.py`

@@ -6,6 +6,7 @@ prepare 仅提供待执行的来源上下文；build 缺正常执行原件时抛
 """
 from __future__ import annotations
 
+from . import native_layout as _site_paths
 import hashlib
 import base64
 import json
@@ -54,9 +55,9 @@ def is_pixel_visual_pin(part: str, pin: dict) -> bool:
         return True
     return Path(str(pin.get("path") or "")).suffix.casefold() in PIXEL_MEDIA_SUFFIXES
 AUDIO_PARTS = {"video", "narration", "voice_segments", "bgm", "subtitles", "source_script"}
-NATIVE_TASK_ROOTS = tuple(Path(p) for p in ("/srv/hermes-worker", "/srv/hermes-worker-interactive",
-    "/srv/hermes-worker-interactive-control", "/srv/hermes-worker-media"))
-NATIVE_HOME_ROOT = Path("/srv/hermes-worker/authority-runtime-homes")
+NATIVE_TASK_ROOTS = (_site_paths.WORKER, _site_paths.location("interactive"),
+                     _site_paths.location("interactive_control"), _site_paths.MEDIA)
+NATIVE_HOME_ROOT = (_site_paths.WORKER / 'authority-runtime-homes')
 SEMANTIC_AUTO_CHECKS = {"content_facts_risk_humanization", "semantic_fidelity_and_certainty",
     "target_language_and_full_text", "content_blueprint"}
 

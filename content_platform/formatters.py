@@ -1,3 +1,4 @@
+from . import native_layout as _site_paths
 import html
 import re
 import subprocess
@@ -741,7 +742,7 @@ def format_for_platform(job, platform,*,audio_phase='rendered'):
                 if (str(job.get('id'))!='940c5334ccb445a0' or metadata.get('video_sha256')!='733d65daee0843636d29efb67c69ddb7e6d5b6fd2e10cf91575870ea05615e55'
                         or hashlib.sha256(video.read_bytes()).hexdigest()!=metadata['video_sha256']
                         or root.is_symlink() or any(p.is_symlink() for p in root.parents)
-                        or not root.resolve().is_relative_to(Path('/srv/ai-self-media-tools/data/artifacts/940c5334ccb445a0'))
+                        or not root.resolve().is_relative_to(_site_paths.location("legacy_artifact"))
                         or hashlib.sha256((root/'trusted_run_manifest.json').read_bytes()).hexdigest()!=metadata['trusted_sha256']
                         or hashlib.sha256((root/'delivery_manifest.json').read_bytes()).hexdigest()!=metadata['delivery_sha256']
                         or hashlib.sha256((root/'cover.png').read_bytes()).hexdigest()!=metadata.get('cover_sha256')

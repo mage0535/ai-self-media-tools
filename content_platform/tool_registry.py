@@ -80,10 +80,9 @@ class ToolRegistry:
         ok = bool(shutil.which("autocli"))
         daemon = False
         try:
-            import requests
+            from .skills_adapter import autocli_healthy
 
-            response = requests.get("http://127.0.0.1:19925/health", timeout=0.5 if self.fast_probe else 2)
-            daemon = response.status_code == 200
+            daemon = autocli_healthy(0.5 if self.fast_probe else 2)
         except Exception:
             pass
         return {"available": ok, "daemon": daemon, "kind": "data_collection"}

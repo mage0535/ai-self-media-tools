@@ -1,6 +1,44 @@
-# AI Self-Media Tools · Studio v2 → v5.3.1 Continuous Development & Handover Guide (English)
+# AI Self-Media Tools v1.1.0 · Studio 5.3.1 development and handover guide
 
 [中文版本](CONTINUOUS_DEVELOPMENT_STUDIO.zh.md) · [Documentation Index](index.md) · [Legacy Dev Log (v1.x)](CONTINUOUS_DEVELOPMENT.md) · [Main README](../README.en.md)
+
+## Public release 1.1.0 handover and verification
+
+The package and dashboard identify release `1.1.0`. MCP initialization still identifies
+Studio engine `5.3.1` with 16 tools. Checkpoint policy `5.0.5` has an independent lifecycle.
+Keep historical ledgers intact and revalidate digests, authorization and current gates before reuse.
+The sections below preserve engine history. Route-specific 5.3.1 checks supersede older fixed
+questions, mandatory AI references in a specific scene and mandatory motion on every account.
+Private chat authorization, scheduling and cloud compute control require a host integration.
+
+### Verify speech and recovery
+
+- Retain `display_text`, `spoken_text` and their span mapping `alignment_map` for every segment.
+  Each mapping contains the start and exclusive end of a display span followed by the start
+  and exclusive end of a spoken span, in Unicode code points. Render captions from the display text.
+- Try “重新核对银行流水，逐行检查 15% 的变动是否可行”. Check the readings of 银行, 逐行 and 可行,
+  number expansion, mixed-language terms and ambiguity diagnostics. Send engine-appropriate plain text to Edge-TTS.
+- Reconcile measured durations, trimmed silence, word marks and display spans. Count only matched,
+  observed boundaries as measured. Check `timing_source` for `word_boundary`, `pause_estimate`
+  or `phrase_allocation`. Even with real word marks, a line break inside a word can use interpolation.
+  See the [voice and presenter contract in Chinese](STUDIO_VOICE_BRIDGE.zh.md).
+- Inject a single-segment timeout in isolation. Retry with identical inputs and verify that valid
+  siblings require no new synthesis. Change voice, rate, dictionary, engine and authorization one
+  at a time to check invalidation. For Edge-TTS, inspect `tts.segment_cache.hits` and `attempts`.
+  Rotate `STUDIO_TTS_AUTHORIZATION_REVISION` when rights change and revoke access to unavailable
+  voices. Changing that value does not grant rights. Recheck quality even on cache hits.
+
+### Release acceptance criteria
+
+Freeze the candidate and weekly strategy. Test three topics on each of seven video accounts and
+four written or carousel items. Require at least 18/21 first-pass complete video preparations,
+21/21 after bounded automatic corrections and 4/4 written or carousel passes. Run an independent
+11/11 weekly batch in a fresh workspace. Keep failures visible. Never substitute edited copy,
+fixtures, stale caches or replacement topics for unsuccessful original attempts.
+
+Review at least five real CPU-only videos covering Chinese terminology, a long horizontal Bilibili
+explanation, English shorts and a WeChat Channels video. Verify visual evidence, subtitles, loudness
+and editor timeline re-encoding for each. Record actual results independently of these criteria.
 
 ## 5.3.1 Match each scene to its spoken line before allocating compute
 
@@ -44,14 +82,14 @@ Count the entire power window. Set aside the time from lease release to confirme
 
 ## 5.3.1 Topic confirmation
 
-1. In the owner's private Magic chat, “开始全平台自媒体” or “开始今日自媒体” requests a read-only list via `studio_strategy` with `action=preview`. Check each account, proposed topic, tier, source and alternative. Unranked calendar items stay unranked. This step creates no job, GPU lease or draft.
+1. In the owner's private chat, “开始全平台自媒体” or “开始今日自媒体” requests a read-only list via `studio_strategy` with `action=preview`. Check each account, proposed topic, tier, source and alternative. Unranked calendar items stay unranked. This step creates no job, GPU lease or draft.
 2. Reply “确认开始制作” to accept the list or “把公众号和知乎换成选题 #8，其余确认开始制作” to change only the two named accounts. Substitutions require a currently approved revision, verified official sources and separate production authorization. Reject missing evidence, expired authorization, unscheduled targets and pet overrides without silently reverting to the original topics.
 3. Only the latest unconsumed list is valid, for 30 minutes within one Beijing business date. The host sends `plan_digest` and optional `account_overrides` to the existing workflow tool. Check the returned 32-character workflow ID before reporting a start. A disconnected chat does not cancel production.
 4. A separate owner authorization for a numbered topic verifies the approved card and official sources. It starts no production. Request a fresh preview before confirming.
 
 ### Immediate and overnight production
 
-- **Start now.** In the owner's direct Magic chat, reply “确认开始制作”, “好的，确认开始制作”, “可以，开始制作” or “立即开始制作”. One reply can assign different approved topics, for example “把公众号和知乎换成选题 #8，掘金换成选题 #9，其余确认开始制作”. Verify the revision, official sources and production authorization for each. Reject duplicate account assignments, pet overrides, negations, group messages, forwards and quotes.
+- **Start now.** In the owner's direct chat, reply “确认开始制作”, “好的，确认开始制作”, “可以，开始制作” or “立即开始制作”. One reply can assign different approved topics, for example “把公众号和知乎换成选题 #8，掘金换成选题 #9，其余确认开始制作”. Verify the revision, official sources and production authorization for each. Reject duplicate account assignments, pet overrides, negations, group messages, forwards and quotes.
 - **Schedule.** Review the compute split. “确认今晚制作” starts articles and CPU videos now and schedules GPU work for 00:10 in `Asia/Shanghai`. “确认今晚全部制作” defers both groups. Use “确认今晚 00:30 制作” or “确认洛杉矶时间 00:10 制作” for a custom slot or `America/Los_Angeles`. Keep the Beijing editorial date and recheck assignments after overrides. Strict acceptance stays in one batch.
 - **Admission.** Poll every five minutes. Accept valid local slots from 18:00 through 04:55. By default claim work from 00:10 until just before 05:00. CPU work proceeds independently. GPU work yields to the avatar service and rechecks budget, expected duration and the 06:00 safety boundary before starting. Never start a missed batch during the day.
 - **Cancel and reconcile.** “取消今晚排单” withdraws only unclaimed work. Explicitly cancel a running job by its workflow ID and retain existing drafts and receipts. At 08:30 in the selected zone, or when work finishes if later, check the summary for draft links, OneDrive paths, shot scores, power and cost. Leave open billing windows unconfirmed. Deliver only drafts and manual packages. Never publish automatically.
@@ -117,13 +155,13 @@ Full preparation acceptance requires **11/11 accounts in each of two consecutive
 | Scope | Evidence required per run |
 | --- | --- |
 | Juejin, Zhihu, WeChat and Xiaohongshu | Real model responses for each master and platform adaptation. Check article or carousel copy, executable examples for Juejin, and credible sources and a comparison table for Zhihu. |
-| Seven video accounts | Generated storyboards, a motion plan for each account and mode, measured speech durations, a valid timeline and a matching music category. Rendering remains pending. |
+| Seven video accounts | Generated storyboards, a render plan for the selected route and mode, measured speech durations, a valid timeline and a matching music category. Rendering remains pending. |
 | Eleven preparation checkpoints | Verify each payload, its context digest, asset locations and file digests. Record the strategy version, candidate identifier, per-account call counts, corrections and verdicts. |
 | Operating boundary | Close all preparation objects. Verify zero GPU leases or starts and no new outbound intents, drafts, cloud files or delivery receipts. |
 
 Record the two runs separately. Neither counts as `single_11` or `resumed_11`. Images, motion shots, three-frame review, final codes, draft readback and cloud verification require a separately authorized production run.
 
-### Editorial and storyboard checks
+### Historical editorial and storyboard checks for 5.0.7
 
 - Open with one concrete question, problem or benefit. Count 4–28 units, one per Chinese character or contiguous alphanumeric group. The normalized sentence may contain up to 30 characters including spaces and punctuation. Accept Chinese commas, list separators and colons. Give the writer measured lengths and specific repair reasons. Preserve approved copy and recheck the whole draft. Only the exact old lead instruction is eligible for 5.0.5 source digest compatibility. Repeat all source and quality checks.
 - Normalize heading indentation and full-width spaces outside code blocks. Require an executable example for Juejin. Check Zhihu tables for headers, column separators and at least two data rows. Outer pipes are optional. Privacy, authenticity, sources and AI disclosure remain independent gates.
@@ -136,7 +174,7 @@ Record the two runs separately. Neither counts as `single_11` or `resumed_11`. I
 - Daily production keeps the same quality checks and rendering process. Isolate account-specific content failures and continue with eligible accounts. Report `daily_complete` for full delivery or `partial` with the missing accounts. Shared preflight, authorization, admission and cost limits apply to the batch. Request no GPU lease without eligible videos.
 - Of these four commands, only “开始全平台验收” sends `scope=all` and `mode=acceptance`. Prepare all eleven accounts before compute admission and finish every local review before the first external write. External systems cannot commit atomically. Count only `single_11` as a single-run acceptance. Report `resumed_11` separately.
 - Only an explicit owner command in the private host can request cancellation. Disconnects do not cancel work. The sixteen MCP tools remain unchanged in number. Preserve existing drafts and cloud files. Reconcile ambiguous receipts read-only. Never resubmit while cancellation or reconciliation is pending.
-- A new request needs a new originating message ID. The four chat commands take no recovery parameters. Authorized Studio MCP recovery uses `resume_from` with `scope=all`, the original mode and the same sources. For daily recovery, list only undelivered `accounts` with no external writes started. Never resume a strict run in daily mode. Revalidate the strategy, approvals, asset digests and gates. Recreate temporary narration without restoring in-flight inference.
+- A new request needs a new originating message ID. The four chat commands take no recovery parameters. Authorized Studio MCP recovery uses `resume_from` with `scope=all`, the original mode and the same sources. For daily recovery, list only undelivered `accounts` with no external writes started. Never resume a strict run in daily mode. Revalidate the strategy, approvals, asset digests and gates. Revalidate cached speech segments and regenerate only expired or absent segments. Never resume in-flight inference.
 - Distinguish lease release from shutdown, shared reuse and unconfirmed cleanup. Attribute shared usage only to the observed lease interval. Correct only failed script fields and recheck the complete script. Unsupported first-person experiences remain blocked.
 
 ## Studio 5.3.1 production entry and receipts
@@ -173,7 +211,7 @@ Only offline tests and read-only production checks are in scope. Live speed, rev
 - Equivalent requests share a workflow ID while queued or running and for ten minutes after completion. Poll `studio_job_status` with the original workflow `job_id`. A duplicate warning gives the content ID `original_job_id` for packet and receipt reconciliation.
 - Studio compares saved and unresolved drafts automatically. Use `STUDIO_EXCLUDE_DRAFT_JOBS` only for additional mandatory checks. If five-character runs cover at least 80% of the shorter title or body, reconcile the original content job without another write. Preserve unresolved receipts. Zhihu blocks unsupported topics before composition with `zhihu_evidence_required`. Supply relevant evidence or choose a supported topic.
 - Track `gpu_inference_s` including queue and polling, `gpu_transfer_s` and `vlm_review_s` separately. Each on-card review has at most 40 seconds, subject to remaining first passes and cleanup. Retry the original clip on transport failure. Seven accounts share 14 segments and four motion redraws per batch, at most two per shot. Each still has two separate redraws. Keep four steps, 49 frames at 16 fps, the 2,700-second limit and the 5 GiB floor. Require each native three-frame score to reach 8.5 and all boolean checks to pass.
-- After the owner confirms the preview, the host submits `studio_run_workflow` once in OpenMausBot with the confirmed `scope`, `mode`, `plan_digest`, `use_llm=true`, confirmation `client_request_id` and optional `account_overrides`. Read back three drafts. Deliver the carousel and seven videos as manual packages only. Check three tracks, cloud completeness, cleanup and shutdown. Never publish automatically.
+- After the owner confirms the preview, the host submits `studio_run_workflow` once with the confirmed `scope`, `mode`, `plan_digest`, `use_llm=true`, confirmation `client_request_id` and optional `account_overrides`. Read back three drafts. Deliver the carousel and seven videos as manual packages only. Check three tracks, cloud completeness, cleanup and shutdown. Never publish automatically.
 
 ---
 
@@ -192,7 +230,7 @@ This rollout covers offline tests, installation and read-only connectivity check
 
 ### Owner acceptance
 
-Verify both codes, draft permissions, topics and prior exclusions. Confirm the topic preview before OpenMausBot submits `studio_run_workflow` once with the confirmed `scope`, `mode`, `plan_digest`, `use_llm=true`, confirmation `client_request_id` and optional `account_overrides`. Poll the original ID with `studio_job_status`. Require three independently verified drafts, one carousel and seven manual video packages, two approved actions per film, complete three-track exports and cloud readback. Verify cleanup, zero leases, idle shutdown and actual billing separately. Never publish automatically.
+Verify both codes, draft permissions, topics and prior exclusions. Confirm the topic preview before the host submits `studio_run_workflow` once with the confirmed `scope`, `mode`, `plan_digest`, `use_llm=true`, confirmation `client_request_id` and optional `account_overrides`. Poll the original ID with `studio_job_status`. Require three independently verified drafts, one carousel and seven manual video packages, two approved actions per film, complete three-track exports and cloud readback. Verify cleanup, zero leases, idle shutdown and actual billing separately. Never publish automatically.
 
 ---
 

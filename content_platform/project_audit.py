@@ -36,7 +36,7 @@ FORBIDDEN_NAME_PATTERNS = [
     r"\.bak",
     r"\.env(?:\..+)?$",
     r"\.key$",
-    r"\.pem$",
+    r"\.(?:pem|pfx)$",
     r"\.p12$",
     r"cookie",
     r"token",
@@ -49,8 +49,7 @@ FORBIDDEN_CONTENT_PATTERNS = [
     r"-----BEGIN [A-Z ]+PRIVATE KEY-----",
     r"SESSDATA=[A-Za-z0-9%_\-]{8,}",
     r"bili_jct=[A-Za-z0-9%_\-]{8,}",
-    r"/root/",
-    r"/root/\.hermes/",
+    r"/(?:root|srv|opt)/",
 ]
 
 PRIVATE_PATH_PATTERNS = [

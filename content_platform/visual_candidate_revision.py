@@ -1,4 +1,5 @@
 """Root finite visual revision: immutable existing draft/caption, newly reviewed assets only."""
+from . import native_layout as _site_paths
 import copy,hashlib,json,math,os,re,time
 from datetime import datetime
 from pathlib import Path
@@ -50,7 +51,7 @@ def validate(pipeline,proof,initial=True):
     failure=events.get(7586)or{}
     if failure.get('event')!='rendered_tail_review_failed'or json.loads(failure.get('detail_json')or'{}')!={'error':'unknown_current_content_form'}:
         raise PermissionError('visual_revision_only_known_enum_preflight_failure_required')
-    previous=private_read(Path('/srv/ai-self-media-tools/data/quality_runtime')/('rendered-tail-'+FIRST_REVIEW_NONCE+'.invocation.private.json'))
+    previous=private_read((_site_paths.PROJECT / 'data/quality_runtime')/('rendered-tail-'+FIRST_REVIEW_NONCE+'.invocation.private.json'))
     if previous.get('task_id')!=FIRST_REVIEW_ORIGIN or previous.get('job_id')!=JOB or previous.get('no_publish')is not True:raise PermissionError('visual_revision_original_consumed_nonce_missing')
     if any(row.get('event')in{'native_mandatory_quality_attempt','native_mandatory_quality_result'}for row in history['events']):raise PermissionError('visual_revision_unknown_original_model_action_rejected')
     validate_existing_visual_group(store,history)
@@ -70,7 +71,7 @@ def validate(pipeline,proof,initial=True):
     pool=private_read(proof['scene_pool_ref']['path'],proof['scene_pool_ref']['sha256'],limit=262144)
     if pool.get('version')!='twitter_report_receipt_scene_pool_v1'or pool.get('scene_key')!='report_delivery_receipt_check'or pool.get('language')!='en':raise ValueError('visual_revision_current_scene_pool_scope_invalid')
     pins=proof.get('code_pins')or[]
-    required={'/srv/ai-self-media-tools/content_platform/'+name for name in('visual_candidate_revision.py','pipeline.py','media.py','mandatory_quality_context.py','mandatory_release_gate.py','target_adaptation.py','current_twitter_visual_plan_producer.py','native_quality_runner.py')}
+    required={str(_site_paths.PROJECT / 'content_platform') + '/'+name for name in('visual_candidate_revision.py','pipeline.py','media.py','mandatory_quality_context.py','mandatory_release_gate.py','target_adaptation.py','current_twitter_visual_plan_producer.py','native_quality_runner.py')}
     if (not pins or len({p['path']for p in pins})!=len(pins)or not required<={p['path']for p in pins}):raise PermissionError('visual_revision_exact_deployed_code_pins_required')
     for pin in pins:
         if hashlib.sha256(Path(pin['path']).read_bytes()).hexdigest()!=pin['sha256']:raise ValueError('visual_revision_deployed_code_changed')
@@ -86,13 +87,13 @@ def validate_existing_visual_group(store,history):
     failed=events.get(7592)or{}
     if failed.get('event')!='visual_revision_execution_failed'or json.loads(failed.get('detail_json')or'{}')!={'error':'visual_revision_actual_four_image_group_required'}:
         raise PermissionError('visual_revision_only_known_post_image_refshape_failure_required')
-    consumed=private_read(Path('/srv/ai-self-media-tools/data/quality_runtime')/('visual-revision-'+OLD_NONCE+'.invocation.private.json'))
+    consumed=private_read((_site_paths.PROJECT / 'data/quality_runtime')/('visual-revision-'+OLD_NONCE+'.invocation.private.json'))
     if consumed.get('version')!=PREVIOUS_VERSION or consumed.get('task_id')!=ORIGIN or consumed.get('job_id')!=JOB or consumed.get('no_publish')is not True:
         raise PermissionError('visual_revision_previous_postclaim_scope_consumption_required')
-    previousproof=private_read(Path('/srv/ai-self-media-tools/data/quality_runtime')/('visual-revision-'+OLD_NONCE+'.proof.private.json'),consumed['proof_sha256'])
+    previousproof=private_read((_site_paths.PROJECT / 'data/quality_runtime')/('visual-revision-'+OLD_NONCE+'.proof.private.json'),consumed['proof_sha256'])
     if previousproof.get('nonce')!=OLD_NONCE or previousproof.get('version')!=PREVIOUS_VERSION:
         raise PermissionError('visual_revision_previous_consumed_proof_changed')
-    home=Path('/srv/hermes-worker/authority-runtime-homes')/('media-'+ORIGIN)
+    home=(_site_paths.WORKER / 'authority-runtime-homes')/('media-'+ORIGIN)
     if any((home/name).exists()for name in('state.db','state.db-wal','state.db-shm')):
         raise PermissionError('visual_revision_previous_unknown_model_effect_rejected')
     plan=rows.get(5445)or{};images=rows.get(5447)or{}
@@ -102,7 +103,7 @@ def validate_existing_visual_group(store,history):
             or store.workflow_steps(JOB).count(plan)!=1 or store.workflow_steps(JOB).count(images)!=1):
         raise PermissionError('visual_revision_exact_successful_plan_images_required')
     result=images.get('output')or{};ref=plan.get('output')or{};actual=result.get('current_visual_plan_ref')or{}
-    expected='/srv/ai-self-media-tools/data/quality_runtime/current-twitter-visual-plan-'+ORIGIN+'-'+JOB+'.private.json'
+    expected=str(_site_paths.PROJECT / 'data/quality_runtime/current-twitter-visual-plan-')+ORIGIN+'-'+JOB+'.private.json'
     if ref.get('path')!=expected or ref.get('sha256')!='5cffe4cff1ef401c5a120b9ff77ad1819ff007296c20bd65e12ce94d41f57530':raise ValueError('visual_revision_original_actual_plan_changed')
     # A reference may carry optional measured bytes; identity is canonical path/SHA.
     if any(actual.get(k)!=ref.get(k)for k in('path','sha256')):raise ValueError('visual_revision_actual_plan_identity_changed')
@@ -113,7 +114,7 @@ def validate_existing_visual_group(store,history):
     group=result.get('images')or[];aux=result.get('auxiliary_artifacts')or[]
     if len(group)!=4 or [a.get('role')for a in group]!=['cover','section','section','section']or {a.get('kind')for a in aux}!={'rights','render_manifest'} or len(aux)!=2:
         raise ValueError('visual_revision_actual_four_image_group_required')
-    prefix='/srv/ai-self-media-tools/data/artifacts/'+JOB+'/visual-5cffe4cff1ef401c5a120b9f/'
+    prefix=str(_site_paths.PROJECT / 'data/artifacts') + '/'+JOB+'/visual-5cffe4cff1ef401c5a120b9f/'
     owned={a['path']:a for a in history['artifacts']}
     for item in [*group,*aux]:
         path=Path(item.get('path')or'');row=owned.get(str(path));checksum=item.get('checksum')
@@ -142,7 +143,7 @@ def validate_pixel_revision_result(result,plan_ref):
             or actual['bytes']!=Path(plan_ref['path']).stat().st_size):raise ValueError('visual_revision_actual_pixel_plan_version_or_bytes_changed')
     if [x.get('role')for x in result['images']]!=['cover','section','section','section']:
         raise ValueError('visual_revision_actual_pixel_four_image_roles_required')
-    directory=Path('/srv/ai-self-media-tools/data/artifacts')/JOB/('visual-'+plan_ref['sha256'][:24]+'-pixel-v2')
+    directory=(_site_paths.PROJECT / 'data/artifacts')/JOB/('visual-'+plan_ref['sha256'][:24]+'-pixel-v2')
     if directory.name=='visual-5cffe4cff1ef401c5a120b9f':raise ValueError('visual_revision_old_successful_images_must_not_be_overwritten')
     for image in result['images']:
         p=Path(image.get('path')or'')
@@ -300,11 +301,11 @@ def _normal_visual_failure_snapshot(store,job_id,origin_task_id,draft_id,attempt
     from .target_adaptation import native_session
     from .native_quality_runner import strict_review
     from .mandatory_quality_context import verify_native_quality_execution
-    root=Path(store.path).parent/'quality_runtime'/job_id/'twitter';home=Path('/srv/hermes-worker/authority-runtime-homes')/('media-'+origin_task_id)
+    root=Path(store.path).parent/'quality_runtime'/job_id/'twitter';home=(_site_paths.WORKER / 'authority-runtime-homes')/('media-'+origin_task_id)
     sessions=current_generation_records(home)
     if not sessions or any(not r.get('ended_at')for r in sessions):raise PermissionError('normal_visual_original_unknown_or_running_rejected')
     attempts=[Path(attempt_path)]if attempt_path else[p.parent for p in root.glob('attempts/*/result.json')]
-    stage=Path('/srv/hermes-worker-media/jobs')/origin_task_id
+    stage=(_site_paths.MEDIA / 'jobs')/origin_task_id
     registration=private_read(stage/'registered-driver-invocation.private.json')
     invocation=private_read(stage/'hard-factual-invocation.private.json')
     terminal=private_read(stage/'hard-factual-result.private.json')
@@ -391,7 +392,7 @@ def _validate_normal_visual_proof(store,proof,*,initial=True,new_plan_ref=None):
     if _normal_visual_failure_snapshot(store,job_id,proof['origin_task_id'],history['draft_versions'][-1]['id'],history['content_failure']['attempt'])!=history['content_failure']:raise ValueError('normal_visual_original_content_failure_changed')
     required={'visual_candidate_revision.py','current_twitter_visual_plan_producer.py','media.py','native_quality_resume.py','pipeline.py','store.py','native_quality_runner.py','mandatory_release_gate.py','mandatory_quality_context.py','target_adaptation.py','current_strategy_refresh.py'}
     pins=proof['code_pins']
-    required={'/srv/ai-self-media-tools/content_platform/'+name for name in required}
+    required={str(_site_paths.PROJECT / 'content_platform') + '/'+name for name in required}
     if len({r['path']for r in pins})!=len(pins)or not required<={r['path']for r in pins}:raise PermissionError('normal_visual_current_deployed_code_pins_required')
     for ref in pins:_normal_visual_file(ref)
     return history

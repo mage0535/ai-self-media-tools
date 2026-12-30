@@ -1,4 +1,5 @@
 """Typed Mastodon originals for owned analytics and public research; no network or publisher."""
+from . import native_layout as _site_paths
 import hashlib,json,os,re,stat
 from datetime import datetime,timezone
 from html.parser import HTMLParser
@@ -118,7 +119,7 @@ def read_owned_mastodon_binding(binding,runtime):
     instance=_origin(config.get('instance'));actual=_origin(credential.get('instance')if '://'in str(credential.get('instance'))else'https://'+str(credential.get('instance')))
     key=credential.get('token')
     if(binding.get('platform')!='mastodon'or alias not in(runtime.get('unified_accounts')or[])or actual!=instance
-            or binding.get('credentials_ref')!='/etc/hermes/channel-cycle-runtime.json#credentials.'+str(alias)
+            or binding.get('credentials_ref')!=str(_site_paths.CONFIG / 'channel-cycle-runtime.json#credentials.')+str(alias)
             or config.get('internal_account_alias')!=alias or not _id(config.get('account_id'))
             or config.get('identity_source')!='native_accounts_verify_credentials'or not isinstance(key,str)or not key):
         raise PermissionError('mastodon_same_registered_account_binding_required')
@@ -161,7 +162,7 @@ def read_owned_mastodon_binding(binding,runtime):
 import copy,time,sqlite3,sys,math
 from contextlib import contextmanager
 
-PROJECT=Path('/srv/ai-self-media-tools')
+PROJECT=_site_paths.PROJECT
 
 def _blocked(reason, **details):
     from .task_source_inputs import SourceInputsBlocked
@@ -334,7 +335,7 @@ def _current_configuration(native):
     if task!=native.runtime.get('normal_control_task_id')or os.environ.get('CONTENT_PLATFORM_ENABLE_LIVE_PUBLISH')!='0':
         _blocked('unified_current_official_role_or_NoPub_mismatch')
     native.normal_deadline();config=load_config(PROJECT/'config.json',PROJECT/'data/state.db')
-    config.setdefault('generator',{}).update(provider='hermes-cli',hermes_command='/srv/hermes-agent/.venv/bin/hermes',
+    config.setdefault('generator',{}).update(provider='hermes-cli',hermes_command=str(_site_paths.AGENT_BIN / 'hermes'),
         hermes_provider=route['provider'],hermes_model=route['model'],allow_fallback=False)
     config.setdefault('delivery',{})['auto_stage_review_required']=False
     return config,home,task,route
@@ -461,7 +462,7 @@ def mastodon_native_pool(pool,scope):
     return result
 
 def _load_runtime():
-    return _object(_private('/etc/hermes/channel-cycle-runtime.json'))
+    return _object(_private(str(_site_paths.CONFIG / 'channel-cycle-runtime.json')))
 
 def _current_checked(store,alias,*,require_ready=True,guard=None,capture_ref=None):
     runtime=_load_runtime()
@@ -764,7 +765,7 @@ def queue_unified_internal_delivery(job,directory,plans,outbox,deadline):
             once(started,canonical(identity))
             for chunk in chunks:
                 if time.time()>=float(deadline):raise ValueError('unified_original_internal_delivery_deadline_exhausted')
-                outbox.put('/v1/jobs/'+job['job_id']+'/attachment-part',dict(chunk,worker_id='heros'))
+                outbox.put('/v1/jobs/'+job['job_id']+'/attachment-part',dict(chunk,worker_id=_site_paths.worker_id()))
             once(done,canonical({'identity':identity}))
         results.append({'control_job_id':job['job_id'],'attachments':identity['files'],'internal_delivery':delivery})
     return results

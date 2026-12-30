@@ -1,4 +1,5 @@
 """Resume one incomplete normal generation; successful Source is an immutable checkpoint."""
+from . import native_layout as _site_paths
 import copy
 import hashlib
 import json
@@ -29,7 +30,7 @@ def _identifier(value, size):
 
 def _native_snapshot(origin):
     from .target_adaptation import native_session
-    home = Path('/srv/hermes-worker/authority-runtime-homes') / ('media-' + origin)
+    home = (_site_paths.WORKER / 'authority-runtime-homes') / ('media-' + origin)
     sessions = current_generation_records(home)
     if not sessions or any(not row.get('ended_at') for row in sessions):
         raise PermissionError('generation_checkpoint_unfinished_native_action')
@@ -70,7 +71,7 @@ def prepare_generation_checkpoint(store, job_id, origin_task_id, nonce, director
     if directory != Path(store.path).parent / 'quality_runtime':
         raise PermissionError('generation_checkpoint_owned_proof_directory_required')
     history = _history(store, job_id, origin_task_id)
-    stage = Path('/srv/hermes-worker-media/jobs') / origin_task_id
+    stage = (_site_paths.MEDIA / 'jobs') / origin_task_id
     prepared = stage / ('normal-primary-' + job_id + '-twitter.input.private.json')
     raw = prepared.read_bytes()
     private_read(prepared, hashlib.sha256(raw).hexdigest())
@@ -116,14 +117,14 @@ def validate_generation_checkpoint(store, proof, *, initial=True):
         raise PermissionError('generation_checkpoint_no_completed_candidate_required')
     if _native_snapshot(proof['origin_task_id']) != history['native']:
         raise ValueError('generation_checkpoint_original_native_records_changed')
-    prepared_path = Path('/srv/hermes-worker-media/jobs') / proof['origin_task_id'] / ('normal-primary-' + job_id + '-twitter.input.private.json')
+    prepared_path = (_site_paths.MEDIA / 'jobs') / proof['origin_task_id'] / ('normal-primary-' + job_id + '-twitter.input.private.json')
     if Path(proof['prepared_ref']['path']) != prepared_path:
         raise PermissionError('generation_checkpoint_actual_primary_input_required')
     prepared = private_read(prepared_path, proof['prepared_ref']['sha256'])
     if prepared.get('source_collection_audit') != original['brief'].get('source_collection_audit'):
         raise ValueError('generation_checkpoint_original_source_binding_changed')
     pins = proof.get('code_pins') or []
-    required = {'/srv/ai-self-media-tools/content_platform/' + name for name in
+    required = {str(_site_paths.PROJECT / 'content_platform') + '/' + name for name in
                 ('native_stage_resume.py', 'pipeline.py', 'generator.py', 'target_adaptation.py',
                  'current_strategy_refresh.py', 'task_source_inputs.py', 'intelligence.py')}
     if len({p['path'] for p in pins}) != len(pins) or not required <= {p['path'] for p in pins}:
@@ -356,7 +357,7 @@ def read_generated_candidate(store, job_id, step_id):
     result = rows[0]['output']; meta = copy.deepcopy(result['draft_meta'])
     ref = meta['normal_generation_source_ref']; record = private_read(ref['path'], ref['sha256'])
     prepared = private_read(record['prepared_input_ref']['path'], record['prepared_input_ref']['sha256'], limit=4194304)
-    home = Path('/srv/hermes-worker/authority-runtime-homes') / ('media-' + record['task_id'])
+    home = (_site_paths.WORKER / 'authority-runtime-homes') / ('media-' + record['task_id'])
     _, _, raw = native_session(home, record['session_id'])
     generator = DraftGenerator({})
     parsed = generator._coerce_provider_draft(generator._bounded_provider_content(raw, prepared), store.get_job(job_id)['topic'])
@@ -509,7 +510,7 @@ def _validate_completed_target_checkpoint_original(store, proof, *, initial=True
             or history['job'].get('lease_expires_at') or not history['effects'] or any(history['effects'].values())):
         raise PermissionError('completed_target_only_zero_effect_closed_failure_required')
     pins = proof.get('code_pins') or []
-    required_paths = {'/srv/ai-self-media-tools/content_platform/' + name for name in
+    required_paths = {str(_site_paths.PROJECT / 'content_platform') + '/' + name for name in
         ('native_stage_resume.py', 'pipeline.py', 'generator.py', 'target_adaptation.py',
          'current_strategy_refresh.py', 'task_source_inputs.py', 'intelligence.py', 'claim_ledger.py')}
     if len({pin['path'] for pin in pins}) != len(pins) or not required_paths <= {pin['path'] for pin in pins}:
@@ -581,7 +582,7 @@ def validate_generated_checkpoint(store, proof, *, initial=True):
                     or history['job'].get('lease_expires_at') or any(history['effects'].values())):
         raise PermissionError('generated_checkpoint_only_saved_zero_output_gate_failure')
     pins = proof.get('code_pins') or []
-    required = {'/srv/ai-self-media-tools/content_platform/' + name for name in
+    required = {str(_site_paths.PROJECT / 'content_platform') + '/' + name for name in
                 ('native_stage_resume.py', 'pipeline.py', 'generator.py', 'target_adaptation.py',
                  'current_strategy_refresh.py', 'task_source_inputs.py', 'intelligence.py', 'claim_ledger.py')}
     if len({p['path'] for p in pins}) != len(pins) or not required <= {p['path'] for p in pins}:
@@ -754,7 +755,7 @@ def read_factual_revision_source(job):
             or invocation.get('version') != GENERATED_VERSION or invocation.get('task_id') != record['task_id'] or invocation.get('proof_sha256') != record['proof_ref']['sha256']
             or invocation.get('no_publish') is not True):
         raise ValueError('factual_edit_original_signed_scope_lineage_changed')
-    session, messages, raw = native_session(Path('/srv/hermes-worker/authority-runtime-homes') / ('media-' + record['task_id']), record['session_id'])
+    session, messages, raw = native_session((_site_paths.WORKER / 'authority-runtime-homes') / ('media-' + record['task_id']), record['session_id'])
     if (Path(record['context_ref']['path']) != root / ('normal-factual-edit-' + job['id'] + '.context.private.json')
             or Path(record['candidate_ref']['path']) != root / ('normal-factual-edit-' + job['id'] + '.candidate.private.json')):
         raise ValueError('factual_edit_current_owned_artifact_paths_required')
@@ -791,7 +792,7 @@ def read_factual_revision_source(job):
 # It never reopens, relabels or calls that original native session.
 def _completed_target_visual_history(store, job_id, origin):
     from .target_adaptation import native_session
-    home = Path('/srv/hermes-worker/authority-runtime-homes') / ('media-' + origin)
+    home = (_site_paths.WORKER / 'authority-runtime-homes') / ('media-' + origin)
     native = []
     for row in current_generation_records(home):
         messages = native_session(home, row['id'])[1] if row.get('ended_at') else _completed_target_unfinished_messages(home, row['id'])
@@ -924,13 +925,13 @@ def validate_completed_target_checkpoint(store, proof, *, initial=True, original
     unfinished = [r for r in history['native'] if not r['session'].get('ended_at')]
     if len(unfinished) != 1 or diag.get('failure_reason') != 'hermes_cli_timeout':
         raise PermissionError('completed_target_one_original_unknown_visual_session_required')
-    sid = unfinished[0]['session']['id'];home = Path('/srv/hermes-worker/authority-runtime-homes') / ('media-' + proof['origin_task_id'])
+    sid = unfinished[0]['session']['id'];home = (_site_paths.WORKER / 'authority-runtime-homes') / ('media-' + proof['origin_task_id'])
     messages = _completed_target_unfinished_messages(home, sid)
     if (len(messages) != 1 or messages[0].get('role') != 'user' or not isinstance(messages[0].get('content'), str)
             or hashlib.sha256(messages[0]['content'].encode()).hexdigest() != diag.get('prompt_sha256')
             or unfinished[0]['has_tool_result'] or unfinished[0]['session'].get('api_call_count') != 0):
         raise PermissionError('completed_target_original_unknown_visual_prompt_changed')
-    terminal_path = Path('/srv/hermes-worker-media/jobs') / proof['origin_task_id'] / 'result.json'
+    terminal_path = (_site_paths.MEDIA / 'jobs') / proof['origin_task_id'] / 'result.json'
     terminal = private_read(terminal_path)
     if terminal.get('status') not in {'needs_review','failed'}:
         raise PermissionError('completed_target_original_visual_control_not_terminal')
@@ -953,7 +954,7 @@ def validate_completed_target_checkpoint(store, proof, *, initial=True, original
                 or history['job'].get('state') != 'failed' or history['job'].get('lease_owner') or history['job'].get('lease_expires_at')):
             raise PermissionError('completed_target_only_original_closed_visual_failure_required')
     pins = proof.get('code_pins') or []
-    required = {'/srv/ai-self-media-tools/content_platform/' + name for name in
+    required = {str(_site_paths.PROJECT / 'content_platform') + '/' + name for name in
         ('native_stage_resume.py','pipeline.py','generator.py','target_adaptation.py','current_strategy_refresh.py','task_source_inputs.py','intelligence.py','claim_ledger.py')}
     if len(pins) != 8 or {p.get('path')for p in pins} != required:raise PermissionError('completed_target_eight_current_code_pins_required')
     if original_code_archive_ref is not None:
@@ -1203,7 +1204,7 @@ def _completed_target_saved_rendered_checkpoint(store, history, code_archive_ref
             or invocation.get('proof_sha256')!=prior_ref['sha256']or invocation.get('no_publish')is not True
             or invocation.get('automatic_replay')is not False):
         raise PermissionError('completed_target_rendered_original_invocation_changed')
-    stage=Path('/srv/hermes-worker-media/jobs')/task
+    stage=(_site_paths.MEDIA / 'jobs')/task
     scope_refs=[{'path':str(stage/name),'sha256':hashlib.sha256((stage/name).read_bytes()).hexdigest()}for name in
         ('registered-driver-invocation.private.json','hard-factual-invocation.private.json','hard-factual-result.private.json')]
     registration,hard,terminal=[private_read(r['path'],r['sha256'])for r in scope_refs]
@@ -1276,7 +1277,7 @@ def _completed_target_saved_rendered_checkpoint(store, history, code_archive_ref
     for row in artifacts:
         if current_artifacts.get(row['id'])!=row:raise ValueError('completed_target_rendered_original_artifact_row_changed')
         _normal_visual_file({'path':row['path'],'sha256':row['checksum']})
-    native=_native_snapshot(task)if current_generation_records(Path('/srv/hermes-worker/authority-runtime-homes')/('media-'+task),allow_absent=True)else[]
+    native=_native_snapshot(task)if current_generation_records((_site_paths.WORKER / 'authority-runtime-homes')/('media-'+task),allow_absent=True)else[]
     return {'version':'saved_registered_image_group_checkpoint_v1','prior_checkpoint_ref':copy.deepcopy(prior_ref),
         'prior_code_archive_ref':copy.deepcopy(code_archive_ref),'consumed_event_id':event['id'],'origin_task_id':task,
         'invocation_ref':invocation_ref,'registered_scope_refs':scope_refs,'native':native,
@@ -1537,7 +1538,7 @@ def _caption_parent(store, parent_id, draft_id):
 def _caption_code_pins(pins):
     required = {str(Path(__file__).with_name(name)) for name in
                 ('native_stage_resume.py', 'target_adaptation.py', 'pipeline.py', 'media.py')}
-    required.add('/srv/hermes-worker/root_registered_native_driver.py')
+    required.add(str(_site_paths.WORKER / 'root_registered_native_driver.py'))
     if not isinstance(pins, list) or len(pins) != len(required) or {p.get('path') for p in pins} != required:
         raise PermissionError('caption_revision_exact_code_pins_required')
     for pin in pins:
@@ -1704,7 +1705,7 @@ def caption_revision_ancestor(store, job):
 
 def _caption_execution_window(home, task, *, now=None):
     """Original registered Role is 1800s; this new editing action is bounded to its first 900s."""
-    marker = private_read(Path('/srv/hermes-worker-media/jobs') / task / 'registered-driver-invocation.private.json')
+    marker = private_read((_site_paths.MEDIA / 'jobs') / task / 'registered-driver-invocation.private.json')
     scope_remaining = registered_current_scope(home, task)
     now = time.time() if now is None else now
     started = marker.get('started_at_unix');outer = marker.get('deadline_unix')

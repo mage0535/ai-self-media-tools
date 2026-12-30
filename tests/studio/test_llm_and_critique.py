@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import secrets
 import json
 import tempfile
 import threading
@@ -195,7 +196,7 @@ class LLMAndCritiqueTests(unittest.TestCase):
                 self.send_response(404)
                 self.end_headers()
 
-        srv = ThreadingHTTPServer(("127.0.0.1", 0), _MockHandler)
+        srv = ThreadingHTTPServer(("localhost", 0), _MockHandler)
         port = srv.server_address[1]
         th = threading.Thread(target=srv.serve_forever, daemon=True)
         th.start()
@@ -203,8 +204,8 @@ class LLMAndCritiqueTests(unittest.TestCase):
             fallbacks = [
                 {
                     "provider": "openai-responses",
-                    "base_url": f"http://127.0.0.1:{port}/v1/responses",
-                    "api_key": "mock-token-2",
+                    "base_url": f"http://localhost:{port}/v1/responses",
+                    "api_key": secrets.token_urlsafe(18),
                     "model": "gpt-test-responses",
                 }
             ]
@@ -214,8 +215,8 @@ class LLMAndCritiqueTests(unittest.TestCase):
                     env={
                         "STUDIO_WORKSPACE": str(Path(tmp) / "ws"),
                         "STUDIO_LLM_ENABLED": "1",
-                        "STUDIO_LLM_BASE_URL": f"http://127.0.0.1:{port}/v1",
-                        "STUDIO_LLM_API_KEY": "mock-token-1",
+                        "STUDIO_LLM_BASE_URL": f"http://localhost:{port}/v1",
+                        "STUDIO_LLM_API_KEY": secrets.token_urlsafe(18),
                         "STUDIO_LLM_MODEL": "mock-chat-model",
                         "STUDIO_LLM_FALLBACKS": json.dumps(fallbacks),
                     },
@@ -311,7 +312,7 @@ class LLMAndCritiqueTests(unittest.TestCase):
                 self.end_headers()
                 self.wfile.write(resp_bytes)
 
-        srv = ThreadingHTTPServer(("127.0.0.1", 0), _TwoStageHandler)
+        srv = ThreadingHTTPServer(("localhost", 0), _TwoStageHandler)
         port = srv.server_address[1]
         th = threading.Thread(target=srv.serve_forever, daemon=True)
         th.start()
@@ -322,8 +323,8 @@ class LLMAndCritiqueTests(unittest.TestCase):
                     env={
                         "STUDIO_WORKSPACE": str(Path(tmp) / "ws"),
                         "STUDIO_LLM_ENABLED": "1",
-                        "STUDIO_LLM_BASE_URL": f"http://127.0.0.1:{port}/v1",
-                        "STUDIO_LLM_API_KEY": "mock-chat-tok",
+                        "STUDIO_LLM_BASE_URL": f"http://localhost:{port}/v1",
+                        "STUDIO_LLM_API_KEY": secrets.token_urlsafe(18),
                         "STUDIO_LLM_MODEL": "mock-chat",
                     },
                 )
@@ -347,7 +348,7 @@ class LLMAndCritiqueTests(unittest.TestCase):
                         "STUDIO_WORKSPACE": str(Path(tmp) / "ws2"),
                         "STUDIO_LLM_ENABLED": "1",
                         "STUDIO_LLM_FALLBACKS": json.dumps(
-                            [{"provider": "openai-responses", "base_url": f"http://127.0.0.1:{port}/v1/responses", "api_key": "tok", "model": "gpt-mock"}]
+                            [{"provider": "openai-responses", "base_url": f"http://localhost:{port}/v1/responses", "api_key": "tok", "model": "gpt-mock"}]
                         ),
                     },
                 )

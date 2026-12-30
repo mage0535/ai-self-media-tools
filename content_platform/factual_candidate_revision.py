@@ -1,4 +1,5 @@
 """A single explicit factual correction; original Source/generation/failure stay immutable."""
+from . import native_layout as _site_paths
 import copy,hashlib,json,math,os,re,sqlite3,threading,time
 from datetime import datetime,timezone
 from pathlib import Path
@@ -8,7 +9,7 @@ VERSION_V2='normal-factual-candidate-revision-v2'
 VERSION_V3='normal-factual-candidate-revision-v3'
 FRESH_SCOPE='1023797dfcb64de38c855725294c806a'
 FRESH_NONCE='f4631baec1d9295c7cced7600f776c75'
-FRESH_REF={'path':'/srv/ai-self-media-tools/data/jobs/25110343c3354385/source-observations/source-1791994410377610393.current-strategy-twitter.private.json','sha256':'0abbe973c0b3907416b5be9a2212cfccada32fffb205b6025fdd092f076821f7'}
+FRESH_REF={'path':str(_site_paths.location("factual_evidence")),'sha256':'0abbe973c0b3907416b5be9a2212cfccada32fffb205b6025fdd092f076821f7'}
 EXPIRED_SCOPE='8957980fc9d04c1d86168993423fbb87'
 EXPIRED_NONCE='a7e605038bd9e830277683da23ddea49'
 EXPIRED_PROOF_SHA='fb1b1ed258a65faaf59c1df9d4676f4c1e260a292e1ca09b231df300841fa9c2'
@@ -43,7 +44,7 @@ def write_once(path,value):
     return {'path':str(path),'sha256':hashlib.sha256(raw).hexdigest()}
 
 def original_session_records():
-    path=Path('/srv/hermes-worker/authority-runtime-homes')/('media-'+ORIGIN)/'state.db'
+    path=(_site_paths.WORKER / 'authority-runtime-homes')/('media-'+ORIGIN)/'state.db'
     if any(p.is_symlink()for p in(path,*path.parents)):raise PermissionError('factual_revision_original_session_path_invalid')
     with sqlite3.connect('file:'+str(path)+'?mode=ro',uri=True)as conn:
         conn.row_factory=sqlite3.Row
@@ -55,11 +56,11 @@ def original_session_records():
 
 def expired_attempt_records():
     """Only the exact known 895 expiry failure, not an unknown or successful request."""
-    root=Path('/srv/ai-self-media-tools/data/quality_runtime')
+    root=(_site_paths.PROJECT / 'data/quality_runtime')
     prior_path=root/('factual-revision-'+EXPIRED_NONCE+'.proof.private.json')
     prior=private_read(prior_path,EXPIRED_PROOF_SHA)
     invocation=private_read(root/('factual-revision-'+EXPIRED_NONCE+'.invocation.private.json'))
-    stage=Path('/srv/hermes-worker-media/jobs')/EXPIRED_SCOPE
+    stage=(_site_paths.MEDIA / 'jobs')/EXPIRED_SCOPE
     result=private_read(stage/'hard-factual-result.private.json',EXPIRED_RESULT_SHA)
     if (prior.get('version')!=VERSION or prior.get('job_id')!=JOB or prior.get('nonce')!=EXPIRED_NONCE
             or invocation.get('version')!=VERSION or invocation.get('task_id')!=EXPIRED_SCOPE or invocation.get('job_id')!=JOB
@@ -68,7 +69,7 @@ def expired_attempt_records():
             or result.get('job_id')!=JOB or result.get('state')!='failed'or result.get('returncode')!=1
             or result.get('proof_sha256')!=EXPIRED_PROOF_SHA):
         raise PermissionError('factual_revision_exact_expired_attempt_receipts_required')
-    home=Path('/srv/hermes-worker/authority-runtime-homes')/('media-'+EXPIRED_SCOPE)
+    home=(_site_paths.WORKER / 'authority-runtime-homes')/('media-'+EXPIRED_SCOPE)
     for path in(home,stage):
         if any(p.is_symlink()for p in(path,*path.parents)):raise PermissionError('factual_revision_expired_scope_path_changed')
     for name in('state.db','state.db-wal','state.db-shm'):
@@ -81,17 +82,17 @@ def expired_attempt_records():
         'known_reason':'strategy_evidence_sample_observation_expired','new_model_calls':0}
 
 def fresh_attempt_records():
-    root=Path('/srv/ai-self-media-tools/data/quality_runtime')
+    root=(_site_paths.PROJECT / 'data/quality_runtime')
     path=root/('factual-revision-'+FRESH_NONCE+'.proof.private.json');prior=private_read(path)
     pin=hashlib.sha256(path.read_bytes()).hexdigest()
     invocation=private_read(root/('factual-revision-'+FRESH_NONCE+'.invocation.private.json'))
-    stage=Path('/srv/hermes-worker-media/jobs')/FRESH_SCOPE;result=private_read(stage/'hard-factual-result.private.json')
+    stage=(_site_paths.MEDIA / 'jobs')/FRESH_SCOPE;result=private_read(stage/'hard-factual-result.private.json')
     if (prior.get('version')!=VERSION_V2 or prior.get('job_id')!=JOB or prior.get('nonce')!=FRESH_NONCE
             or invocation.get('version')!=VERSION_V2 or invocation.get('task_id')!=FRESH_SCOPE or invocation.get('proof_sha256')!=pin
             or result.get('schema')!='hard-factual-result-v1'or result.get('task_id')!=FRESH_SCOPE or result.get('state')!='failed'
             or result.get('returncode')!=1 or result.get('proof_sha256')!=pin):
         raise PermissionError('factual_revision_exact_successful_fresh_failed_generation_chain_required')
-    home=Path('/srv/hermes-worker/authority-runtime-homes')/('media-'+FRESH_SCOPE)
+    home=(_site_paths.WORKER / 'authority-runtime-homes')/('media-'+FRESH_SCOPE)
     for name in('state.db','state.db-wal','state.db-shm'):
         item=home/name
         if item.exists()or item.is_symlink():raise PermissionError('factual_revision_fresh_generation_model_effect_unknown')
@@ -210,9 +211,9 @@ def resolve_factual_revision_step(store,job_id,name):
 def registered_current_scope(home,task):
     """Reuse the existing authenticated HMAC management binding; no local signature substitute."""
     import sys,urllib.request
-    if '/srv/hermes-worker'not in sys.path:sys.path.insert(0,'/srv/hermes-worker')
+    if str(_site_paths.WORKER) not in sys.path:sys.path.insert(0,str(_site_paths.WORKER))
     from root_registered_native_driver import authenticated_binding
-    stage=Path('/srv/hermes-worker-media/jobs')/task
+    stage=(_site_paths.MEDIA / 'jobs')/task
     marker=private_read(stage/'registered-driver-invocation.private.json')
     deadline=marker.get('deadline_unix')
     if (marker.get('schema')!='root-registered-driver-invocation-v1'or marker.get('job_id')!=task
@@ -220,17 +221,17 @@ def registered_current_scope(home,task):
             or type(deadline)not in(int,float)or not math.isfinite(deadline)or deadline<=time.time()
             or not re.fullmatch('[A-Za-z0-9_-]{1,128}',str(marker.get('request_id')or''))):
         raise PermissionError('factual_revision_registered_driver_scope_required')
-    registry=private_read(Path('/etc/hermes/root-native-drivers')/(marker['request_id']+'.json'),marker['registry_sha256'])
+    registry=private_read((_site_paths.CONFIG / 'root-native-drivers')/(marker['request_id']+'.json'),marker['registry_sha256'])
     program=stage/'registered-driver.program.private.py'
     st=program.stat();raw=program.read_bytes()
     if (any(p.is_symlink()for p in(program,*program.parents))or st.st_uid!=0 or st.st_mode&0o777!=0o600 or st.st_nlink!=1
             or hashlib.sha256(raw).hexdigest()!=marker['script_sha256']or registry.get('script_sha256')!=marker['script_sha256']
             or registry.get('schema')!='root-current-native-driver-v1'or registry.get('request_id')!=marker['request_id']or registry.get('no_publish')is not True):
         raise PermissionError('factual_revision_registered_program_changed')
-    if os.environ.get('HERMES_WORKER_CONTROL_URL','http://127.0.0.1:22120')!='http://127.0.0.1:22120':raise PermissionError('factual_revision_current_control_tunnel_required')
+    if os.environ.get('HERMES_WORKER_CONTROL_URL',_site_paths.CONTROL_URL)!=_site_paths.CONTROL_URL:raise PermissionError('factual_revision_current_control_tunnel_required')
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self,*args,**kwargs):raise PermissionError('factual_revision_control_redirect_forbidden')
-    request=urllib.request.Request('http://127.0.0.1:22120/v1/jobs/'+task,
+    request=urllib.request.Request(_site_paths.CONTROL_URL + '/v1/jobs/'+task,
         headers={'X-Hermes-Worker-Token':os.environ['HERMES_WORKER_CONTROL_TOKEN']})
     with urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect()).open(request,timeout=12)as response:
         if response.status!=200:raise PermissionError('factual_revision_actual_control_job_unavailable')
@@ -283,7 +284,7 @@ def generation_once(pipeline,home,task,route,proof,scoped):
         'started_at':session['started_at'],'ended_at':session['ended_at'],'session_sha256':digest(session),'messages_sha256':digest(messages),
         'native_final_sha256':hashlib.sha256(raw.encode()).hexdigest(),'provider_input_sha256':digest(observed),
         'normalized_generation_sha256':digest({'title':draft['title'],'body':draft['body']}),'generation_stage_only':True}
-    ref=write_once(Path('/srv/hermes-worker-media/jobs')/task/('factual-revision-'+proof['nonce']+'.generation.private.json'),evidence)
+    ref=write_once((_site_paths.MEDIA / 'jobs')/task/('factual-revision-'+proof['nonce']+'.generation.private.json'),evidence)
     draft.setdefault('draft_meta',{})['factual_revision_generation_ref']=ref
     return draft
 

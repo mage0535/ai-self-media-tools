@@ -30,7 +30,7 @@ from typing import Optional
 
 import requests
 from content_platform.tts_text_compiler import TTSTextCompiler
-from content_platform.voice_plan import build_voice_plan
+from content_platform.voice_plan import semantic_plan
 
 
 def select_tts_provider(requested: str, *, qwen_available: bool, language: str) -> str:
@@ -802,9 +802,7 @@ class VoiceEngine:
         edge_provider = EdgeTTSProvider()
         qwen_provider = QwenTTSProvider()
         dictionary_path = os.environ.get("PRONUNCIATION_DICTIONARY")
-        default_dictionary = Path(__file__).resolve().parents[1] / "config" / "pronunciation_dictionary.json"
-        dictionary = Path(dictionary_path) if dictionary_path else default_dictionary
-        compiler = TTSTextCompiler.from_file(dictionary) if dictionary.is_file() else TTSTextCompiler([])
+        compiler = TTSTextCompiler.from_file(Path(dictionary_path)) if dictionary_path else TTSTextCompiler.default()
         platform = os.environ.get("TTS_PLATFORM", "")
         selected_provider = (provider_name or os.environ.get("VOICE_TTS_PROVIDER", "edge")).strip().lower()
         selected_provider = str((provider_options or {}).get('providers_by_language', {}).get(lang, selected_provider)).strip().lower()
@@ -815,12 +813,12 @@ class VoiceEngine:
         prepared_records = []
         total_dur = 0.0
 
-        voice_plan = build_voice_plan([seg.text for seg in segments])
+        voice_plan = semantic_plan([seg.text for seg in segments], account=platform, rate='+0%')
         for index, seg in enumerate(segments):
             voice = speaker_voices.get(seg.speaker, genre_cfg["single"])
             out = self.temp_dir / f"seg_{uuid.uuid4().hex[:8]}.mp3"
             controls = voice_plan[index]
-            compiled = compiler.compile(seg.text, context=genre, platform=platform)
+            compiled = compiler.compile(seg.text, context=genre, platform=platform, language=lang)
             event = {"requested_provider": selected_provider, "provider": "edge-tts", "fallback_used": False}
             if selected_provider == "kokoro-onnx":
                 from content_platform.kokoro_provider import KokoroProvider
@@ -958,6 +956,7 @@ class VoiceEngine:
         controls: dict,
     ) -> list[dict]:
         """Use expressive controls while retaining compatibility with legacy adapters."""
+        TTSTextCompiler.validate_edge(text)
         try:
             return await provider.synthesize_with_timing(
                 text, output, voice, rate=controls["rate"], pitch=controls["pitch"]

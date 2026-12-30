@@ -125,7 +125,7 @@ class FindContentGapsTests(unittest.TestCase):
 class OpenSerpSearchTests(unittest.TestCase):
 
     def test_unreachable_endpoint_returns_error(self):
-        result = openserp_search("test", endpoint="http://127.0.0.1:19999/search")
+        result = openserp_search("test", endpoint="http://localhost:19999/search")
         self.assertIn("error", result)
 
 

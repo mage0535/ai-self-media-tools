@@ -1,6 +1,7 @@
 """Studio's dependency-free, same-origin web console. Dynamic values are text nodes."""
 from __future__ import annotations
 
+from .. import __version__ as release_version
 from . import __version__
 
 _STYLE = """
@@ -101,7 +102,7 @@ max-width:92vw;z-index:2}#toast:empty{display:none}.login{width:min(420px,92%);p
 main>.spread{margin-bottom:15px}.form{grid-template-columns:1fr}button{padding:9px 12px}.cell{gap:6px}}
 """
 _BRAND = f"""<div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-自媒体工坊 <b>Studio / {__version__}</b></div>"""
+自媒体工坊 <b>AI Self-Media Tools v{release_version} · Studio / {__version__}</b></div>"""
 _LOGIN = """
 <form class="login" id="access">
 <div class="eyebrow">STUDIO · 工作空间</div>

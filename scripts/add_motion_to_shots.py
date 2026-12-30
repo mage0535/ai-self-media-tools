@@ -2,7 +2,7 @@ import json
 import subprocess
 from pathlib import Path
 
-BASE_DIR = Path('/root/.ai-self-media-tools/data/runs/kuaishou/20260922_dialogue_r1')
+BASE_DIR = (Path.home() / '.ai-self-media-tools/data/runs/kuaishou/20260922_dialogue_r1')
 CUSTOM_DIR = BASE_DIR / 'custom_render'
 CARD_DIR = CUSTOM_DIR / 'card_images'
 SHOTS_DIR = CUSTOM_DIR / 'shots'
@@ -56,5 +56,5 @@ for idx in range(8):
 
 # Re-composite video
 print("\nRe-compositing full video with dynamic motion...")
-subprocess.run(['python3', '/root/.ai-self-media-tools/scripts/composite_custom_video.py'], check=True)
+subprocess.run(['python3', str(Path(__file__).with_name('composite_custom_video.py'))], check=True)
 print("Complete motion-enhanced composite done!")

@@ -5,6 +5,7 @@ Missing metrics stay missing; this module never certifies editorial quality.
 """
 from __future__ import annotations
 
+from .paths import project_home
 import asyncio
 from datetime import datetime, timezone
 import hashlib
@@ -401,11 +402,11 @@ class TwitterNativeBrowserAdapter:
         if config.get("account_only") is True or query is not None:
             account_config = config["account_config"]
         else:
-            performance = json.loads(Path(config["performance_collector_config"]).read_text(encoding="utf-8"))
+            performance = json.loads((project_home() / config["performance_collector_config"]).read_text(encoding="utf-8"))
             account_config = performance.get("x") or performance.get("twitter") or {}
         state = _cookie_state(account_config.get("state_file") or account_config.get("cookie_file") or "")
         own_handle = _profile_handle(account_config["public_profile_url"]) if config.get("collect_own_account_metrics") or query is not None else None
-        raw_root = Path(config["raw_response_dir"])
+        raw_root = project_home() / config["raw_response_dir"]
         if raw_root.is_symlink():
             raise ValueError("raw_capture_directory_symlink")
         raw_root.mkdir(parents=True, mode=0o700, exist_ok=True)

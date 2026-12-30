@@ -227,14 +227,14 @@ python scripts/wechat_mp_backend_collector.py collect \
   --output ~/.ai-self-media-tools/wechat_mp_metrics.json
 ```
 
-Push the sanitized metrics into Hermes and refresh the growth strategy:
+To import sanitized metrics and refresh the growth strategy, configure an authorized SSH account with only the required permissions. Keep all connection settings and private keys outside the repository.
 
 ```bash
 python scripts/wechat_mp_backend_collector.py push-hermes \
   --metrics-file ~/.ai-self-media-tools/wechat_mp_metrics.json \
-  --ssh-target root@YOUR_HERMES_HOST \
-  --ssh-key ~/.ssh/YOUR_KEY \
-  --ssh-port 948 \
+  --ssh-target "$HERMES_SSH_TARGET" \
+  --ssh-key "$HERMES_SSH_KEY_FILE" \
+  --ssh-port "${HERMES_SSH_PORT:-22}" \
   --remote-project "$AI_SELF_MEDIA_HOME"
 ```
 

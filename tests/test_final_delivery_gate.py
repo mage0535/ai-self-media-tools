@@ -24,7 +24,7 @@ def _canonical_manifest(root: Path) -> None:
     manifest = {
         "ok": True,
         "output": str(root / "final.mp4"),
-        "renderer_command": ["python", "/root/project/scripts/film_renderer.py", "--output", str(root / "final.mp4")],
+        "renderer_command": ["python", "/example/project/scripts/film_renderer.py", "--output", str(root / "final.mp4")],
         "tool_invocation_manifest": {
             "invocations": {
                 name: {"status": "ok", "artifact": str(root / "evidence.json")}
@@ -112,8 +112,8 @@ def _canonical_manifest(root: Path) -> None:
     (root / "video_toolchain_runner_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 
 
-def test_handwritten_metadata_without_canonical_runner_is_blocked():
-    root = Path("/root/.ai-self-media-tools/data/runs/douyin_ai/20260920_finance_reconciliation_r1")
+def test_handwritten_metadata_without_canonical_runner_is_blocked(tmp_path):
+    root = tmp_path
     result = validate_video_runtime(root)
     assert result["passed"] is False
     assert "video_toolchain_manifest_missing" in result["failures"]

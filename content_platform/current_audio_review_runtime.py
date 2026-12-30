@@ -2,6 +2,7 @@
 No transcript replacement, fallback, retry, provider/model default or quality self-approval.
 """
 from __future__ import annotations
+from . import native_layout as _site_paths
 import base64,hashlib,json,os,time,re,subprocess,math,shutil
 from pathlib import Path
 from typing import Callable
@@ -297,7 +298,7 @@ def audio_analyze_tool(audio_path:str,prompt:str,audio_sha256:str,context_sha256
         if not path.is_absolute() or path.is_symlink() or any(p.is_symlink() for p in path.parents):
             raise PermissionError('audio_review_actual_regular_input_required')
         path=path.resolve()
-        if not (path.is_relative_to(Path('/srv/ai-self-media-tools').resolve()) or path.is_relative_to((Path('/srv/hermes-worker-media/jobs')/jid).resolve()) or path.is_relative_to((Path('/srv/hermes-worker/jobs')/jid).resolve())):
+        if not (path.is_relative_to(_site_paths.PROJECT.resolve()) or path.is_relative_to(((_site_paths.MEDIA / 'jobs')/jid).resolve()) or path.is_relative_to(((_site_paths.WORKER / 'jobs')/jid).resolve())):
             raise PermissionError('audio_review_input_outside_normal_business_artifacts')
         if not re.fullmatch('[a-f0-9]{64}',str(audio_sha256)):
             raise PermissionError('audio_review_current_audio_hash_required')

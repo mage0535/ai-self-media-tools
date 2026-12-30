@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
-BASE = Path('/root/.ai-self-media-tools/data/runs/kuaishou/20260922_dialogue_v2')
+BASE = (Path.home() / '.ai-self-media-tools/data/runs/kuaishou/20260922_dialogue_v2')
 BG_DIR = BASE / 'backgrounds'
 AUDIO_DIR = BASE / 'audio'
 HTML_DIR = BASE / 'html'

@@ -55,7 +55,7 @@ def _is_safe_public_https_url(url: str) -> bool:
     if (
         not host
         or host in {"localhost", "localhost.localdomain", "example.com", "example.org", "example.net"}
-        or host.endswith((".local", ".internal", ".lan", ".test", ".invalid", ".example"))
+        or host.rsplit(".", 1)[-1] in {"local", "internal", "lan", "test", "invalid", "example"}
     ):
         return False
     try:

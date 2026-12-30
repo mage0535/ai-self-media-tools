@@ -325,6 +325,60 @@ class Reliability(unittest.TestCase):
             self.assertEqual((repaired["status"], repaired["result"]["total"]), ("succeeded", 1))
             self.assertEqual(sent[10:], ["kuaishou"])
 
+    def test_stage_cache_resume_and_cover_identity(self):
+        slot = {"platform": "tiktok", "topic": "demo"}
+        def plan(parent):
+            return checkpoints.plan([slot], strategy={"version": 1}, topic="", sources=[], version="",
+                                    mode="acceptance", use_llm=True, resume_from=parent, accounts=None)[1]
+        before = self.root / "before"
+        after = self.root / "after"
+        for folder in (before, after):
+            folder.mkdir()
+            (folder / "script.md").write_bytes(b"cleared")
+        script = before / "script.md"
+        cover = before / "cover.png"
+        proof = before / "cover.review.json"
+        cover.write_bytes(b"image")
+        proof.write_bytes(b"proof")
+        key = checkpoints.cover_key("tiktok", script, script, {}, [])
+        def one(*args):
+            with checkpoints.bind("tiktok", plan(None)):
+                checkpoints.partial("story", {"title": "good"})
+                checkpoints.partial("demonstrations", {"title": "good"}, demonstrations=[1], assets=[script])
+            return {"ok": False}
+        with self.execution(one) as result:
+            parent = result["workflow_id"]
+
+        def two(*args):
+            with checkpoints.bind("tiktok", plan(parent)):
+                saved = checkpoints.restore()
+                self.assertFalse(saved["passed"])
+                self.assertEqual(saved["demonstrations"], [1])
+                checkpoints.save(dict(saved, passed=True, stage="ready"), assets=[script])
+            checkpoints.remember_cover("tiktok", key, cover)
+            return {"ok": False}
+        with self.execution(two, key="next", resume_from=parent) as child:
+            next_id = child["workflow_id"]
+
+        def three(*args):
+            cached = plan(next_id)["tiktok"]
+            self.assertEqual(checkpoints.previous_cover(cached, key, after), cover)
+            with patch.dict("os.environ", STUDIO_ART_AUTHORIZATION_REVISION="changed"):
+                self.assertNotEqual(key, checkpoints.cover_key("tiktok", script, script, {}, []))
+            self.assertIsNone(checkpoints.previous_cover(cached, "changed", after))
+            proof.write_bytes(b"swapped")
+            self.assertIsNone(checkpoints.previous_cover(cached, key, after))
+            return {"ok": True}
+        with self.execution(three, key="third", resume_from=next_id) as final:
+            self.assertEqual(final["status"], "succeeded")
+
+    def test_environment_safety_applies_before_motion(self):
+        from content_platform.studio.visual_sync import _safe_setting
+        for cue in ("lilies", "xylitol", "open window", "a hot car", "essential oil", "pesticide"):
+            with self.subTest(cue=cue), self.assertRaisesRegex(ValueError, "unsafe_exposure"):
+                _safe_setting("douyin_pet", "clean mat", cue)
+        _safe_setting("douyin_pet", "a closed window", "quiet resting mat")
+
     def test_30_checkpoint_digest_and_version(self):
         slot = {"platform": "wechat", "topic": "article"}
         def plan(parent, version=1):

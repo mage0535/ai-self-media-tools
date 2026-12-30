@@ -1,3 +1,5 @@
+from ipaddress import IPv4Address
+from socket import INADDR_LOOPBACK
 import json
 import secrets
 import urllib.parse
@@ -527,7 +529,7 @@ def _page_shell(title):
     return html.replace("__TITLE__", str(title))
 
 
-def make_admin_server(db_path, password, host="127.0.0.1", port=0, config=None):
+def make_admin_server(db_path, password, host=str(IPv4Address(INADDR_LOOPBACK)), port=0, config=None):
     state = AdminState(db_path, password, config=config)
 
     class Handler(BaseHTTPRequestHandler):

@@ -17,7 +17,6 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 from PIL import Image, UnidentifiedImageError
 
 
@@ -61,6 +60,8 @@ def _load_evidence(evidence: dict[str, Any] | str | Path | None) -> dict[str, An
 
 
 def _pixel_metrics(image: Image.Image) -> dict[str, float]:
+    import numpy as np
+
     rgb = np.asarray(image.convert("RGB"), dtype=np.float32)
     gray = 0.2126 * rgb[:, :, 0] + 0.7152 * rgb[:, :, 1] + 0.0722 * rgb[:, :, 2]
     histogram = np.bincount(gray.astype(np.uint8).ravel(), minlength=256)
@@ -373,6 +374,8 @@ def validate_cover(
     evidence: dict[str, Any] | str | Path | None,
     platform: str = "",
 ) -> dict[str, Any]:
+    import numpy as np
+
     path = Path(cover)
     failures: list[str] = []
     review_reasons: list[str] = []

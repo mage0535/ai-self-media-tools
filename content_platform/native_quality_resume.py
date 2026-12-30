@@ -1,4 +1,5 @@
 """Normal saved-media quality revision; refresh strategy, never regenerate content/assets."""
+from . import native_layout as _site_paths
 import copy,hashlib,json,math,os,re,time
 from datetime import datetime,timezone
 from pathlib import Path
@@ -103,7 +104,7 @@ def _protocol_failure_snapshot(store,job_id,origin_task_id,attempt_path=None):
     attempted=[Path(attempt_path)]if attempt_path is not None else[p.parent for p in root.glob('*/attempts/*/vlm.native-failure.json')]
     if any(not p.resolve().is_relative_to(root.resolve())or p.parent.name!='attempts'for p in attempted):raise PermissionError('rendered_quality_protocol_attempt_scope_invalid')
     actual=[]
-    home=Path('/srv/hermes-worker/authority-runtime-homes')/('media-'+origin_task_id)
+    home=(_site_paths.WORKER / 'authority-runtime-homes')/('media-'+origin_task_id)
     from .factual_candidate_revision import current_generation_records
     sessions=current_generation_records(home)
     if not sessions or any(not row.get('ended_at')for row in sessions):raise PermissionError('rendered_quality_origin_unknown_or_running_model_rejected')

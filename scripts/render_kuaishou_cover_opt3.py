@@ -3,7 +3,7 @@ import base64
 from pathlib import Path
 from playwright.async_api import async_playwright
 
-OUT_DIR = Path('/root/.ai-self-media-tools/data/runs/kuaishou/20260922_dialogue_r1/covers')
+OUT_DIR = (Path.home() / '.ai-self-media-tools/data/runs/kuaishou/20260922_dialogue_r1/covers')
 meeting_img = OUT_DIR / 'unsplash_meeting.jpg'
 b64_meeting = base64.b64encode(meeting_img.read_bytes()).decode('utf-8')
 

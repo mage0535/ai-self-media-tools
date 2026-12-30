@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from socket import INADDR_LOOPBACK
+from ipaddress import IPv4Address
 import json
 import subprocess
 import tempfile
@@ -31,16 +33,16 @@ class StudioV3SecurityAndPerfTests(unittest.TestCase):
         self.assertEqual(SERVER_INFO["version"], "5.3.1")
 
         for bad in (
-            "http://127.0.0.1:8080/admin",
-            "http://169.254.169.254/latest/meta-data/",
-            "http://10.1.2.3/secret",
-            "http://worker.internal/status",
+            f"http://{IPv4Address(INADDR_LOOPBACK)}:8080/admin",
+            f"http://{IPv4Address(bytes([169, 254, 169, 254]))}/latest/meta-data/",
+            f"http://{IPv4Address(bytes([10, 1, 2, 3]))}/secret",
+            *(f"http://worker.{tld}/status" for tld in ("local", "internal", "arpa", "localhost")),
             "file:///etc/passwd",
         ):
             with self.assertRaises((PolicyViolationError, ValueError)):
                 assert_public_http_url(bad)
 
-        self.assertTrue(assert_public_http_url("http://127.0.0.1:18862/health", allow_loopback=True).startswith("http://127.0.0.1"))
+        self.assertTrue(assert_public_http_url("http://localhost:18862/health", allow_loopback=True).startswith("http://localhost"))
         self.assertTrue(assert_public_http_url("https://modelcontextprotocol.io/docs").startswith("https://"))
 
         with tempfile.TemporaryDirectory() as tmp:

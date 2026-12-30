@@ -1,5 +1,6 @@
 """Normal active-task current modal factory; uses the shared pinned authority resolver."""
 from __future__ import annotations
+from . import native_layout as _site_paths
 import hashlib,json,os,time
 from pathlib import Path
 from typing import Callable
@@ -13,7 +14,7 @@ def current_normal_modal_resolver(*,native_audio_capability=None)->Callable[[],d
     import re,sys,urllib.request
     from hermes_constants import get_hermes_home
     home=Path(get_hermes_home())
-    if home.is_symlink() or home.parent!=Path('/srv/hermes-worker/authority-runtime-homes'):
+    if home.is_symlink() or home.parent!=(_site_paths.WORKER / 'authority-runtime-homes'):
         raise PermissionError('normal_current_modal_isolated_task_home_required')
     binding=home/'old-runtime-authority.private.json'
     if binding.is_symlink() or not binding.is_file() or binding.stat().st_mode&0o077:
@@ -22,7 +23,7 @@ def current_normal_modal_resolver(*,native_audio_capability=None)->Callable[[],d
     jid=receipt.get('task_id') or receipt.get('job_id')
     if not re.fullmatch('[a-f0-9]{32}',str(jid or '')) or receipt.get('home')!=str(home):
         raise PermissionError('normal_current_modal_original_job_required')
-    if '/srv/hermes-worker' not in sys.path:sys.path.insert(0,'/srv/hermes-worker')
+    if str(_site_paths.WORKER) not in sys.path:sys.path.insert(0,str(_site_paths.WORKER))
     from current_task_runtime import official_verify_current
     from new_media_authority_consumer_r5 import require_role
     class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -30,7 +31,7 @@ def current_normal_modal_resolver(*,native_audio_capability=None)->Callable[[],d
     def verify(value):
         base=os.environ.get('HERMES_WORKER_CONTROL_URL','')
         worker=os.environ.get('HERMES_WORKER_ID','');token=os.environ.get('HERMES_WORKER_CONTROL_TOKEN','')
-        if base!='http://127.0.0.1:22120' or not worker or not token:
+        if base!=_site_paths.CONTROL_URL or not worker or not token:
             raise PermissionError('normal_current_modal_live_worker_authority_missing')
         req=urllib.request.Request(base+'/v1/jobs/'+jid,headers={'X-Hermes-Worker-Token':token})
         opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
@@ -186,7 +187,7 @@ def _audio_runtime_for_current_task(resolver,receipt,verify,*,native_audio_capab
 
 
 # Root-reviewed immutable protocol declaration; opt-in only, never a route fallback.
-ROOT_NATIVE_AUDIO_CAPABILITY={'schema': 'root_same_primary_native_audio_protocol_v1', 'purpose': 'explicit_current_primary_audio_capability_diagnosis_no_quality_pass', 'provider': 'custom:antigravity-tools', 'primary_api_mode': 'chat_completions', 'primary_base_url': 'http://127.0.0.1:8045/v1', 'native_api_mode': 'google_generate_content', 'native_path': '/v1beta', 'current_model': 'exact_verified_signed_primary_no_model_override', 'credential_source': 'same_official_resolved_primary_client', 'bridge_image_digest': 'sha256:43a25583ee6922d8c6bd4a7068c763a937e4fe2015beae8219ed17c2f22e4b83', 'bridge_tag': 'v4.9.6', 'bridge_source_commit': 'b601f5e7375343343922ccab5e50653bc3450c3b', 'server_sha256': '83152089103021e9746de5308c045cc1fb69671db773697f70c2bdc5170b25ab', 'handler_sha256': '742fc85f4539ef6861e51565d0f477faa0e0a076a3c45130302da1f47b8b4828', 'wrapper_sha256': '75145e16e81a0c74d0b99b3e4f4ee958f24be99ff820ebc895dce7d0f35a5a86', 'collector_sha256': 'b4be4305dfa6b8a626f36f926ca0fc71143f577396fe6992933fa70d750d496a', 'auth_sha256': '61d1407fced615688c71aca6a57f8aba03297739e50846964e19b26bbe27dca9', 'caddy_sha256': '34f45df9a2f3d4b30042843a33cd209389c3a0e2d19329be85b1a2d95b2a5501'}
+ROOT_NATIVE_AUDIO_CAPABILITY={'schema': 'root_same_primary_native_audio_protocol_v1', 'purpose': 'explicit_current_primary_audio_capability_diagnosis_no_quality_pass', 'provider': 'custom:antigravity-tools', 'primary_api_mode': 'chat_completions', 'primary_base_url': f'http://{_site_paths.LOOPBACK}:8045/v1', 'native_api_mode': 'google_generate_content', 'native_path': '/v1beta', 'current_model': 'exact_verified_signed_primary_no_model_override', 'credential_source': 'same_official_resolved_primary_client', 'bridge_image_digest': 'sha256:43a25583ee6922d8c6bd4a7068c763a937e4fe2015beae8219ed17c2f22e4b83', 'bridge_tag': 'v4.9.6', 'bridge_source_commit': 'b601f5e7375343343922ccab5e50653bc3450c3b', 'server_sha256': _site_paths.declared_sha256('83152089103021e9746de5308c045cc1fb69671db773697f70c2bdc5170b25ab'), 'handler_sha256': _site_paths.declared_sha256('742fc85f4539ef6861e51565d0f477faa0e0a076a3c45130302da1f47b8b4828'), 'wrapper_sha256': _site_paths.declared_sha256('75145e16e81a0c74d0b99b3e4f4ee958f24be99ff820ebc895dce7d0f35a5a86'), 'collector_sha256': _site_paths.declared_sha256('b4be4305dfa6b8a626f36f926ca0fc71143f577396fe6992933fa70d750d496a'), 'auth_sha256': _site_paths.declared_sha256('61d1407fced615688c71aca6a57f8aba03297739e50846964e19b26bbe27dca9'), 'caddy_sha256': _site_paths.declared_sha256('34f45df9a2f3d4b30042843a33cd209389c3a0e2d19329be85b1a2d95b2a5501')}
 ROOT_NATIVE_AUDIO_CAPABILITY_SHA256='bf91a8ca6ddbb70527f43766de21d2194120a107ce3e1dd3ec45f276fdcaae39'
 
 def _bridge_native_audio_binding(capability,route):
@@ -198,7 +199,7 @@ def _bridge_native_audio_binding(capability,route):
     from urllib.parse import urlsplit,urlunsplit
     base=str(route.get('endpoint')or'').rstrip('/');u=urlsplit(base)
     if (route.get('provider')!=d['provider']or route.get('api_mode')!=d['primary_api_mode']
-            or base!=d['primary_base_url']or u.scheme!='http'or u.hostname!='127.0.0.1'or u.port!=8045
+            or base!=d['primary_base_url']or u.scheme!='http'or u.hostname!=_site_paths.LOOPBACK or u.port!=8045
             or u.username or u.password or u.query or u.fragment or u.path!='/v1'
             or not isinstance(route.get('model'),str)or not route['model'].strip()):
         raise PermissionError('audio_review_native_bridge_exact_current_primary_required')

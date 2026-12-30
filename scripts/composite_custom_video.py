@@ -2,7 +2,7 @@ import json
 import subprocess
 from pathlib import Path
 
-BASE_DIR = Path('/root/.ai-self-media-tools/data/runs/kuaishou/20260922_dialogue_r1')
+BASE_DIR = (Path.home() / '.ai-self-media-tools/data/runs/kuaishou/20260922_dialogue_r1')
 CUSTOM_DIR = BASE_DIR / 'custom_render'
 SHOTS_DIR = CUSTOM_DIR / 'shots'
 AUDIO_DIR = BASE_DIR / 'audio'

@@ -6,13 +6,13 @@ import subprocess
 from pathlib import Path
 
 # Paths
-BASE_DIR = Path('/root/.ai-self-media-tools/data/runs/kuaishou/20260922_dialogue_r1')
+BASE_DIR = (Path.home() / '.ai-self-media-tools/data/runs/kuaishou/20260922_dialogue_r1')
 CUSTOM_DIR = BASE_DIR / 'custom_render'
 HTML_DIR = CUSTOM_DIR / 'html'
 HTML_DIR.mkdir(parents=True, exist_ok=True)
 
 # 8 Background images from 20260921
-BG_DIR = Path('/root/.ai-self-media-tools/data/runs/douyin_ai/20260921_wechat_voice_dialogue_r1/backgrounds')
+BG_DIR = (Path.home() / '.ai-self-media-tools/data/runs/douyin_ai/20260921_wechat_voice_dialogue_r1/backgrounds')
 
 def get_b64(path):
     return base64.b64encode(path.read_bytes()).decode('utf-8')

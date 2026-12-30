@@ -4,7 +4,7 @@ import subprocess
 from pathlib import Path
 import edge_tts
 
-AUDIO_DIR = Path('/root/.ai-self-media-tools/data/runs/kuaishou/20260922_dialogue_v2/audio')
+AUDIO_DIR = (Path.home() / '.ai-self-media-tools/data/runs/kuaishou/20260922_dialogue_v2/audio')
 AUDIO_DIR.mkdir(parents=True, exist_ok=True)
 
 # 7 High-Tension, Natural Human Developer Beats (Compact & Punchy, total ~50s)

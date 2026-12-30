@@ -4,6 +4,7 @@ No packet/model-supplied context, canonical credential fallback, or stale profil
 Producer writes the current-modal pin while materializing the verified runtime bundle.
 """
 from __future__ import annotations
+from . import native_layout as _site_paths
 import hashlib,json,math,os,time
 from pathlib import Path
 from typing import Callable
@@ -32,7 +33,7 @@ def current_modal_metadata(native_config:dict,*,source_config_sha256:str,capture
  auxiliary=native_config.get('auxiliary') or {}
  aux=auxiliary.get('tts_audio_tags') or {}
  audio_review=auxiliary.get('audio_review') or {}
- return {'schema':'hermes_current_modal_v1','authority_source':'old-root-current-native-config','source_config_path':'/root/.hermes/config.yaml','source_config_sha256':source_config_sha256,'captured_at_unix':captured_at_unix,'tts':sanitized(native_config.get('tts') or {}),'stt':sanitized(native_config.get('stt') or {}),'auxiliary_tts_audio_tags':sanitized(aux),'auxiliary_audio_review':sanitized(audio_review)}
+ return {'schema':'hermes_current_modal_v1','authority_source':'old-root-current-native-config','source_config_path':str(_site_paths.location("operator") / 'config.yaml'),'source_config_sha256':source_config_sha256,'captured_at_unix':captured_at_unix,'tts':sanitized(native_config.get('tts') or {}),'stt':sanitized(native_config.get('stt') or {}),'auxiliary_tts_audio_tags':sanitized(aux),'auxiliary_audio_review':sanitized(audio_review)}
 
 def validate_current_modal_snapshot(snapshot:dict,*,now:float)->dict|None:
     if 'current_modal' not in snapshot:return None
@@ -40,7 +41,7 @@ def validate_current_modal_snapshot(snapshot:dict,*,now:float)->dict|None:
     allowed={'schema','authority_source','source_config_path','source_config_sha256','captured_at_unix','tts','stt','auxiliary_tts_audio_tags'}
     if not isinstance(value,dict) or not allowed<=set(value) or set(value)-allowed-{'auxiliary_audio_review'}:raise ValueError('normal_current_modal_snapshot_fields_invalid')
     if (value['schema']!='hermes_current_modal_v1' or value['authority_source']!='old-root-current-native-config'
-        or value['source_config_path']!='/root/.hermes/config.yaml' or value['source_config_sha256']!=snapshot.get('config_sha256')
+        or value['source_config_path']!=str(_site_paths.location("operator") / 'config.yaml') or value['source_config_sha256']!=snapshot.get('config_sha256')
         or value['captured_at_unix']!=snapshot.get('captured_at_unix') or type(value['captured_at_unix']) not in (int,float)
         or not 0<=now-value['captured_at_unix']<=120):raise ValueError('normal_current_modal_snapshot_source_invalid')
     if any(not isinstance(value[k],dict) for k in ('tts','stt','auxiliary_tts_audio_tags')):raise ValueError('normal_current_modal_snapshot_configs_invalid')
@@ -70,7 +71,7 @@ def build_current_modal_resolver(runtime_receipt:dict,*,native_role_verifier:Cal
   # The same normal role lifecycle remains authoritative; no canonical fallback.
   native_role_verifier(runtime_receipt)
   obj=json.loads(_private_read(path,expected_sha).decode('utf8'))
-  if (obj.get('schema')!='hermes_current_modal_v1' or obj.get('authority_source')!='old-root-current-native-config' or obj.get('source_config_path')!='/root/.hermes/config.yaml' or obj.get('source_config_sha256')!=source_config_sha or obj.get('job_id')!=job_id):raise ValueError('normal_current_modal_authority_binding_failed')
+  if (obj.get('schema')!='hermes_current_modal_v1' or obj.get('authority_source')!='old-root-current-native-config' or obj.get('source_config_path')!=str(_site_paths.location("operator") / 'config.yaml') or obj.get('source_config_sha256')!=source_config_sha or obj.get('job_id')!=job_id):raise ValueError('normal_current_modal_authority_binding_failed')
   captured=obj.get('captured_at_unix')
   if type(captured) not in (int,float) or not math.isfinite(captured):raise ValueError('normal_current_modal_capture_invalid')
   if first[0] and not 0<=time.time()-captured<=first_use_max_age_seconds:raise ValueError('normal_current_modal_stale_before_first_use')

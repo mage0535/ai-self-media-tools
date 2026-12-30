@@ -488,19 +488,29 @@ def _hero_placement(image):
     return round(scale*100), (x + right + 2)*50/128, (y + bottom + 2)*50/128
 
 
+def _short_photo(image, w, h, top):
+    """Fit the visible subject below the text, even for tall or off-centre photos."""
+    zoom, cx, cy = _hero_placement(image)
+    frame_w, frame_h = .90 * w, (.95 - top) * h
+    scale = min(frame_w / image.width, frame_h / image.height) * zoom / 100
+    width, height = image.width * scale, image.height * scale
+    # Crop only blank margins. Never stretch a portrait to fill a square card.
+    frame_w, frame_h = min(frame_w, width), min(frame_h, height)
+    dx = min(0, max(frame_w - width, frame_w / 2 - width * cx / 100))
+    dy = min(0, max(frame_h - height, frame_h / 2 - height * cy / 100))
+    return (f"left:{(w-frame_w)/2:.2f}px;top:{((top+.95)*h-frame_h)/2:.2f}px;"
+            f"width:{frame_w:.2f}px;height:{frame_h:.2f}px;border-radius:1.7vw;"
+            f"background-size:{width:.2f}px {height:.2f}px;background-position:{dx:.2f}px {dy:.2f}px;"
+            "background-repeat:no-repeat")
+
+
 def _worked_short(platform, bg, headline, deck, w, h, example):
     """Browser supplies all typography. The photograph never has to spell out a fact."""
     pop = platform == "tiktok"
     encoded = base64.b64encode(bg.read_bytes()).decode()
     with Image.open(bg) as image:
-        zoom, cx, cy = _hero_placement(image)
-        ratio = image.height/image.width
+        hero = _short_photo(image, w, h, .41)
         swatch = image.convert("RGB").resize((1, 1), Image.Resampling.BOX).getpixel((0, 0))
-    # With a wide object near an edge, keep both ends in the delivered frame.
-    left = min(0, max(100-zoom, 50-cx*zoom/100))
-    photo_height = ratio*zoom*w/h
-    top = min(37, 61 - cy*photo_height/100)
-    fade = max(0, (24-top)*100/photo_height)
     tint = "#ffb697" if swatch[0] > swatch[2] else "#a4dbf4"
     ink, paper, accent = ("#211930", tint, "#322349") if pop else ("#fff", "#182f4b", "#a8edff")
     rule = "#752575" if pop else "#126e86"
@@ -513,9 +523,7 @@ def _worked_short(platform, bg, headline, deck, w, h, example):
     *{{box-sizing:border-box;margin:0}}body{{width:{w}px;height:{h}px;overflow:hidden;
     background:radial-gradient(ellipse at 90% 17%,#ffffff20,transparent 57%),{paper};
     color:{ink};font-family:Arial,'Liberation Sans',sans-serif;white-space:nowrap}}
-    aside{{position:absolute;left:{left:.2f}%;top:{top:.2f}%;width:{zoom}%;aspect-ratio:1/{ratio};
-    background:url(data:image/png;base64,{encoded}) center/contain no-repeat;
-    mask-image:linear-gradient(transparent {fade:.2f}%,black {fade+10:.2f}%,black 91%,transparent)}}
+    aside{{position:absolute;background-image:url(data:image/png;base64,{encoded});{hero}}}
     main{{position:absolute;top:8%;left:8%;width:81%;line-height:1.1;text-align:{'left' if pop else 'center'}}}
     h1{{font-size:{w*.145}px;letter-spacing:-.035em;font-weight:800}}
     p{{margin-top:17px;font-size:{w*.06}px;font-weight:600;color:{accent}}}
@@ -524,6 +532,7 @@ def _worked_short(platform, bg, headline, deck, w, h, example):
     box-shadow:0 14px 32px #0c15262c;border-left:13px solid {rule}}}
     small{{display:block;font-size:30px;letter-spacing:.08em;color:{rule};font-weight:800;margin-bottom:6px}}
     section div{{white-space:nowrap}}b{{font-weight:500}}
+    .stacked{{font-size:3.2vw;line-height:1.18}}.stacked b{{display:block}}
     span{{font-weight:800}}.key span{{background:{"#ffe0bd" if pop else "#aaf4f3"};color:{rule}}}
     i{{display:inline-block;vertical-align:middle;width:32%;height:44px;
     border:5px dashed {rule};border-radius:6px;background:white}}
@@ -535,13 +544,14 @@ def _short_cover(platform, bg, headline, deck, w, h):
     pop = platform == "tiktok"
     encoded = base64.b64encode(bg.read_bytes()).decode()
     with Image.open(bg) as source:
-        hero = _square_hero(source, framed=pop)
+        hero = _square_hero(source, framed=True)
+        if not hero:
+            hero = (_short_photo(source, w, h, .29)
+                    + ";mask-image:linear-gradient(transparent,black 1%,black 99%,transparent)")
         if pop:
             cut = source.crop((0, 0, source.width, max(1, source.height // 8)))
             rgb = cut.convert("RGB").resize((1, 1), Image.Resampling.BOX).getpixel((0, 0))
     if pop:
-        if not hero:
-            hero = "inset:auto 0 0;height:94%;mask-image:linear-gradient(transparent,black 29%)"
         paper = (135, 181, 224) if rgb[2] > rgb[0] else (241, 162, 145)
         tint = "".join(f"{round(channel*.26 + base*.74):02x}" for channel, base in zip(rgb, paper))
         return f"""<!doctype html><meta charset="utf-8"><style>
@@ -554,16 +564,12 @@ def _short_cover(platform, bg, headline, deck, w, h):
         p{{font-size:{.063*w}px;font-weight:600;margin-top:.28em;color:#3a3052}}
         main::after{{content:"";display:block;height:10px;width:102px;margin-top:28px;background:#7842b5}}
         </style><aside></aside><main><h1>{html.escape(headline)}</h1><p>{html.escape(deck)}</p></main>"""
-    shade = "7,27,47"
     accent = "#9eeaff"
-    photo = f"url(data:image/png;base64,{encoded}) center/cover"
-    base = ("linear-gradient(#142f48,#305578 49%,#122e47)" if hero else
-            f"linear-gradient(rgba({shade},.94),rgba({shade},.82) 21%,transparent 44%),{photo}")
     return f"""<!doctype html><meta charset="utf-8"><style>
     *{{box-sizing:border-box;margin:0}}body{{width:{w}px;height:{h}px;overflow:hidden;
     font-family:Arial,'Liberation Sans',sans-serif;color:white;
-    background:{base}}}
-    aside{{position:absolute;background:{photo if hero else 'none'};{hero}}}
+    background:linear-gradient(#142f48,#305578 49%,#122e47)}}
+    aside{{position:absolute;background:url(data:image/png;base64,{encoded}) center/cover;{hero}}}
     main{{position:absolute;top:10%;left:7%;width:86%;white-space:nowrap;
     text-align:center;line-height:1.12}}
     h1{{font-size:{.14*w}px;letter-spacing:-.035em;
@@ -681,6 +687,30 @@ def _compose(platform, art, headline, deck, output, attempt):
     return quality
 
 
+def _fit_short_text(page):
+    # Measure after the browser resolves fallback fonts. An empty example value has
+    # a percentage-width box, so its row does not scale linearly with the font.
+    fits = page.evaluate("""() => {
+        for (const el of document.querySelectorAll('main > *, section div')) {
+            const row = el.matches('section div');
+            const size = () => parseFloat(getComputedStyle(el).fontSize);
+            const fitted = () => Math.floor(size() * (el.clientWidth - 2) / el.scrollWidth);
+            if (row && el.scrollWidth > el.clientWidth && fitted() < innerWidth * .032)
+                el.classList.add('stacked');
+            while (el.scrollWidth > el.clientWidth) {
+                const next = fitted();
+                if (next < innerWidth * .028 || next >= size()) return false;
+                el.style.fontSize = next + 'px';
+            }
+        }
+        const boxes = ['main', 'section', 'aside'].map(sel => document.querySelector(sel))
+            .filter(Boolean).map(el => el.getBoundingClientRect());
+        return boxes.every((box, i) => i === 0 || boxes[i-1].bottom + 4 <= box.top);
+    }""")
+    if not fits:
+        raise ValueError("english_cover_layout_overflow")
+
+
 def _layout(platform, art, headline, deck, output, attempt, *, spaced=False):
     spec = get_playbook(platform)
     w, h = spec["width"], spec["height"]
@@ -699,7 +729,9 @@ def _layout(platform, art, headline, deck, output, attempt, *, spaced=False):
                     el.style.letterSpacing = magazine ? '0' : '.04em'
                     el.style.fontWeight = magazine ? '400' : '600'
                 }""", platform == "shipinhao")
-            if platform in ENGLISH or platform in ("zhihu", "wechat", "bilibili"):
+            if platform in ENGLISH:
+                _fit_short_text(page)
+            elif platform in ("zhihu", "wechat", "bilibili"):
                 # Measure the actual font and keep each cover line inside its column.
                 page.evaluate("""() => {
                     for (const el of document.querySelectorAll('main > *,section div')) {

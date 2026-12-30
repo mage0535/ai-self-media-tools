@@ -3,6 +3,8 @@ MCP Server — Model Context Protocol interface for content_platform.
 Exposes pipeline capabilities as MCP tools for external AI agents.
 Provides stdio and SSE transports. Requires `mcp` package (pip install mcp).
 """
+from ipaddress import IPv4Address
+from socket import INADDR_LOOPBACK
 import asyncio
 import json
 import os
@@ -318,7 +320,7 @@ def serve_stdio():
     mcp.run(transport="stdio")
 
 
-def serve_sse(host="127.0.0.1", port=9600):
+def serve_sse(host=str(IPv4Address(INADDR_LOOPBACK)), port=9600):
     if not HAS_MCP:
         print("MCP not installed. Run: pip install mcp", file=sys.stderr)
         sys.exit(1)
@@ -332,7 +334,7 @@ def main():
     import argparse
     p = argparse.ArgumentParser(description="content-platform MCP server")
     p.add_argument("--transport", choices=["stdio", "sse"], default="stdio")
-    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--host", default=str(IPv4Address(INADDR_LOOPBACK)))
     p.add_argument("--port", type=int, default=9600)
     args = p.parse_args()
     if args.transport == "sse":

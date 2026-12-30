@@ -7,6 +7,7 @@ captcha stops the collection; nothing is retried or worked around.
 """
 from __future__ import annotations
 
+from .paths import social_auto_upload_home
 import hashlib
 import json
 import os
@@ -16,9 +17,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-MC_DIR = Path(os.environ.get("MEDIACRAWLER_DIR", "/srv/crawler-projects/mediacrawler"))
+MC_DIR = Path(os.environ.get("MEDIACRAWLER_DIR", Path.home() / "mediacrawler"))
 LAUNCHER = Path(__file__).resolve().parents[1] / "scripts" / "mediacrawler_launch.py"
-COOKIE_DIR = Path("/srv/ai-self-media-tools/external/social-auto-upload/cookies")
+COOKIE_DIR = social_auto_upload_home() / "cookies"
 CODES = {"zhihu": "zhihu"}
 # Stored logins that MediaCrawler can reuse; other platforms use the QR-scanned profile.
 COOKIE_FILES = {"zhihu": COOKIE_DIR / "zhihu_main.json"}
