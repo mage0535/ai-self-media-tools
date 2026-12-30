@@ -408,3 +408,31 @@ class WorkedExampleTests(TestCase):
             with self.assertRaisesRegex(ValueError, "demonstration_required"):
                 exposition.examples(None, "douyin_pet", self.story)
             model.assert_not_called()
+
+    def test_visual_diagnostics_never_override_veto_or_leak_review_text(self):
+        from content_platform.studio import visual_sync as sync
+        passing = dict.fromkeys(sync.REQUIRED, True)
+        passing.update(score=.93, diagnostic="text returned by the reviewer")
+        self.assertTrue(sync.approved(passing))
+        self.assertEqual(sync._diagnostic(passing), "")
+        for field in sync.REQUIRED:
+            bad = dict(passing, **{field: False})
+            self.assertFalse(sync.approved(bad))
+            self.assertEqual(sync._diagnostic(bad), "other")
+        bad = dict(passing, diagnostic="direction", score=.71)
+        self.assertFalse(sync.approved(bad))
+        self.assertEqual(sync._diagnostic(bad), "direction")
+
+    def test_exact_spoken_cue_without_paraphrase_or_whitespace_damage(self):
+        from content_platform.studio.cinema_script import _read_inline_cues
+        rows = [dict(narration=text) for text in (
+            "只换[[格式]]，内容不动。", "Check [[the name]] first.", "[[room]] [[size]]",
+            "Open [[box", "Check this.", "把[[原话]]抄过来。")]
+        rows[-1]["anchor"] = "近义词"
+        _read_inline_cues({"scenes": rows})
+        self.assertEqual(rows[0], dict(narration="只换格式，内容不动。", anchor="格式"))
+        self.assertEqual(rows[1], dict(narration="Check the name first.", anchor="the name"))
+        self.assertEqual(rows[4], dict(narration="Check this."))
+        for i in (2, 3, 5):
+            self.assertFalse(rows[i]["narration"])
+            self.assertNotIn("anchor", rows[i])

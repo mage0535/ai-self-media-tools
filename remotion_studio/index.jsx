@@ -466,13 +466,20 @@ function exampleState(s,t) {
   const times=[start,...cues.filter(at=>at>start+.03 && at<s.speech_end)];
   const i=Math.max(0,times.findLastIndex(at=>at<=t));
   const read=clamp((t-times[i])/Math.max(.05,(times[i+1]??s.speech_end)-times[i]));
-  return {kind,rows:rows.map(([a,b],n)=>[a,empty_rows.includes(n)?"":b]),
+  // Keep a continuous read-through beneath phrase cues. Phrase progress alone
+  // restarts on every boundary and can leave a long demonstration visually static.
+  const progress=clamp((t-start)/Math.max(.05,s.speech_end-start));
+  const quoted=[...(s.board.speech||"").matchAll(/「([^「」]+)」|“([^“”]+)”|"([^"]+)"/gu)];
+  const command=(s.board.speech||"").match(/(?:^|[。！？.!?]\s*)(?:输入|提示词|键入|Enter|Type|Prompt)[：:]\s*([^。！？.!?]+)[。！？.!?]/iu);
+  const quote=quoted.length===1?quoted[0][0]:!quoted.length && command?command[1]:"";
+  return {kind,progress,quote,rows:rows.map(([a,b],n)=>[a,empty_rows.includes(n)?"":b]),
     focus:spokenRow(rows,s,t),read,h:354/rows.length};
 }
 
 function Example({s,t,theme,english}) {
   const [ink,accent,lime]=theme;
-  const {kind,rows,focus,h,read}=exampleState(s,t);
+  const {kind,rows,focus,h,read,progress,quote}=exampleState(s,t);
+  const showQuote=quote && fitted(quote,32,598)>=25;
   const grid=kind==="grid", list=kind==="list", flow=kind==="flow", device=kind==="device";
   const timeline=kind==="timeline", diff=kind==="diff";
   const pairedTags=list && sharedLabels(rows,s,t);
@@ -481,12 +488,13 @@ function Example({s,t,theme,english}) {
     english={english} style={{textAlign:grid||flow||diff?"center":"left"}}/>;
   // Sweep across the whole relation on each phrase, even if no single cell was named.
   const sweep="linear-gradient(90deg,"+lime+" "+(read*100)+"%,"+lime+"32 "+(read*100+5)+"%)";
-  const wash="linear-gradient(90deg,"+accent+"21 "+(read*100)+"%,transparent "+(read*100+6)+"%)";
+  const wash="linear-gradient(90deg,"+accent+"38 "+(progress*100)+"%,transparent "+(progress*100+3)+"%)";
   return <div style={{background:ink,width:864,height:454,boxSizing:"border-box",padding:"0 12px 12px",
     borderRadius:device?54:grid?12:28,boxShadow:"0 13px 0 "+ink+"36",fontVariantNumeric:"tabular-nums"}}>
     <div style={{height:76,display:"flex",alignItems:"center",padding:"0 24px",gap:21}}>
       <div style={{color:lime,fontSize:37,fontWeight:900}}>{english?"Example":"演示示例"}</div>
-      {device?<><div style={{marginLeft:"auto",height:18,width:105,borderRadius:30,background:"white"}}/>
+      {showQuote?<Line text={quote} width={598} size={32} style={{color:"white"}}/>:
+        device?<><div style={{marginLeft:"auto",height:18,width:105,borderRadius:30,background:"white"}}/>
         <div style={{height:20,width:20,borderRadius:30,background:lime}}/></>:
         <div style={{background:"#ffffff42",height:6,flexGrow:1}}>
           <div style={{width:"20%",marginLeft:read*80+"%",height:"100%",background:lime}}/>
@@ -517,8 +525,8 @@ function Example({s,t,theme,english}) {
             <circle cx="47" cy={h/2} r={chosen?22:13} fill={chosen?accent:"white"} stroke={accent} strokeWidth="6"/>
           </svg>:flow||diff?<svg width="92" height="62" fill="none" stroke={chosen?accent:ink}
             strokeLinecap="round" strokeLinejoin="round" strokeWidth="7">
-            {flow?<path d="M14 31H69 M50 12L71 31L50 50" transform={"translate("+(12*read)+" 0)"}/>:
-              <path d="M46 6V56" opacity={chosen?.6+read*.4:.4}/>}
+            {/* A pair can describe two inputs. Only the reviewed diagram defines direction. */}
+            <path d="M46 6V56" opacity={chosen?.6+read*.4:.4}/>
           </svg>:grid?<div style={{height:h,width:4,background:marker}}/>:null}
           <div style={{display:"grid",justifyContent:timeline?"start":"center",flex:1,
             background:flow||device||list?chosen?ink:ink+"10":diff?accent+"17":null,

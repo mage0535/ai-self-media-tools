@@ -187,6 +187,15 @@ def approved(v):
             and .72 <= v["score"] <= 1)
 
 
+def _diagnostic(verdict):
+    # Never persist free-form reviewer text or transcripts in the delivery.
+    if approved(verdict):
+        return ""
+    code = verdict.get("diagnostic")
+    return code if code in ("values", "direction", "layout", "test", "timing", "evidence",
+                            "legibility", "unsupported", "speech", "hook") else "other"
+
+
 def _cadence(path, scenes):
     import cv2
     # Measure real visual changes in the content area. Exclude karaoke, corner labels and the clock.
@@ -271,6 +280,23 @@ def audit(config, pack):
             raise ValueError("incomplete_sync_context")
         v = _visual(config, plate, "Two frames from the actual master show earlier and later substeps. "
                     "Judge both against their corresponding speech and this scene, not a generic subject. "
+                    "First return an observations array in the JSON: transcribe the operative input and output "
+                    "from the pixels, map each to the exact spoken clause and state whether values, units, order, "
+                    "time direction and calculation agree. Use only visible evidence. Chinese number words and "
+                    "their equivalent digits denote the same quantity; distinguish clock readings from durations. "
+                    "Inspect the whole demonstration including the worksheet, separate its inputs from the answer, "
+                    "and check that the requested result can actually be read there. The animated subtitle shows "
+                    "one spoken phrase at a time, while the work surface can show the whole scene. "
+                    "For structured tutorials verify the diagram AND the concrete worksheet as one demonstration. "
+                    "Require the actual stated relationship and data. A faithful before/after table can show "
+                    "a comparison, and an input, rule and matching output can demonstrate a transformation. "
+                    "An unrelated app screenshot or a heading alone proves nothing. Do not require a fake app UI. "
+                    "The independent test is a proposed way to reproduce the check, not a claim that the viewer "
+                    "has performed it. It must be logically possible and consistent with the visible example. "
+                    "Check the "
+                    "earlier and later samples together. Require the spoken operation itself to be visible. "
+                    "Reject swapped or missing values, incorrect causal explanations, conflicting cross-scene "
+                    "records or an impossible row/column layout even if the final number happens to be correct. "
                     "The frame samples a progressive visual, so evaluate the visible substep. Reject unrelated B-roll, "
                     "generic presenter turns, blank placeholders, subtitles alone, invented numbers, wrong sources, "
                     "reversed examples, wrong steps and labels that misrepresent the speech. Where a component "
@@ -284,7 +310,9 @@ def audit(config, pack):
                     "hypotheses need their own introduction. Reject unsubstantiated "
                     "health, policy, revenue, statistics or efficacy claims. For externally sourced facts, the "
                     "approved quote alone defines the permitted claim; never extrapolate. Live action must show the "
-                    "stated circumstance. Return image_observed, meaning_matches, specific_visual (the component "
+                    "stated circumstance. For rejection provide diagnostic as one of values, direction, layout, test, "
+                    "timing, evidence, legibility, unsupported, speech, hook, other. No personal information. "
+                    "Return image_observed, meaning_matches, specific_visual (the component "
                     "demonstrates this line), readable (legible without collisions), new_information (meaning advances "
                     "beyond previous lines), spoken_copy_clean (speech reads naturally, no screen heading or "
                     "separate instruction fused to a sentence without punctuation, no empty filler or generic goodbye), "
@@ -292,6 +320,7 @@ def audit(config, pack):
                     "missing information; true for non-opening scenes), all booleans. Include score (0..1 semantic fit).",
                     payload)
         return dict(board=scene["board"], beats=scene["beats"], frame=digest(sample), pair=digest(plate),
+                    diagnostic=_diagnostic(v),
                     **{k: v.get(k) for k in (*REQUIRED, "score")})
 
     with ThreadPoolExecutor(max_workers=2) as pool:

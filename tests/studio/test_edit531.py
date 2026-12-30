@@ -468,6 +468,20 @@ class ExampleSurfaceTests(TestCase):
         """)
         self.assertEqual(result, [1, -1, -1, -1])
 
+    def test_phrase_restart_keeps_reading_progress_and_literal_quote(self):
+        out = self.run_component("""
+          const s={speech_start:1,speech_end:9,item_times:[1,3,5,7],
+            board:{speech:"先搜「一楼」，再核对位置。",example:{kind:"flow",
+              rows:[["日历地点","一楼"],["重开时间","下午两点"]],focus:1}}};
+          const read=t=>exampleState(s,t);
+          const a=read(2),b=read(6);
+          s.board.speech="先搜「一楼」，再搜「二楼」。";
+          const multi=read(7).quote;
+          s.board.speech="上传两份日程。输入：按会名对照。再核实。";
+          console.log(JSON.stringify([a.read===b.read,a.progress,b.progress,b.quote,multi,read(6).quote]))
+        """)
+        self.assertEqual(out, [True, .125, .625, "「一楼」", "", "按会名对照"])
+
     def test_use_only_unambiguous_spoken_rows_and_keep_empty_cells_empty(self):
         result = self.run_component("""
           const scene={speech_start:0,speech_end:9,item_times:[4,6],
