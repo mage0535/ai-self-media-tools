@@ -229,14 +229,18 @@ _EXAMPLE_KINDS = ("grid", "list", "flow", "device", "timeline", "diff")
 _EXAMPLE_REASONS = ("wrong_math", "wrong_meaning", "repeated_label", "fake_interface",
                     "unverified_fact", "missing_example", "unsafe")
 _FIGURES = re.compile(r"报销|费用|总额|金额|合计|漏算|差值|expense|subtotal|amount|sum of|invoice", re.I)
+
+
 def _weekday_change(line):
     """A literal old/new weekday comparison is evidence, not an omitted sum."""
     if ("漏算" not in line or not re.search("改期|改到|改为|改成", line)
             or _FIGURES.search(line.replace("漏算", ""))
             or re.search(r"\d|[元块角款钱倍折价%％]|(?:多少|几|[一二三四五六七八九十百千万两]+)[次个份笔项张天场]", line)):
         return None
+    line = line.replace("周天", "周日")
     pair = re.search(r"旧版[^。！？；]{0,12}?(周[一二三四五六日天])[^。！？；]{0,12}?新版[^。！？；]{0,12}?(周[一二三四五六日天])", line)
-    if not pair or pair[1] == pair[2] or set(re.findall("周[一二三四五六日天]", line)) != set(pair.groups()):
+    if (not pair or pair[1] == pair[2] or re.search("不|非|否|待定|未定|未确认", pair[0])
+            or set(re.findall("周[一二三四五六日天]", line)) != set(pair.groups())):
         return None
     return pair.groups()
 
@@ -346,9 +350,11 @@ def validate_example(example, platform, scene):
     dates = _weekday_change(scene["narration"])
     if dates:
         # Even a row ID containing digits cannot bypass a missing or reversed date pair.
+        if re.search("不|否|非|未|待核|取消|错误|排除|待定|并无|无效", text):
+            raise ValueError("wrong_meaning")
         for label, date in zip(("旧版", "新版"), dates):
-            matches = [b for a, b in rows if label in a]
-            if len(matches) != 1 or re.findall("周[一二三四五六日天]", matches[0]) != [date]:
+            matches = [b.replace("周天", "周日") for a, b in rows if label in a]
+            if len(matches) != 1 or re.findall("周[一二三四五六日]", matches[0]) != [date]:
                 raise ValueError("wrong_meaning" if matches else "missing_example")
     elif _FIGURES.search(scene["narration"]) and not re.search(r"\d", text):
         raise ValueError("missing_example")

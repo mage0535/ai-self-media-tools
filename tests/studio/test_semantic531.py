@@ -457,3 +457,15 @@ class WorkedExampleTests(TestCase):
             self.assertEqual(demo["rows"][0], raw["first"])
             with self.assertRaisesRegex(ValueError, "example_cells"):
                 exposition.validate_example(demo, "youtube_shorts", self.scene)
+
+    def test_same_weekday_alias_and_negated_date_do_not_prove_a_change(self):
+        scene = dict(self.scene, narration="改期会漏算。旧版周日出发，新版改成周天出发。")
+        demo = dict(kind="diff", rows=[["旧版", "周日出发"], ["新版", "周天出发"]], focus=1)
+        with self.assertRaises(ValueError):
+            exposition.validate_example(demo, "bilibili", scene)
+        scene["narration"] = "改期会漏算。旧版周日出发，新版改成周四出发。"
+        demo["rows"] = [["旧版", "周天出发"], ["新版", "不是周四"]]
+        with self.assertRaisesRegex(ValueError, "wrong_meaning"):
+            exposition.validate_example(demo, "bilibili", scene)
+        demo["rows"][1][1] = "周四出发"
+        exposition.validate_example(demo, "bilibili", scene)
