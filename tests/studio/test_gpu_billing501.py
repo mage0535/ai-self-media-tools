@@ -62,7 +62,7 @@ class MonthlyComputeTests(unittest.TestCase):
         self.work("fallback", self.now, 0)
         self.assertEqual(self.month_data(), {
             "month": "2026-01", "billing_status": "ok", "uptime_s": 3600,
-            "gpu_cost_cny": 2.05, "i2v_shots_count": 7,
+            "gpu_cost_cny": 2.37, "i2v_shots_count": 7,
         })
 
     def test_missing_pending_or_invalid_never_uses_per_item_cost(self):
@@ -151,7 +151,7 @@ class MonthlyComputeTests(unittest.TestCase):
                 tab.set_viewport_size({"width": width, "height": 900})
                 self.assertIn("本月 GPU 算力", panel.inner_text())
                 self.assertIn("尚未确认关机", panel.inner_text())
-                self.assertEqual(panel.locator("dd").all_text_contents(), ["01:00:00", "4 个", "¥2.05"])
+                self.assertEqual(panel.locator("dd").all_text_contents(), ["01:00:00", "4 个", "¥2.37"])
                 self.assertTrue(tab.evaluate("document.documentElement.scrollWidth<=innerWidth"))
             self.path.write_text("private-reference")
             data["gpu_month"] = self.month_data()

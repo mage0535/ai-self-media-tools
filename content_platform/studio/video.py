@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -277,6 +278,36 @@ def _attach_examples(config, platform, story, saved):
     return records
 
 
+def _ground_shots(config, platform, story, saved):
+    """Replay reviewed cues, never a free-form prompt, on an explicit repair."""
+    from . import visual_sync
+    key = checkpoints.stage_key("motion-context-v1", platform, story["topic"], story["director_digest"],
+                                os.environ.get("STUDIO_ART_AUTHORIZATION_REVISION", ""))
+    previous = (saved or {}).get("grounding")
+    shots = [(i, s) for i, s in enumerate(story["scenes"]) if s["i2v"]]
+    if previous is None:
+        visual_sync.ground_action(config, platform, story)
+        return dict(key=key, digest=story["director_digest"], cues=[
+            [s["motion"]["action"], s["board"].get("emotion"), s["board"].get("cause")] for _, s in shots])
+    if previous["key"] != key or len(previous["cues"]) != len(shots):
+        raise ValueError("checkpoint_motion_conflict")
+    for (i, shot), (movement, emotion, cause) in zip(shots, previous["cues"], strict=True):
+        visual_sync._safe_setting(platform, story["bible"], shot["prompt"], emotion, cause)
+        for value in (emotion, cause):
+            director.check_visual("prompt", value, "context")
+        motion, action, errors = director.compile_motion(
+            dict(prop_id=shot["motion"]["prop_id"], action=movement), shot["prompt"], platform, i)
+        if errors:
+            raise errors[0]
+        shot.update(director._direction(dict(shot, motion=motion, action=action), shot["act"], story["bible"], i))
+        for field in ("motion_prompt", "keyframe_prompt"):
+            shot[field] += f" Emotional cue: {emotion}. Physical context: {cause}."
+        shot["board"].update(emotion=emotion, cause=cause)
+    story["director_digest"] = previous["digest"]
+    director.validate(story, platform)
+    return previous
+
+
 def _gate(config, account, story):
     scenes = story["scenes"]
     disclosure = disclosure_text(account)
@@ -393,7 +424,7 @@ def _video_stages(
         story = director.for_render(story, platform, _motion_mode)
         from . import visual_sync
         demo = False
-        demonstrations = None
+        demonstrations = grounding = None
         if story.get("retention"):
             pack["retention"] = story["retention"]
             demo = visual_sync.route(platform, story["retention"]) == visual_sync.DEMO
@@ -401,7 +432,7 @@ def _video_stages(
                 stage = "demonstrations"
                 demonstrations = _attach_examples(config, platform, story, saved)
             if not demo and not preview:
-                visual_sync.ground_action(config, platform, story)
+                grounding = _ground_shots(config, platform, story, saved)
         pack["motion_mode"] = _motion_mode
         pack.update(bible=story["bible"], director_digest=story["director_digest"])
         if story.get("storyboard_issues"):
@@ -453,7 +484,10 @@ def _video_stages(
                     return _stop(pack, "official_code_unreadable")
             except Exception:
                 return _stop(pack, "official_code_unreadable")
-        if not saved or not saved.get("demonstrations"):
+        if grounding is not None:
+            checkpoints.save(dict(stage="demonstrations", passed=False, story=approved_story, grounding=grounding),
+                             assets=(script_path, card))
+        elif not saved or not saved.get("demonstrations"):
             checkpoints.partial("demonstrations", approved_story, demonstrations=demonstrations,
                                 assets=(script_path, card))
         stage = "narration"
@@ -519,7 +553,7 @@ def _video_stages(
 
             control.check()
             checkpoints.save(dict(story=approved_story, gate_score=report["overall_score"], passed=True,
-                                  demonstrations=demonstrations,
+                                  demonstrations=demonstrations, grounding=grounding,
                                   speech_signature=voice.cache_signature(config)),
                              assets=(script_path, card))
             if demo:
@@ -527,6 +561,8 @@ def _video_stages(
                 pack.update(dict(gpu_worker.metrics(), render_backend=visual_sync.DEMO))
             else:
                 film = Film(pack, draw)
+                from .wave_receipts import bind
+                bind(film)
                 gpu = yield film
                 shots, score = 0, None
                 reason = film.error or (gpu.reason if len(film.accepted) != len(film.actions) else "")

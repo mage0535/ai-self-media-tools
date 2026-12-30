@@ -52,6 +52,14 @@ def plan(slots, *, strategy, topic, sources, version, use_llm, mode, resume_from
                 raise ValueError("checkpoint_incomplete")
             done = {p for p, item in json.loads(row["accounts_json"]).items() if item.get("ok")}
             done.update(i["platform"] for i in json.loads(row["result"] or "{}").get("items", []) if i.get("ok"))
+            # A previous sibling repair may already have completed this delivery.
+            for summary, result in db.execute("""WITH RECURSIVE family(id) AS (
+                SELECT ? UNION SELECT j.job_id FROM studio_workflow_jobs j JOIN family ON j.resume_from=family.id
+                UNION SELECT j.resume_from FROM studio_workflow_jobs j JOIN family ON j.job_id=family.id
+                    WHERE j.resume_from IS NOT NULL
+                ) SELECT accounts_json,result FROM studio_workflow_jobs WHERE job_id IN family""", (resume_from,)):
+                done.update(p for p, item in json.loads(summary or "{}").items() if item.get("ok"))
+                done.update(i["platform"] for i in json.loads(result or "{}").get("items", []) if i.get("ok"))
             sent = {r[0] for r in db.execute("""WITH RECURSIVE family(id) AS (
                 SELECT ? UNION SELECT j.job_id FROM studio_workflow_jobs j JOIN family ON j.resume_from=family.id
                 UNION SELECT j.resume_from FROM studio_workflow_jobs j JOIN family ON j.job_id=family.id

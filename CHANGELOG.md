@@ -29,6 +29,11 @@ Earlier entries also include subsystem versions on their own numbering tracks.
 - Deliver a clean motion track, editable captions and separate audio stems alongside
   the final video. Keep QR identity, image fidelity and destination checks distinct.
   Three article platforms use draft verification. The other eight accounts use manual handoff.
+- Reuse verified motion clips across explicitly linked recovery attempts. Check prior
+  deliveries and outbound writes across sibling retries. Keep one admission and one
+  shared budget per motion batch. Recheck all source assets and review evidence.
+- Estimate GPU time at CNY 2.37 per hour. Report per-delivery work, lease intervals
+  and confirmed monthly uptime separately. Preserve historical delivery receipts.
 
 ### Install and distribute
 

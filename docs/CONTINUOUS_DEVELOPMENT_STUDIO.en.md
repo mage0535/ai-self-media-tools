@@ -11,6 +11,33 @@ The sections below preserve engine history. Route-specific 5.3.1 checks supersed
 questions, mandatory AI references in a specific scene and mandatory motion on every account.
 Private chat authorization, scheduling and cloud compute control require a host integration.
 
+### Motion batches and authorized recovery
+
+1. Prepare topics, content and speech first. `run_batch` excludes articles, pure demonstrations
+   and fully recovered films from GPU inference. A `wave_ready` event with `state=sealed` records
+   the batch boundary. `total` counts batch tasks. In this event `completed` counts films still
+   awaiting inference. Never infer completed deliveries from this event.
+2. Up to seven motion accounts in the same mode share one admission and lease per batch. The
+   waves share the time limit and redraw budget. With no motion work left, the batch skips GPU
+   admission. Composition, music, final review and local export run outside the lease.
+3. Use an authorized `resume_from` request. Check deliveries and outbound writes across the
+   parent, descendants and sibling recovery attempts. In daily mode explicitly select undelivered
+   accounts with no writes started. Prior delivery or outbound writes block strict recovery.
+4. `studio_wave_receipts` stores approved clips by workflow, account and scene slot. Verify the
+   account, mode, director digest, aspect ratio, topic and action inputs. Check the still, pose
+   review, clip and three-frame strip against their digests and revalidate the motion gates.
+   A `motion` event with `state=reused` confirms only that clip. Schedule only missing clips.
+   Never infer a valid receipt from a legacy filename.
+5. A conflict, damaged receipt or invalid asset blocks the affected task. Reconcile uncertain
+   writes before proceeding. Drain active work before rollback and retain the table and assets.
+
+### Compute estimates
+
+New estimates use CNY 2.37 per hour. Keep delivery allocations, workflow leases and monthly
+uptime separate. A linked workflow interval runs from the metered start through lease release.
+The monthly view merges confirmed power intervals including recorded idle time. Never infer
+savings from incomplete windows, shared reuse or missing receipts. Check the provider invoice.
+
 ### Verify speech and recovery
 
 - Retain `display_text`, `spoken_text` and their span mapping `alignment_map` for every segment.
@@ -275,8 +302,8 @@ The lease records the process, batch and timestamps. Renew every 15 seconds with
 ### Receipts and deployment acceptance
 
 - Compare `receipt.json` with delivery details. `render_backend` distinguishes `digital_24g_wan22` motion, `digital_24g_t2i` illustrated articles and `v42_fallback` edits. `gpu_images_count` counts images. `i2v_shots_count` counts approved motion shots without counting continuations separately. `vlm_motion_score` is the lowest clip mean across its three dimensions. `gpu_fallback_reason` explains fallback.
-- Overview `gpu_24h` counts allocated work from verified deliveries over the last 24 hours. Its cost estimate uses `gpu_elapsed_s × 2.05 ÷ 3600` and excludes idle shutdown time.
-- The monthly card uses `gpu_month`. Point `STUDIO_GPU_BILLING_PATH` at a private, read-only JSONL feed with a unique `window_id` per power window and Unix timestamps `started_at` and `stopped_at` in seconds. A start event may use `null` for the end. Append a confirmed end with the same identifier and start. The meter clips closed intervals to the Beijing calendar month, merges overlaps and estimates CNY 2.05 per hour including recorded startup and idle time. Motion shots come from verified or retired Wan deliveries created this month. Investigate `pending` for open windows and `unavailable` or `invalid` for missing or conflicting data. Never infer missing uptime from receipt allocations. Check actual charges with the provider.
+- Overview `gpu_24h` sums recorded allocations and costs for verified deliveries in the past 24 hours. New estimates use `gpu_elapsed_s × 2.37 ÷ 3600` and exclude idle shutdown time. Prior receipts retain their original values.
+- The monthly card uses `gpu_month`. Point `STUDIO_GPU_BILLING_PATH` at a private, read-only JSONL feed with a unique `window_id` per power window and Unix timestamps `started_at` and `stopped_at` in seconds. A start event may use `null` for the end. Append a confirmed end with the same identifier and start. The meter clips closed intervals to the Beijing calendar month, merges overlaps and estimates CNY 2.37 per hour including recorded startup and idle time. Motion shots come from verified or retired Wan deliveries created this month. Investigate `pending` for open windows and `unavailable` or `invalid` for missing or conflicting data. Never infer missing uptime from receipt allocations. Check actual charges with the provider.
 - For live motion acceptance, set `STUDIO_GPU_MODE=auto` and `STUDIO_REQUIRE_WAN_MOTION=true` in an isolated process. Submit `studio_run_workflow` once with `scope=all` and `use_llm=true`. Poll `studio_job_status` using the original identifier. Prepare up to four scripts and narrations concurrently, allowing one bounded correction for a generated storyboard. In one GPU window, prioritize Douyin AI, WeChat Channels and Bilibili, then the remaining videos and articles. Verify a positive motion shot count, the Wan backend, review score and source evidence per video. A blocked local receipt may have a null backend when no film was rendered. On network failure after obtaining a WeChat draft ID, retry the read once using that same ID. Never resubmit an uncertain remote write.
 - For a separately authorized rerun, select new article topics. Set `STUDIO_EXCLUDE_DRAFT_JOBS` in that process only to a comma-separated list of saved or unresolved article job IDs. Before upload, Studio checks the original packets and intents. It blocks unverifiable evidence, normalized title duplicates and five-character overlap covering at least 80% of the shorter body. Keep and account for each run separately.
 - Deploy through `deploy_files.py` and verify service health, protected file baselines and read-only notes. Test denied starts, busy status, budget exhaustion and release on failure first. Then run one authorized all-account batch. Record startup, watchdog busy status, peak VRAM below 24 GB, review strips, seven templates, music ducking, WeChat end card, draft readback, complete cloud handoffs and shutdown. Mark fallback, blocked and unverified items individually when live evidence is missing. Never publish. To revert, disable strict mode, restore `STUDIO_GPU_MODE=off` and reload Studio. Reconcile in-flight jobs and receipts before retrying. Back up and hash-check old test artifacts before retirement as described below. Preserve the ledger.

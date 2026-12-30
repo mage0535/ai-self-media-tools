@@ -85,7 +85,7 @@ def gpu_month(db, path: Path | None, *, now: datetime | None = None) -> dict:
     return {
         "month": since.strftime("%Y-%m"),
         "uptime_s": round(seconds, 3) if seconds is not None else None,
-        "gpu_cost_cny": round(seconds * 2.05 / 3600, 5) if seconds is not None else None,
+        "gpu_cost_cny": round(seconds * 2.37 / 3600, 5) if seconds is not None else None,
         "i2v_shots_count": _shots(db, since, now),
         "billing_status": status,
     }

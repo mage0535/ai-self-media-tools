@@ -158,6 +158,10 @@ A presenter must leave key content visible. Native Wan shots use 49 frames at 16
 Review frames 0, 24 and 48. Anatomy, action and continuity must each score at least 8.5 and every Boolean check must pass.
 Shared compute also requires disk space, time limits, leases and exclusive admission.
 
+Authorized recovery rechecks approved clips and asset digests for the same account and storyboard.
+A fully recovered batch skips GPU admission. Estimates use CNY 2.37 per hour. Review delivery
+allocations and monthly uptime separately and confirm actual charges with the provider.
+
 ### Speech, captions and editable output
 
 Keep screen titles separate from narration. `display_text` preserves the original text.

@@ -199,7 +199,7 @@ class GPUCancellation(TestCase):
         stopped = self.status()["progress"]["events"][-1]
         self.assertEqual(stopped["state"], "stopped")
         held = stopped["lease_released_at"] - self.window["started_at"]
-        self.assertEqual(stopped["gpu_cost_cny"], round(held * 2.05 / 3600, 5))
+        self.assertEqual(stopped["gpu_cost_cny"], round(held * 2.37 / 3600, 5))
         self.assertGreater(stopped["gpu_window_s"], stopped["gpu_elapsed_s"] + 599)
         self.assertNotIn(self.window["window_id"], json.dumps(stopped))
 
