@@ -530,9 +530,20 @@ function evidenceCell(matrix,s,t,cues,fallback) {
   const norm=x=>x.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");
   const words=cues.flatMap((c,page)=>(c.tokens||[]).filter(w=>w.start>=s.speech_start-.001 &&
     w.start<s.speech_end && typeof w.word==="string").map(w=>({page,start:w.start,key:norm(w.word)})));
+  // Timeline cells display numerals while the voice may pronounce the same hour.
+  const clock=v=>v.replace(/(?<!\d)([01]?\d|2[0-4])(?=点|时|小时)/gu,(_,digits)=>{
+    const n=Number(digits),z="零一二三四五六七八九";
+    return n<10?z[n]:(n>=20?"二":"")+"十"+(n%10?z[n%10]:"");
+  });
   const cells=matrix.slice(1).flatMap((row,r)=>row.flatMap((v,c)=>{
     // Include a labelled value ("Added: Friday") without losing the full phrase.
-    return [...new Set([v,...v.split(/[:：]/u)].map(norm))].filter(k=>k.length>=2 &&
+    const names=[v,...v.split(/[:：·]/u)];
+    if(s.board?.example?.kind==="timeline"){
+      const time=v.match(/^\d{1,2}(?:点|时)/u);
+      if(time)names.push(time[0]);
+      names.push(...names.map(clock));
+    }
+    return [...new Set(names.map(norm))].filter(k=>k.length>=2 &&
       !/^(a|an|the|of|in|on|to|for|and|from|with|at|or|is|it|not)$/u.test(k))
       .map(k=>({r,c,k}));
   }));
@@ -601,7 +612,8 @@ function Example({s,t,theme,english,cues=[]}) {
     const widths=paired?[408,418]:kind==="contrast"?[210,305,305]:[256,260,304];
     const height=304/(last+1);
     const summary=evidenceSummary(s,english);
-    const title=result?summary:s.board.anchor;
+    const title=result&&kind==="timeline"&&active>=0?matrix[active+1].join(" · "):
+      result?summary:s.board.anchor;
     const badge=english?(result?"Example · Result":"Example · Check"):(result?"示例 · 核对结果":"示例 · 核验依据");
     return <div data-evidence={kind} data-active-row={active} data-active-column={column} data-stage={result?"result":"basis"}
       style={{width:864,height:454,boxSizing:"border-box",padding:"0 16px",borderRadius:24,

@@ -525,6 +525,17 @@ class ExampleSurfaceTests(TestCase):
         """)
         self.assertEqual(result, [[0,-1],[1,1],[1,2],[0,0],[0,0],[1,2]])
 
+    def test_spoken_hours_differentiate_departure_from_arrival(self):
+        result = self.run_component("""
+          const s={speech_start:0,speech_end:10,board:{example:{kind:"timeline"}}};
+          const rows=[["service","time"],["班车·新版","8点发车"],["班车·旧版","9点发车"],
+            ["按旧版9点到","晚1小时"]];
+          const cues=[["旧","版","九点","新版","八点"],["按","旧","版","九点","到"]]
+            .map((words,i)=>({tokens:words.map((word,j)=>({start:i*5+j*.6,word}))}));
+          console.log(JSON.stringify([0,1.3,2.5,5,7.5].map(t=>evidenceFocus(rows,s,t,cues,0))));
+        """)
+        self.assertEqual(result, [1,1,0,2,2])
+
     def test_independent_operation_uses_final_matrix_not_old_analogy(self):
         from content_platform.studio.visual_sync import _review_test
         rows = [{"field": name, "values": ["meeting", value]} for name, value in
