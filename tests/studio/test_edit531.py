@@ -415,6 +415,51 @@ class ExampleSurfaceTests(TestCase):
                     self.assertGreater(x, .33*width)
                     self.assertLess(dy + 10 + ds*542, .51*height)
 
+    def test_contrast_matrix_preserves_sources_missing_values_and_shared_subject(self):
+        result = self.run_component("""
+          console.log(JSON.stringify([
+            contrastMatrix([["Names match","Cloud Tee"],["Order size","medium"],["Draft size","Missing"]],true),
+            contrastMatrix([["Task","Send the draft"],["Notes A deadline","Not stated"],
+                            ["AI summary B due","Added: Friday"]],true),
+            contrastMatrix([["对照项目","晨会楼层"],["旧通知地点","一楼"],["新通知地点","二楼"]],false),
+            contrastMatrix([["SKU","42"],["Shop A cost","9.99"],["Draft price","10.99"]],true),
+            contrastMatrix([["Task","Call"],["Notes due","Monday"],["Notes deadline","Tuesday"]],true)
+          ]))
+        """)
+        self.assertEqual(result[0], [["Field", "Order", "Draft"], ["Names match", "Cloud Tee", "Cloud Tee"],
+                                     ["Size", "medium", "Missing"]])
+        self.assertEqual(result[1], [["Field", "Notes A", "AI summary B"], ["Task", "Send the draft", "Send the draft"],
+                                     ["Deadline", "Not stated", "Added: Friday"]])
+        self.assertEqual(result[2], [["核验字段", "旧通知", "新通知"], ["对照项目", "晨会楼层", "晨会楼层"],
+                                     ["地点", "一楼", "二楼"]])
+        self.assertEqual(result[3], [["Field", "Shop A cost", "Draft price"], ["SKU", "42", "42"],
+                                     ["Value", "9.99", "10.99"]])
+        self.assertEqual(result[4][0], ["Field", "Notes due", "Notes deadline"])
+
+    def test_contrast_follows_actual_speech_in_both_directions(self):
+        result = self.run_component("""
+          const scene={speech_start:3,speech_end:9,item_times:[3,8],beats:[]};
+          function focus(rows,english,words,times) {
+            const tokens=words.map(([start,word])=>({start,word}));
+            const m=contrastMatrix(rows,english);
+            return times.map(t=>contrastFocus(m,scene,t,[{tokens}]));
+          }
+          const item=[["Names match","Cloud Tee"],["Order size","medium"],["Draft size","Missing"]];
+          console.log(JSON.stringify([
+            focus(item,true,[[1,"Missing"],[3,"Name"],[4,"sizes"],[5,"Cloud"],[7,"medium"]],[3,3.99,4,5,7]),
+            focus([["Task","Send the draft"],["Notes A deadline","Not stated"],["AI summary B due","Added: Friday"]],
+                  true,[[3,"deadlines"],[5,"send"],[7.25,"Friday"]],[4,5,7.24,7.25]),
+            focus([["项目","晨会"],["旧通知地点","一楼"],["新通知地点","二楼"]],false,
+                  [[3,"晨"],[3.2,"会"],[5.5,"一"],[5.7,"楼"],[6,"二楼"]],[3,5.49,5.5,8]),
+            focus([["项目","会议地点"],["旧通知地点","一楼"],["新通知地点","二楼"]],false,
+                  [[3,"核对会议地点"],[7,"改在二楼开会"]],[3,6.8,7]),
+            focus(item,true,[],[3,5,6,8]),
+            focus([["Code","10"],["Shop A size","1"],["Shop B size","2"]],true,
+                  [[3,"10"],[7,"1"]],[3,6.99,7])
+          ]))
+        """)
+        self.assertEqual(result, [[0, 0, 1, 0, 1], [1, 0, 0, 1], [0, 0, 1, 1], [0, 0, 1], [0, 0, 1, 1], [0, 0, 1]])
+
     def test_contrast_preserves_both_explicit_values_at_every_cue(self):
         values, invalid = self.run_component("""
           const s={start_s:0,speech_start:1,speech_end:7,item_times:[1,4],board:{}};

@@ -267,7 +267,7 @@ function Plate({s,account,width,height}) {
   </AbsoluteFill>;
 }
 // Break only at natural word boundaries. Never hide a qualifier or silently elide a number.
-function Copy({text,width,size,english,style}) {
+function Copy({text,width,size,english,style,cell=false}) {
   const font=english?latin:sans;
   let lines=text;
   if (fitted(text,size,width,font) < size*.79) {
@@ -281,6 +281,11 @@ function Copy({text,width,size,english,style}) {
       const value=fitted(split,1000,width,font);
       if(value>best){ best=value; lines=split; }
     }
+  }
+  // Only a matrix cell with an unbroken long identifier needs a hard wrap.
+  if(cell && !lines.includes("\n") && fitted(text,size,width,font)<24) {
+    const chars=Array.from(text), mid=Math.ceil(chars.length/2);
+    lines=chars.slice(0,mid).join("")+"\n"+chars.slice(mid).join("");
   }
   return <div style={{fontFamily:font,whiteSpace:"pre",fontSize:fitted(lines,size,width,font),
     lineHeight:1.18,fontWeight:900,...style}}>{lines}</div>;
@@ -480,35 +485,86 @@ function exampleState(s,t) {
     focus:spokenRow(rows,s,t),read,h:354/rows.length};
 }
 
-function Example({s,t,theme,english}) {
+// The reviewed contract has one shared subject followed by two independent
+// source/value pairs. Split only known field suffixes, never the values.
+function contrastMatrix([[subject,shared],[a,x],[b,y]],english) {
+  const label=english?"Field":"核验字段";
+  const field=english
+    ? /^(.+?)\s+(due date|due|deadline|size|name|date|price|amount|time|location|quantity|status|cost|total)$/iu
+    : /^(.+?)(截止日期|截止日|尺码|名称|日期|价格|金额|时间|地点|楼层|数量|状态|总计)$/u;
+  const left=a.match(field),right=b.match(field);
+  const canonical=v=>v.toLowerCase().replace(/^due( date)?$/u,"deadline");
+  const split=left && right && canonical(left[2])===canonical(right[2]) &&
+    left[1].trim().toLowerCase()!==right[1].trim().toLowerCase();
+  const key=split?canonical(left[2]):english?"Value":"值";
+  return [[label,split?left[1]:a,split?right[1]:b],
+    [subject,shared,shared],[key[0].toUpperCase()+key.slice(1),x,y]];
+}
+
+// Caption starts are absolute. The diagram above has its own timeline and row count.
+function contrastFocus(matrix,s,t,cues) {
+  const start=s.speech_start??s.start_s, end=s.speech_end;
+  const words=cues.flatMap(c=>c.tokens||[]).filter(w=>w.start>=start && w.start<end);
+  const phrases=words.length?words.map(w=>[w.start,w.word]):(s.beats||[]).map(b=>[b.at,b.text]);
+  const terms=text=>(text.normalize("NFKC").toLowerCase().match(/[a-z]+|\d+(?:\.\d+)?|[\u4e00-\u9fff]+/gu)||[])
+    .map(word=>word.replace(/^([a-z]{3,}[^s])s$/u,"$1"));
+  // Keep word boundaries (1 vs 10) and rejoin CJK tokens split by the aligner.
+  const events=phrases.flatMap(([at,text])=>terms(text)
+    .flatMap(w=>/^[\u4e00-\u9fff]/u.test(w)?Array.from(w):[w]).map(word=>({at,word})));
+  const keys=matrix.slice(1).map(row=>new Set(row.flatMap(terms)
+    .filter(w=>!/^([a-z]{1,2}|and|the|not|for|value|值)$/u.test(w))));
+  const hits=new Map();
+  for(let i=0;i<events.length;i++) {
+    const {at,word}=events[i];
+    let text=word,matched=i;
+    for(let j=i;j<events.length;j++) {
+      if(j!==i) {
+        if(!/^[\u4e00-\u9fff]+$/u.test(text+events[j].word) || text.length>=9) break;
+        text+=events[j].word;
+      }
+      for(const [row,key] of keys.entries()) {
+        // Do not let a field suffix inside the subject steal its highlight.
+        if(key.has(text)&&!keys[1-row].has(text)) {
+          hits.set(at,row);
+          matched=j;
+        }
+      }
+    }
+    i=matched;
+  }
+  const mid=(start+end)/2;
+  const marks=[...hits];
+  if(!marks.length) return t<mid?0:1;
+  // If only one row is named, lead into or follow it with the other row.
+  if(new Set(hits.values()).size===1) {
+    const [at,row]=marks[0];
+    if(at>mid || (row===1 && at>start)) return t<at?1-row:row;
+    return t<mid?row:1-row;
+  }
+  return (marks.findLast(([at])=>at<=t)??marks[0])[1];
+}
+
+function Example({s,t,theme,english,cues=[]}) {
   const [ink,accent,lime]=theme;
   const {kind,rows,focus,h,read,progress,quote}=exampleState(s,t);
   if(kind==="contrast") {
-    // Both values stay legible before, during and after the spoken comparison.
-    return <div style={{width:864,height:454,background:ink,borderRadius:28,padding:16,
-      boxSizing:"border-box",fontVariantNumeric:"tabular-nums"}}>
-      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",height:98,padding:"0 14px"}}>
-        <span style={{fontSize:32,fontWeight:900,color:lime}}>{english?"Example":"演示示例"}</span>
-        <Copy text={rows[0][0]} width={293} size={32} english={english} style={{color:"white",textAlign:"right"}}/>
-        <Copy text={rows[0][1]} width={315} size={40} english={english} style={{color:lime,textAlign:"center"}}/>
-      </div>
-      <div style={{display:"flex",gap:16}}>
-        {rows.slice(1).map(([key,value],i)=>
-          <div key={key} style={{width:408,height:296,borderRadius:18,background:i?lime:"white",
-            backgroundImage:focus<1||focus===i+1?
-              "linear-gradient(90deg,"+ink+"18 "+read*100+"%,transparent "+(read*100+5)+"%)":"none",
-            color:ink,boxSizing:"border-box",padding:"0 16px",textAlign:"center"}}>
-            <div style={{height:112,display:"flex",alignItems:"center",justifyContent:"center"}}>
-              <Copy text={key} width={376} size={39} english={english}/>
-            </div>
-            <div style={{height:7,background:ink+"26"}}>
-              <div style={{height:"100%",background:ink,width:(focus===i+1?100*read:0)+"%"}}/>
-            </div>
-            <div style={{height:177,display:"flex",alignItems:"center",justifyContent:"center"}}>
-              <Copy text={value} width={376} size={60} english={english}/>
-            </div>
-          </div>)}
-      </div>
+    const matrix=contrastMatrix(rows,english);
+    const active=contrastFocus(matrix,s,t,cues);
+    const widths=[210,305,305];
+    return <div data-contrast="matrix" data-active-row={active} style={{width:864,height:454,
+      boxSizing:"border-box",background:ink,borderRadius:28,padding:16,fontVariantNumeric:"tabular-nums"}}>
+      {matrix.map((row,r)=><div key={r} style={{display:"flex",gap:6,height:r?148:96,marginBottom:6}}>
+        {row.map((text,c)=>{
+          const lit=r===active+1;
+          return <div key={c} data-cell={r+"-"+c} style={{width:widths[c],borderRadius:12,
+            display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",textAlign:"center",
+            color:r?ink:"white",background:!r?"#ffffff1c":lit?lime:c?"white":"#e5eaf1",
+            boxShadow:lit&&!c?"inset 9px 0 "+accent:"none"}}>
+            {!r&&!c&&<span style={{fontSize:24,fontWeight:900,color:lime}}>{english?"Example":"示例"}</span>}
+            <Copy cell text={text} width={widths[c]-28} size={!r?35:c?49:36} english={english}/>
+          </div>;
+        })}
+      </div>)}
       <div style={{marginTop:12,height:9,background:"#ffffff42"}}>
         <div style={{height:"100%",background:lime,width:progress*100+"%"}}/>
       </div>
@@ -578,7 +634,7 @@ function Example({s,t,theme,english}) {
   </div>;
 }
 
-function Panel({s,scenes,account,phase,t,enter,english,presenter,width,height}) {
+function Panel({s,scenes,cues,account,phase,t,enter,english,presenter,width,height}) {
   const theme=themes[account], [ink,accent,lime,,brand]=theme;
   const wide=width>height;
   // Each 12 fps graphic spans two output frames. Reserve the safe area on both.
@@ -611,7 +667,7 @@ function Panel({s,scenes,account,phase,t,enter,english,presenter,width,height}) 
       <Diagram {...{s,t,english,account,w,theme}}/>
     </div>
     <div style={{position:"absolute",left:ex,top:ey+slide,transformOrigin:"top left",transform:"scale("+zoom+")"}}>
-      <Example {...{s,t,theme,english}}/>
+      <Example {...{s,t,theme,english,cues}}/>
     </div>
   </div>;
 }
