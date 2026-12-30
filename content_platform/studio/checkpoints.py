@@ -48,7 +48,9 @@ def plan(slots, *, strategy, topic, sources, version, use_llm, mode, resume_from
                 raise ValueError("checkpoint_parent_invalid")
             parent = {r["platform"]: r for r in db.execute(
                 "SELECT * FROM studio_preparation WHERE workflow_id=?", (resume_from,))}
-            if set(parent) != {s["platform"] for s in slots}:
+            expected = {s["platform"] for s in slots}
+            if (mode != "daily" and set(parent) != expected) or (
+                    mode == "daily" and (not parent or not set(parent).issubset(expected))):
                 raise ValueError("checkpoint_incomplete")
             done = {p for p, item in json.loads(row["accounts_json"]).items() if item.get("ok")}
             done.update(i["platform"] for i in json.loads(row["result"] or "{}").get("items", []) if i.get("ok"))
