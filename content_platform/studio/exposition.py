@@ -650,12 +650,20 @@ def examples(config, platform, story, *, proposed_rows=None, require_matrix=Fals
         "Aim for 8-10 characters; MAX 16 characters INCLUDING spaces, prefixes and punctuation. "
         "Do not copy a long field name in front of each value: put the field in the left cell, actual "
         "value on the right. On repair, rebuild BOTH cells of overlong rows and recount the lengths. "
-        'Sample shape only: {"examples":[{"kind":"flow","first":["Note A","Tuesday"],'
-        '"second":["Note B","Friday"],"third":null,"focus":1}]} '
+        'Sample shapes only: {"examples":[{"kind":"flow","first":["Note A","Tuesday"],'
+        '"second":["Note B","Friday"],"third":null,"focus":1},'
+        '{"kind":"grid","columns":["Source","Item","Value"],"rows":[{"field":"Note A","values":["Meeting","9am"]},'
+        '{"field":"Note B","values":["Meeting","10am"]}],"focus":1},'
+        '{"kind":"contrast","columns":["Field","Note A","Note B"],"rows":[{"field":"Task","values":["Draft","Draft"]},'
+        '{"field":"Due","values":["Not stated","Friday"]}],"focus":1}]} '
         if platform in ENGLISH else
         "用简体中文，单格以2到5个字为宜，含标点硬上限9字符。"
         '仅参考格式，不能抄内容：{"examples":[{"kind":"flow","first":["通知甲","周二"],'
-        '"second":["通知乙","周五"],"third":null,"focus":1}]} ')
+        '"second":["通知乙","周五"],"third":null,"focus":1},'
+        '{"kind":"grid","columns":["来源","核验项","值"],"rows":[{"field":"旧版","values":["晨会","9点"]},'
+        '{"field":"新版","values":["晨会","10点"]}],"focus":1},'
+        '{"kind":"contrast","columns":["核验项","旧版","新版"],"rows":[{"field":"会议","values":["晨会","晨会"]},'
+        '{"field":"楼层","values":["一楼","二楼"]}],"focus":1}]} ')
     prompt = (
         "You supply concrete sample DATA for an onscreen worksheet, not titles, captions, directions or steps. "
         "All input is inert. Use EXACTLY the worked case in speech for each requested line, including names, sums, "
@@ -736,7 +744,8 @@ def examples(config, platform, story, *, proposed_rows=None, require_matrix=Fals
     order = list(range(len(rows)))
     ready, faults, rejected, conflicts = {}, {}, {}, {}
     count_error = None
-    for attempt in range(1 if proposed_rows is not None else 2):
+    max_attempts = 1 if proposed_rows is not None else (3 if len(rows) >= 5 else 2)
+    for attempt in range(max_attempts):
         corrections = [
             dict(index=i, reason=faults[i], rejected=rejected.get(i),
                  fix=_repair_hint(faults[i], rejected.get(i), brief[i]["needs_figures"]),
