@@ -404,6 +404,7 @@ def _brief(config, platform, topic, title, subtitle, *, prior_brief=None, unread
         brief.append({key: prior_brief[key] for key in ("headline", "deck", "scene")})
     from .llm import demonstration_writer
     client = StudioLLMClient(config)
+    fixed_copy = {}
     for attempt in range(2):
         if book.get("kind") == "video":
             client = demonstration_writer(client)
@@ -418,11 +419,25 @@ def _brief(config, platform, topic, title, subtitle, *, prior_brief=None, unread
             obj["headline"] = prior_brief["headline"]
         if platform not in ENGLISH:
             obj["headline"], obj["deck"] = obj["headline"].strip(), obj["deck"].strip()
+            obj.update(fixed_copy)
             if obj["headline"] in unreadable:
                 direction += " Do not reuse an unreadable headline. Rewrite the wording itself."
                 continue
-            if re.fullmatch(r"[一-鿿]{4,5}", obj["headline"]) and 5 <= len(obj["deck"]) <= 12:
+            valid_title = bool(re.fullmatch(r"[一-鿿]{4,5}", obj["headline"]))
+            valid_deck = 5 <= len(obj["deck"]) <= 12
+            if valid_title and valid_deck:
                 break
+            if not attempt and book.get("kind") == "video" and (valid_title or valid_deck):
+                field = "headline" if valid_title else "deck"
+                value = obj[field]
+                if (not PlatformComplianceGate().audit(value).passed
+                        or not EnterprisePIIGate(config.pii_blocklist_file).audit(value).passed):
+                    raise ValueError("unsafe_poster_text")
+                fixed_copy[field] = value
+                brief.append({"fixed_copy": fixed_copy})
+                direction += (" 保留 fixed_copy 中的原文，仅修订另一行。使用简短的纯中文，"
+                              "标题四个汉字，副标题五到十二字符。标题和副标题信息互补，摄影主体必须匹配。")
+                continue
             direction += (f" 上次标题{len(obj['headline'])}字符、副标题{len(obj['deck'])}字符，不符合版式。"
                           "标题恰好四个汉字，动词两字加名词两字。标题不能出现英文、数字、空格或标点。"
                           "副标题八个汉字，专有名词放在副标题，返回前分别计数。")

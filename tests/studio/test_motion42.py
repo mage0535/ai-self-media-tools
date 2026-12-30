@@ -51,6 +51,20 @@ class AccountTemplates(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "poster_copy_too_long"):
                 poster._brief(config, "wechat", "集合", "几点见", "检查安排")
 
+    def test_chinese_video_cover_fixes_only_invalid_line(self):
+        cfg = SimpleNamespace(pii_blocklist_file=None)
+        def draft(headline, deck):
+            return SimpleNamespace(text=json.dumps(dict(scene="a red pencil", headline=headline, deck=deck)))
+        with patch.object(poster, "StudioLLMClient") as client:
+            call = client.return_value.complete
+            call.side_effect = [draft("红笔圈出改期会议", "逐行核对两版日程表"),
+                                draft("核对日程", "用 AI 逐行比对两版 PDF 日程表")]
+            result = poster._brief(cfg, "douyin_ai", "核对日程", "会议时间变化", "改期")
+            self.assertEqual((result["headline"], result["deck"]), ("核对日程", "逐行核对两版日程表"))
+            self.assertEqual(call.call_count, 2)
+            self.assertEqual(json.loads(call.call_args.kwargs["user_prompt"])[-1],
+                             {"fixed_copy": {"deck": result["deck"]}})
+
     def test_cjk_retypeset_replaces_all_quality_results(self):
         initial = {"passed": False, "failures": ["thumbnail_title_unreadable"]}
         retry = {"passed": False, "failures": ["competing_focal_points"]}
