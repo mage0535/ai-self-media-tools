@@ -1018,7 +1018,9 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
     if not english:
         sentence = 3 if platform in ("bilibili", "shipinhao", "douyin_ai") else 2
         instructions += (f" 五场都写{sentence}个短句，各句约{round(target / 5 / sentence)}个汉字。"
-                         "首场短开头可用逗号接下半句，保留具体操作与结果，避免长段议论。")
+                         "开场用一句完整的大白话，前半句点出具体损失或疑问，例如白跑一趟、走错地点、少算一笔。"
+                         "不要把标题碎片和另一句假设并排拼起来。技术操作说粘贴、补回或重新贴入，"
+                         "不要把补充粘贴缩成表示津贴的词。保留具体操作与结果，避免长段议论。")
     if platform == "bilibili":
         instructions += (" 每场都写出核查对象、一个实际操作、一个判断依据和例外。目标每场五十八汉字，"
                          "第一句的短开头后接逗号继续说，不要把开场短语算成独立的一句。")
@@ -1048,6 +1050,8 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
             "explicitly introduce the new hypothetical in that line. Explain the final check on that example. "
             "Use branch only for an actual if-then outcome stated in the speech, and steps for instructions. "
             "Never mix a failure outcome and its remedy under the same label. "
+            "Make diagram labels describe the role and outcome. Reserve literal search queries, names, and "
+            "short values for the worksheet, never use them alone as diagram labels. "
             "Open with one concrete consequence in the first clause, not a general title or mere setup.")
     if not demo:
         params.update(bible=director.bible_for(platform, topic), reactions=director.subject_actions(platform))

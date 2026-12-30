@@ -329,6 +329,8 @@ class WorkedExampleTests(TestCase):
             self.assertEqual([w["index"] for w in work[1]["exhibits"]], [1])
             self.assertEqual(work[2]["corrections"][0]["reason"], "repeated_label")
             self.assertIn("空行未标红", work[2]["corrections"][0]["forbidden_cells"])
+            self.assertIn("Keep the exact search phrase", work[2]["corrections"][0]["fix"])
+            self.assertEqual(work[0]["script"][0]["quoted_labels"], ["空行未标红"])
             self.assertEqual([w["index"] for w in work[3]["exhibits"]], [0])
             calls.side_effect = [short, audit(0, 1, samples=["30元", "周三"])]
             with self.assertRaisesRegex(ValueError, "invalid_example_review"):

@@ -248,7 +248,9 @@ def _weekday_change(line):
 _EXAMPLE_HELP = {
     "example_cells": "Use two short strings per row. Use 1-2 words up to 12 characters, or 2-5 Chinese characters.",
     "example_shape": "Use kind, first and second pairs, third pair or null, focus (zero-based integer).",
-    "repeated_label": "Replace all repeated labels and instructions with new literal sample records, names, values or times.",
+    "repeated_label": "Keep the exact search phrase, names, numbers, times and results from speech. "
+                      "Change only the presentation. Show each value with its actual role or source, such as "
+                      "query vs matched text. Never replace the query with a new one.",
     "unverified_fact": "Remove percentages, implied measurements, policies, medical, financial and device claims.",
     "missing_example": "Show a specific small worked case, e.g. one actual input row and its matching sample output.",
     "wrong_math": "Recalculate each operation. Use actual numeric cells, not words like higher or lower. "
@@ -435,6 +437,8 @@ def examples(config, platform, story):
     brief = [dict(index=i, speech=s["narration"], weekday_change=(dates := _weekday_change(s["narration"])),
                   needs_figures=not dates and bool(_FIGURES.search(s["narration"])),
                   role=s["component"].get("kind"), verify=s["component"].get("check", ""),
+                  quoted_labels=[text for text in s["component"]["items"]
+                                 if _lex(text) and _lex(text) in _lex(s["narration"])],
                   forbidden_cells=[s["headline"], *s["component"]["items"]])
              for i, s in enumerate(rows)]
     language = (
@@ -454,7 +458,10 @@ def examples(config, platform, story):
         "literal search terms and conditions. If speech has no concrete values, supply a tiny anonymous "
         "illustration of that operation. Never substitute different values for spoken details. A forbidden "
         "cell is a whole label already on screen, not a banned word: use a meaningful role prefix with the "
-        "same value (e.g. A: Tue). Every cell needs a letter or digit. No dash-only or symbol-only cells. "
+        "same value (e.g. A: Tue). quoted_labels are spoken strings also present in a label. "
+        "When a value or query overlaps one, use source-qualified cells from the outset. For example, "
+        "show Query: red, A: red box and B: red cup if those are the exact records. Do not change "
+        "any search words to make a cell distinct. Every cell needs a letter or digit. No dash-only or symbol-only cells. "
         "Every panel needs literal values the audience can inspect, not restated instructions. "
         "First choose 2 or 3 concrete records for the entire case. Reuse their identifiers but never repeat "
         "an entire table. Show a DISTINCT transformation, result, observation or test on every panel. "
