@@ -415,43 +415,31 @@ class ExampleSurfaceTests(TestCase):
                     self.assertGreater(x, .33*width)
                     self.assertLess(dy + 10 + ds*542, .51*height)
 
-    def test_grid_and_diff_keep_label_and_value_in_the_same_record(self):
-        fields = self.run_component("""
-          const inputs=["旧版晨会","新版晨会","附件甲·旧版晨会","附件乙·新版晨会","输出晨会",
-                        "Draft Cloud Tee","Order Cloud Tee","Notes A task","A: 08:30","9点→10点","A·B·C"];
-          console.log(JSON.stringify(inputs.map(evidenceFields)));
-        """)
-        self.assertEqual(fields, [["旧版", "晨会"], ["新版", "晨会"], ["附件甲", "旧版晨会"],
-                                  ["附件乙", "新版晨会"], ["输出", "晨会"], ["Draft", "Cloud Tee"],
-                                  ["Order", "Cloud Tee"], ["Notes A", "task"], ["A: 08:30"], ["9点→10点"], ["A·B·C"]])
-
-    def test_contrast_matrix_preserves_sources_missing_values_and_shared_subject(self):
+    def test_explicit_matrix_and_voice_clock(self):
         result = self.run_component("""
-          console.log(JSON.stringify([
-            contrastMatrix([["Names match","Cloud Tee"],["Order size","medium"],["Draft size","Missing"]],true),
-            contrastMatrix([["Task","Send the draft"],["Notes A deadline","Not stated"],
-                            ["AI summary B due","Added: Friday"]],true),
-            contrastMatrix([["对照项目","晨会楼层"],["旧通知地点","一楼"],["新通知地点","二楼"]],false),
-            contrastMatrix([["SKU","42"],["Shop A cost","9.99"],["Draft price","10.99"]],true),
-            contrastMatrix([["Task","Call"],["Notes due","Monday"],["Notes deadline","Tuesday"]],true)
-          ]))
+          const table={columns:["Source","Item","Value"], rows:[
+            {field:"Draft fixed",values:["Cloud Tee","medium"]},
+            {field:"Order",values:["Cloud Tee","medium"]}]};
+          const cuts=tableBeats({start_s:10,speech_start:10.4,speech_end:24,end_s:25,beats:[{at:12}]},
+            [{start:10.4,tokens:Array.from({length:23},(_,i)=>({start:11+i*.55}))}]);
+          let bad=0;
+          for(const data of [null,{...table,rows:[["draft","fixed"],["a","b"]]}]){
+            try{displayMatrix(data)}catch(e){bad++}
+          }
+          console.log(JSON.stringify([displayMatrix(table),cuts,bad]));
         """)
-        self.assertEqual(result[0], [["Field", "Order", "Draft"], ["Names match", "Cloud Tee", "Cloud Tee"],
-                                     ["Size", "medium", "Missing"]])
-        self.assertEqual(result[1], [["Field", "Notes A", "AI summary B"], ["Task", "Send the draft", "Send the draft"],
-                                     ["Deadline", "Not stated", "Added: Friday"]])
-        self.assertEqual(result[2], [["核验字段", "旧通知", "新通知"], ["对照项目", "晨会楼层", "晨会楼层"],
-                                     ["地点", "一楼", "二楼"]])
-        self.assertEqual(result[3], [["Field", "Shop A cost", "Draft price"], ["SKU", "42", "42"],
-                                     ["Value", "9.99", "10.99"]])
-        self.assertEqual(result[4][0], ["Field", "Notes due", "Notes deadline"])
+        table, cuts, bad = result
+        self.assertEqual(table[1], ["Draft fixed", "Cloud Tee", "medium"])
+        self.assertEqual(bad, 2)
+        self.assertEqual((cuts[:2], cuts[-1]), ([10, 12], 25))
+        self.assertLessEqual(max(b-a for a, b in zip(cuts, cuts[1:])), 2.2)
 
     def test_contrast_follows_actual_speech_in_both_directions(self):
         result = self.run_component("""
           const scene={speech_start:3,speech_end:9,item_times:[3,8],beats:[]};
           function focus(rows,english,words,times) {
             const tokens=words.map(([start,word])=>({start,word}));
-            const m=contrastMatrix(rows,english);
+            const m=displayMatrix({columns:["Field","A","B"],rows:[{field:rows[0][0],values:[rows[0][1],rows[0][1]]},{field:english?(rows[0][0]==="Task"?"Deadline":"Size"):"地点",values:[rows[1][1],rows[2][1]]}]});
             return times.map(t=>contrastFocus(m,scene,t,[{tokens}]));
           }
           const item=[["Names match","Cloud Tee"],["Order size","medium"],["Draft size","Missing"]];

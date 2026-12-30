@@ -64,6 +64,11 @@ Show the shared subject under both source headers, with each differing value dir
 
 Render each `diff` or `grid` record with its source, field and actual value or state. A viewer must be able to reproduce a comparison from the visible inputs. Show missing inputs explicitly. Reviewer instructions cannot supply missing evidence. Failed reviews retain controlled diagnostics, `subcause` and `failed_dimensions` without free-form review text.
 
+Production `contrast`, `grid` and `diff` tables require three explicit `columns` and `rows` of `{field, values}`. Use Source, Item and Value for grid and diff. For contrast, show the common subject followed by the difference between the two sources. Citations derive from cells. Never infer columns from a label. Legacy records without a matrix require fresh structured input and independent review. Keep historical receipts unchanged.
+
+Time table focus changes to spoken words and phrases, at most 26 frames apart at 12 fps. Subdivide a longer pause if necessary. Before model review, replay five locked films offline using authorized cached speech. Verify all 25 scenes, full duration, measured visual changes within 3.5 seconds, duplicate title detection and editor re-encoding. Stop on missing assets or evidence.
+
+
 Check headline recall separately from duplicates. Disregard scattered matches only in a clearly smaller field/value row below a confidently identified title. Contiguous copies, near-copies and suspected background text still block approval.
 Verify old seals and independently review the unchanged exhibits before resuming. Only new checkpoints carry the paired citation seal. Existing ledgers stay intact.
 The final audit records frame order, a request digest and temperature evidence. Omit temperature for undeclared routes and keep missing reports null.

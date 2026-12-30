@@ -120,7 +120,10 @@ class ExhibitPairTests(TestCase):
         scene = dict(scene=1, semantic_review="verified", headline="Item", narration=voice,
                      component=dict(items=["A", "B"]), board={})
         story = dict(topic="Receipt", scenes=[scene])
-        item = dict(kind=kind, rows=rows, focus=2)
+        item = ex._worksheet(dict(kind=kind, columns=["Source", "Item", "Value"], focus=2, rows=[
+            dict(field="Before", values=["Cloud Tee", "Size missing"]),
+            dict(field="Order", values=["Cloud Tee", "medium"]),
+            dict(field="After", values=["Cloud Tee", "medium"])]))
         parts = [account, story["topic"], 1, scene["semantic_review"], item]
         digest = hashlib.sha256(json.dumps(parts, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
         saved = dict(demonstrations=[dict(example=item, digest=digest)])
@@ -141,3 +144,44 @@ class ExhibitPairTests(TestCase):
             self.assertEqual(saved["demonstrations"][0]["digest"], digest)
             video._attach_examples(None, account, story, dict(demonstrations=updated))
             review.assert_called_once()
+
+
+class MatrixContract(TestCase):
+    def test_explicit_cells_project_only_to_exact_signed_pairs(self):
+        from copy import deepcopy
+        scene = dict(narration="Check the order for size.", component=dict(items=["A", "B"]))
+        for kind in ("grid", "diff"):
+            raw = dict(kind=kind, columns=["Source", "Item", "Value"], focus=1, rows=[
+                dict(field="Draft fixed", values=["Size", "medium"]),
+                dict(field="Earlier", values=["Size", "Missing"])])
+            panel = ex._worksheet(raw)
+            ex.validate_example(panel, "tiktok", scene)
+            self.assertEqual(ex._review_literals(panel), ["Draft fixed Size: medium", "Earlier Size: Missing"])
+            for key in ("columns", "rows"):
+                corrupt = deepcopy(panel)
+                if key == "columns":
+                    corrupt["matrix"][key][1] = "Other"
+                else:
+                    corrupt["matrix"][key][0]["values"][1] = "large"
+                with self.assertRaises(ValueError):
+                    ex.validate_example(corrupt, "tiktok", scene)
+            with self.assertRaisesRegex(ValueError, "example_shape"):
+                ex._worksheet(dict(raw, rows=panel["rows"]))
+
+    def test_contrast_and_rejection_before_review(self):
+        scene = dict(headline="Read the order", narration="Check the size.", component=dict(items=["A", "B"]))
+        raw = dict(kind="contrast", columns=["Field", "Order", "Draft"], focus=2, rows=[
+            dict(field="Name", values=["Cloud Tee", "Cloud Tee"]),
+            dict(field="Size", values=["medium", "Missing"])])
+        panel = ex._worksheet(raw)
+        ex.validate_example(panel, "tiktok", scene)
+        self.assertEqual(ex._review_literals(panel), ["Order Size: medium", "Draft Size: Missing"])
+        raw["rows"][0]["values"][1] = "Different"
+        with self.assertRaisesRegex(ValueError, "wrong_meaning"):
+            ex._worksheet(raw)
+        with patch.object(ex, "StudioLLMClient") as model:
+            with self.assertRaisesRegex(ValueError, "example_shape"):
+                ex.examples(None, "tiktok", dict(retention=dict(archetype="comparison", hook="pain"), scenes=[scene]),
+                            proposed_rows=[dict(kind="contrast", rows=panel["rows"], focus=2)],
+                            require_matrix=True)
+            model.return_value.complete.assert_not_called()

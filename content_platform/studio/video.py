@@ -262,9 +262,9 @@ def _attach_examples(config, platform, story, saved, *, proposed_rows=None):
     if proposed_rows is not None:
         if previous is not None:
             raise ValueError("demonstration_changed")
-        examples = exposition.examples(config, platform, story, proposed_rows=proposed_rows)
+        examples = exposition.examples(config, platform, story, proposed_rows=proposed_rows, require_matrix=True)
     elif previous is None:
-        examples = exposition.examples(config, platform, story)
+        examples = exposition.examples(config, platform, story, require_matrix=True)
     else:
         examples = [row["example"] for row in previous]
     if not isinstance(examples, list) or len(examples) != len(scenes):
@@ -272,7 +272,6 @@ def _attach_examples(config, platform, story, saved, *, proposed_rows=None):
     records = []
     legacy = False
     for scene, example in zip(scenes, examples, strict=True):
-        exposition.validate_example(example, platform, scene)
         signed = [platform, story["topic"], scene["scene"], scene["semantic_review"], example]
         def record(parts):
             stamp = hashlib.sha256(json.dumps(parts, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
@@ -283,12 +282,15 @@ def _attach_examples(config, platform, story, saved, *, proposed_rows=None):
             if previous[len(records)] != record(signed):
                 raise ValueError("demonstration_changed")
             legacy = True
+        exposition.validate_example(example, platform, scene)
         records.append(current)
     # Old seals prove the contents, not the kind of evidence that was cited.
     # Recheck the exact saved data only after every scene binding was verified.
     if legacy and exposition.examples(config, platform, story, proposed_rows=examples) != examples:
         raise ValueError("demonstration_changed")
     for scene, example in zip(scenes, examples, strict=True):
+        if example["kind"] in exposition.MATRIX_KINDS and "matrix" not in example:
+            raise ValueError("explicit_table_required")
         scene["board"]["example"] = dict(example, empty_rows=exposition.blank_rows(example["rows"]))
     story["director_digest"] = director._digest(story, platform)
     director.validate(story, platform)

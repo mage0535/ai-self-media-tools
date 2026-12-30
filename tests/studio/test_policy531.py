@@ -116,7 +116,8 @@ class DemoIntegrityTests(TestCase):
         story = dict(topic="报销核对", scenes=[dict(scene=1, headline="逐笔核对",
                      narration="核对报销总额。", component=dict(items=["原表", "汇总表"]),
                      semantic_review={"reviewed_sha256": "example"}, board={})])
-        item = dict(kind="grid", rows=[["车票", "12"], ["文具", "8"]], focus=1)
+        item = exposition._worksheet(dict(kind="grid", columns=["来源", "核验项", "值"], focus=1, rows=[
+            dict(field="票据甲", values=["车票", "12"]), dict(field="票据乙", values=["文具", "8"])]))
         with patch.object(exposition, "examples", return_value=[item]) as make, \
                 patch.object(director, "_digest", return_value="digest"), patch.object(director, "validate"):
             result = video._attach_examples(None, "douyin_ai", story, None)
@@ -129,7 +130,7 @@ class DemoIntegrityTests(TestCase):
             with self.assertRaisesRegex(ValueError, "incomplete_demonstrations"):
                 video._attach_examples(None, "douyin_ai", story, dict(demonstrations=[]))
             with self.assertRaisesRegex(ValueError, "missing_example"):
-                exposition.validate_example(dict(item, rows=[["报销", "核对"], ["比对", "确认"]]),
+                exposition.validate_example(dict(kind="grid", focus=1, rows=[["报销", "核对"], ["比对", "确认"]]),
                                             "douyin_ai", story["scenes"][0])
 
 

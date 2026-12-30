@@ -485,20 +485,31 @@ function exampleState(s,t) {
     focus:spokenRow(rows,s,t),read,h:354/rows.length};
 }
 
-// The reviewed contract has one shared subject followed by two independent
-// source/value pairs. Split only known field suffixes, never the values.
-function contrastMatrix([[subject,shared],[a,x],[b,y]],english) {
-  const label=english?"Field":"核验字段";
-  const field=english
-    ? /^(.+?)\s+(due date|due|deadline|size|name|date|price|amount|time|location|quantity|status|cost|total)$/iu
-    : /^(.+?)(截止日期|截止日|尺码|名称|日期|价格|金额|时间|地点|楼层|数量|状态|总计)$/u;
-  const left=a.match(field),right=b.match(field);
-  const canonical=v=>v.toLowerCase().replace(/^due( date)?$/u,"deadline");
-  const split=left && right && canonical(left[2])===canonical(right[2]) &&
-    left[1].trim().toLowerCase()!==right[1].trim().toLowerCase();
-  const key=split?canonical(left[2]):english?"Value":"值";
-  return [[label,split?left[1]:a,split?right[1]:b],
-    [subject,shared,shared],[key[0].toUpperCase()+key.slice(1),x,y]];
+// The approved matrix is the sole visual source. Citation keys never determine layout.
+function displayMatrix(matrix) {
+  const {columns,rows}=matrix||{};
+  if(!Array.isArray(columns)||columns.length!==3||!Array.isArray(rows)||![2,3].includes(rows.length)
+     ||rows.some(r=>!Array.isArray(r?.values)||r.values.length!==2)) throw new Error("invalid_matrix");
+  const cells=[columns,...rows.map(({field,values})=>[field,...values])];
+  if(cells.flat().some(v=>typeof v!=="string"||!v.trim())) throw new Error("invalid_matrix");
+  return cells;
+}
+
+// Use real phrase and word boundaries. Split a single long pause only when there
+// is no boundary. Quantize conservatively for the 12 fps overlay (26 frames).
+function tableBeats(s,cues) {
+  const start=s.start_s??s.speech_start,end=(s.end_s??s.speech_end)-(s.outro_duration_s||0);
+  if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start) throw new Error("invalid_table_clock");
+  const phrases=[s.speech_start,s.speech_end,...(s.beats||[]).map(b=>b.at),...cues.map(c=>c.start)];
+  const words=cues.flatMap(c=>(c.tokens||[]).map(w=>w.start));
+  const cuts=[start];
+  while(end-cuts.at(-1)>26/12) {
+    const at=cuts.at(-1), target=at+(end-at)/Math.ceil((end-at)/(26/12));
+    const pick=times=>times.filter(t=>t>=at+.65 && t<=at+26/12 && t<end-.35)
+      .sort((a,b)=>Math.abs(a-target)-Math.abs(b-target))[0];
+    cuts.push(pick(phrases)??pick(words)??target);
+  }
+  return [...cuts,end];
 }
 
 // Caption starts are absolute. The diagram above has its own timeline and row count.
@@ -544,79 +555,38 @@ function contrastFocus(matrix,s,t,cues) {
   return (marks.findLast(([at])=>at<=t)??marks[0])[1];
 }
 
-// Derive layout only from the signed label. Never infer a missing operand from the result.
-function evidenceFields(label) {
-  const explicit=label.match(/^([^·]+)·([^·]+)$/u);
-  if(explicit) return explicit.slice(1);
-  const cn=label.match(/^(旧版|新版|原定|改期|原文|输入|输出|改前|改后)(.+)$/u);
-  const en=label.match(/^((?:original|draft|order|summary|notes|before|after|input|output)(?:\s+[a-z0-9])?)\s+(.+)$/iu);
-  return (cn||en)?.slice(1)??[label];
-}
-
 function Example({s,t,theme,english,cues=[]}) {
   const [ink,accent,lime]=theme;
   const {kind,rows,focus,h,read,progress,quote}=exampleState(s,t);
-  if(kind==="contrast") {
-    const matrix=contrastMatrix(rows,english);
-    const active=contrastFocus(matrix,s,t,cues);
-    const widths=[210,305,305];
-    return <div data-contrast="matrix" data-active-row={active} style={{width:864,height:454,
-      boxSizing:"border-box",background:ink,borderRadius:28,padding:16,fontVariantNumeric:"tabular-nums"}}>
-      {matrix.map((row,r)=><div key={r} style={{display:"flex",gap:6,height:r?148:96,marginBottom:6}}>
-        {row.map((text,c)=>{
-          const lit=r===active+1;
-          return <div key={c} data-cell={r+"-"+c} style={{width:widths[c],borderRadius:12,
-            display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",textAlign:"center",
-            color:r?ink:"white",background:!r?"#ffffff1c":lit?lime:c?"white":"#e5eaf1",
-            boxShadow:lit&&!c?"inset 9px 0 "+accent:"none"}}>
-            {!r&&!c&&<span style={{fontSize:24,fontWeight:900,color:lime}}>{english?"Example":"示例"}</span>}
-            <Copy cell text={text} width={widths[c]-28} size={!r?35:c?49:36} english={english}/>
-          </div>;
-        })}
-      </div>)}
-      <div style={{marginTop:12,height:9,background:"#ffffff42"}}>
-        <div style={{height:"100%",background:lime,width:progress*100+"%"}}/>
-      </div>
-    </div>;
-  }
   const showQuote=quote && fitted(quote,32,598)>=25;
-  if(kind==="grid" || kind==="diff") {
-    const widths=[232,276,310],rowHeight=318/rows.length;
-    const titles=english?["Source","Item / field","Value / state"]:["来源","核验项","数值或状态"];
-    const merged=rows.every(([key])=>evidenceFields(key).length===1);
-    return <div data-evidence={kind} data-active-row={focus} style={{width:864,height:454,
-      boxSizing:"border-box",padding:"0 16px",borderRadius:24,background:ink,fontVariantNumeric:"tabular-nums"}}>
-      <div style={{height:58,display:"flex",gap:15,alignItems:"center",paddingLeft:10,color:lime}}>
+  if(["contrast","grid","diff"].includes(kind)) {
+    const matrix=displayMatrix(s.board.example.matrix);
+    const active=kind==="contrast"?contrastFocus(matrix,s,t,cues):focus;
+    const cuts=tableBeats(s,cues), i=Math.max(0,cuts.slice(0,-1).findLastIndex(at=>at<=t));
+    const fraction=clamp((t-cuts[i])/(cuts[i+1]-cuts[i]));
+    const col=i%2?2:1;
+    const widths=kind==="contrast"?[210,305,305]:[256,260,304];
+    const height=322/(matrix.length-1);
+    return <div data-evidence={kind} data-active-row={active} data-active-column={col}
+      style={{width:864,height:454,boxSizing:"border-box",padding:"0 16px",borderRadius:24,
+        background:ink,fontVariantNumeric:"tabular-nums"}}>
+      <div style={{height:53,display:"flex",gap:15,alignItems:"center",paddingLeft:10,color:lime}}>
         <span style={{fontSize:30,fontWeight:900}}>{english?"Example":"演示示例"}</span>
         {showQuote&&<Line text={quote} size={31} width={640} style={{color:"white"}}/>}
       </div>
-      <div style={{display:"flex",gap:7,height:48,alignItems:"center",color:"white"}}>
-        {titles.map((title,c)=>merged && c===1?null:
-          <div key={c} data-cell={"0-"+c} style={{width:merged&&!c?515:widths[c],height:48,display:"grid",placeItems:"center"}}>
-            <Copy cell text={merged&&!c?(english?"Source / field":"来源或字段"):title}
-              size={30} width={(merged&&!c?515:widths[c])-14} english={english}/>
-          </div>)}
-      </div>
-      {rows.map(([key,value],r)=>{
-        const parts=evidenceFields(key);
-        const chosen=r===focus;
-        return <div key={r} data-record={r} data-key={key} data-value={value}
-          style={{display:"flex",height:rowHeight,gap:7,alignItems:"center",color:ink}}>
-          {[parts[0],parts[1],value].map((text,c)=>{
-            if(text===undefined) return null;
-            const width=!c&&parts.length===1?515:widths[c];
-            return <div key={c} data-cell={(r+1)+"-"+c} style={{width,height:rowHeight-6,
-              display:"flex",alignItems:"center",justifyContent:"center",textAlign:"center",borderRadius:9,
-              background:chosen?lime:c===2?"white":"#e5eaf1",boxShadow:chosen?"inset 0 -5px "+accent:"none"}}>
-              {text?<Copy cell text={text} size={rows.length===2?48:39} width={width-18} english={english}/>:
-                <div style={{width:260,height:55,border:"3px dashed "+ink,borderRadius:6}}/>}
-            </div>;
-          })}
-        </div>;
-      })}
-      <div style={{height:9,marginTop:5,background:"#ffffff42"}}>
-        <div style={{height:"100%",width:100*progress+"%",background:lime}}/>
-      </div>
+      {matrix.map((row,r)=><div key={r} style={{display:"flex",gap:6,height:r?height:63}}>
+        {row.map((text,c)=>{
+          const lit=r===active+1, pointed=c===col;
+          const fill="linear-gradient(90deg,"+lime+" "+(fraction*100)+"%,#fff4bf "+(fraction*100+4)+"%)";
+          return <div key={c} data-cell={r+"-"+c} style={{width:widths[c],height:r?height-6:58,borderRadius:10,
+            display:"flex",alignItems:"center",justifyContent:"center",textAlign:"center",
+            color:r||pointed?ink:"white",background:!r?(pointed?lime:"#ffffff1c"):
+              lit?(pointed?fill:lime):pointed?"#c9e4fa":c?"white":"#e5eaf1",
+            boxShadow:lit&&pointed?"inset 0 -8px "+accent:"none"}}>
+            <Copy cell text={text} width={widths[c]-18} size={!r?30:matrix.length===3?42:37} english={english}/>
+          </div>;
+        })}
+      </div>)}
     </div>;
   }
   const list=kind==="list", flow=kind==="flow", device=kind==="device";

@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from content_platform.studio import cinema_script, director, operations, production, video
+from content_platform.studio import exposition, cinema_script, director, operations, production, video
 from content_platform.studio.config import load_studio_config
 from content_platform.studio.ledger import StudioLedger
 from content_platform.studio.llm import LLMResponse
@@ -33,7 +33,10 @@ def reviewed_examples(platform):
     """Reach real downstream gates without treating a legacy preview as production."""
     from tests.studio.test_semantic531 import draft
     script = draft(platform) if platform == "douyin_pet" else example(platform)
-    panels = [dict(kind="grid", rows=[["Box", str(i + 1)], ["Bag", "A"]], focus=0) for i in range(5)]
+    headers = ["Source", "Item", "Value"] if platform == "youtube_shorts" else ["来源", "核验项", "值"]
+    panels = [exposition._worksheet(dict(kind="grid", columns=headers, focus=0, rows=[
+        dict(field="Box", values=["Code", str(i+1)]), dict(field="Bag", values=["Code", "A"])]))
+        for i in range(5)]
     with (patch.object(cinema_script, "StudioLLMClient") as model,
           patch("content_platform.studio.exposition.examples", return_value=panels),
           patch("content_platform.studio.visual_sync.ground_action")):
@@ -129,7 +132,8 @@ class NarrationTests(TestCase):
                 patch.object(operations, "_preflight", return_value=""), \
                 patch.object(cinema_script, "StudioLLMClient") as model, \
                 patch("content_platform.studio.exposition.examples", return_value=[
-                    dict(kind="grid", rows=[["番茄库存", f"{i+1}个"], ["剩余黄瓜", "半根"]], focus=0) for i in range(5)]), \
+                    exposition._worksheet(dict(kind="grid", columns=["来源", "核验项", "值"], rows=[
+                        dict(field="番茄", values=["库存", f"{i+1}个"]), dict(field="黄瓜", values=["剩余", "半根"])], focus=0)) for i in range(5)]), \
                 patch.object(video, "synthesize_tts_segments", side_effect=[speech(14), speech(16)]) as synth, \
                 patch.object(production, "batch_session") as wake:
             model.return_value.complete.side_effect = [response(example("kuaishou")), review()]
