@@ -163,6 +163,17 @@ rclone version
 剪映工程含无烧录口播字幕的动态视频、独立人声、配乐、音效及可编辑字幕。
 `draft_roundtrip` 表示按工程时间线重编码并比对关键帧。原生客户端导出需另行验证。
 
+### 实验性自适应模板与程序化包装（默认关闭）
+
+在既有 11 账号 Studio 稳定链路之外，仓内新增了**显式开启（`adaptive_routing=True` / `adaptive_blocks`）**的自适应程序化包装层，默认不影响现有生产成片与 7 天核心指纹去重：
+
+- **11 类平等开放范例（8 短视频 + 3 图文/长文）**：在 `config/video_effect_modules.json`（`video_effect_modules_v2`）注册，支持软特征打分、最久未用（LRU）防撞车轮换、按平台隔离的有界表现权重（需 `n >= 5` 样本）与 100% 免费商用中文字体白名单。
+- **三平台安全区与克制优先积木**：抖音、小红书、视频号安全区统一由 JSON 单源定义（无几何数据的平台直接拒收）；Remotion 新增 6 个可选叠加积木（CTA 条底边位于 63%，避让两行字幕与字幕带）及 `cinema_render.render(..., adaptive_blocks=...)` 透传。
+- **程序化图文与同源账本一鱼多吃**：`content_platform/adaptive_packaging.py` 提供小红书 3:4 HTML/CSS 轮播（4 套皮肤、每页文本高度溢出估算校验）、4 种构图的白板信息图 SVG、公众号 PREP 长文 Markdown，以及基于同一份有来源 `claim_ledger` 的多形态衍生与复审。
+- **钩子元框架与表现聚合**：`config/hooks_library.json` 版本化承载 `Hook-Retain-Reward` 与 5 类心理钩子；`performance_aggregate.py` 新增 `by_creative_key`（统一处理 `0–100` / `0–1` 完播率）。
+
+详见 [自适应模板与程序化包装架构](docs/ADAPTIVE_TEMPLATE_CONTENT_PLAN.md) 与 [English guide](docs/ADAPTIVE_TEMPLATE_CONTENT_PLAN.en.md)。
+
 ## 接入与开发
 
 `content-studio mcp-stdio` 提供本地 MCP 入口。`initialize` 返回引擎版本 5.3.1，

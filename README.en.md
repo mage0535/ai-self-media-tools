@@ -175,6 +175,17 @@ The editable Jianying project includes a moving picture track without burned-in 
 separate voice, music and effects tracks, and editable subtitles.
 `draft_roundtrip` checks a timeline re-encode against keyframes. Native editor export requires a separate test.
 
+### Experimental adaptive templates & programmatic packaging (opt-in)
+
+Alongside the default 11-account Studio workflow, the repository now includes an **opt-in, experimental** adaptive packaging layer (`adaptive_routing=True` / `adaptive_blocks`) that leaves existing production renders and the 7-day core fingerprint dedup gate unchanged by default:
+
+- **11 equal open exemplars (8 short-video + 3 article/card):** Registered in `config/video_effect_modules.json` (`video_effect_modules_v2`) with soft feature scoring, least-recently-used (LRU) rotation, per-platform bounded feedback weights (requiring `n >= 5` samples), and a 100% commercial-safe CJK font whitelist.
+- **Platform safe zones & restraint-first Remotion blocks:** Douyin, Xiaohongshu, and WeChat Channels safe zones are defined in a single JSON source (platforms without safe-zone geometry fail explicitly); `remotion_studio/index.jsx` adds 6 opt-in overlay blocks (with the CTA bar positioned at 63% bottom edge to clear two-line captions and caption strips), wired via optional `adaptive_blocks` in `cinema_render.render(...)`.
+- **Programmatic cards & single-source `claim_ledger` derivation:** `content_platform/adaptive_packaging.py` provides 3:4 Xiaohongshu HTML/CSS carousels (4 skins, per-page estimated text-height overflow checks), 4 distinct whiteboard SVG layouts, WeChat PREP long-form Markdown, and single-source sourced-claim auditing across both articles and carousels.
+- **Versioned hooks & creative feedback:** `config/hooks_library.json` tracks the `Hook-Retain-Reward` framework and 5 psychological hooks; `performance_aggregate.py` adds `by_creative_key` aggregation normalizing both `0–100` and `0–1` completion rates.
+
+See the [Adaptive Template Architecture guide](docs/ADAPTIVE_TEMPLATE_CONTENT_PLAN.en.md) ([中文版](docs/ADAPTIVE_TEMPLATE_CONTENT_PLAN.md)).
+
 ## Connect an agent
 
 `content-studio mcp-stdio` starts the local MCP server. `initialize` reports engine version 5.3.1.

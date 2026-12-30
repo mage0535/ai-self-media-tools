@@ -2,7 +2,7 @@
 
 [中文首页](../README.md) · [English home](../README.en.md) · [Changelog](../CHANGELOG.md)
 
-**公开发行版 / Public release 1.1.0 · Studio engine 5.3.1**
+**公开发行版 / Public release 1.1.1 · Studio engine 5.3.1**
 
 ## 快速上手 · Start here
 
