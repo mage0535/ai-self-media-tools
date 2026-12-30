@@ -60,6 +60,7 @@ savings from incomplete windows, shared reuse or missing receipts. Check the pro
 Record lookups, concrete rework and invitations for viewer feedback are evaluated in context. Multipliers, health, earnings and personal measurement claims still require evidence.
 All exhibits require an exact source or field paired with its value. Preserve record prefixes, case, times and units. A heading alone, a value alone, a crossed pair or a reviewer veto blocks approval.
 A `contrast` exhibit cites only the two sides below its shared subject. A `diff` identifies the original, revision or reference and an optional correction. Mark absence in the affected field value so the item itself cannot be mistaken for missing. Require a substantive change.
+Verify old seals and independently review the unchanged exhibits before resuming. Only new checkpoints carry the paired citation seal. Existing ledgers stay intact.
 The final audit records frame order, a request digest and temperature evidence. Omit temperature for undeclared routes and keep missing reports null.
 
 Freeze the candidate and weekly strategy. Test three topics on each of seven video accounts and

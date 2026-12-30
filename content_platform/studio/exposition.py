@@ -432,6 +432,11 @@ def _contrast_value(value):
     return " ".join(re.sub(r"^[A-Z]: +", "", value).casefold().split())
 
 
+_FIELD_ABSENCE = re.compile(
+    r"\b(?:missing|not (?:stated|given|provided|specified|listed)|absent)\b|"
+    r"缺失|未注明|未填写|未填|未提供|未说明|未标明|未列出", re.I)
+
+
 def _comparison_valid(rows, kind):
     # A contrast opens with the shared subject. A diff starts with the original
     # and its revision (or reference), followed by an optional result.
@@ -439,14 +444,13 @@ def _comparison_valid(rows, kind):
         return False
     for key, _ in rows:
         # "Draft: Missing | Cloud Tee" makes the product look absent.
-        if any(_lex(part) in _ABSENCES for part in re.split(r"[:：]", key)) or re.search(
-                r"\bmissing\b|缺失", key, re.I):
+        if _FIELD_ABSENCE.search(key):
             return False
     sides = rows[1:] if kind == "contrast" else rows[:2]
     values = [_contrast_value(v) for _, v in sides]
     if values[0] == values[1] or any(_lex(v) in _PLACEHOLDERS for v in values):
         return False
-    return any(_lex(v) not in _STATUSES for v in values)
+    return any(_lex(v) not in _STATUSES and not _FIELD_ABSENCE.search(v) for v in values)
 
 
 def _review_literals(item):

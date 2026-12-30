@@ -270,15 +270,26 @@ def _attach_examples(config, platform, story, saved, *, proposed_rows=None):
     if not isinstance(examples, list) or len(examples) != len(scenes):
         raise ValueError("incomplete_demonstrations")
     records = []
+    legacy = False
     for scene, example in zip(scenes, examples, strict=True):
         exposition.validate_example(example, platform, scene)
         signed = [platform, story["topic"], scene["scene"], scene["semantic_review"], example]
-        stamp = hashlib.sha256(json.dumps(signed, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-        record = dict(example=example, digest=stamp)
-        if previous is not None and previous[len(records)] != record:
-            raise ValueError("demonstration_changed")
+        def record(parts):
+            stamp = hashlib.sha256(json.dumps(parts, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+            return dict(example=example, digest=stamp)
+
+        current = record([*signed, "paired-citation-v1"])
+        if previous is not None and previous[len(records)] != current:
+            if previous[len(records)] != record(signed):
+                raise ValueError("demonstration_changed")
+            legacy = True
+        records.append(current)
+    # Old seals prove the contents, not the kind of evidence that was cited.
+    # Recheck the exact saved data only after every scene binding was verified.
+    if legacy and exposition.examples(config, platform, story, proposed_rows=examples) != examples:
+        raise ValueError("demonstration_changed")
+    for scene, example in zip(scenes, examples, strict=True):
         scene["board"]["example"] = dict(example, empty_rows=exposition.blank_rows(example["rows"]))
-        records.append(record)
     story["director_digest"] = director._digest(story, platform)
     director.validate(story, platform)
     return records

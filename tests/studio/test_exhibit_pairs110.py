@@ -1,4 +1,5 @@
 """Paired evidence for all worksheet formats. No provider calls or saved verdicts."""
+import hashlib
 import json
 from types import SimpleNamespace
 from unittest import TestCase
@@ -55,6 +56,10 @@ class ExhibitPairTests(TestCase):
         for rows in (
             [["Draft: Missing", "Cloud Tee"], ["Order size", "medium"], ["Draft after", "Cloud Tee/medium"]],
             [["Draft missing", "Cloud Tee"], ["Fixed draft", "Cloud Tee/medium"]],
+            [["Draft not stated", "Cloud Tee"], ["Order size", "medium"]],
+            [["草稿未填写", "白衬衫"], ["原单尺码", "中码"]],
+            [["Draft Cloud Tee", "Size missing"], ["Order Cloud Tee", "Not stated"]],
+            [["旧版日期", "截止日未注明"], ["新版日期", "缺失"]],
             [["Missing", "Cloud Tee"], ["Fixed draft", "Cloud Tee/medium"]],
             [["Draft size", "Missing"], ["Order size", "Not stated"], ["Product", "Cloud Tee"]],
             [["Old time", "A: 9:30"], ["New time", "B: 9:30"]],
@@ -80,3 +85,31 @@ class ExhibitPairTests(TestCase):
         for sample in ("Trip A", "A: 9:30", "Trip A: 9:30", "Trip B: 1.50 km", "Trip B: -1.50",
                        "Trip A: -1.50 km", "Trip B: -1.5 km", "Trip B: -1.50 KM"):
             self.assertFalse(ex.cited_cell(sample, rows))
+
+    def test_legacy_cache_checks_all_seals_then_requires_fresh_review(self):
+        from content_platform.studio import director, video
+        account, kind, voice, rows = CASES[0]
+        scene = dict(scene=1, semantic_review="verified", headline="Item", narration=voice,
+                     component=dict(items=["A", "B"]), board={})
+        story = dict(topic="Receipt", scenes=[scene])
+        item = dict(kind=kind, rows=rows, focus=2)
+        parts = [account, story["topic"], 1, scene["semantic_review"], item]
+        digest = hashlib.sha256(json.dumps(parts, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+        saved = dict(demonstrations=[dict(example=item, digest=digest)])
+        with patch.object(ex, "examples") as review, patch.object(director, "_digest", return_value="bound"), \
+                patch.object(director, "validate"):
+            with self.assertRaisesRegex(ValueError, "demonstration_changed"):
+                video._attach_examples(None, account, story, dict(demonstrations=[dict(example=item, digest="bad")]))
+            review.assert_not_called()
+            review.side_effect = ValueError("example_rejected")
+            with self.assertRaisesRegex(ValueError, "example_rejected"):
+                video._attach_examples(None, account, story, saved)
+            self.assertEqual(scene["board"], {})
+            review.reset_mock(side_effect=True)
+            review.return_value = [item]
+            updated = video._attach_examples(None, account, story, saved)
+            review.assert_called_once_with(None, account, story, proposed_rows=[item])
+            self.assertNotEqual(updated[0]["digest"], digest)
+            self.assertEqual(saved["demonstrations"][0]["digest"], digest)
+            video._attach_examples(None, account, story, dict(demonstrations=updated))
+            review.assert_called_once()
