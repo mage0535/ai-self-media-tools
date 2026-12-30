@@ -328,6 +328,8 @@ class WorkedExampleTests(TestCase):
             self.assertTrue(work[0]["script"][0]["needs_figures"])
             self.assertEqual([w["index"] for w in work[1]["exhibits"]], [1])
             self.assertEqual(work[2]["corrections"][0]["reason"], "repeated_label")
+            self.assertEqual(work[2]["corrections"][0]["conflicts"], [
+                dict(source="cell_label", row=i, column=0, forbidden_index=i + 1) for i in range(2)])
             self.assertIn("空行未标红", work[2]["corrections"][0]["forbidden_cells"])
             self.assertIn("Keep the exact search phrase", work[2]["corrections"][0]["fix"])
             self.assertEqual(work[0]["script"][0]["quoted_labels"], ["空行未标红"])
@@ -356,6 +358,42 @@ class WorkedExampleTests(TestCase):
         for claim in ("销量翻了一番", "收入翻三倍", "合计翻倍", "节省近30元"):
             self.assertTrue(exposition.unsupported_label(claim, "shipinhao", []))
 
+    def test_count_mismatch_discards_partial_response_and_uses_only_remaining_attempt(self):
+        fixed = dict(kind="timeline", rows=[["车费", "周三"], ["餐费", "未填"]], focus=1)
+        partial = reply(dict(examples=[dict(unknown="discarded")]))
+        full = reply(dict(examples=[self.sample, fixed]))
+        with patch.object(exposition, "StudioLLMClient") as model:
+            calls = model.return_value.complete
+            calls.side_effect = [partial, full, audit(0, 1, samples=["30元", "周三"])]
+            self.assertEqual(exposition.examples(None, "douyin_ai", self.story), [self.sample, fixed])
+            payload = json.loads(calls.call_args_list[1].kwargs["user_prompt"])
+            self.assertEqual(payload["count_error"]["actual"], 1)
+            self.assertEqual(payload["expected_count"], 2)
+            self.assertEqual(payload["requested_indices"], [0, 1])
+            self.assertNotIn("discarded", str(payload))
+            calls.reset_mock()
+            calls.side_effect = [partial, reply(dict(examples=None))]
+            with self.assertRaisesRegex(ValueError, "example_count:expected=2:actual=not_list"):
+                exposition.examples(None, "douyin_ai", self.story)
+            self.assertEqual(calls.call_count, 2)
+
+    def test_duplicate_panels_repair_by_scene_then_require_independent_approval(self):
+        repeated = reply(dict(examples=[self.sample, self.sample]))
+        fixed = dict(kind="timeline", rows=[["车费", "周三"], ["餐费", "未填"]], focus=1)
+        with patch.object(exposition, "StudioLLMClient") as model:
+            calls = model.return_value.complete
+            calls.side_effect = [repeated, audit(0, samples=["30元"]), reply(dict(examples=[fixed])),
+                                 audit(1, issues={1: "repeated_label"})]
+            with self.assertRaisesRegex(ValueError, "^example_rejected:1:repeated_label;source:1=review$"):
+                exposition.examples(None, "douyin_ai", self.story)
+            payload = json.loads(calls.call_args_list[2].kwargs["user_prompt"])
+            self.assertEqual(payload["case_lines"], [s["narration"] for s in self.story["scenes"]])
+            self.assertEqual(payload["approved_values"], [dict(scene=0, values=["18元", "12元", "30元"])])
+            repair = payload["corrections"][0]
+            self.assertEqual(repair["conflicts"], [dict(source="same_panel", scene=0, offset=-1)])
+            self.assertIsNone(repair["rejected"])
+            self.assertEqual(calls.call_count, 4)
+
     def test_repaired_example_cannot_replay_approved_first_panel(self):
         bad = dict(kind="grid", rows=[["第3行", "空行"], ["合计", "少算"]], focus=0)
         initial = reply(dict(examples=[self.sample, bad]))
@@ -363,7 +401,7 @@ class WorkedExampleTests(TestCase):
         with patch.object(exposition, "StudioLLMClient") as model:
             calls = model.return_value.complete
             calls.side_effect = [initial, verdict, reply(dict(examples=[self.sample]))]
-            with self.assertRaisesRegex(ValueError, "example_rejected:1:repeated_label"):
+            with self.assertRaisesRegex(ValueError, "example_rejected:1:repeated_label;source:1=same_panel"):
                 exposition.examples(None, "douyin_ai", self.story)
             correction = json.loads(calls.call_args.kwargs["user_prompt"])["corrections"][0]
             self.assertEqual(correction["reason"], "wrong_math")

@@ -250,7 +250,11 @@ _EXAMPLE_HELP = {
     "example_shape": "Use kind, first and second pairs, third pair or null, focus (zero-based integer).",
     "repeated_label": "Keep the exact search phrase, names, numbers, times and results from speech. "
                       "Change only the presentation. Show each value with its actual role or source, such as "
-                      "query vs matched text. Never replace the query with a new one.",
+                      "query vs matched text. Never replace the query with a new one. "
+                      "Conflict positions are zero-based. For cell_label, forbidden_index points into forbidden_cells. "
+                      "For same_pair show a record and its distinct value. For same_row, same_panel or review, "
+                      "show this step's distinct input, observation or result grounded in case_lines. "
+                      "Never swap rows, add arbitrary prefixes or invent identifiers to evade a conflict.",
     "unverified_fact": "Remove percentages, implied measurements, policies, medical, financial and device claims.",
     "missing_example": "Show a specific small worked case, e.g. one actual input row and its matching sample output.",
     "wrong_math": "Recalculate each operation. Use actual numeric cells, not words like higher or lower. "
@@ -317,6 +321,31 @@ def _worksheet(raw):
     return dict(kind=kind, rows=rows, focus=raw["focus"])
 
 
+class _RepeatedLabel(ValueError):
+    """Only locally assigned codes and zero-based positions can enter diagnostics."""
+
+    def __init__(self, conflicts):
+        super().__init__("repeated_label")
+        self.conflicts = conflicts
+
+
+def _check_labels(rows, labels):
+    forbidden = [_lex(t) for t in labels]
+    conflicts, seen = [], {}
+    for i, row in enumerate(rows):
+        pair = tuple(map(_lex, row))
+        for j, cell in enumerate(pair):
+            if cell in forbidden:
+                conflicts.append(dict(source="cell_label", row=i, column=j, forbidden_index=forbidden.index(cell)))
+        if pair[0] == pair[1]:
+            conflicts.append(dict(source="same_pair", row=i))
+        if pair in seen:
+            conflicts.append(dict(source="same_row", row=i, previous_row=seen[pair]))
+        seen.setdefault(pair, i)
+    if conflicts:
+        raise _RepeatedLabel(conflicts)
+
+
 def validate_example(example, platform, scene):
     """An illustrative work surface, never a second copy of the chapter labels."""
     from .playbooks import ENGLISH, check_invitation
@@ -330,7 +359,6 @@ def validate_example(example, platform, scene):
     part = scene.get("component") or scene.get("board")
     if not part or not isinstance(part.get("items"), list) or not scene.get("narration"):
         raise ValueError("missing_component")
-    labels = {_lex(t) for t in [scene.get("headline", ""), *part["items"]]}
     if any(not isinstance(row, list) or len(row) != 2 or
            not all(_valid_text(x, 16 if english else 9, english) and x.strip() == x for x in row) for row in rows):
         raise ValueError("example_cells")
@@ -339,9 +367,7 @@ def validate_example(example, platform, scene):
             type(n) is not int for n in example["empty_rows"])):
         raise ValueError("invalid_empty_rows")
     cells = [cell for row in rows for cell in row]
-    if (any(_lex(x) in labels for x in cells) or any(_lex(a) == _lex(b) for a, b in rows)
-            or len({tuple(map(_lex, row)) for row in rows}) != len(rows)):
-        raise ValueError("repeated_label")
+    _check_labels(rows, [scene.get("headline", ""), *part["items"]])
     text = "\n".join(cells)
     check_invitation(platform, cells)
     if (unsupported_testimony(text) or not EnterprisePIIGate().audit(text).passed
@@ -502,34 +528,56 @@ def examples(config, platform, story):
         "unless the voice explicitly introduces another hypothetical. Show the exact missing or incorrect value "
         "beside the correction. Never use a difference as the reason for a change. Never show an instruction "
         "as if it were a result. Use verify as a cross-check, not a source of new input. "
-        "Previous material may be shown as rows. Always OUTPUT kind, first, second, third, focus."
+        "Previous material may be shown as rows. Always OUTPUT kind, first, second, third, focus. "
+        "Return exactly expected_count examples in requested_indices order. Include each requested scene "
+        "once. Do not merge scenes. On same_panel compare the cited scene's speech and approved_values "
+        "to the current operation. Reuse its actual facts but demonstrate what changes or is tested now."
     )
     order = list(range(len(rows)))
-    ready, faults, rejected = {}, {}, {}
+    ready, faults, rejected, conflicts = {}, {}, {}, {}
+    count_error = None
     for attempt in range(2):
         corrections = [
             dict(index=i, reason=faults[i], rejected=rejected.get(i),
                  fix=_repair_hint(faults[i], rejected.get(i), brief[i]["needs_figures"]),
-                 forbidden_cells=[rows[i]["headline"], *rows[i]["component"]["items"]])
+                 forbidden_cells=brief[i]["forbidden_cells"], conflicts=conflicts.get(i, []))
             for i in order if i in faults]
         # Never supply a ready-made table to the writer during local repair.
         approved = sorted({value for item in ready.values() for _, value in item["rows"]})
-        result = request(prompt, dict(script=[brief[i] for i in order], requested_indices=order,
-                                      corrections=corrections, approved=approved), client=author)
-        proposed = result.get("examples")
+        proposal = dict(script=[brief[i] for i in order], requested_indices=order,
+                        corrections=corrections, approved=approved, expected_count=len(order))
+        if count_error:
+            proposal["count_error"] = count_error
+        if conflicts:
+            proposal["case_lines"] = [b["speech"] for b in brief]
+            proposal["approved_values"] = [dict(scene=i, values=[v for _, v in item["rows"]])
+                                           for i, item in ready.items()]
+        result = request(prompt, proposal, client=author)
+        proposed = result.get("examples") if isinstance(result, dict) else None
         if not isinstance(proposed, list) or len(proposed) != len(order):
-            raise ValueError("example_count")
-        faults, submitted = {}, {}
+            # No safe mapping to scene indices. Discard the entire malformed response.
+            actual = len(proposed) if isinstance(proposed, list) else "not_list"
+            if attempt:
+                raise ValueError(f"example_count:expected={len(order)}:actual={actual}")
+            count_error = dict(actual=actual, expected=len(order), required_indices=order,
+                               fix="Return a complete new examples array for every requested index, in order.")
+            continue
+        faults, submitted, conflicts = {}, {}, {}
         for index, item in zip(order, proposed, strict=True):
             try:
                 item = _worksheet(item)
                 validate_example(item, platform, rows[index])
-                if any(other["rows"] == item["rows"] for other in [*ready.values(), *submitted.values()]):
-                    raise ValueError("repeated_label")
+                for other, panel in {**ready, **submitted}.items():
+                    if panel["rows"] == item["rows"]:
+                        raise _RepeatedLabel([dict(source="same_panel", scene=other, offset=other - index)])
                 if not guard.audit(json.dumps(item, ensure_ascii=False)).passed:
                     raise ValueError("unsafe")
             except ValueError as error:
+                if isinstance(error, _RepeatedLabel):
+                    conflicts[index] = error.conflicts
                 faults[index] = str(error) if str(error) in (*_EXAMPLE_REASONS, "example_cells", "example_shape") else "unsafe"
+                if isinstance(error, _RepeatedLabel) and error.conflicts[0]["source"] == "same_panel":
+                    continue
                 if not attempt and faults[index] in ("example_shape", "example_cells", "repeated_label",
                                                      "missing_example", "wrong_math"):
                     rejected[index] = _repair_data(item, platform, guard)
@@ -554,7 +602,9 @@ def examples(config, platform, story):
                 "Allow clearly illustrative data but require concrete values and correct arithmetic. Reject "
                 "generic labels instead of a working example, repeated panel copy, inconsistent inputs, reversed "
                 "steps, invented product controls, unrelated facts, real-world assertions, confidential data or "
-                "unsafe advice. A table is an abstract teaching aid, not a screenshot. Do not impose style choices.",
+                "unsafe advice. Distinguish necessary reuse of a spoken literal with a distinct, verifiable "
+                "operation or observation from copying the panel or renaming the same result. "
+                "A table is an abstract teaching aid, not a screenshot. Do not impose style choices.",
                 dict(exhibits=[dict(index=i, speech=brief[i]["speech"], labels=rows[i]["component"]["items"],
                                     literals=[c for pair in item["rows"] for c in pair], example=item)
                                for i, item in submitted.items()],
@@ -577,10 +627,15 @@ def examples(config, platform, story):
                     ready[index] = item
                 else:
                     faults[index] = reason
+                    if reason == "repeated_label":
+                        conflicts[index] = [dict(source="review")]
                     # Never forward free-form feedback or an unsafe exhibit.
                     if reason in ("wrong_math", "wrong_meaning", "missing_example", "repeated_label"):
                         rejected[index] = item
         if not faults:
             return [ready[i] for i in range(len(rows))]
         order = sorted(faults)
-    raise ValueError("example_rejected:" + ",".join(f"{i}:{faults[i]}" for i in order))
+    # Keep the original error prefix and all per-scene codes. Never log rejected cells or model text.
+    sources = [f"{i}=" + "+".join(sorted({c["source"] for c in conflicts[i]})) for i in order if i in conflicts]
+    detail = ";source:" + ",".join(sources) if sources else ""
+    raise ValueError("example_rejected:" + ",".join(f"{i}:{faults[i]}" for i in order) + detail)
