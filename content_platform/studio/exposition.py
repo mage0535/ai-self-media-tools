@@ -480,8 +480,11 @@ def validate_example(example, platform, scene):
         if kind != "contrast" and matrix["columns"] != (
                 ["Source", "Item", "Value"] if english else ["来源", "核验项", "值"]):
             raise ValueError("example_shape")
+    key_limit = (33 if english else 19) if "matrix" in example else (16 if english else 9)
+    val_limit = 16 if english else 9
     if any(not isinstance(row, list) or len(row) != 2 or
-           not all(_valid_text(x, 16 if english else 9, english) and x.strip() == x for x in row) for row in rows):
+           not _valid_text(row[0], key_limit, english) or row[0].strip() != row[0] or
+           not _valid_text(row[1], val_limit, english) or row[1].strip() != row[1] for row in rows):
         raise ValueError("example_cells")
     empty = blank_rows(rows)
     if kind in ("contrast", "diff"):

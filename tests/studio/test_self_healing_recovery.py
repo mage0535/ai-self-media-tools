@@ -51,3 +51,23 @@ def test_fallback_reason_allows_local_prewrite_failures(result, expected):
 ])
 def test_fallback_reason_never_retries_unconfirmed_or_written_items(result):
     assert preparation.fallback_reason(result) == ""
+
+
+def test_exposition_matrix_projected_key_allows_two_valid_cells_joined_by_space():
+    from content_platform.studio import exposition
+
+    matrix = {
+        "columns": ["Item", "Find My", "Phone App"],
+        "rows": [
+            {"field": "Device", "values": ["AirPods", "AirPods"]},
+            {"field": "Last Seen", "values": ["Muted", "Plays Tone"]},
+        ],
+    }
+    ex = {"kind": "contrast", "matrix": matrix, "rows": exposition.matrix_pairs("contrast", matrix), "focus": 1}
+    scene = {
+        "headline": "Locate AirPods",
+        "narration": "Find My plays a sound on misplaced AirPods.",
+        "component": {"kind": "compare", "items": ["Open App", "Tap Sound"]},
+    }
+    # Every matrix cell is <= 16 chars; projected key "Phone App Last Seen" is 19 chars and must pass.
+    exposition.validate_example(ex, "youtube_shorts", scene)
