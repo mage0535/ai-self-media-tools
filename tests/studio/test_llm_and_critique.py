@@ -24,6 +24,33 @@ class LLMAndCritiqueTests(unittest.TestCase):
     def tearDown(self) -> None:
         clear_llm_circuit_breakers()
 
+    def test_refused_structured_writer_retries_once_without_replaying_unknown_outcomes(self):
+        from unittest.mock import Mock, patch
+        from urllib.error import HTTPError
+        client = StudioLLMClient.__new__(StudioLLMClient)
+        client.routes = [dict(model="writer"), dict(model="fallback")]
+        client._structured_writer = True
+        def denied(wait="1"):
+            return HTTPError("test", 429, "busy", {"Retry-After": wait}, None)
+        with patch("content_platform.studio.llm.time.sleep") as sleep:
+            client._call_single = Mock(side_effect=[denied(), "ok"])
+            self.assertEqual(client._author_request(client.routes[0]), "ok")
+            self.assertEqual(sleep.call_count, 4)
+            client._call_single = Mock(side_effect=[denied(), denied()])
+            with self.assertRaises(HTTPError):
+                client._author_request(client.routes[0])
+            self.assertEqual(client._call_single.call_count, 2)
+            for index, error in ((1, denied()), (0, denied("60")), (0, TimeoutError())):
+                client._call_single = Mock(side_effect=error)
+                with self.assertRaises(type(error)):
+                    client._author_request(client.routes[index])
+                client._call_single.assert_called_once()
+            with patch("content_platform.studio.control.check", side_effect=RuntimeError("stop")):
+                client._call_single = Mock(side_effect=denied())
+                with self.assertRaisesRegex(RuntimeError, "stop"):
+                    client._author_request(client.routes[0])
+                client._call_single.assert_called_once()
+
     def test_heartbeat_and_broken_chunks_switch_routes_without_partial_answers(self):
         import time
 

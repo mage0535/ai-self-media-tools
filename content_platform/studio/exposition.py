@@ -229,6 +229,18 @@ _EXAMPLE_KINDS = ("grid", "list", "flow", "device", "timeline", "diff")
 _EXAMPLE_REASONS = ("wrong_math", "wrong_meaning", "repeated_label", "fake_interface",
                     "unverified_fact", "missing_example", "unsafe")
 _FIGURES = re.compile(r"报销|费用|总额|金额|合计|漏算|差值|expense|subtotal|amount|sum of|invoice", re.I)
+def _weekday_change(line):
+    """A literal old/new weekday comparison is evidence, not an omitted sum."""
+    if ("漏算" not in line or not re.search("改期|改到|改为|改成", line)
+            or _FIGURES.search(line.replace("漏算", ""))
+            or re.search(r"\d|[元块角款钱倍折价%％]|(?:多少|几|[一二三四五六七八九十百千万两]+)[次个份笔项张天场]", line)):
+        return None
+    pair = re.search(r"旧版[^。！？；]{0,12}?(周[一二三四五六日天])[^。！？；]{0,12}?新版[^。！？；]{0,12}?(周[一二三四五六日天])", line)
+    if not pair or pair[1] == pair[2] or set(re.findall("周[一二三四五六日天]", line)) != set(pair.groups()):
+        return None
+    return pair.groups()
+
+
 _EXAMPLE_HELP = {
     "example_cells": "Use two short strings per row. Use 1-2 words up to 12 characters, or 2-5 Chinese characters.",
     "example_shape": "Use kind, first and second pairs, third pair or null, focus (zero-based integer).",
@@ -291,7 +303,12 @@ def _worksheet(raw):
     rows = [raw["first"], raw["second"]]
     if raw["third"] is not None:
         rows.append(raw["third"])
-    return dict(kind=raw["kind"], rows=rows, focus=raw["focus"])
+    # Some writers use the diagram role in the worksheet slot. A comparison
+    # is a diff and a branch is a conditional pair. Preserve every cell.
+    kind = raw["kind"]
+    if isinstance(kind, str):
+        kind = {"compare": "diff", "branch": "flow", "io": "flow"}.get(kind, kind)
+    return dict(kind=kind, rows=rows, focus=raw["focus"])
 
 
 def validate_example(example, platform, scene):
@@ -326,7 +343,14 @@ def validate_example(example, platform, scene):
         raise ValueError("unsafe")
     if _FACT.search(text) or _PET_MEDICAL.search(text):
         raise ValueError("unverified_fact")
-    if _FIGURES.search(scene["narration"]) and not re.search(r"\d", text):
+    dates = _weekday_change(scene["narration"])
+    if dates:
+        # Even a row ID containing digits cannot bypass a missing or reversed date pair.
+        for label, date in zip(("旧版", "新版"), dates):
+            matches = [b for a, b in rows if label in a]
+            if len(matches) != 1 or re.findall("周[一二三四五六日天]", matches[0]) != [date]:
+                raise ValueError("wrong_meaning" if matches else "missing_example")
+    elif _FIGURES.search(scene["narration"]) and not re.search(r"\d", text):
         raise ValueError("missing_example")
     _arithmetic(rows)
 
@@ -402,12 +426,16 @@ def examples(config, platform, story):
         return extract_json_object(reply.text) or {}
 
     # Supply display labels only as exclusions. Literal quotes in speech remain binding.
-    brief = [dict(index=i, speech=s["narration"], needs_figures=bool(_FIGURES.search(s["narration"])),
+    brief = [dict(index=i, speech=s["narration"], weekday_change=(dates := _weekday_change(s["narration"])),
+                  needs_figures=not dates and bool(_FIGURES.search(s["narration"])),
                   role=s["component"].get("kind"), verify=s["component"].get("check", ""),
                   forbidden_cells=[s["headline"], *s["component"]["items"]])
              for i, s in enumerate(rows)]
     language = (
-        "Write US English. Aim for 1-2 short words per cell, MAX 16 characters including spaces. "
+        "Write US English. Use a single short word or value per cell when possible. "
+        "Aim for 8-10 characters; MAX 16 characters INCLUDING spaces, prefixes and punctuation. "
+        "Do not copy a long field name in front of each value: put the field in the left cell, actual "
+        "value on the right. On repair, rebuild BOTH cells of overlong rows and recount the lengths. "
         'Sample shape only: {"examples":[{"kind":"diff","first":["Note A","Tuesday"],'
         '"second":["Note B","Friday"],"third":null,"focus":1}]} '
         if platform in ENGLISH else
@@ -437,6 +465,7 @@ def examples(config, platform, story):
         "real products or dates. No simulated product UI. Output JSON with examples ONLY for requested_indices "
         "in order. Each example has exactly kind (grid, list, flow, device, timeline or diff), "
         "first and second (each a pair of short nonempty strings), third (null or ONE final pair), "
+        "do not copy the diagram's role into kind. Give an explicit role to both sides of each comparison. "
         "focus (integer 0 for first row, 1 for second, 2 ONLY if there are three rows). "
         "If more than three results are needed, combine related inputs within a pair or summarize "
         "the relevant difference with valid operands, NEVER add a fourth pair. " + language +
@@ -451,6 +480,7 @@ def examples(config, platform, story):
         "the first, demonstrate a SPECIFIC value from the case such as the actual changed place and item, "
         "never a to-do list. For a negative search, the unmatched phrase cannot occur in a searched record. "
         "Each panel is a self-contained two-column proof. Keep source, operation and outcome distinct. "
+        "For weekday_change use two explicit rows labelled 旧版 and 新版 with the corresponding dates. "
         "For personal details, use anonymous roles or fictional initials throughout; never add identifiers. "
         "In troubleshooting, preserve test order and which variable is held fixed, distinguish what is "
         "observed from a possible cause and keep changing conditions out of a controlled result. "

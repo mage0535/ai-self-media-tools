@@ -436,3 +436,24 @@ class WorkedExampleTests(TestCase):
         for i in (2, 3, 5):
             self.assertFalse(rows[i]["narration"])
             self.assertNotIn("anchor", rows[i])
+
+    def test_weekday_evidence_needs_both_roles_and_does_not_replace_math(self):
+        scene = dict(self.scene, narration="改期没同步会漏算。旧版结果写周三出发，新版结果要改成周四出发。")
+        example = dict(kind="diff", rows=[["旧版结果", "周三出发"], ["新版结果", "周四出发"]], focus=1)
+        exposition.validate_example(example, "bilibili", scene)
+        swapped = dict(example, rows=[["旧版1", "周四出发"], ["新版2", "周三出发"]])
+        with self.assertRaisesRegex(ValueError, "wrong_meaning"):
+            exposition.validate_example(swapped, "bilibili", scene)
+        for claim in ("车费金额", "漏算两次", "少算5元", "报销总额"):
+            with self.assertRaisesRegex(ValueError, "missing_example"):
+                exposition.validate_example(example, "bilibili", dict(scene, narration=scene["narration"] + claim))
+
+    def test_pair_alias_does_not_change_or_truncate_values(self):
+        for role, shape in (("compare", "diff"), ("branch", "flow"), ("io", "flow")):
+            raw = dict(kind=role, first=["Travel", "Transcript: Monday"],
+                       second=["Lunch", "Tuesday"], third=None, focus=0)
+            demo = exposition._worksheet(raw)
+            self.assertEqual(demo["kind"], shape)
+            self.assertEqual(demo["rows"][0], raw["first"])
+            with self.assertRaisesRegex(ValueError, "example_cells"):
+                exposition.validate_example(demo, "youtube_shorts", self.scene)

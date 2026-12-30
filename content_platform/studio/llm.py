@@ -196,6 +196,26 @@ class StudioLLMClient:
         finally:
             _AUTHOR_SLOTS.release()
 
+    def _author_request(self, route, **kwargs):
+        # Only the first-choice structured author can retry a refused request.
+        # Never replay an ambiguous timeout, partial stream or successful generation.
+        try:
+            return self._call_single(route, **kwargs)
+        except urllib.error.HTTPError as exc:
+            if (exc.code != 429 or route is not self.routes[0]
+                    or not getattr(self, "_structured_writer", False)):
+                raise
+            delay = (exc.headers or {}).get("Retry-After", "4").strip()
+            if delay not in {"0", "1", "2", "3", "4", "5"}:
+                raise
+            exc.close()
+        from . import control
+        for _ in range(4 * max(1, int(delay))):
+            control.check()
+            time.sleep(.25)
+        control.check()
+        return self._call_single(route, **kwargs)
+
     def _complete(self, *, system_prompt, user_prompt, expect_json, temperature):
         now = time.monotonic()
         failed: list[str] = []
@@ -206,7 +226,7 @@ class StudioLLMClient:
                     failed.append(f"{route['model']}(circuit_open)")
                     continue
             try:
-                res = self._call_single(route, system_prompt=system_prompt, user_prompt=user_prompt, expect_json=expect_json, temperature=temperature)
+                res = self._author_request(route, system_prompt=system_prompt, user_prompt=user_prompt, expect_json=expect_json, temperature=temperature)
                 if failed:
                     res.fallback_from = ",".join(failed)
                 return res
