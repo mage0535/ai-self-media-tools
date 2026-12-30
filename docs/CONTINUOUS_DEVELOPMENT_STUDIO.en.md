@@ -703,3 +703,9 @@ python3 -m content_platform.cli studio serve
 English covers use the approved opening example. Later repairs and conditional exceptions cannot replace it. The full table stays visible as attention moves once from the baseline to the difference and conclusion. Independent visual vetoes retain failed dimensions and enumerated causes. Missing or malformed causes yield `missing_subcause` or `invalid_subcause`. Never infer the reviewer's intent.
 
 Before model review, verify all five locked edits offline. Measure the encoded subject region at 25% and 72% of each scene (minimum difference 1.2), cuts (minimum 4) and cadence (target at most 2.2 seconds, delivery limit 3.5 seconds). Check duration, loudness, captions, covers, English OCR, three independent outro decodes where applicable and editable timeline re-encoding. Semantic review remains mandatory.
+
+### Demo artwork and spoken focus
+
+All demo covers use the approved opening example. A wordless photograph supplies the subject. Native type supplies the title and values. Inspect the photo for text, glyph clusters and grids before checking the composite for legibility, hierarchy and visual quality. Reuse requires a matching opening-example digest. Existing ledgers and checkpoint policy stay intact.
+
+Match unique cells at speech boundaries across caption pages. Show a shared attribute and a changed attribute in separate rows with both source values. Offline regression includes actual row focus and negative photo fixtures. Motion alone cannot establish semantic agreement.

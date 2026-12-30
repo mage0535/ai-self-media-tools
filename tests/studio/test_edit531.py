@@ -287,6 +287,61 @@ class ScriptAndCoverTests(TestCase):
             self.assertIn("Simplify the physical scene", background.call_args.args[3])
             self.assertNotIn("Adjust the headline", background.call_args.args[3])
 
+    def test_demo_cover_distinct_native_titles_and_evidence(self):
+        with TemporaryDirectory() as tmp:
+            photo = Path(tmp)/"hero.png"
+            Image.new("RGB", (768, 960), "#78695c").save(photo)
+            for platform, title, rows in (
+                ("bilibili", "核对班车", [["旧版", "9点发车"], ["新版", "8点发车"]]),
+                ("douyin_ai", "核对日程", [["计划", "原定九点"], ["变更", "推迟一小时"]]),
+                ("youtube_shorts", "Due Date", [["Task", "Send draft"], ["Notes", "Not stated"],
+                                               ["Summary", "Added: Friday"]])):
+                body = poster._html(platform, photo, title, "Check", 0,
+                                    example=dict(kind="grid", rows=rows, focus=1)).split("</style>")[1]
+                self.assertEqual(body.count("<h1>"), 1)
+                self.assertIn(title, body)
+                self.assertEqual(body.count("<section>"), 1)
+                for pair in rows:
+                    for value in pair:
+                        self.assertIn(value, body)
+
+    def test_background_must_be_clean_before_typesetting(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/"hero.png"
+            grid = Image.new("RGB", (960, 720), "white")
+            draw = ImageDraw.Draw(grid)
+            for x in range(50, 900, 140):
+                draw.line((x, 60, x, 660), fill="black", width=3)
+            for y in range(60, 670, 95):
+                draw.line((50, y, 890, y), fill="black", width=3)
+            grid.save(path)
+            with self.assertRaisesRegex(ValueError, "background_grid"):
+                poster._clean_hero(path)
+            Image.new("RGB", grid.size, "green").save(path)
+            with patch.object(poster.cover_quality, "_run_ocr", return_value={
+                    "available": True, "words": [{"text": "12:55", "confidence": 91}]}):
+                with self.assertRaisesRegex(ValueError, "background_text"):
+                    poster._clean_hero(path)
+            with patch.object(poster.cover_quality, "_run_ocr", return_value={"available": False}):
+                with self.assertRaisesRegex(ValueError, "ocr_unavailable"):
+                    poster._clean_hero(path)
+            with patch.object(poster.cover_quality, "_run_ocr", return_value={"available": True, "words": []}):
+                poster._clean_hero(path)
+
+    def test_unchanged_attribute_cannot_hide_in_a_combined_label(self):
+        scene = dict(narration="会名没变，楼层从一楼改到二楼。", board=dict(items=["核对改动", "再看一次"]))
+        legacy = dict(kind="diff", rows=[["改前", "晨会楼层一楼"], ["改后", "晨会楼层二楼"]], focus=1)
+        with self.assertRaisesRegex(ValueError, "missing_example"):
+            exposition.validate_example(legacy, "shipinhao", scene)
+        table = exposition._worksheet(dict(kind="contrast", columns=["字段", "改前", "改后"], focus=2,
+            rows=[dict(field="会名", values=["晨会", "晨会"]), dict(field="楼层", values=["一楼", "二楼"])]))
+        exposition.validate_example(table, "shipinhao", scene)
+        table["matrix"]["rows"][0]["values"][1] = "晚会"
+        with self.assertRaises(ValueError):
+            exposition.validate_example(table, "shipinhao", scene)
+        self.assertTrue(exposition._shared_comparison("The name is unchanged but the room changed."))
+        self.assertFalse(exposition._shared_comparison("The room changed."))
+
     def test_english_cover_reuses_a_coherent_case_and_never_fills_a_missing_value(self):
         def scene(case):
             return dict(narration="Find the mismatch", headline="Check the list",
@@ -439,6 +494,21 @@ class ExampleSurfaceTests(TestCase):
         self.assertEqual(bad, 2)
         self.assertEqual((cuts[:2], cuts[-1]), ([10, 12], 25))
         self.assertLessEqual(max(b-a for a, b in zip(cuts, cuts[1:])), 2.2)
+
+    def test_search_focus_uses_token_onsets_even_across_subtitle_pages(self):
+        result = self.run_component("""
+          const rows=[["Source","Item","Value"],["Notes A","task","Send the draft"],
+              ["Search","Friday","No match"],["Draft line","due","Not stated"]];
+          const s={speech_start:7.16,speech_end:12.51};
+          const cues=[{tokens:[{word:"Search",start:8.46},{word:"for",start:8.84}]},
+              {tokens:[{word:"Friday,",start:9.02},{word:"draft",start:10.13},{word:"line",start:10.47}]}];
+          const run=()=>[8,8.47,9.1,9.95,10.25,11].map(t=>evidenceFocus(rows,s,t,cues,t<9.8?0:2));
+          const a=run();
+          rows[2]=["Lookup","Monday","Absent"];
+          cues[0].tokens[0].word="Check";cues[1].tokens[0].word="Monday!";
+          console.log(JSON.stringify([a,run()]));
+        """)
+        self.assertEqual(result, [[0,1,1,1,2,2],[0,0,1,1,2,2]])
 
     def test_comparison_advances_once_even_with_repeated_speech(self):
         paths = self.run_component("""

@@ -443,6 +443,15 @@ def _check_inputs(rows, kind):
         raise ValueError("wrong_meaning")
 
 
+def _shared_comparison(speech):
+    """A shared field is evidence in its own right, not part of a change label."""
+    return bool(re.search(r"没(?:有)?变|不变|未变|保持原样|不曾改变|保持一致|仍然?相同|一样.{0,8}(?:但|却)"
+                          r"|\b(?:unchanged|stay(?:s|ed)? the same|remain(?:s|ed)? identical|same \w+ (?:but|with))\b",
+                          speech, re.I) and re.search(
+                              r"改[为成到动]|从.+到|变更|不同|缺[少失]|新增|"
+                              r"\b(?:chang\w+|different|missing|added|from .+ to)\b", speech, re.I))
+
+
 def validate_example(example, platform, scene):
     """An illustrative work surface, never a second copy of the chapter labels."""
     from .playbooks import ENGLISH, check_invitation
@@ -457,6 +466,9 @@ def validate_example(example, platform, scene):
     if not part or not isinstance(part.get("items"), list) or not scene.get("narration"):
         raise ValueError("missing_component")
     matrix = example.get("matrix")
+    if kind in MATRIX_KINDS and _shared_comparison(scene["narration"]):
+        if kind != "contrast" or not matrix:
+            raise ValueError("missing_example")
     explicit = []
     if "matrix" in example:
         if rows != matrix_pairs(kind, matrix):
@@ -625,7 +637,8 @@ def examples(config, platform, story, *, proposed_rows=None, require_matrix=Fals
         return extract_json_object(reply.text) or {}
 
     # Supply display labels only as exclusions. Literal quotes in speech remain binding.
-    brief = [dict(index=i, speech=s["narration"], weekday_change=(dates := _weekday_change(s["narration"])),
+    brief = [dict(index=i, speech=s["narration"], require_shared_row=_shared_comparison(s["narration"]),
+                  weekday_change=(dates := _weekday_change(s["narration"])),
                   needs_figures=not dates and bool(_FIGURES.search(s["narration"])),
                   role=s["component"].get("kind"), verify=s["component"].get("check", ""),
                   quoted_labels=[text for text in s["component"]["items"]
@@ -674,6 +687,9 @@ def examples(config, platform, story, *, proposed_rows=None, require_matrix=Fals
         '["Source","Item","Value"] in English or ["来源","核验项","值"] in Chinese. '
         "For contrast use columns [Field,source A,source B] and two rows: the shared subject field "
         "with the SAME specific value on both sides, then the difference field and two values. "
+        "Whenever speech mentions BOTH unchanged and changed fields (including require_shared_row=true), "
+        "use contrast, never diff/grid. Give the invariant its own named row and repeat its original value "
+        "in both source columns. Put only the change in the other row. "
         "Keep joined source plus space plus field within the cell limit. "
         "do not copy the diagram's role into kind. Give an explicit role to both sides of each comparison. "
         "focus (integer 0 for first row, 1 for second, 2 ONLY if there are three rows). "
@@ -776,6 +792,8 @@ def examples(config, platform, story, *, proposed_rows=None, require_matrix=Fals
                 "For a grid with a comparison, verify each raw input in its own record. Require enough "
                 "displayed values to reproduce the result. Reject filenames alone as missing_example. "
                 "For diff and contrast, verify both sources describe the same subject and field. "
+                "If speech names what stayed the same as well as what changed, require independent "
+                "rows for both, with both source values explicit; otherwise reject as missing_example. "
                 "In diff check the original, the revision or reference and any correction. Identify the "
                 "specific missing field separately from its subject. Reject ambiguous labels, unsupported or "
                 "reversed changes and omissions. Distinguish a missing value from a later addition. "

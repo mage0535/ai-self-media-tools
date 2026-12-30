@@ -596,7 +596,7 @@ def _video_stages(
             stage = "poster"
             cover = root / "cover.png"
             poster = create_poster(config, platform, title, story["subtitle"], topic, cover,
-                                   **({"cover_scenes": scenes} if demo and platform in ("youtube_shorts", "tiktok") else {}),
+                                   **({"cover_scenes": scenes} if demo else {}),
                                    **({"previous": previous_cover} if previous_cover else {}))
             pack.update(poster=poster, cover_path=str(cover))
             if (not poster.get("passed") or not float(poster["score"]) >= 8.5 or not cover.is_file()

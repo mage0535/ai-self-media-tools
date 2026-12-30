@@ -524,6 +524,27 @@ function readingPhase(s,t,cues) {
   return {result:t>=pivot, progress:(i+through)/(cuts.length-1)};
 }
 
+// Bind visible cells to the measured words, including phrases split across two
+// caption pages. A shared name cannot pick a row. Never rewind the reading order.
+function evidenceFocus(matrix,s,t,cues,fallback) {
+  const norm=x=>x.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");
+  const words=cues.flatMap(c=>c.tokens||[]).filter(w=>w.start>=s.speech_start-.001 &&
+    w.start<s.speech_end && typeof w.word==="string").map(w=>({...w,key:norm(w.word)}));
+  const keys=matrix.slice(1).map(row=>row.map(norm));
+  let active=-1;
+  for(let i=0;i<words.length && words[i].start<=t;i++){
+    let phrase="",winner=-1;
+    for(let j=i;j<words.length && j<i+6;j++){
+      phrase+=words[j].key;
+      if(!phrase || /^(a|an|the|of|in|on|to|for|and|from|with|at|or|is|it|not)$/u.test(phrase))continue;
+      const matches=keys.flatMap((row,k)=>row.includes(phrase)?[k]:[]);
+      if(matches.length===1) winner=matches[0];
+    }
+    active=Math.max(active,winner);
+  }
+  return active<0?fallback:active;
+}
+
 function evidenceSummary(s,english) {
   const {kind,matrix}=s.board.example;
   const board=s.board;
@@ -555,7 +576,8 @@ function Example({s,t,theme,english,cues=[]}) {
       displayMatrix(s.board.example.matrix);
     const {result,progress:step}=readingPhase(s,t,cues);
     const last=matrix.length-2;
-    const active=result?(kind==="contrast"||paired?last:s.board.example.focus):0;
+    const target=kind==="contrast"||paired?last:s.board.example.focus;
+    const active=evidenceFocus(matrix,s,t,cues,result?target:0);
     const widths=paired?[408,418]:kind==="contrast"?[210,305,305]:[256,260,304];
     const height=304/(last+1);
     const summary=evidenceSummary(s,english);

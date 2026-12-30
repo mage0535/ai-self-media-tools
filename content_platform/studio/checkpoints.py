@@ -168,7 +168,7 @@ def partial(stage, story, *, demonstrations=None, assets=()):
 
 def cover_key(platform, script, card, recipe, demonstrations):
     from .poster import _MODEL
-    return stage_key("poster-v1", platform, _sha(script.read_bytes()), _sha(card.read_bytes()),
+    return stage_key("poster-native-v2" if demonstrations else "poster-v1", platform, _sha(script.read_bytes()), _sha(card.read_bytes()),
                      recipe, demonstrations, _MODEL, os.environ.get("STUDIO_ART_AUTHORIZATION_REVISION", ""))
 
 
