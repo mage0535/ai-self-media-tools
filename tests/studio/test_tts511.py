@@ -11,6 +11,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from content_platform.studio import control, media, video
+from tests.studio.test_narration501 import reviewed_examples
 from content_platform.studio.config import load_studio_config
 from content_platform.studio.playbooks import ACCOUNT_SEEDS
 
@@ -216,9 +217,8 @@ class SpeechQueueTests(TestCase):
         self.sdk.Communicate = Blocked
         config = load_studio_config(workspace_dir=self.root, env={"STUDIO_GPU_MODE": "auto"})
         with self.assertLogs(media._LOG) as messages, patch.object(video.progress, "emit") as emit, \
-                patch.object(video.production, "batch_session") as wake:
-            pack = video.build_video_pack(config, platform="kuaishou", topic=ACCOUNT_SEEDS["kuaishou"][0],
-                                          use_llm=False)
+                patch.object(video.production, "batch_session") as wake, reviewed_examples("kuaishou"):
+            pack = video.build_video_pack(config, platform="kuaishou", topic=ACCOUNT_SEEDS["kuaishou"][0])
         self.assertFalse(pack["gate_passed"])
         self.assertEqual(pack["error"], "speech_failed")
         issue = pack["tts_issue"]

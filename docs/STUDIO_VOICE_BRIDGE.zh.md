@@ -16,14 +16,17 @@ Studio 按镜头独立合成真实人声。默认用 Edge-TTS，两路并发并�
 - 逐段请求包含 `engine`、`voice_id`、`text`、`rate`、`pitch`、`format=s16le`、`sample_rate=24000`、`channels=1`、`word_boundaries=true`、`cpu_only=true`、`wake_gpu=false`。适配进程要核验音色授权并限制为 CPU。
 - 返回须确认相同的引擎、音色、采样格式，且 `approved` 和 `cpu_only` 均为真，`pcm` 为裸音频，`words` 为按起始秒数递增的 `[[秒, 词], …]`。单次返回限 400 万字节，整条片的本机尝试共用 18 秒。未授权、超时、音频或词边界无效时整条回落到 Edge，防止一条片混用角色声线。
 
-### 可选开口主播
+### 5.3.1 可选开口主播
+
+先检查路线、授权配置与同账号已核验作品。近九条加本条，视频号最多六条，抖音 AI 和 B 站各四条，快手两条。近两条连续出镜时扣分。观点、职场决策和信任风险增加出镜价值，纯步骤、紧急消息和必须看清的图表优先演示。五分起选开头和结尾，三至四分尝试短画中画，两分及以下只做演示。语句没有完整切点、证据组件需要全屏或未获在线准入时放弃出镜。
+
 
 仅无生成动作镜头的知识账号支持。显式启用 `STUDIO_PRESENTER_ENABLED=true` 并提供 `STUDIO_PRESENTER_SOCKET`、已授权的 `STUDIO_PRESENTER_ID`。仅授权本机适配进程可联系数字人服务。适配进程负责身份和音频授权、数字人优先准入、排他锁、释放与断连清退。Studio 不自行申请数字人租约，也不发送唤醒或中断指令。
 
 1. 先发 `op=readiness`，只包含随机 `request_id`、`presenter_id`、`account`、`wake_gpu=false`、`queue=false`。须回显两个编号，确认 `approved=true`、`ready=true`、`busy=false`。首次检查不得持锁。忙碌时不发送音频。
-2. 再发 `op=speak`，沿用上述编号和权限，附 `fps=24`、`format=s16le`、`sample_rate=44100`、`channels=2`、`clips`。两个片段分别对应成片混音前独立人声的开场 3–5 秒和尾段最多 4 秒，各带 `frames`、`pcm` 和裸音频 `sha256`。服务端必须再次检查准入，忙时立即返回，不能排队。
-3. 成功返回须回显两个编号并确认 `approved=true`、`admitted=true`。按序返回两个 `clips`，每个含无声正方形 H.264 `mp4`、`audio_sha256`、`video_sha256`，以及经适配服务实际核验的 `identity_verified`、`lip_sync_verified`、`artifact_free` 和 `sync_offset_ms`。三项必须均为真，音画偏差绝对值不得超过 80 毫秒。Studio 复核摘要、帧数、时长、解码与局部动态。局部动态只能排除静帧，不能替代服务端身份和口型核验。
-4. 整个请求和核验共用 25 秒。仅两段都通过才合成圆形画中画，保留原配音、字幕、内容演示、AI 标识和尾卡。未配置、未授权、繁忙、超时、证据缺失或合成失败则保持纯演示。查看 `presenter.state` 区分实际使用与回落。生产验收仍需授权真人资产、可信本机适配与实际合成样本，离线模拟不代表真人口型已验证。
+2. 再发 `op=speak`，沿用上述编号和权限，附 `fps=24`、`format=s16le`、`sample_rate=44100`、`channels=2`、`clips`。片段来自混音前的独立人声，短画中画为单段 1.2–3 秒，首尾模式为开场 3–5 秒和尾段 1–4 秒，各带 `frames`、`pcm` 和裸音频 `sha256`。服务端必须再次检查准入，忙时立即返回，不能排队。
+3. 成功返回须回显两个编号并确认 `approved=true`、`admitted=true`。按请求数量和顺序返回 `clips`，每个含无声正方形 H.264 `mp4`、`audio_sha256`、`video_sha256`，以及经适配服务实际核验的 `identity_verified`、`lip_sync_verified`、`artifact_free` 和 `sync_offset_ms`。三项必须均为真，音画偏差绝对值不得超过 80 毫秒。Studio 复核摘要、帧数、时长、解码与局部动态。局部动态只能排除静帧，不能替代服务端身份和口型核验。
+4. 整个请求和核验共用 25 秒。仅请求的片段全部通过才合成圆形画中画，保留原配音、字幕、内容演示、AI 标识和尾卡。未配置、未授权、繁忙、超时、证据缺失或合成失败则保持纯演示。查看 `presenter.state` 区分实际使用与回落。生产验收仍需授权真人资产、可信本机适配与实际合成样本，离线模拟不代表真人口型已验证。
 
 ## 离线验证
 

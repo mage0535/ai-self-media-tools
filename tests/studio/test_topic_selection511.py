@@ -262,12 +262,14 @@ class SelectionTests(TestCase):
     def test_saved_title_and_exhausted_pool_cannot_bypass_or_duplicate(self):
         topic = next(s["topic"] for s in self.preview()["slots"] if s["platform"] == "wechat")
         self.history("wechat", self.card["title"], title=topic, status="draft_saved")
-        with patch.object(topic_selection.recommendations, "strategy_report", side_effect=OSError), \
+        with patch.object(topic_selection.recommendations, "recommend", side_effect=OSError), \
                 patch.object(jobs._POOL, "submit") as submit:
             preview = self.preview()
             self.assertTrue(next(s for s in preview["slots"] if s["platform"] == "wechat")["blocked"])
             params = dict(scope="all", mode="daily", plan_digest=preview["plan_digest"])
-            self.assertEqual(self.submit(params)["error"], "duplicate_draft")
+            strict = self.preview(mode="acceptance")
+            self.assertEqual(self.submit(dict(params, mode="acceptance", plan_digest=strict["plan_digest"]))["error"],
+                             "duplicate_draft")
             slots, _ = topic_selection.selection(self.cfg, self.plan, "all", datetime.now(CST).date())
             self.assertEqual(topic_selection.resolve(self.cfg, self.plan, slots, "all", "daily",
                                                      params["plan_digest"], {}, repair=["kuaishou"]), {})
@@ -276,6 +278,52 @@ class SelectionTests(TestCase):
                                         params["plan_digest"], self.mapping, repair=["kuaishou"])
             self.assertEqual(self.submit(dict(params, account_overrides=self.mapping))["error"], "duplicate_draft")
             submit.assert_not_called()
+
+    def test_daily_exhausted_pool_excludes_both_draft_and_video_from_production(self):
+        topics = {s["platform"]: s["topic"] for s in self.preview()["slots"]}
+        self.history("wechat", topics["wechat"])
+        self.history("douyin_pet", topics["douyin_pet"], status="manual_pack_ready")
+        self.stages()
+        with patch.object(topic_selection.recommendations, "recommend", side_effect=OSError):
+            plan = self.preview()
+            params = dict(scope="all", mode="daily", plan_digest=plan["plan_digest"])
+            result = self.run_job(params)["result"]
+            errors = {i["platform"]: i["error"] for i in result["items"] if i["status"] == "blocked"}
+            self.assertEqual(errors, {"wechat": "duplicate_draft", "douyin_pet": "duplicate_delivery"})
+            self.assertEqual(set(self.seen), topics.keys() - errors.keys())
+            self.assertEqual(set(self.sent), set(self.seen))
+            self.assertNotIn("douyin_pet", operations._preflight.call_args.kwargs["wan_accounts"])
+            self.seen.clear()
+            self.sent.clear()
+            result = self.run_job(dict(scope="all", mode="daily"))["result"]
+            self.assertEqual(set(self.seen), topics.keys() - errors.keys())
+            self.assertEqual(set(self.sent), set(self.seen))
+
+    def test_night_excludes_exhausted_gpu_and_new_pending_write_still_blocks(self):
+        topics = {s["platform"]: s["topic"] for s in self.preview()["slots"]}
+        self.history("wechat", topics["wechat"])
+        self.history("douyin_pet", topics["douyin_pet"], status="manual_pack_ready")
+        self.stages()
+        with patch.object(topic_selection.recommendations, "recommend", side_effect=OSError):
+            plan = self.preview()
+            needed = [s["platform"] for s in plan["slots"] if s["compute"] == "gpu" and not s.get("blocked")]
+            due = datetime.now(CST).replace(hour=0, minute=10, second=0, microsecond=0)
+            if due <= datetime.now(CST):
+                due += timedelta(days=1)
+            args = dict(scope="all", mode="daily", plan_digest=plan["plan_digest"], production_part="articles",
+                        schedule_policy="split", schedule_gpu=needed, schedule_id="night-" + "f"*32,
+                        client_request_id="exhausted", schedule_due=int(due.timestamp()),
+                        schedule_timezone="Asia/Shanghai", plan_date=plan["business_date"])
+            self.assertEqual(self.submit(dict(args, schedule_gpu=needed + ["douyin_pet"]))["error"], "plan_changed")
+            day = self.run_job(args)["result"]
+            self.assertEqual(set(self.seen), topics.keys() - {"wechat", "douyin_pet"} - set(needed))
+            self.assertEqual(set(self.sent), set(self.seen))
+            self.assertEqual({i["platform"] for i in day["items"] if i["status"] == "blocked"}, {"wechat", "douyin_pet"})
+            slots, _ = topic_selection.selection(self.cfg, self.plan, "all", datetime.now(CST).date())
+            with self.ledger._tx() as db:
+                db.execute("UPDATE studio_deliveries SET status='unconfirmed' WHERE platform='wechat'")
+            with self.assertRaisesRegex(topic_selection.SelectionError, "reconcile_required"):
+                topic_selection.scheduled_accounts(self.cfg, slots, {})
 
     def test_pending_cannot_be_displaced_by_fresh_reserves_or_override(self):
         topic = next(s["topic"] for s in self.preview()["slots"] if s["platform"] == "wechat")
@@ -454,7 +502,7 @@ class SelectionTests(TestCase):
             with self.assertRaisesRegex(ValueError, "outside_nightly_window"):
                 nightly.snapshot(self.ledger, key, wid, *rest, *when)
 
-    def test_low_peak_closes_at_six_even_after_slow_preparation(self):
+    def test_legacy_low_peak_cannot_skip_five_after_slow_preparation(self):
         from zoneinfo import ZoneInfo
         from content_platform.studio import gpu_worker, nightly
 
@@ -464,7 +512,7 @@ class SelectionTests(TestCase):
                 return now.astimezone(tz)
 
         for zone in ("America/Los_Angeles", "Asia/Shanghai"):
-            due = datetime(2030, 3, 10, 5, 55, tzinfo=ZoneInfo(zone))
+            due = datetime(2030, 3, 10, 4, 55, tzinfo=ZoneInfo(zone))
             day = due.astimezone(CST).date().isoformat()
             params = dict(production_part="videos", plan_date=day, schedule_timezone=zone,
                           schedule_due=int(due.timestamp()))
@@ -530,3 +578,179 @@ class SelectionTests(TestCase):
                 with self.assertRaisesRegex(ValueError, "outside_nightly_window"):
                     nightly.snapshot(self.ledger, key, wid, *rest)
             self.assertEqual(submit.call_count, 2)
+
+    def test_split_compute_and_route_binding(self):
+        from content_platform.studio import nightly
+
+        plan = self.preview()
+        routes = {s["platform"]: s["compute"] for s in plan["slots"]}
+        self.assertEqual(list(routes.values()).count("article"), 4)
+        self.assertEqual(routes["douyin_pet"], "gpu")
+        self.assertEqual({p for p, r in routes.items() if r == "cpu"} - {"kuaishou"},
+                         {"tiktok", "youtube_shorts", "bilibili", "shipinhao", "douyin_ai"})
+        needed = sorted(k for k, v in routes.items() if v == "gpu")
+        due = datetime.now(CST).replace(hour=0, minute=10, second=0, microsecond=0)
+        if due <= datetime.now(CST):
+            due += timedelta(days=1)
+        args = dict(self.request(), production_part="articles", schedule_policy="split",
+                    schedule_gpu=needed, schedule_id="night-" + "b"*32, client_request_id="split-day",
+                    schedule_due=int(due.timestamp()), schedule_timezone="Asia/Shanghai",
+                    plan_date=plan["business_date"])
+        self.stages()
+        with patch.object(jobs._POOL, "submit") as submit:
+            self.assertEqual(self.submit(dict(args, schedule_gpu=[]))["error"], "plan_changed")
+            self.assertEqual(self.submit(dict(args, schedule_gpu=["tiktok"]))["error"], "invalid_schedule")
+            submit.assert_not_called()
+        day = self.run_job(args)
+        self.assertEqual(set(self.seen), set(routes) - set(needed))
+        self.assertEqual(len(day["result"]["items"]), 11 - len(needed))
+        self.assertNotIn("douyin_pet", self.sent)
+        night = dict(args, production_part="videos", client_request_id="split-night")
+        clock = due + timedelta(hours=3)
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return clock.astimezone(tz)
+
+        with patch.object(nightly, "datetime", Clock), patch.object(jobs._POOL, "submit") as submit:
+            self.assertEqual(self.submit(dict(night, schedule_policy="night"))["error"], "schedule_not_ready")
+            wrong = ["douyin_pet"] if len(needed) == 2 else ["douyin_pet", "kuaishou"]
+            self.assertEqual(self.submit(dict(night, schedule_gpu=wrong))["error"], "schedule_not_ready")
+            self.assertNotEqual(self.submit(night)["workflow_id"], day["workflow_id"])
+            self.assertEqual(submit.call_count, 1)
+
+    def test_elastic_window_respects_local_cutoff_and_budget_before_start(self):
+        from zoneinfo import ZoneInfo
+        from content_platform.studio import nightly, gpu_worker
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now.astimezone(tz)
+
+        for zone in ("America/Los_Angeles", "Asia/Shanghai"):
+            due = datetime(2030, 3, 10, 0, 10, tzinfo=ZoneInfo(zone))
+            now = due.replace(hour=4, minute=55)
+            day = due.astimezone(CST).date().isoformat()
+            args = dict(schedule_timezone=zone, schedule_due=int(due.timestamp()), schedule_policy="night",
+                        schedule_gpu=["douyin_pet", "kuaishou"])
+            with self.subTest(zone=zone), patch.object(nightly, "datetime", Clock):
+                with nightly.wake_window(dict(args, production_part="articles")):
+                    self.assertFalse(nightly.may_wake(2700))
+                with nightly.wake_window(dict(args, production_part="videos")):
+                    self.assertEqual(nightly.window("videos", day, args["schedule_due"], zone, "night").isoformat(), day)
+                    self.assertFalse(nightly.may_wake(200))
+                    self.assertTrue(nightly.may_wake(2700))
+                    now += timedelta(minutes=5)
+                    self.assertFalse(nightly.may_wake(2700))
+                    with self.assertRaisesRegex(ValueError, "outside_nightly_window"):
+                        nightly.window("videos", day, args["schedule_due"], zone, "night")
+                    session = gpu_worker.Session(self.cfg)
+                    with patch.object(session, "_live", return_value=2700), patch.object(gpu_worker.subprocess, "run") as call:
+                        with self.assertRaisesRegex(gpu_worker.Unavailable, "outside_nightly_window"):
+                            session._control("start", {b"starting"})
+                        call.assert_not_called()
+                        self.assertFalse(session.wake_sent)
+                self.assertTrue(nightly.may_wake())
+
+    def test_isolate_daily_access_failure_but_never_bypass_shared_safety(self):
+        from content_platform.studio import articles, config, draft_media, ledger, poster, publishers
+        root = self.root / "composition"
+        root.mkdir()
+        (root / "index.jsx").touch()
+        preflight = operations._preflight
+        batch = self.stages()
+        operations._preflight.side_effect = preflight
+        with (patch.dict(os.environ, STUDIO_REMOTION_DIR=str(root)),
+              patch("shutil.which", return_value="fake"),
+              patch("os.access", return_value=True),
+              patch.object(articles, "zhihu_source_ready", return_value=True),
+              patch.object(poster, "vision_route"),
+              patch.object(publishers, "_wechat_qr_hash", return_value=True),
+              patch.object(draft_media, "official_target", return_value="valid"),
+              patch.object(publishers, "check_wechat_token_health", return_value={"ok": False}),
+              patch.object(ledger, "collect_cookie_warnings", return_value={
+                  "items": [dict(platform=p, days_left=10) for p in ("juejin", "zhihu")]}),
+              patch.object(publishers, "_resolve_cookie_storage", return_value=(True, True)),
+              patch.object(config, "delivery_remote", return_value="archive"),
+              patch("subprocess.run", return_value=Mock(returncode=0, stdout=b'{"IsDir":true}')) as probe):
+            job = self.run_job(self.request())
+            self.assertEqual(job["status"], "partial")
+            self.assertNotIn("wechat", self.seen)
+            self.assertNotIn("wechat", self.sent)
+            self.assertEqual(len(self.seen), 10)
+            row = next(x for x in job["result"]["items"] if x["platform"] == "wechat")
+            self.assertEqual(row["error"], "wechat_access_unavailable")
+            self.seen.clear()
+            self.sent.clear()
+            batch.reset_mock()
+            strict = self.run_job(self.request(mode="acceptance"))
+            self.assertEqual(strict["status"], "failed")
+            self.assertFalse(self.seen or self.sent)
+            batch.assert_not_called()
+            probe.return_value.returncode = 1
+            self.assertEqual(preflight(self.cfg, {"wechat", "douyin_ai"}, isolated={}), "archive_unavailable")
+            with patch.object(articles, "zhihu_source_ready", return_value=False):
+                isolated = {}
+                probe.return_value.returncode = 0
+                self.assertEqual(preflight(self.cfg, {"zhihu", "douyin_ai"}, isolated=isolated), "")
+                self.assertEqual(isolated, {"zhihu": "zhihu_evidence_required"})
+                self.assertEqual(preflight(self.cfg, {"zhihu", "douyin_ai"}, isolated={}, external=True),
+                                 "zhihu_evidence_required")
+
+    def test_card_disabled_daily_continues_demo_and_article_without_wan(self):
+        from dataclasses import replace
+
+        self.cfg = replace(self.cfg, gpu_mode="off", require_wan_motion=True)
+        self.stages()
+        planned = self.preview()["slots"]
+        wan = {row["platform"] for row in planned if row["compute"] == "gpu"}
+        job = self.run_job(self.request())
+        self.assertEqual(job["status"], "partial")
+        self.assertIn("douyin_ai", self.sent)
+        self.assertIn("wechat", self.sent)
+        self.assertEqual(set(self.seen), {row["platform"] for row in planned} - wan)
+        self.assertFalse(set(self.sent) & wan)
+        for item in job["result"]["items"]:
+            if item["platform"] in wan:
+                self.assertEqual(item["error"], "wan_motion_required")
+        self.seen.clear()
+        strict = self.run_job(self.request(mode="acceptance"))
+        self.assertEqual(strict["result"]["error"], "wan_motion_required")
+        self.assertFalse(self.seen)
+
+    def test_all_night_reuses_editorial_day_for_reserves_and_rechecks_authority(self):
+        from content_platform.studio import nightly, recommendations
+
+        day = datetime.now(CST)
+        real = recommendations.recommend
+        now = day
+        due = (day + timedelta(days=1)).replace(hour=0, minute=10, second=0, microsecond=0)
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now.astimezone(tz)
+
+        with patch.object(recommendations, "recommend", wraps=real) as choose, \
+                patch.object(recommendations, "datetime", Clock), patch.object(nightly, "datetime", Clock), \
+                patch.object(jobs, "datetime", Clock), patch.object(topic_selection, "datetime", Clock), \
+                patch.object(jobs._POOL, "submit") as submit:
+            preview = self.preview()
+            gpu = [x["platform"] for x in preview["slots"] if x["compute"] == "gpu"]
+            req = dict(self.request(), production_part="articles", schedule_policy="night",
+                       schedule_gpu=gpu, schedule_id="night-" + "e"*32, client_request_id="delayed",
+                       schedule_due=int(due.timestamp()), schedule_timezone="Asia/Shanghai",
+                       plan_date=preview["business_date"])
+            self.assertEqual(self.submit(req)["error"], "outside_nightly_window")
+            submit.assert_not_called()
+            now = due
+            accepted = self.submit(req)
+            self.assertEqual(accepted["status"], "queued")
+            self.assertEqual(choose.call_args.kwargs["now"].date(), day.date())
+            with self.conn:
+                self.conn.execute("UPDATE selfmedia_topic_cards SET production_authorized=0 WHERE id=8")
+            other = dict(req, schedule_id="night-" + "f"*32, client_request_id="revoked")
+            self.assertEqual(self.submit(other)["error"], "topic_not_authorized")
+            self.assertEqual(submit.call_count, 1)

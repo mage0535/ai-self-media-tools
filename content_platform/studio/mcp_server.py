@@ -132,7 +132,7 @@ def _tool_definitions() -> list[dict[str, Any]]:
         },
         {
             "name": "studio_build_video_pack",
-            "description": "Build a 9:16 Pet Knowledge / Explainer short-video pack with fixed virtual IP anchor, single-pass FFmpeg motion, optional stock B-roll, JianYing draft export, local TTS, Pet Safety gate, and CV QC.",
+            "description": "Build a manual video package. Knowledge demos use Remotion without Wan; approved narrative shots require Wan. Visual review, safety checks and editable tracks are required for delivery.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -141,7 +141,8 @@ def _tool_definitions() -> list[dict[str, Any]]:
                     "sync_onedrive": {"type": "boolean", "default": True},
                     "pet_profile_id": {"type": "string", "default": "tuanzi_orange_cat"},
                     "render_video": {"type": "boolean", "default": True},
-                    "use_llm": {"type": "boolean"},
+                    "use_llm": {"type": "boolean", "default": True,
+                                "description": "Required for production. Disable only for a local script preview."},
                     "use_edge_tts": {"type": "boolean", "default": True},
                     "fetch_stock": {"type": "boolean", "default": False},
                     "export_jianying": {"type": "boolean", "default": True},
@@ -185,6 +186,10 @@ def _tool_definitions() -> list[dict[str, Any]]:
             "production_part": {"type": "string", "enum": ["articles", "videos"],
                                 "description": "Private scheduler only. Day and night share one approved preview."},
             "plan_date": {"type": "string", "format": "date"},
+            "schedule_policy": {"type": "string", "enum": ["split", "night"],
+                                "description": "Authorized scheduler only. Start CPU now or at the confirmed time."},
+            "schedule_gpu": {"type": "array", "items": {"enum": ["douyin_pet", "kuaishou"]},
+                             "uniqueItems": True, "maxItems": 2},
             "schedule_due": {"type": "integer", "description": "Private scheduler only. Confirmed Unix seconds."},
             "schedule_timezone": {"type": "string", "enum": ["America/Los_Angeles", "Asia/Shanghai"]},
             "schedule_id": {"type": "string", "pattern": "^night-[0-9a-f]{32}$"},
@@ -360,7 +365,7 @@ def call_tool(
             topic=_require_str(args, "topic"), pet_profile_id=str(args.get("pet_profile_id") or "tuanzi_orange_cat"),
             render_video=bool(args.get("render_video", True)), use_edge_tts=bool(args.get("use_edge_tts", True)),
             fetch_stock=bool(args.get("fetch_stock", False)), export_jianying=bool(args.get("export_jianying", True)),
-            run_qc=bool(args.get("run_qc", True)), use_llm=args.get("use_llm"),
+            run_qc=bool(args.get("run_qc", True)), use_llm=args.get("use_llm", True),
         )
         if result.get("job_id"):
             result["content_id"] = result["job_id"]

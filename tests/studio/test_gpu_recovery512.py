@@ -218,7 +218,7 @@ class FrameContextTests(TestCase):
             row["narration"] = list(row["narration"].partition(row.pop("anchor")))
         first, third = story["scenes"][0], story["scenes"][2]
         good = list(first["narration"])
-        first["narration"][0] = "小猫今天到底能不能玩这个"
+        first["narration"][0] = "你知道吗？"
         third.update(prompt="A paper bag on the floor, soft daylight",
                      motion=dict(prop_id="paper_bag", action="slide", start_state="the table", end_state="the floor"))
         correction = dict(scenes=[dict(narration=good), None, dict(
@@ -232,7 +232,7 @@ class FrameContextTests(TestCase):
         self.assertEqual(llm.call_count, 2)
         data = json.loads(llm.call_args.kwargs["user_prompt"])
         notes = data["repair_notes"]
-        self.assertIn("at most 10", notes["scenes[0].narration"])
+        self.assertIn("concrete gap", notes["scenes[0].narration"])
         self.assertIn("Omit ALL objects", notes["scenes[2].prompt"])
         self.assertEqual(data["reply_shape"]["scenes"][2], dict(prompt=""))
         self.assertEqual(result["scenes"][2]["motion"], third["motion"])

@@ -262,11 +262,12 @@ class Session:
             if self.closed and action != "release":
                 raise Unavailable("gpu_budget_or_lease")
             if action not in ("preflight", "release"):
-                timeout = min(timeout, self._live())
+                remaining = self._live()
+                timeout = min(timeout, remaining)
             if action == "start":
                 # Recheck inside the command lock, including after a rejected-start backoff.
                 from . import nightly
-                if not nightly.may_wake():
+                if not nightly.may_wake(remaining):
                     raise Unavailable("outside_nightly_window")
                 self.wake_sent = True
             try:
@@ -424,6 +425,8 @@ class Session:
         budget = min(2700, cfg.gpu_budget_seconds, cfg.gpu_max_batch_seconds)
         if budget <= 0:
             raise Unavailable("budget")
+        if not nightly.may_wake(budget):
+            raise Unavailable("nightly_budget_insufficient")
         for path in (cfg.gpu_lease_dir, cfg.gpu_activity_file, cfg.gpu_control, cfg.gpu_admission_lock):
             if not path.is_absolute() or path.resolve() != path:
                 raise Unavailable("unsafe_configuration")

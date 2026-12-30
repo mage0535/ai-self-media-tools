@@ -13,39 +13,60 @@ from .delivery import CST
 _WAKE_WINDOW = ContextVar("studio_nightly_wake_window", default=None)
 
 
-def _end(at):
+def _end(at, hour=6):
     # Use civil time across spring and autumn offset changes.
     day = at.date() + timedelta(days=int(at.hour >= 18))
-    return datetime.combine(day, time(6), at.tzinfo).timestamp()
+    return datetime.combine(day, time(hour), at.tzinfo).timestamp()
 
 
 @contextmanager
 def wake_window(params):
     """Bind the last permissible *start* to this confirmed video batch, never to other clients."""
     if params.get("production_part") != "videos":
-        yield
+        # Even if a future generator misclassifies a CPU stage, it cannot wake a card.
+        if params.get("production_part") == "articles":
+            marker = _WAKE_WINDOW.set((0, 0, 0, 0))
+            try:
+                yield
+            finally:
+                _WAKE_WINDOW.reset(marker)
+        else:
+            yield
         return
     if params.get("schedule_due") is None:
         day = date.fromisoformat(params["plan_date"]) + timedelta(days=1)
         at = datetime.combine(day, time(2), CST)
     else:
         at = datetime.fromtimestamp(params["schedule_due"], ZoneInfo(params["schedule_timezone"]))
-    marker = _WAKE_WINDOW.set((at.timestamp(), _end(at)))
+    # A legacy slot may contain both story accounts. The hard stop applies
+    # even if a caller tries the previous schema without a compute split.
+    count = len(params.get("schedule_gpu", ())) or 2
+    marker = _WAKE_WINDOW.set((at.timestamp(), _end(at, 5), _end(at), count))
     try:
         yield
     finally:
         _WAKE_WINDOW.reset(marker)
 
 
-def may_wake():
+def may_wake(budget=None):
     interval = _WAKE_WINDOW.get()
-    return interval is None or interval[0] <= datetime.now(CST).timestamp() < interval[1]
+    if interval is None:
+        return True
+    due, cutoff, end, count = interval
+    now = datetime.now(CST).timestamp()
+    if not due <= now < cutoff:
+        return False
+    # Daily mode, one required shot per scheduled account. Include cold startup,
+    # render, review, cleanup and a separate watchdog reserve after release.
+    minimum = 480 + count * (42 + 95 + 30) + 60
+    return (budget is None or budget >= minimum) and now + (budget or 2700) + 410 <= end
 
 
 def normalize(request, params, mode):
     names = {"production_part", "plan_date", "schedule_id"}
     timing = {"schedule_due", "schedule_timezone"}
-    if not (names | timing).intersection(params):
+    split = {"schedule_policy", "schedule_gpu"}
+    if not (names | timing | split).intersection(params):
         return
     if (not names <= params.keys() or mode != "daily" or "plan_digest" not in request
             or request.get("resume_from") or request["topic"] or not request["use_llm"]
@@ -55,6 +76,13 @@ def normalize(request, params, mode):
             or not isinstance(params["plan_date"], str)
             or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", params["plan_date"])):
         raise topics.SelectionError("invalid_schedule")
+    if split.intersection(params):
+        gpu, policy = params.get("schedule_gpu"), params.get("schedule_policy")
+        if (policy not in ("split", "night") or not timing <= params.keys() or not isinstance(gpu, list)
+                or any(p not in ("douyin_pet", "kuaishou") for p in gpu)
+                or len(set(gpu)) != len(gpu) or (params["production_part"] == "videos" and not gpu)):
+            raise topics.SelectionError("invalid_schedule")
+        request.update(schedule_policy=policy, schedule_gpu=sorted(gpu))
     if timing.intersection(params):
         due, zone = params.get("schedule_due"), params.get("schedule_timezone")
         if (type(due) is not int or due % 60 or not 0 < due < 253402214400
@@ -65,9 +93,12 @@ def normalize(request, params, mode):
                    schedule_id=topics.digest(params["schedule_id"]))
 
 
-def window(part, plan_date, schedule_due=None, schedule_timezone=None):
+def window(part, plan_date, schedule_due=None, schedule_timezone=None, policy=None):
     now = datetime.now(CST)
-    day = date.fromisoformat(plan_date)
+    try:
+        day = date.fromisoformat(plan_date)
+    except ValueError:
+        raise topics.SelectionError("invalid_schedule") from None
     if schedule_due is not None:
         # The editorial date remains in Beijing. The confirmed instant may occur on
         # that same date, particularly for the Los Angeles midnight window.
@@ -78,12 +109,19 @@ def window(part, plan_date, schedule_due=None, schedule_timezone=None):
         if (6 <= at.hour < 18 or at.fold or at.utcoffset() != at.replace(fold=1).utcoffset()
                 or not 0 <= (at.astimezone(CST).date() - day).days <= 2):
             raise topics.SelectionError("invalid_schedule")
-        if at.hour == 5 and at.minute > 55:
+        if at.hour == 5 or at.hour == 4 and at.minute > 55:
             raise topics.SelectionError("invalid_night_slot")
         elapsed = now.timestamp() - schedule_due
+        if policy:
+            if part == "articles" and policy == "split":
+                if day == now.date() and -25*3600 <= elapsed < 15*60:
+                    return day
+            elif elapsed >= 0 and now.timestamp() < _end(at, 5):
+                return day
+            raise topics.SelectionError("outside_nightly_window")
         if part == "articles" and day == now.date() and -25*3600 <= elapsed < 15*60:
             return day
-        if part == "videos" and 0 <= elapsed < 15*60 and now.timestamp() < _end(at):
+        if part == "videos" and 0 <= elapsed < 15*60 and now.timestamp() < _end(at, 5):
             return day
         raise topics.SelectionError("outside_nightly_window")
     # Existing registrations without a frozen instant retain their original window.
@@ -99,13 +137,16 @@ def _binding(scope, params):
     fields = [scope, params["plan_date"], params["plan_digest"], params.get("account_overrides") or {}]
     if params.get("schedule_due") is not None:
         fields.extend((params["schedule_due"], params["schedule_timezone"]))
+    if params.get("schedule_policy"):
+        fields.extend((params["schedule_policy"], params["schedule_gpu"]))
     return topics.digest(fields)
 
 
 def bind(db, config, scope, params, job_id, slots):
     """Run only in the submit transaction, after replay and cancellation checks."""
     part = params["production_part"]
-    day = window(part, params["plan_date"], params.get("schedule_due"), params.get("schedule_timezone"))
+    day = window(part, params["plan_date"], params.get("schedule_due"), params.get("schedule_timezone"),
+                 params.get("schedule_policy"))
     key, binding = params["schedule_id"], _binding(scope, params)
     db.execute("""CREATE TABLE IF NOT EXISTS studio_nightly (
         id TEXT PRIMARY KEY, binding TEXT NOT NULL, slots TEXT NOT NULL,
@@ -126,10 +167,11 @@ def bind(db, config, scope, params, job_id, slots):
 
 
 def snapshot(ledger, key, job_id, part, plan_date, scope, plan_digest, overrides,
-             schedule_due=None, schedule_timezone=None):
-    window(part, plan_date, schedule_due, schedule_timezone)
+             schedule_due=None, schedule_timezone=None, schedule_policy=None, schedule_gpu=None):
+    window(part, plan_date, schedule_due, schedule_timezone, schedule_policy)
     expected = _binding(scope, dict(plan_date=plan_date, plan_digest=plan_digest, account_overrides=overrides,
-                                    schedule_due=schedule_due, schedule_timezone=schedule_timezone))
+                                    schedule_due=schedule_due, schedule_timezone=schedule_timezone,
+                                    schedule_policy=schedule_policy, schedule_gpu=schedule_gpu))
     with ledger._tx() as db:
         row = db.execute("SELECT day_job,night_job,slots FROM studio_nightly WHERE id=? AND binding=?",
                          (key, expected)).fetchone()

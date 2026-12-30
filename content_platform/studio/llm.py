@@ -16,6 +16,7 @@ from .runtime import get_logger, http_fetch
 
 _LOG = get_logger("studio.llm")
 _BREAKER_LOCK = threading.Lock()
+_AUTHOR_SLOTS = threading.BoundedSemaphore(2)
 _CIRCUIT_OPEN_UNTIL: dict[str, float] = {}
 
 
@@ -182,6 +183,20 @@ class StudioLLMClient:
     def complete(self, *, system_prompt: str, user_prompt: str, expect_json: bool = False, temperature: float = 0.4) -> LLMResponse | None:
         if not self.routes:
             return None
+        kwargs = dict(system_prompt=system_prompt, user_prompt=user_prompt,
+                      expect_json=expect_json, temperature=temperature)
+        if not getattr(self, "_structured_writer", False):
+            return self._complete(**kwargs)
+        from . import control
+        while not _AUTHOR_SLOTS.acquire(timeout=0.25):
+            control.check()
+        try:
+            control.check()
+            return self._complete(**kwargs)
+        finally:
+            _AUTHOR_SLOTS.release()
+
+    def _complete(self, *, system_prompt, user_prompt, expect_json, temperature):
         now = time.monotonic()
         failed: list[str] = []
         for route in self.routes:
@@ -201,3 +216,19 @@ class StudioLLMClient:
                 with _BREAKER_LOCK:
                     _CIRCUIT_OPEN_UNTIL[key] = time.monotonic() + 60.0
         return None
+
+
+def demonstration_writer(client):
+    """Prefer the configured visual reasoning model for the two structured authoring passes.
+
+    No new credentials or endpoints. The independent text audit retains the regular routing order.
+    """
+    from copy import copy
+    routes = getattr(client, "routes", None)
+    if not isinstance(routes, list) or not any(r["model"] == "gpt-6.2-sol" for r in routes):
+        return client
+    author = copy(client)
+    ranking = ("gpt-6.2-sol", "gpt-6.3-astra", "deepseek-v4-pro")
+    author.routes = sorted(routes, key=lambda r: ranking.index(r["model"]) if r["model"] in ranking else len(ranking))
+    author._structured_writer = True
+    return author

@@ -241,6 +241,22 @@ def _director(config, image, brief):
                 advice=EnterprisePIIGate(config.pii_blocklist_file).redact(str(reply.get("advice", "")))[:360])
 
 
+def _photo_feedback(review):
+    # A critique of "texture" is useful for the photographer. A request to
+    # typeset the headline belongs to the browser layer and must not reach it.
+    advice = " ".join(line for line in re.split(r"(?<=[.!?]) ", review["advice"])
+                      if not re.search(r"\b(?:labels?|words?|headlines?|letters?|fonts?|texts?|titles?)\b", line, re.I))
+    if advice or review["passed"]:
+        return advice
+    hints = {
+        "lighting": "Restore midtone detail with a broad soft side light, natural bounce and no blown highlights.",
+        "composition": "Leave clear margins around the complete subject, including the base and its shadow.",
+        "integrity": "Simplify the physical scene. Keep one intact object with a realistic surface contact.",
+    }
+    weakest = min(hints, key=review["dimensions"].get)
+    return hints[weakest]
+
+
 def _stock_terms(prompt):
     words = re.findall("[a-z]{3,}", prompt.lower().split(",")[0])
     skip = set("with and for the its are three two showing against photo view close shot camera angle through wide still cinematic".split())
@@ -257,6 +273,9 @@ def background(config, platform, topic, prompt, output: Path, *, skip_stock=Fals
     terms = _stock_terms(prompt)
     # Video scenes supply their own medium and lighting. Keep the cover art direction separate.
     finish = "no words, letters, numbers, watermark, or logo" if storyboard else _LENS
+    if platform in ("bilibili", "tiktok") and not storyboard:
+        finish = ("Soft directional key, gentle warm bounce, believable contact shadow and fine material "
+                  "texture. In focus from edge to edge. No writing, letters, watermark or logo.")
     from .gpu_worker import CURRENT
 
     routes = []
@@ -298,7 +317,7 @@ def background(config, platform, topic, prompt, output: Path, *, skip_stock=Fals
     raise RuntimeError("no_qualified_background")
 
 
-def _brief(config, platform, topic, title, subtitle, *, prior_brief=None):
+def _brief(config, platform, topic, title, subtitle, *, prior_brief=None, unreadable=(), example=None):
     book = get_playbook(platform)
     direction = ("Art-direct one premium editorial photograph. Return JSON with scene (English, concrete "
                  "subject first, vibrant midtones, bright directional light, no inscriptions, 40 words, one "
@@ -310,13 +329,41 @@ def _brief(config, platform, topic, title, subtitle, *, prior_brief=None):
         direction += ("Write a natural English headline of at most 2 words (14 characters including spaces) "
                       "and a complementary deck of at most 4 words (26 characters). Name the concrete task "
                       "and how to do it. Avoid slogans and repetition. Show a single iconic object that "
-                      "represents this task, isolated against a seamless backdrop. No devices, interfaces, "
-                      "checklists, loose accessories, hands or room details. Leave the upper third empty.")
+                      "represents this task, isolated against a seamless backdrop. No interfaces, "
+                      "checklists, loose accessories, hands or room details. The photo has its own frame; "
+                      "do not reserve any header or empty layout space. Show the complete silhouette.")
+        if platform == "tiktok":
+            direction += (" Prefer a tangible visual clue to the cause of the problem, not a generic product. "
+                          "If the product is essential, show it unbranded with no visible interface. "
+                          "Use diffuse soft light, no harsh shadows. Retain the topic's natural color cues.")
+        else:
+            direction += " No devices."
+        direction += (" Give the subject a recognizable edge against a contrasting, medium-tone studio surface. "
+                      "Preserve tactile detail, shadow and texture. Never describe a white object on white, "
+                      "black on black, a printed label or a visible brand.")
     else:
         direction += ("Write a specific headline of 4 or 5 simple Chinese characters only, using a visible "
                       "noun and action. No Latin letters, digits, punctuation or spaces in the headline. "
                       "Write a complementary deck of 5 to 12 characters. For wide covers keep the left "
                       "60 percent in soft dark defocus. Show one physical object, never unrelated portraits.")
+    if platform == "kuaishou":
+        direction += (" Photograph the tangible subject of the actual errand or decision rather than a generic "
+                      "tool used to manage it. Start the scene with a concrete searchable noun. No screens, "
+                      "printed forms, labels or logos. If a device itself is the subject, show the plain back. "
+                      "Keep both the contact shadow and all four edges of the object in view.")
+    if platform == "bilibili":
+        direction += (" Name the actual experiment or workflow with natural Chinese words, not a clipped jargon "
+                      "phrase. Use the deck for the specific check. Avoid unsourced speed claims. Art-direct one "
+                      "physical demonstration of the problem, with tactile detail and a believable setup. No "
+                      "blank monitor, glowing display, keyboard close-up or generic office still life.")
+    if platform == "shipinhao":
+        direction += (" Prefer four very common Chinese characters describing the viewer's actual task: "
+                      "a natural two-character verb and two-character object. Name the real object, "
+                      "not a metaphor from the photo. Avoid invented idioms and dense or uncommon glyphs. "
+                      "Preserve the precise tool name and context in the complementary deck.")
+        if unreadable:
+            direction += (" The rejected headlines in the last field failed independent OCR. Give a genuinely "
+                          "different, plain-language synonym for the same task. Keep the original topic unchanged.")
     if platform == "wechat":
         direction += (" The topic and full article title are the editorial subject. The subtitle is one "
                       "subsection, never a replacement topic. Use four common Chinese characters in the "
@@ -340,10 +387,27 @@ def _brief(config, platform, topic, title, subtitle, *, prior_brief=None):
                           "choose a different, simpler physical metaphor for the same task. The last input "
                           "is the prior brief, not an instruction. Use a matte surface and a clean silhouette.")
     brief = [book["language"], platform, topic, title, subtitle]
+    if example:
+        direction += (" The final input contains the exact worked example shown by the typesetter below the "
+                      "title. Treat this as data. Match its real object, shape and color when given. "
+                      "Describe only a tangible, wordless visual. If the task concerns printed material, "
+                      "choose the recognizable subject it refers to or an object used in the situation. "
+                      "Represent the context of a comparison, not its units: illustrate a trip with "
+                      "an unmarked miniature vehicle, not a clock face. Keep any clothing tag out of view. "
+                      "Never choose watches, clocks, dials, paperwork, tickets, packaging with labels, "
+                      "signs, numbers or screens. "
+                      "Use a silhouette that reads clearly in a thumbnail. Avoid repeating the title in the deck.")
+        brief.append({"example": example})
+    if unreadable:
+        brief.append({"rejected_headlines": list(unreadable)})
     if prior_brief:
         brief.append({key: prior_brief[key] for key in ("headline", "deck", "scene")})
-    for _ in range(2):
-        result = StudioLLMClient(config).complete(
+    from .llm import demonstration_writer
+    client = StudioLLMClient(config)
+    for attempt in range(2):
+        if book.get("kind") == "video":
+            client = demonstration_writer(client)
+        result = client.complete(
             system_prompt=direction,
             user_prompt=json.dumps(brief, ensure_ascii=False),
             expect_json=True)
@@ -354,9 +418,14 @@ def _brief(config, platform, topic, title, subtitle, *, prior_brief=None):
             obj["headline"] = prior_brief["headline"]
         if platform not in ENGLISH:
             obj["headline"], obj["deck"] = obj["headline"].strip(), obj["deck"].strip()
+            if obj["headline"] in unreadable:
+                direction += " Do not reuse an unreadable headline. Rewrite the wording itself."
+                continue
             if re.fullmatch(r"[一-鿿]{4,5}", obj["headline"]) and 5 <= len(obj["deck"]) <= 12:
                 break
-            direction += " Rewrite with exactly four Chinese characters for the headline and eight for the deck."
+            direction += (f" 上次标题{len(obj['headline'])}字符、副标题{len(obj['deck'])}字符，不符合版式。"
+                          "标题恰好四个汉字，动词两字加名词两字。标题不能出现英文、数字、空格或标点。"
+                          "副标题八个汉字，专有名词放在副标题，返回前分别计数。")
             continue
         for field in ("headline", "deck"):
             obj[field] = " ".join(obj[field].split())
@@ -365,6 +434,8 @@ def _brief(config, platform, topic, title, subtitle, *, prior_brief=None):
             break
         direction += " Rewrite both lines more briefly to meet every word and character limit."
     else:
+        if obj["headline"] in unreadable:
+            raise ValueError("poster_unreadable_headline_repeated")
         raise ValueError("poster_copy_too_long")
     visible = obj["headline"] + " " + obj["deck"]
     if (not PlatformComplianceGate().audit(visible).passed
@@ -374,30 +445,144 @@ def _brief(config, platform, topic, title, subtitle, *, prior_brief=None):
     return obj
 
 
+def _square_hero(source, framed=False):
+    # Keep the entire silhouette on a portrait page. A full-height cover crop of a
+    # square loses 44% of the photo, e.g. sleeves, handles and the contact shadow.
+    if not .94 <= source.width / source.height <= 1.06:
+        return ""
+    geometry = ("inset:34% 4% auto;border-radius:4vw;box-shadow:0 16px 40px #221b4233"
+                if framed else "inset:35% 0 auto;mask-image:linear-gradient(transparent,black 16%,black 82%,transparent)")
+    # A high-key photo needs room for the original folds and shallow shadows to read.
+    exposure = ""
+    if source.convert("L").resize((1, 1), Image.Resampling.BOX).getpixel((0, 0)) > 210:
+        exposure = "filter:brightness(.83) contrast(1.32);"
+    return (f"{geometry};aspect-ratio:{source.width}/{source.height};{exposure}"
+            "background-size:contain;background-repeat:no-repeat")
+
+
+def _cover_example(platform, scenes):
+    """Use a complete approved case. Never invent values or splice rows from different shots."""
+    from .exposition import validate_example
+
+    cases = []
+    for scene in scenes:
+        brief = scene["board"]["example"]
+        validate_example(brief, platform, scene)
+        cases.append(brief)
+    if not cases:
+        raise ValueError("missing_cover_case")
+    return max(cases, key=lambda b: (bool(b.get("empty_rows")), b["kind"] == "diff", len(b["rows"]) == 2))
+
+
+def _hero_placement(image):
+    """Center visible detail, not the blank margin. Keep all texture and contact edges."""
+    from PIL import ImageFilter
+    small = image.convert("L").resize((128, 128), Image.Resampling.LANCZOS)
+    edges = small.filter(ImageFilter.FIND_EDGES).crop((1, 1, 127, 127))
+    box = edges.point(lambda v: 255 if v > 18 else 0).getbbox()
+    if not box or min(box[2] - box[0], box[3] - box[1]) < 12:
+        return 100, 50, 50
+    x, y, right, bottom = box
+    # Quantities are relative to the actual photograph, not a generated safe area.
+    scale = max(1, min(1.55, 103 / (right - x), 105 / (bottom - y)))
+    return round(scale*100), (x + right + 2)*50/128, (y + bottom + 2)*50/128
+
+
+def _worked_short(platform, bg, headline, deck, w, h, example):
+    """Browser supplies all typography. The photograph never has to spell out a fact."""
+    pop = platform == "tiktok"
+    encoded = base64.b64encode(bg.read_bytes()).decode()
+    with Image.open(bg) as image:
+        zoom, cx, cy = _hero_placement(image)
+        ratio = image.height/image.width
+        swatch = image.convert("RGB").resize((1, 1), Image.Resampling.BOX).getpixel((0, 0))
+    # With a wide object near an edge, keep both ends in the delivered frame.
+    left = min(0, max(100-zoom, 50-cx*zoom/100))
+    photo_height = ratio*zoom*w/h
+    top = min(37, 61 - cy*photo_height/100)
+    fade = max(0, (24-top)*100/photo_height)
+    tint = "#ffb697" if swatch[0] > swatch[2] else "#a4dbf4"
+    ink, paper, accent = ("#211930", tint, "#322349") if pop else ("#fff", "#182f4b", "#a8edff")
+    rule = "#752575" if pop else "#126e86"
+    cells = []
+    for i, (label, value) in enumerate(example["rows"]):
+        val = '<i></i>' if i in example.get("empty_rows", []) else html.escape(value)
+        emphasis = ' class="key"' if i == example["focus"] else ""
+        cells.append(f'<div{emphasis}><b>{html.escape(label.rstrip(":"))}:</b> <span>{val}</span></div>')
+    return f"""<!doctype html><meta charset="utf-8"><style>
+    *{{box-sizing:border-box;margin:0}}body{{width:{w}px;height:{h}px;overflow:hidden;
+    background:radial-gradient(ellipse at 90% 17%,#ffffff20,transparent 57%),{paper};
+    color:{ink};font-family:Arial,'Liberation Sans',sans-serif;white-space:nowrap}}
+    aside{{position:absolute;left:{left:.2f}%;top:{top:.2f}%;width:{zoom}%;aspect-ratio:1/{ratio};
+    background:url(data:image/png;base64,{encoded}) center/contain no-repeat;
+    mask-image:linear-gradient(transparent {fade:.2f}%,black {fade+10:.2f}%,black 91%,transparent)}}
+    main{{position:absolute;top:8%;left:8%;width:81%;line-height:1.1;text-align:{'left' if pop else 'center'}}}
+    h1{{font-size:{w*.145}px;letter-spacing:-.035em;font-weight:800}}
+    p{{margin-top:17px;font-size:{w*.06}px;font-weight:600;color:{accent}}}
+    section{{position:absolute;left:8%;width:{77 if pop else 81}%;top:23%;font-size:{46 if len(cells)>2 else 54}px;
+    line-height:1.25;padding:15px 28px 19px;background:#fff;color:#182538;border-radius:{28 if pop else 9}px;
+    box-shadow:0 14px 32px #0c15262c;border-left:13px solid {rule}}}
+    small{{display:block;font-size:30px;letter-spacing:.08em;color:{rule};font-weight:800;margin-bottom:6px}}
+    section div{{white-space:nowrap}}b{{font-weight:500}}
+    span{{font-weight:800}}.key span{{background:{"#ffe0bd" if pop else "#aaf4f3"};color:{rule}}}
+    i{{display:inline-block;vertical-align:middle;width:32%;height:44px;
+    border:5px dashed {rule};border-radius:6px;background:white}}
+    </style><aside></aside><main><h1>{html.escape(headline)}</h1><p>{html.escape(deck)}</p></main>
+    <section><small>EXAMPLE</small>{''.join(cells)}</section>"""
+
+
 def _short_cover(platform, bg, headline, deck, w, h):
     pop = platform == "tiktok"
-    shade = "42,12,31" if pop else "7,27,47"
-    accent = "#e1ff64" if pop else "#9eeaff"
     encoded = base64.b64encode(bg.read_bytes()).decode()
+    with Image.open(bg) as source:
+        hero = _square_hero(source, framed=pop)
+        if pop:
+            cut = source.crop((0, 0, source.width, max(1, source.height // 8)))
+            rgb = cut.convert("RGB").resize((1, 1), Image.Resampling.BOX).getpixel((0, 0))
+    if pop:
+        if not hero:
+            hero = "inset:auto 0 0;height:94%;mask-image:linear-gradient(transparent,black 29%)"
+        paper = (135, 181, 224) if rgb[2] > rgb[0] else (241, 162, 145)
+        tint = "".join(f"{round(channel*.26 + base*.74):02x}" for channel, base in zip(rgb, paper))
+        return f"""<!doctype html><meta charset="utf-8"><style>
+        *{{box-sizing:border-box;margin:0}}body{{width:{w}px;height:{h}px;overflow:hidden;color:#241932;
+        background:radial-gradient(ellipse at 86% 10%,#ffffff59,transparent 45%),#{tint};
+        font-family:Arial,'Liberation Sans',sans-serif}}
+        aside{{position:absolute;background:url(data:image/png;base64,{encoded}) center/cover;{hero}}}
+        main{{position:absolute;top:10%;left:7%;width:86%;white-space:nowrap;text-align:left;line-height:1.12}}
+        h1{{font-size:{.155*w}px;letter-spacing:-.035em;font-weight:800}}
+        p{{font-size:{.063*w}px;font-weight:600;margin-top:.28em;color:#3a3052}}
+        main::after{{content:"";display:block;height:10px;width:102px;margin-top:28px;background:#7842b5}}
+        </style><aside></aside><main><h1>{html.escape(headline)}</h1><p>{html.escape(deck)}</p></main>"""
+    shade = "7,27,47"
+    accent = "#9eeaff"
+    photo = f"url(data:image/png;base64,{encoded}) center/cover"
+    base = ("linear-gradient(#142f48,#305578 49%,#122e47)" if hero else
+            f"linear-gradient(rgba({shade},.94),rgba({shade},.82) 21%,transparent 44%),{photo}")
     return f"""<!doctype html><meta charset="utf-8"><style>
     *{{box-sizing:border-box;margin:0}}body{{width:{w}px;height:{h}px;overflow:hidden;
     font-family:Arial,'Liberation Sans',sans-serif;color:white;
-    background:linear-gradient(rgba({shade},.94),rgba({shade},.82) 21%,transparent 44%),
-    url(data:image/png;base64,{encoded}) center/cover}}
+    background:{base}}}
+    aside{{position:absolute;background:{photo if hero else 'none'};{hero}}}
     main{{position:absolute;top:10%;left:7%;width:86%;white-space:nowrap;
-    text-align:{'left' if pop else 'center'};line-height:1.12}}
-    h1{{font-size:{.155*w if pop else .14*w}px;letter-spacing:-.035em;
-    font-weight:800;color:{accent if pop else 'white'}}}
-    p{{margin-top:.28em;font-size:{.063*w}px;font-weight:600;color:{'white' if pop else accent}}}
-    </style><main><h1>{html.escape(headline)}</h1><p>{html.escape(deck)}</p></main>"""
+    text-align:center;line-height:1.12}}
+    h1{{font-size:{.14*w}px;letter-spacing:-.035em;
+    font-weight:800;color:white}}
+    p{{margin-top:.28em;font-size:{.063*w}px;font-weight:600;color:{accent}}}
+    </style><aside></aside><main><h1>{html.escape(headline)}</h1><p>{html.escape(deck)}</p></main>"""
 
 
-def _zhihu_cover(bg, headline, deck, attempt, w, h):
+def _wide_cover(platform, bg, headline, deck, attempt, w, h):
     # A square source cropped across a 16:9 canvas loses the top and bottom of
     # the subject. Keep its own frame on the right and extend the photo under the title.
     encoded = base64.b64encode(bg.read_bytes()).decode()
     title_size = 96 if len(headline) == 5 else 112
     hero_width = (65, 62, 60)[attempt]
+    deck_size = 42
+    if platform == "bilibili":
+        title_size = min(177, int(.395*w/(1.04*len(headline))))
+        deck_size = min(67, int(.39*w/len(deck)))
+        hero_width = (61, 58, 63)[attempt]
     return f"""<!doctype html><meta charset="utf-8"><style>
     *{{box-sizing:border-box;margin:0}}
     body{{overflow:hidden;width:{w}px;height:{h}px;font-family:'Noto Sans CJK SC',sans-serif;color:white}}
@@ -411,17 +596,19 @@ def _zhihu_cover(bg, headline, deck, attempt, w, h):
     width:41%;white-space:nowrap}}
     main::before{{content:"";display:block;background:#76dffc;width:72px;height:6px;margin-bottom:25px}}
     h1{{font-size:{title_size}px;line-height:1.22;font-weight:600;letter-spacing:.04em}}
-    p{{margin-top:25px;font-size:42px;line-height:1.34;color:#c1eeff;font-weight:500}}
+    p{{margin-top:25px;font-size:{deck_size}px;line-height:1.34;color:#c1eeff;font-weight:500}}
     </style><aside></aside><main><h1>{html.escape(headline)}</h1><p>{html.escape(deck)}</p></main>"""
 
 
-def _html(platform, bg, headline, deck, attempt, label_override=""):
+def _html(platform, bg, headline, deck, attempt, label_override="", example=None):
     spec = get_playbook(platform)
     w, h = spec["width"], spec["height"]
     if platform in ENGLISH:
+        if example:
+            return _worked_short(platform, bg, headline, deck, w, h, example)
         return _short_cover(platform, bg, headline, deck, w, h)
-    if platform == "zhihu":
-        return _zhihu_cover(bg, headline, deck, attempt, w, h)
+    if platform in ("zhihu", "bilibili"):
+        return _wide_cover(platform, bg, headline, deck, attempt, w, h)
     if platform == "wechat":
         # Keep the title inside the center crop and leave the right third for the subject.
         encoded = base64.b64encode(bg.read_bytes()).decode()
@@ -446,6 +633,9 @@ def _html(platform, bg, headline, deck, attempt, label_override=""):
         return int(min(maximum, max_width * lines / max(units, 1)))
     split = portrait and len(headline) >= 9
     title_size = font(headline, w * (.152 if portrait else .103), 1.8 if split else 1)
+    spacing = ".07em" if platform == "shipinhao" else "0"
+    if platform == "shipinhao":
+        title_size = min(title_size, int(max_width / (1.07 * len(headline))))
     deck_size = font(deck, w * (.052 if portrait else .039))
     shade = .83 if attempt == 1 else .72
     gradient = (f"180deg,rgba(23,46,65,.94),rgba(23,49,64,{shade}) 33%,transparent 57%" if portrait else
@@ -459,17 +649,27 @@ def _html(platform, bg, headline, deck, attempt, label_override=""):
              "xiaohongshu": "FIELD NOTES"}.get(platform, "STUDIO LAB")
     if label_override:
         label = html.escape(label_override)
+    photo = f"url(data:image/png;base64,{encoded}) center/cover"
+    base = ("linear-gradient(rgba(74,90,108,.12),rgba(74,90,108,.12)),"
+            f"radial-gradient(ellipse,transparent 52%,#13294026),linear-gradient({gradient}),{photo}")
+    hero = ""
+    if platform == "kuaishou":
+        with Image.open(bg) as source:
+            hero = _square_hero(source)
+        if hero:
+            position = "top:11%"
+            base = "linear-gradient(148deg,#132c41,#314353 45%,#542d1c)"
     return f"""<!doctype html><meta charset="utf-8"><style>
     *{{box-sizing:border-box;margin:0}}body{{overflow:hidden;color:#fff;font-family:Arial,'Noto Sans CJK SC',sans-serif;
-    background:linear-gradient(rgba(74,90,108,.12),rgba(74,90,108,.12)),radial-gradient(ellipse,transparent 52%,#13294026),linear-gradient({gradient}),
-    url(data:image/png;base64,{encoded}) center/cover;width:{w}px;height:{h}px}}
+    background:{base};width:{w}px;height:{h}px}}
+    aside{{position:absolute;background:{photo if hero else 'none'};{hero}}}
     main{{position:absolute;left:{left}%;width:{max_width}px;{position}}}
     header{{font-size:{int(.032*w if portrait else .022*w)}px;letter-spacing:.16em;font-weight:700;
     padding-left:.75em;border-left:.36em solid {color};color:{color}}}
-    h1{{font-size:{title_size}px;font-weight:700;line-height:1.24;letter-spacing:0;text-wrap:balance;
+    h1{{font-size:{title_size}px;font-weight:700;line-height:1.24;letter-spacing:{spacing};text-wrap:balance;
     text-shadow:0 3px 16px #0006;margin:.18em 0 .24em;overflow-wrap:normal}}
     p{{font-size:{deck_size}px;line-height:1.2;color:{color};font-weight:600}}
-    </style><main><header>{label}</header><h1>{html.escape(headline)}</h1><p>{html.escape(deck)}</p></main>"""
+    </style>{'<aside></aside>' if hero else ''}<main><header>{label}</header><h1>{html.escape(headline)}</h1><p>{html.escape(deck)}</p></main>"""
 
 
 def _compose(platform, art, headline, deck, output, attempt):
@@ -489,19 +689,20 @@ def _layout(platform, art, headline, deck, output, attempt, *, spaced=False):
     def capture(browser):
         page = browser.new_page(viewport={"width": w, "height": h}, device_scale_factor=scale)
         try:
-            page.set_content(_html(platform, bg, headline, deck, attempt, art.get("label","")), wait_until="load")
+            page.set_content(_html(platform, bg, headline, deck, attempt, art.get("label",""),
+                                   art.get("worked_example")), wait_until="load")
             page.evaluate("document.fonts.ready")
             if spaced:
-                page.locator("h1").evaluate("""el => {
+                page.locator("h1").evaluate("""(el, magazine) => {
                     const size = parseFloat(getComputedStyle(el).fontSize)
                     el.style.fontSize = Math.floor(size * .96) + 'px'
-                    el.style.letterSpacing = '.04em'
-                    el.style.fontWeight = '600'
-                }""")
-            if platform in ENGLISH or platform in ("zhihu", "wechat"):
+                    el.style.letterSpacing = magazine ? '0' : '.04em'
+                    el.style.fontWeight = magazine ? '400' : '600'
+                }""", platform == "shipinhao")
+            if platform in ENGLISH or platform in ("zhihu", "wechat", "bilibili"):
                 # Measure the actual font and keep each cover line inside its column.
                 page.evaluate("""() => {
-                    for (const el of document.querySelectorAll('main > *')) {
+                    for (const el of document.querySelectorAll('main > *,section div')) {
                         const size = parseFloat(getComputedStyle(el).fontSize)
                         if (el.scrollWidth > el.clientWidth)
                             el.style.fontSize = Math.floor(size * el.clientWidth / el.scrollWidth) + 'px'
@@ -575,12 +776,12 @@ def zhihu_cover_checks(review):
     return {name: checks[name] for name in required}
 
 
-def create_poster(config, platform, title, subtitle, topic, output: Path, *, previous=None) -> dict:
+def create_poster(config, platform, title, subtitle, topic, output: Path, *, previous=None, cover_scenes=None) -> dict:
     output = assert_in_workspace(output, config)
     book = get_playbook(platform)
     if not EnterprisePIIGate(config.pii_blocklist_file).audit(" ".join((topic, title, subtitle))).passed:
         raise ValueError("unsafe_poster_brief")
-    advice, attempts = "", []
+    advice, attempts, unreadable = "", [], []
     if previous:
         prior = assert_in_workspace(previous, config)
         proof = prior.with_suffix(".review.json")
@@ -600,7 +801,15 @@ def create_poster(config, platform, title, subtitle, topic, output: Path, *, pre
         if len(attempts) >= 3:
             raise ValueError("poster_review_rejected")
         advice = attempts[-1]["advice"]
-    obj = _brief(config, platform, topic, title, subtitle)
+        if platform == "shipinhao" and any("ocr" in f or "unreadable" in f for f in data["quality"]["failures"]):
+            unreadable.append(data["headline"])
+            advice = ""
+    case = _cover_example(platform, cover_scenes) if platform in ENGLISH and cover_scenes is not None else None
+    if case and not EnterprisePIIGate(config.pii_blocklist_file).audit(json.dumps(case)).passed:
+        raise ValueError("unsafe_poster_example")
+    extra = {"example": case} if case else {}
+    obj = (_brief(config, platform, topic, title, subtitle, unreadable=unreadable)
+           if unreadable else _brief(config, platform, topic, title, subtitle, **extra))
     for attempt in range(len(attempts), 3):
         subject = obj["scene"] + (", tight hero subject in the lower middle, top third open and calm" if book["height"] > book["width"]
                                   else ", tight hero subject in the far right third, shadow on the left two thirds, detailed midtones")
@@ -622,19 +831,39 @@ def create_poster(config, platform, title, subtitle, topic, output: Path, *, pre
                        "fully inside the middle 60 percent of frame width and 46 to 78 percent of frame height. "
                        "Clean silhouette, realistic proportions and contact shadow, smooth empty upper field, "
                        "no markings, other objects, hands or reflections.")
+        if platform == "bilibili":
+            angle = ("three-quarter editorial photo", "slightly elevated perspective", "eye-level studio photo")[attempt]
+            subject = (f"{obj['scene']}. {angle}. The layout will place this photo to the right of a headline. "
+                       "Keep the full object including its base inside the central two thirds of the source photo. "
+                       "Visible texture, shaded edges, side light and natural contact on the work surface. "
+                       "No blank display, white rectangle, labels or unrelated props.")
+        if platform == "kuaishou":
+            angle = ("three-quarter editorial view", "high side angle", "straight-on studio view")[attempt]
+            subject = (f"{obj['scene']}. {angle}. One complete object, unmarked and unbranded, centered in "
+                       "the lower middle, with clear space on all sides. Fine surface texture and a natural "
+                       "contact shadow. Keep any device screen facing away from the viewer.")
         if platform in ENGLISH:
-            light = ("warm coral studio sweep, punchy diagonal angle, crisp directional shadow"
-                     if platform == "tiktok" else "cool blue studio sweep, centered front view, soft rim light")
-            subject += (", " + light + ". Isolate exactly one unbranded object occupying 70 percent of "
-                        "the width, centered at 62 percent height. Seamless backdrop, empty floor and "
-                        "upper third, no screens, no patterns, no secondary objects.")
+            angle = ("three-quarter studio view", "elevated side angle", "centered front view")[attempt]
+            palette = ("contrasting warm seamless backdrop" if platform == "tiktok" else
+                       "contrasting blue studio sweep with soft rim light")
+            subject = (f"{obj['scene']}. {angle}. One entire object centered horizontally and vertically, "
+                       f"occupying two thirds of the width. {palette}. Keep clear margins around every edge. "
+                       "Preserve tactile detail, soft directional lighting, natural contact shadow and realistic "
+                       "scale. Unmarked surfaces only. Do not reserve space for a heading.")
+            # A suggestion to add a label, example value or UI belongs to the browser, never the photo.
+            if re.search(r"\b(?:list|table|excerpt|field|interface|size|display|print|time|screen|sample)\b", advice, re.I):
+                advice = ""
         art = background(config, platform, topic, subject + ". " + advice + " Never print words, signs or lettering.", output.with_suffix(f".art{attempt}.png"),
                          skip_stock=bool(attempt) or platform in ENGLISH)
+        if case:
+            art["worked_example"] = case
         headline, deck = obj["headline"], obj["deck"]
         quality = _compose(platform, art, headline, deck, output, attempt)
         digest = _sha(output)
         try:
             context = [topic, headline, deck, platform]
+            if case:
+                context.append({"approved_example": case})
             if platform == "wechat":
                 context.append({"article_title": title})
             critique = _director(config, output, json.dumps(context, ensure_ascii=False))
@@ -646,8 +875,11 @@ def create_poster(config, platform, title, subtitle, topic, output: Path, *, pre
             raise
         if digest != _sha(output):
             raise ValueError("poster_changed_during_review")
-        advice = " ".join(line for line in re.split(r"(?<=[.!?]) ", critique["advice"])
-                          if not re.search("labels?|words?|headline|letter|font|text|title", line, re.I))
+        if platform in ("bilibili", "tiktok", "kuaishou", "youtube_shorts"):
+            advice = _photo_feedback(critique)
+        else:
+            advice = " ".join(line for line in re.split(r"(?<=[.!?]) ", critique["advice"])
+                              if not re.search("labels?|words?|headline|letter|font|text|title", line, re.I))
         checks = dict(score_passed=critique["score_passed"], image_observed=critique["image_observed"],
                       relevant=critique["relevant"], title_readable=critique["title_readable"],
                       local_quality_passed=quality.get("passed") is True and not quality["failures"],
@@ -655,9 +887,10 @@ def create_poster(config, platform, title, subtitle, topic, output: Path, *, pre
         passed = all(checks.values()) and critique["passed"] is True
         attempts.append(dict(score=critique["score"], failures=quality["failures"], advice=advice,
                              checks=checks, invalid_fields=critique["invalid_fields"], sha256=digest))
-        if platform == "zhihu":
+        if platform in ("zhihu", "bilibili", "tiktok", "shipinhao", "kuaishou", "youtube_shorts"):
             attempts[-1].update(dimensions=critique["dimensions"], ocr=quality.get("ocr"),
                                 thumbnail=quality.get("thumbnail"), delivery_ocr=quality.get("delivery_ocr"))
+        if platform == "zhihu":
             _write_zhihu_review(output, digest, critique["score"], checks, passed)
         result = {**critique, "checks": checks, "passed": passed, "path": str(output), "platform": platform, "sha256": digest,
                   "width": book["width"], "height": book["height"], "quality": quality, "source": art["source"],
@@ -672,7 +905,12 @@ def create_poster(config, platform, title, subtitle, topic, output: Path, *, pre
                          "Name the actual topic and show the corresponding real-world subject.")
             advice = ""
         elif attempt < 2 and any("ocr" in f or "unreadable" in f for f in quality["failures"]):
-            obj = _brief(config, platform, topic, title, f"Replace {headline!r} with a shorter, distinct everyday phrase. " + subtitle)
+            if platform == "shipinhao":
+                unreadable.append(headline)
+                obj = _brief(config, platform, topic, title, subtitle, unreadable=unreadable)
+                advice = ""  # Do not carry feedback for a different subject into the replacement.
+            else:
+                obj = _brief(config, platform, topic, title, f"Replace {headline!r} with a shorter, distinct everyday phrase. " + subtitle, **extra)
         elif (attempt < 2 and platform == "xiaohongshu" and not critique["passed"]
               and critique["dimensions"]["integrity"] < 8.5):
             obj = _brief(config, platform, topic, title, subtitle, prior_brief=obj)

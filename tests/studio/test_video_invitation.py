@@ -25,7 +25,7 @@ class ViewerRequestTests(unittest.TestCase):
                 for term in ("Bilibili", "弹幕", "三连"):
                     self.assertEqual(term in prompt, account == "bilibili")
                 if account != "bilibili":
-                    self.assertIn("specific question", prompt)
+                    self.assertIn("A question is optional", prompt)
 
     def test_chinese_script_rejects_off_platform_invitation(self):
         for account in ("douyin_ai", "douyin_pet", "shipinhao", "kuaishou", "bilibili"):

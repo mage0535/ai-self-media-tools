@@ -253,6 +253,30 @@ def _mix_source(track_path, bgm, scratch):
     return snapshot
 
 
+def _attach_examples(config, platform, story, saved):
+    """Bind the independently checked examples to the same scene and checkpoint."""
+    from . import exposition
+    previous = (saved or {}).get("demonstrations")
+    scenes = story["scenes"]
+    examples = (exposition.examples(config, platform, story) if previous is None
+                else [row["example"] for row in previous])
+    if not isinstance(examples, list) or len(examples) != len(scenes):
+        raise ValueError("incomplete_demonstrations")
+    records = []
+    for scene, example in zip(scenes, examples, strict=True):
+        exposition.validate_example(example, platform, scene)
+        signed = [platform, story["topic"], scene["scene"], scene["semantic_review"], example]
+        stamp = hashlib.sha256(json.dumps(signed, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        record = dict(example=example, digest=stamp)
+        if previous is not None and previous[len(records)] != record:
+            raise ValueError("demonstration_changed")
+        scene["board"]["example"] = dict(example, empty_rows=exposition.blank_rows(example["rows"]))
+        records.append(record)
+    story["director_digest"] = director._digest(story, platform)
+    director.validate(story, platform)
+    return records
+
+
 def _gate(config, account, story):
     scenes = story["scenes"]
     disclosure = disclosure_text(account)
@@ -261,6 +285,10 @@ def _gate(config, account, story):
     lines = [headline, story["subtitle"], *story["tags"]]
     for s in scenes:
         lines.extend([f"{s['scene']}. {s['headline']}", s["narration"]])
+        if s.get("component"):
+            lines.extend(s["component"]["items"])
+            for pair in s.get("board", {}).get("example", {}).get("rows", []):
+                lines.extend(pair)
         if "mistake" in s:
             lines.extend([s["mistake"], s["correction"]])
     report = run_all_gates(
@@ -316,7 +344,7 @@ def _video_stages(
     render_video: bool = True, use_edge_tts: bool = True, fetch_stock: bool = False,
     export_jianying: bool = True, run_qc: bool = True, platform: str = "douyin_pet",
     use_llm: bool | None = None, offline_only: bool = False, guidance: str = "", previous_cover: Path | None = None,
-    _strategy_snapshot: dict | None = None, _motion_mode="acceptance",
+    _strategy_snapshot: dict | None = None, _motion_mode="acceptance", evidence_sources=(), topic_version="",
 ) -> dict:
     """Build manual assets only. No network publishers. A preview cannot cross the delivery gate."""
     if platform not in VIDEO_PLATFORMS:
@@ -326,6 +354,14 @@ def _video_stages(
         raise ValueError("topic is required")
     pack = dict(platform=platform, mode="manual-handoff", ok=False, status="blocked", gate_passed=False,
                 gate_score=0, finops={}, qc={}, files=[], offline_only=offline_only)
+    preview = offline_only or not all((render_video, use_edge_tts, export_jianying, run_qc))
+    if not preview:
+        # Packaged examples have no current semantic approval. Never spend a
+        # voice or GPU request on a script the final export must reject.
+        if use_llm is None:
+            use_llm = True
+        if use_llm is not True:
+            return _stop(pack, "production_llm_required")
     spec = get_playbook(platform)
     private = EnterprisePIIGate(config.pii_blocklist_file)
     prompt = "\n".join((topic, guidance))
@@ -342,19 +378,27 @@ def _video_stages(
         stage = "storyboard"
         control.check()
         saved = checkpoints.restore()
+        refs = dict(evidence_sources=evidence_sources, topic_version=topic_version) if evidence_sources else {}
         if saved is None:
-            story = plan(config, platform, topic, spec, False if offline_only else use_llm, pack["finops"], guidance)
+            story = plan(config, platform, topic, spec, False if offline_only else use_llm, pack["finops"], guidance, **refs)
         else:
             from .cinema_script import revalidate
-            story = revalidate(config, platform, topic, spec, saved["story"])
+            story = revalidate(config, platform, topic, spec, saved["story"], **refs)
+        if not preview and (story.get("mode") != "llm" or not story.get("retention")
+                            or not all(s.get("component") and s.get("semantic_review") for s in story["scenes"])):
+            return _stop(pack, "reviewed_storyboard_required")
         approved_story = story
         story = director.for_render(story, platform, _motion_mode)
         from . import visual_sync
         demo = False
+        demonstrations = None
         if story.get("retention"):
             pack["retention"] = story["retention"]
             demo = visual_sync.route(platform, story["retention"]) == visual_sync.DEMO
-            if not demo and not offline_only:
+            if demo and not preview:
+                stage = "demonstrations"
+                demonstrations = _attach_examples(config, platform, story, saved)
+            if not demo and not preview:
                 visual_sync.ground_action(config, platform, story)
         pack["motion_mode"] = _motion_mode
         pack.update(bible=story["bible"], director_digest=story["director_digest"])
@@ -370,7 +414,8 @@ def _video_stages(
         pack.update(gates=report, gate_score=report["overall_score"])
         if not report["passed"]:
             return _stop(pack, "script_gates_failed")
-        contract = validate_script(platform, topic, [s["narration"] for s in scenes])
+        contract = validate_script(platform, topic, [s["narration"] for s in scenes], scenes=scenes,
+                                   title=story["title"], subtitle=story["subtitle"])
         if not contract.get("passed"):
             return _stop(pack, "script_contract_failed")
         day = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
@@ -386,7 +431,7 @@ def _video_stages(
                     generation_mode=story["mode"], script_path=str(script_path), paste_card_path=str(card),
                     paste_summary=dict(title=title, body=body, tags=story["tags"]), scenes=scenes,
                     disclosure=disclosure, aspect="16:9" if spec["width"] > spec["height"] else "9:16")
-        if offline_only or not all((render_video, use_edge_tts, export_jianying, run_qc)):
+        if preview:
             return _stop(pack, "preview_only")
 
         from .comfy_client import wan_steps
@@ -398,7 +443,8 @@ def _video_stages(
             return _stop(pack, "wan_motion_required")
         if any(s.get("i2v") and not director._subject(s.get("motion")) for s in scenes):
             return _stop(pack, "natural_subject_required")
-        wan_steps(production=True)
+        if not demo:
+            wan_steps(production=True)
         if platform == "shipinhao":
             try:
                 if not official_target(config):
@@ -462,7 +508,8 @@ def _video_stages(
                                      feedback=feedback, defer_review=True)
 
             control.check()
-            checkpoints.save(dict(story=approved_story, gate_score=report["overall_score"], passed=True),
+            checkpoints.save(dict(story=approved_story, gate_score=report["overall_score"], passed=True,
+                                  demonstrations=demonstrations),
                              assets=(script_path, card))
             if demo:
                 yield None
@@ -483,6 +530,7 @@ def _video_stages(
             stage = "poster"
             cover = root / "cover.png"
             poster = create_poster(config, platform, title, story["subtitle"], topic, cover,
+                                   **({"cover_scenes": scenes} if demo and platform in ("youtube_shorts", "tiktok") else {}),
                                    **({"previous": previous_cover} if previous_cover else {}))
             pack.update(poster=poster, cover_path=str(cover))
             if (not poster.get("passed") or not float(poster["score"]) >= 8.5 or not cover.is_file()
@@ -505,7 +553,7 @@ def _video_stages(
             progress.emit("compose", state="started", platform=platform)
             source = _mix_source(track_path, bgm, Path(temp))
             movie = render(root, spec, platform, scenes, visuals, pieces, source, captions,
-                           recipe=recipe, qr_file=config.wechat_mp_qr_file)
+                           recipe=recipe, qr_file=config.wechat_mp_qr_file, presenter_config=config)
         srt = root/"captions.srt"
         mix = root/"mix.wav"
         pack["tts"]["path"] = str(mix)
@@ -557,21 +605,29 @@ def _finish_pack(pack, caption_count, *, config=None):
         editable.append(root / outro["outro_evidence"])
         durations[-1] -= outro["outro_duration_s"]
         durations.append(outro["outro_duration_s"])
+    layered = "retention" in pack
     draft = export_jianying_draft(
         root/"jianying_draft", draft_name=title, visual_paths=editable,
-        durations_s=durations, audio_path=mix,
+        durations_s=durations, audio_path=None if layered else mix,
+        clean_video=root/"clean.mp4" if layered else None,
         srt_text=srt.read_text(encoding="utf-8"), width=spec["width"], height=spec["height"], fps=movie["fps"],
     )
     pack["jianying_draft"] = draft
     pack.update(review(platform, spec, scenes, visuals, movie, bgm, title))
     pack["qc"]["three_tracks"] = (
-        draft["video_tracks"] == len(editable) and draft["audio_tracks"] == 1 and draft["subtitle_cues"] == caption_count
+        draft["video_tracks"] == len(editable) and draft["audio_tracks"] == (3 if layered else 1)
+        and draft["subtitle_cues"] == caption_count
     )
     evidence = {k: pack[k] for k in ("platform", "voice", "renderer", "transitions", "visual_recipe",
                                      "bgm", "cinema", "body_visual",
                                      "probe", "scene_manifest", "evidence", "qc")}
     if "retention" in pack:
         from . import visual_sync
+        from .jianying import verify_timeline
+        project = json.loads(Path(draft["draft_content_path"]).read_bytes())
+        draft["roundtrip"] = verify_timeline(root, project, scenes, Path(movie["path"]),
+                                              srt.read_text(encoding="utf-8"), outro=bool(outro))
+        evidence["draft_roundtrip"] = draft["roundtrip"]
         proof = visual_sync.audit(config, pack)
         pack["visual_sync"] = proof
         # The public pack's files list is for the UI. Bind validation to actual file digests.

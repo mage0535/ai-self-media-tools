@@ -962,7 +962,7 @@ def _push_reviewed(config, store, *, platform, packet, pkt_path, files, bundle, 
             return {**result, "ok": False, "error": "local files changed during upload", "archive_status": "blocked"}
         result.update(archive(config, store, platform=platform, job_id=job_id, title=title, topic=bundle["topic"],
                               date=bundle.get("date"), status="draft_saved", gates=scores, files=files,
-                              external_id=identifier, checks={**checks, "readback": proof}))
+                              external_id=identifier, checks={**checks, "readback": proof, "retention": bundle.get("retention", {}).get(platform)}))
     return result
 
 
@@ -1117,7 +1117,8 @@ def push_platform_draft(
                 return blocked("approved_topic_required")
             output.update(archive(config, store, job_id=job_id, platform=plat, topic=topic, title=title,
                                   date=bundle.get("date"), status="manual_pack_ready", gates=gate_summary(report),
-                                  files=files, summary=summary, sync=sync_xhs, checks=checks))
+                                  files=files, summary=summary, sync=sync_xhs,
+                                  checks={**checks, "retention": bundle.get("retention", {}).get(plat)}))
             store.record_delivery(job_id=job_id, platform=plat, mode="manual-handoff", status="manual_pack_ready",
                                   artifact_path=pack["paste_card_path"], remote_path=output["onedrive_sync"].get("remote_path", ""))
             return output

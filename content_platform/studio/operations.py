@@ -134,10 +134,11 @@ def video_delivery(config, ledger, *, topic, platform="douyin_pet", sync_onedriv
     problem = ""
     if not preview:
         config = replace(config, require_wan_motion=True)
-        if config.gpu_mode != "auto":
+        needs_wan = topic_selection.compute(config, platform, " ".join(topic.split())) == "gpu"
+        if needs_wan and config.gpu_mode != "auto":
             problem = "wan_motion_required"
         elif sync_onedrive:
-            problem = _preflight(config, {platform})
+            problem = _preflight(config, {platform}, wan_accounts={platform} if needs_wan else set())
     if problem:
         pack = dict(platform=platform, ok=False, gate_passed=False, status="blocked", error=problem)
     else:
@@ -209,6 +210,7 @@ def _deliver_video(config, ledger, pack, topic, platform, sync_onedrive, *, _def
                             checks={**pack["qc"], **gpu_worker.telemetry(pack), "cover_score": pack["poster"]["score"],
                                     "fallback_reason": pack["video"]["fallback_reason"],
                                     "retention": pack.get("retention"),
+                                    "presenter_state": record.get("presenter", {}).get("state", "disabled"),
                                     "evidence_sha256": pack["evidence_sha256"],
                                     **{key: pack[key] for key in ("outro_qr_embedded", "outro_qr_size",
                                                                   "outro_duration_s", "outro_evidence") if key in pack},
@@ -241,7 +243,8 @@ def _annotate(ledger, job_id, slot):
     return []
 
 
-def _preflight(config, platforms, *, zhihu_topic=None, evidence_urls=(), topic_version="", external=False):
+def _preflight(config, platforms, *, zhihu_topic=None, evidence_urls=(), topic_version="", external=False,
+               isolated=None, wan_accounts=None):
     """Read-only checks. Never create a draft, a remote folder or a GPU lease here."""
     import os
     import shutil
@@ -257,24 +260,40 @@ def _preflight(config, platforms, *, zhihu_topic=None, evidence_urls=(), topic_v
 
     if not config.draft_only or config.xiaohongshu_publish_mode != "manual-handoff":
         return "delivery_policy"
-    try:
-        wan_steps(production=True)
-    except ValueError:
-        return "invalid_wan_steps"
-    try:
-        if "wechat" in platforms:
-            if not publishers._wechat_qr_hash(config):
-                return "channels_code_missing"
-    except Exception:
-        return "channels_source_untrusted"
-    try:
-        if "shipinhao" in platforms and not official_target(config):
-            return "official_code_unreadable"
-    except Exception:
-        return "official_code_unreadable"
-    if ("zhihu" in platforms or external) and not zhihu_source_ready(
-            config, zhihu_topic or "", evidence_urls, topic_version, external=external):
-        return "zhihu_evidence_required"
+    problems = {} if isolated is None else isolated
+
+    def account_check(platform, check, reason, unavailable=None):
+        if platform not in platforms or platform in problems:
+            return
+        try:
+            if not check():
+                problems[platform] = reason
+        except Exception:
+            problems[platform] = unavailable or reason
+
+    # Without a resolved storyboard, check both accounts which can need Wan.
+    if wan_accounts is None:
+        wan_accounts = platforms & {"douyin_pet", "kuaishou"}
+    if wan_accounts:
+        try:
+            wan_steps(production=True)
+        except ValueError:
+            if isolated is None:
+                return "invalid_wan_steps"
+            problems.update(dict.fromkeys(wan_accounts, "invalid_wan_steps"))
+    account_check("wechat", lambda: publishers._wechat_qr_hash(config),
+                  "channels_code_missing", "channels_source_untrusted")
+    account_check("shipinhao", lambda: official_target(config), "official_code_unreadable")
+    if external:
+        # A single external brief can be shared by many accounts. Never
+        # downgrade an approval failure to an implicit calendar substitution.
+        if not zhihu_source_ready(config, zhihu_topic or "", evidence_urls, topic_version, external=True):
+            return "zhihu_evidence_required"
+    else:
+        account_check("zhihu", lambda: zhihu_source_ready(config, zhihu_topic or "", evidence_urls,
+                                                           topic_version), "zhihu_evidence_required")
+    if problems and (isolated is None or platforms <= problems.keys()):
+        return next(iter(problems.values()))
     if not config.workspace_dir.is_dir() or not os.access(config.workspace_dir, os.W_OK):
         return "workspace_unavailable"
     package = Path(os.getenv("STUDIO_REMOTION_DIR") or Path(__file__).resolve().parents[2] / "remotion_studio")
@@ -290,13 +309,18 @@ def _preflight(config, platforms, *, zhihu_topic=None, evidence_urls=(), topic_v
     if not all(shutil.which(name) for name in ("ffprobe", "ffmpeg", "rclone", "node")):
         return "delivery_dependencies"
     if platforms.intersection({"zhihu", "juejin"}):
-        health = collect_cookie_warnings(config, include_all=True)
-        valid = {row["platform"] for row in health["items"] if row["days_left"] > 0}
-        for platform in platforms.intersection({"zhihu", "juejin"}):
-            if platform not in valid or not all(publishers._resolve_cookie_storage(config, platform)):
-                return "draft_access_unavailable"
-    if "wechat" in platforms and not publishers.check_wechat_token_health(config).get("ok"):
-        return "wechat_access_unavailable"
+        try:
+            health = collect_cookie_warnings(config, include_all=True)
+            valid = {row["platform"] for row in health["items"] if row["days_left"] > 0}
+        except Exception:
+            valid = set()
+        for platform in ("zhihu", "juejin"):
+            account_check(platform, lambda p=platform: p in valid and
+                          all(publishers._resolve_cookie_storage(config, p)), "draft_access_unavailable")
+    account_check("wechat", lambda: publishers.check_wechat_token_health(config).get("ok"),
+                  "wechat_access_unavailable")
+    if problems and (isolated is None or platforms <= problems.keys()):
+        return next(iter(problems.values()))
     try:
         remote = delivery_remote(config.rclone_remote)
         if not remote:
@@ -329,6 +353,8 @@ def _prepare_account(config, ledger, slot, strategy, *, deferred, use_llm, exter
                 prompt = "Approved references, do not invent claims or display URLs: " + " ".join(sources)
             kwargs = dict(platform=platform, topic=subject, use_llm=use_llm,
                           guidance=prompt, _strategy_snapshot=strategy, _motion_mode=mode)
+            if override and sources:
+                kwargs.update(evidence_sources=tuple(sources), topic_version=topic_version)
             work = (build_video_pack(config, **kwargs, _defer=True) if deferred
                     else video_delivery(config, ledger, **kwargs))
         else:
@@ -361,7 +387,7 @@ def _prepare_account(config, ledger, slot, strategy, *, deferred, use_llm, exter
 def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evidence_urls=(), topic_version="",
                  mode=None, resume_from=None, accounts=None, plan_digest=None, account_overrides=None,
                  production_part=None, plan_date=None, schedule_id=None,
-                 schedule_due=None, schedule_timezone=None) -> dict:
+                 schedule_due=None, schedule_timezone=None, schedule_policy=None, schedule_gpu=None) -> dict:
     from . import nightly
     if scope not in ("today", "all"):
         raise ValueError("unknown scope")
@@ -371,6 +397,8 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
         raise ValueError("invalid workflow mode")
     topic = topic.strip()
     external = bool(topic or evidence_urls or topic_version)
+    # The staged pipeline protects confirmed work even on a CPU-only worker.
+    deferred = config.gpu_mode == "auto" or bool(plan_digest) or getattr(config, "require_wan_motion", False)
     overrides = {}
     try:
         if plan_digest is not None or account_overrides is not None:
@@ -387,28 +415,32 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
         slots = calendar
         # A legacy one-off calendar without a strategy style book has no
         # approved reserve pool. Preserve its original preflight and gates.
-        if not plan_digest and not external and config.gpu_mode == "auto" and strategy.get("styles") and slots:
+        if not plan_digest and not external and deferred and strategy.get("styles") and slots:
             slots, _ = topic_selection.selection(config, strategy, scope, started_on)
             for s in slots:
-                if s.get("blocked") and (not accounts or s["platform"] in accounts):
+                if s.get("reason") == "reconcile_required" or (
+                        s.get("blocked") and (not accounts or s["platform"] in accounts)
+                        and not (mode == "daily" and s["reason"] in topic_selection.DAILY_ISOLATED)):
                     raise topic_selection.SelectionError(s["reason"])
         if plan_digest:
             if production_part:
                 confirmed = nightly.snapshot(ledger, schedule_id, control.workflow_id(), production_part,
                                              plan_date, scope, plan_digest, account_overrides,
-                                             schedule_due, schedule_timezone)
+                                             schedule_due, schedule_timezone, schedule_policy, schedule_gpu)
             else:
                 confirmed, _ = topic_selection.selection(config, strategy, scope, started_on)
             slots = confirmed
             if production_part:
-                slots = [s for s in confirmed if (s["platform"] in VIDEO_PLATFORMS) == (production_part == "videos")]
+                queued = set(schedule_gpu) if schedule_policy else VIDEO_PLATFORMS
+                slots = [s for s in confirmed if (s["platform"] in queued) == (production_part == "videos")]
                 names = {s["platform"] for s in slots}
                 account_overrides = {k: v for k, v in account_overrides.items() if k in names}
             overrides = topic_selection.resolve(config, strategy, confirmed, scope, mode, plan_digest,
                                                 account_overrides, repair=accounts if resume_from else None,
                                                 started_on=started_on if production_part else None)
             if production_part:
-                nightly.verify_history(config, slots, overrides)
+                eligible = topic_selection.scheduled_accounts(config, slots, overrides)
+                nightly.verify_history(config, eligible, overrides)
                 slots = [dict(s, fallbacks=nightly.fresh_reserves(config, s.get("fallbacks", []))) for s in slots]
                 if not slots and production_part == "articles":
                     return dict(ok=True, scope=scope, mode=mode, items=[], total=0, succeeded=0)
@@ -418,23 +450,40 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
     except topic_selection.SelectionError as exc:
         progress.emit("preflight", state="blocked", error=str(exc))
         return dict(ok=False, scope=scope, mode=mode, error=str(exc), items=[], succeeded=0)
-    deferred = config.gpu_mode == "auto"
-
     strict_batch = deferred and mode == "acceptance"
     progress.emit("preflight", state="started")
     problem = ""
+    isolated = {}
+    wan = set()
     if not slots:
         problem = "no_scheduled_work"
-    elif deferred or (scope == "all" and getattr(config, "require_wan_motion", False)):
+    elif deferred:
         from dataclasses import replace
         config = replace(config, require_wan_motion=True)
         zhihu_topic = topic if external else next(
             (s.get("topic", "") for s in slots if s["platform"] == "zhihu"), "")
         zhihu_topic, proof, version = overrides.get("zhihu", (zhihu_topic, evidence_urls, topic_version))
         targets = set(accounts) if mode == "daily" and resume_from and accounts else {s["platform"] for s in slots}
-        problem = (_preflight(config, targets, zhihu_topic=zhihu_topic,
-                              evidence_urls=proof, topic_version=version, external=external or "zhihu" in overrides)
-                   if deferred else "wan_motion_required")
+        wan = {s["platform"] for s in slots if s["platform"] in targets and s["platform"] in VIDEO_PLATFORMS
+               and topic_selection.compute(config, s["platform"], overrides.get(
+                   s["platform"], (topic or s.get("topic", ""),))[0]) == "gpu"}
+        if schedule_policy:
+            for name in (targets & set(schedule_gpu)) ^ wan:
+                isolated[name] = "plan_changed"
+        if mode == "daily":
+            for s in slots:
+                if s.get("blocked") and s["platform"] in targets and s["platform"] not in overrides:
+                    isolated[s["platform"]] = s["reason"]
+        wan.difference_update(isolated)
+        if config.gpu_mode != "auto" and wan:
+            if mode == "daily":
+                isolated.update(dict.fromkeys(wan, "wan_motion_required"))
+            else:
+                problem = "wan_motion_required"
+        if not problem:
+            problem = _preflight(config, targets, zhihu_topic=zhihu_topic, evidence_urls=proof, topic_version=version,
+                                 external=external, wan_accounts=wan - isolated.keys(),
+                                 isolated=isolated if mode == "daily" else None)
     else:
         from .articles import zhihu_source_ready
         if external:
@@ -448,9 +497,12 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
     if problem:
         progress.emit("preflight", state="blocked", error=problem)
         items = [dict(platform=s["platform"], time=s["time"], ok=False,
-                      status="blocked", error=problem) for s in slots]
+                      status="blocked", error=isolated.get(s["platform"], problem)) for s in slots]
         return dict(ok=False, scope=scope, strategy_version=strategy["version"],
-                    total=len(items), succeeded=0, items=items, error=problem)
+                    total=len(items), succeeded=0, items=items, error=problem,
+                    global_failure=problem not in isolated.values())
+    for name, reason in isolated.items():
+        progress.emit("preflight", platform=name, state="blocked", error=reason)
     progress.emit("preflight", state="ready")
     sources = tuple(evidence_urls)
 
@@ -472,6 +524,9 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
     def prepare_slot(slot):
         name = slot["platform"]
         subject, proof, version = overrides.get(name, (topic, sources, topic_version))
+        if name in isolated:
+            return (dict(platform=name, time=slot["time"], ok=False, status="blocked", error=isolated[name]),
+                    slot, subject or slot["topic"], None)
         fixed = external or name in overrides
         backups = slot.get("fallbacks", ())[:2] if deferred and not fixed and name not in cached else ()
         index = slot.get("fallback_index", 0)
@@ -484,9 +539,25 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
                     config, ledger, slot, strategy, deferred=deferred, use_llm=use_llm,
                     external=fixed, topic=subject, sources=proof, topic_version=version, mode=mode)
             item, _, _, work = entry
+            if accepted and deferred and ((schedule_policy and isinstance(work.request, production.Film) != (name in schedule_gpu))
+                                          or (config.gpu_mode != "auto" and isinstance(work.request, production.Film))):
+                work.close()
+                item.update(ok=False, status="blocked", error="plan_changed")
+                progress.emit("prepare", state="blocked", platform=name, error=item["error"])
+                return item, slot, subject, None
             reason = ""
             if not accepted and work is not None and index < len(backups) and not work.error:
                 reason = fallback_reason(work.result or {})
+                # Preserve the original checkpoint index even if a fallback has
+                # crossed the CPU/GPU boundary since the plan was approved.
+                if reason and name in VIDEO_PLATFORMS:
+                    candidate = next((i for i in range(index, len(backups)) if
+                                      (topic_selection.compute(config, name, backups[i]["topic"]) == "gpu")
+                                      == (name in wan)), None)
+                    if candidate is None:
+                        reason = ""
+                    else:
+                        index = candidate
             if not reason:
                 state = "ready" if accepted else "failed" if work is None else "blocked"
                 if index:

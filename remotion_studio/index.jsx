@@ -10,8 +10,9 @@ const shade = "0 5px 4px #10101499, 0 2px 16px #10101499";
 const stroke = {WebkitTextStroke:"9px #131320", paintOrder:"stroke fill", textShadow:shade};
 const rates = {fast:1.25, steady:1, gentle:0.78};
 
+let context;
 function fitted(text, max, width, font=sans, weight=900) {
-  const context = document.createElement("canvas").getContext("2d");
+  context ??= document.createElement("canvas").getContext("2d");
   context.font = weight + " 100px " + font;
   const extent = Math.max(1, ...text.split("\n").map(line => context.measureText(line).width));
   return Math.min(max, Math.floor(100 * width / extent));
@@ -25,13 +26,13 @@ function Subtitle({cue, y=72, size=78, font=sans, width=814, style, children}) {
 }
 
 // Prefer measured word starts. Unsupported punctuation and spaces stay on the original line.
-function Karaoke({cue,t,recipe,accent,english,pop}) {
+function Karaoke({cue,t,recipe,accent,english,pop,band=false,wide=false}) {
   if (!cue) return null;
   const tokens = cue.tokens;
   const active = tokens.findLastIndex(token => token.start <= t);
   const pulse = clamp((t - tokens[Math.max(0,active)].start) * 5 * rates[recipe.pacing]);
-  return <Subtitle cue={cue} y={pop?70:72} size={pop?90:84} font={english?latin:sans}
-    width={800} style={{...(pop?stroke:{textShadow:shade}), lineHeight:1.37}}>
+  return <Subtitle cue={cue} y={band?50:pop?70:72} size={wide?68:pop?88:82} font={english?latin:sans}
+    width={wide?1460:800} style={{...stroke, lineHeight:1.34}}>
     {tokens.map(({word,leading,tail},i) => {
       const on = i === active;
       const numeric = recipe.highlight === "number" && /[0-9一二三四五六七八九十]/u.test(word);
@@ -231,68 +232,9 @@ const layouts = {
   yt_clean_tech:CleanTech, tiktok_kinetic_pop:KineticPop,
 };
 
-// The demonstration is a vector layer. Labels travel with their own values,
-// including during a sort. No frame produced by a diffusion model supplies data.
-function Demonstration({s,scenes,account,phase,enter,accent}) {
-  const {width,height} = useVideoConfig();
-  if (s.i2v || !scenes.some(scene => scene.i2v)) return null;
-  const wide = width > height;
-  const en = ["youtube_shorts","youtube","tiktok"].includes(account);
-  const context = scenes.map(x => x.narration || "").join(" ");
-  const hasChart = /柱状|柱形|条形图|柱子|排序|降序|升序|bar (?:chart|graph)|sort by/i.test(context);
-  const direction = text => {
-    const asc = /升序|从小到大|ascending/i.test(text);
-    const desc = /降序|从大到小|descending/i.test(text);
-    return asc && desc ? "both" : asc ? "ascending" : desc ? "descending" : "";
-  };
-  const order = direction(s.narration) || direction(context);
-  const chart = hasChart && order !== "both";
-  const ascend = order === "ascending";
-  const sample = [{id:"A",value:40},{id:"B",value:80},{id:"C",value:20},{id:"D",value:60}];
-  const sorted = [...sample].sort((a,b)=>(ascend?1:-1)*(a.value-b.value));
-  const step = scenes.indexOf(s);
-  const mix = step === 1 ? 0 : step > 2 ? 1 : clamp((phase-.15)*1.55);
-  const eased = mix*mix*(3-2*mix);
-  const heading = chart ? (en ? "Example" : "示例") + "   /   " +
-    (step === 1 ? (en?"Input":"原始顺序") : (ascend?(en?"Ascending":"升序"):(en?"Descending":"降序"))) :
-    (en ? "Step " : "步骤 ") + number(step) + "   /   " + s.headline;
-  const rows = (s.mistake && s.correction ? [s.mistake,s.correction] :
-    [s.headline,s.anchor || s.headline]).filter((x,i,a)=>x && a.indexOf(x)===i);
-  const panelWidth = wide ? 832 : 812;
-  const a = accent || "#65E3D0";
-  return <svg width={panelWidth} height={panelWidth*0.52} viewBox="0 0 800 416"
-    style={{position:"absolute", left:wide?808:120, top:wide?255:735,
-      fontFamily:en?latin:sans, opacity:enter,transform:"translateY("+((1-enter)*25)+"px)"}}>
-    <rect width="800" height="416" rx="34" fill="#102235" fillOpacity=".96"/>
-    <text x="42" y="66" fill="white" fontWeight="700" fontSize={fitted(heading,37,702)}>{heading}</text>
-    <rect x="42" y="94" height="4" width={716*phase} rx="2" fill={a}/>
-    {chart ? sample.map((r,i)=>{
-      const rank=sorted.indexOf(r);
-      const x=71+178*(i+(rank-i)*eased);
-      const h=r.value*2.15*(step===1?clamp(phase*3):1);
-      return <g key={r.id} transform={"translate("+x+" 0)"}>
-        <rect y={339-h} width="119" height={h} fill={r.value===80?a:"#7B9DBE"} rx="8"/>
-        <text x="59" y={325-h} textAnchor="middle" fontSize="32" fill="white">{r.value}</text>
-        <text x="59" y="385" textAnchor="middle" fontSize="30" fill="#DCE9FD">{r.id}</text>
-      </g>;
-    }) : rows.map((word,i)=>{
-      const active=clamp((phase*rows.length-i)*2.3);
-      const y=135+119*i+(rows.length===1?53:0);
-      const bad=s.mistake && i===0;
-      const tint=bad?"#FFA391":a;
-      return <g key={i} transform={"translate(40 "+y+")"}>
-        <rect width="720" height="94" rx="16" fill="#1C354D" stroke={active>.5?tint:"#34536A"} strokeWidth="3"/>
-        <circle cx="51" cy="47" r={23*active} fill={tint}/>
-        <path d={bad?"M42 38L60 56 M42 56L60 38":"M38 47L48 56L64 38"} stroke="#0C2335"
-              opacity={active} strokeWidth="6" fill="none" strokeLinecap="round"/>
-        <text x="101" y="61" fontSize={fitted(word,41,578)} fill="white" fontWeight="700">{word}</text>
-      </g>;
-    })}
-  </svg>;
-}
-
 // The same approved board drives the editable base sheet and the timed foreground.
 const themes = {
+  douyin_pet:["#56341d","#8c3918","#ffd390","#fff7df","陪伴笔记"],
   douyin_ai:["#132d36","#007565","#c9f55b","#ecf7ef","AI  /  实操"],
   shipinhao:["#302634","#993b27","#ffd57f","#fff2dc","生活手记"],
   kuaishou:["#2b2345","#a63912","#ffcb63","#fff2e1","跟着做"],
@@ -302,27 +244,6 @@ const themes = {
 };
 function Line({text,width,size=60,style={}}) {
   return <div style={{fontWeight:900,lineHeight:1.25,fontSize:fitted(text,size,width),whiteSpace:"nowrap",...style}}>{text}</div>;
-}
-function Illustration({kind,ink,accent,lime,phase}) {
-  const lens = kind==="evidence" || kind==="compare";
-  const angle = Math.sin(phase*Math.PI)*12;
-  return <svg viewBox="0 0 280 232" width="100%" height="100%" fill="none" stroke={ink} strokeWidth="8" strokeLinejoin="round" strokeLinecap="round">
-    <g transform={"rotate("+(-10+angle)+" 132 115)"}>
-      <rect x="52" y="28" width="156" height="174" rx="18" fill={accent}/>
-      <rect x="37" y="15" width="156" height="174" rx="18" fill="white"/>
-      <path d="M61 47h70" stroke={accent} strokeWidth="14"/>
-      {[0,1,2].map(i=><g key={i} transform={"translate(60 "+(82+33*i)+")"}>
-        <rect width="16" height="16" fill={lime} strokeWidth="4" rx="5"/>
-        <path d={"M34 7h"+(i===2?36:70)} strokeWidth="7"/>
-      </g>)}
-    </g>
-    {lens?<g transform={"translate("+(-22+phase*38)+" "+(12-angle)+")"}>
-      <path d="M200 157l49 44" strokeWidth="26"/>
-      <circle cx="168" cy="125" r="52" fill={lime} strokeWidth="11"/>
-      {kind==="compare"?<path d="M150 114q5-25 28-15q20 11-8 28v6m0 15v1"/>:<path d="M145 125l16 16 31-36"/>}
-    </g>:kind==="command"?<path d="M128 94l108 55-43 9 26 47-27 12-24-47-28 30z" fill={lime}/>:
-    <g transform={"rotate("+(8-angle)+" 188 145)"}><circle cx="188" cy="145" r="57" fill={lime}/><path d="M160 143l19 20 36-43" strokeWidth="13"/></g>}
-  </svg>;
 }
 function Plate({s,account,width,height}) {
   const [ink,accent,lime,paper] = themes[account];
@@ -334,7 +255,7 @@ function Plate({s,account,width,height}) {
       <defs><pattern id="dots" width="36" height="36" patternUnits="userSpaceOnUse">
         <circle cx="12" cy="12" r="2.2" fill={accent} opacity=".18"/></pattern></defs>
       <rect width="100%" height="100%" fill="url(#dots)"/>
-      <path d={wide?"M0 850 L1920 620 V1080 H0Z":"M0 1150 L1080 965 V1920 H0Z"} fill={ink}/>
+      <path d={wide?"M0 854 L1920 684 V1080 H0Z":"M0 1150 L1080 965 V1920 H0Z"} fill={ink}/>
       <circle r={wide?570:430} cx={wide?1380:735} cy={wide?272:440} fill={accent} opacity=".1"/>
       <path d={"M-80 "+(height*.93)+"q"+width*.39+" -210 "+width*1.25+" -12"} stroke={lime} strokeWidth={24+n*2} fill="none" opacity=".8"/>
     </svg>
@@ -345,168 +266,349 @@ function Plate({s,account,width,height}) {
     </div>
   </AbsoluteFill>;
 }
-function Panel({s,scenes,account,phase,t,enter,english,presenter}) {
-  const {width,height}=useVideoConfig();
-  const wide=width>height;
-  const [ink,accent,lime,,brand]=themes[account];
-  const board=s.board;
-  const kind=board.kind;
-  const beats=s.beats;
-  const idx=Math.max(0,beats.findLastIndex(b=>b.at<=t));
-  const next=beats[idx+1]?.at || s.speech_end;
-  const p=clamp((t-beats[idx].at)/Math.max(.08,next-beats[idx].at));
-  const host=presenter?.some(x=>t>=x.start && t<x.end);
-  const x=wide?668:80, y=wide?241:650;
-  const w=wide?1020:860;
-  const pair=board.lines.length===2?board.lines:[board.anchor,beats[idx].text];
-  const active=phase>=.44?1:0;
-  const rowHeight=wide?142:174;
-  const command = board.speech.split(/[：:]/).at(-1).trim();
-  const copy=kind==="command" && command.length<=49 && !english
-    ? (command.match(/.{1,14}(?:[，。？！、]|$)|.{1,14}/gu)||[]) : [];
-  const rows=(kind==="checklist"||kind==="recap") && board.excerpts.length>=2;
-  const excerpt=Math.min(board.excerpts.length-1,Math.floor(phase*board.excerpts.length));
-  const offset=Math.max(0,Math.min(excerpt-1,board.excerpts.length-3));
-  const base=rows?board.excerpts.slice(offset,offset+3):pair;
-  const evidence=kind==="evidence" && board.lines.length===2;
-  const searchAt=beats.find(b=>/官网/.test(b.text) && /搜|检索|查询/.test(b.text));
-  const note=kind==="recap" && !english && /原句.*页码/.test(board.speech);
-  const example=scenes.slice(0,s.scene-1).reverse().find(x=>x.correction && x.narration.includes(x.correction))?.correction;
-  const remove=note && /转载/.test(board.speech) && /删掉.*数字/.test(board.speech) && example;
-  const removeAt=beats.find(b=>/删掉/.test(b.text));
-  const sourceMap=kind==="checklist" && !english && /出处|来源/.test(board.headline) &&
-    /指向同一|同一篇/.test(board.speech) && /三篇/.test(scenes[0].narration);
-  const accentLine={borderRadius:12,background:lime,color:ink,padding:"10px 20px"};
-  return <>
-    <div style={{position:"absolute",left:width*.085,top:height*.104,display:"flex",gap:28,alignItems:"center",color:ink}}>
-      <Line text={brand} width={400} size={39} style={accentLine}/>
-      <Line text={number(s.scene)+"    /    "+number(scenes.length)} width={310} size={36} style={{letterSpacing:3}}/>
-      <div style={{width:wide?710:230,height:10,borderRadius:8,background:ink+"22"}}>
-        <div style={{width:100*phase+"%",height:10,background:accent,borderRadius:8}}/>
-      </div>
+// Break only at natural word boundaries. Never hide a qualifier or silently elide a number.
+function Copy({text,width,size,english,style}) {
+  const font=english?latin:sans;
+  let lines=text;
+  if (fitted(text,size,width,font) < size*.79) {
+    const parts=english?text.split(/\s+/u):Array.from(text);
+    const sep=english?" ":"";
+    let best=0;
+    for(let i=1;i<parts.length;i++) {
+      if (!english && (/^[，。、！？；：）]/u.test(parts[i]) ||
+          /[A-Za-z0-9]/.test(parts[i-1]) && /[A-Za-z0-9%]/.test(parts[i]))) continue;
+      const split=parts.slice(0,i).join(sep)+"\n"+parts.slice(i).join(sep);
+      const value=fitted(split,1000,width,font);
+      if(value>best){ best=value; lines=split; }
+    }
+  }
+  return <div style={{fontFamily:font,whiteSpace:"pre",fontSize:fitted(lines,size,width,font),
+    lineHeight:1.18,fontWeight:900,...style}}>{lines}</div>;
+}
+
+const labels={
+  compare:[["对照 A","对照 B"],["A","B"]],
+  io:[["输入","输出"],["Input","Output"]],
+  branch:[["条件","结果"],["If","Then"]],
+  observation:[["观察","回应"],["Notice","Respond"]],
+};
+
+// "If" and "Then" carry the direction. A detached arrowhead reads as a glyph in small mobile layouts.
+const branchConnector=english=>english?"M400 0V66":"M400 0V48M377 28L400 53L423 28";
+
+// Only reviewed values enter the graphics. The display clock is shared with speech.
+function Diagram({s,t,english,account,w,theme}) {
+  const {kind,items}=s.board;
+  const [ink,accent,lime]=theme;
+  const times=s.item_times;
+  if (!Array.isArray(items)||!Array.isArray(times)||times.length!==items.length ||
+      !["source","steps","metric",...Object.keys(labels)].includes(kind))
+    throw new Error("unverified_board");
+  const named=spokenRow(items.map(x=>[x]),s,t,true);
+  const k=named>=0 && t>=times[named]?named:-1;
+  const current=s.beats.findLastIndex(b=>b.at<=t);
+  const beat=s.beats[Math.max(0,current)];
+  const p=clamp((t-beat.at)/Math.max(.05,beat.end-beat.at));
+  const tween=1-Math.pow(1-clamp((t-beat.at)/.25),3);
+  // Move the highlighter through the current takeaway in step with its spoken explanation.
+  const fill=100*p;
+  const focus="linear-gradient(90deg,"+lime+" "+fill+"%, "+lime+"44 "+(fill+6)+"%) white";
+  const radius=account==="shipinhao"?7:account==="tiktok"?44:26;
+  const thick=["kuaishou","tiktok"].includes(account);
+  const shell={boxSizing:"border-box",borderRadius:radius,background:"#fff",
+    border:(thick?6:4)+"px solid "+ink,boxShadow:thick?"12px 12px 0 "+ink:"0 14px 0 "+ink+"24"};
+  const marker=<div style={{position:"absolute",left:(6+p*66)+"%",bottom:10,width:"22%",
+    height:9,borderRadius:6,background:accent,opacity:.92}}/>;
+  const row=(i,h,idx,rounded=false)=><div key={i} style={{...shell,position:"relative",display:"flex",gap:24,
+    padding:"0 29px",alignItems:"center",height:h,background:i===k?focus:"white",
+    transform:"translateX("+(i===k?12*tween:0)+"px)",marginBottom:16}}>
+    <div style={{flexShrink:0,display:"grid",placeItems:"center",minWidth:84,padding:"0 9px",height:h<145?70:84,
+      borderRadius:rounded?60:14,background:i===k?ink:accent,color:"white",whiteSpace:"nowrap",fontSize:english?32:38,fontWeight:900}}>
+      {idx}</div>
+    <Copy text={items[i]} width={w-(english?305:245)} size={Math.min(61,(h-34)/2.4)} english={english}/>
+    {i===k&&marker}
+  </div>;
+  if(kind==="steps") {
+    const h=Math.min(192,Math.floor(474/items.length));
+    return items.map((_,i)=>row(i,h,number(i+1)));
+  }
+  if(kind==="source") {
+    const n=items.length-1, h=450/n;
+    return <div style={{...shell,position:"relative",height:472}}>
+      <svg viewBox="0 0 100 100" width="100%" height="100%" preserveAspectRatio="none" fill="none">
+        {items.slice(0,n).map((_,i)=><path key={i} d={"M42 "+(100*(i+.5)/n)+" Q51 "+(100*(i+.5)/n)+" 55 50"}
+          stroke={accent} strokeWidth=".9" pathLength="1" strokeDasharray="1"
+          strokeDashoffset={1-clamp((t-times[i])*2.4)}/>)}
+        <path d="M54 47L57 50L54 53Z" fill={accent}/>
+      </svg>
+      {items.map((text,i)=>{
+        const dest=i===n;
+        return <div key={i} style={{position:"absolute",left:dest?"57%":"3%",width:"40%",
+          top:dest?"25%":(100*(i+.5)/n)+"%",transform:dest?"":"translateY(-50%)",height:dest?"50%":Math.min(176,h-16),
+          display:"grid",placeItems:"center",textAlign:"center",borderRadius:radius,
+          background:i===k?focus:dest?ink:"#edf3f3",color:dest&&i!==k?"white":ink}}>
+          <Copy text={text} width={w*.37} size={dest?54:46} english={english}/>
+        </div>;
+      })}
+      {marker}
+    </div>;
+  }
+  if(kind==="metric") return <div style={{...shell,position:"relative",height:452,padding:"24px 32px"}}>
+    <div style={{height:207,display:"flex",alignItems:"center",gap:32,background:k===0?focus:"white",borderRadius:radius}}>
+      <div style={{width:24,height:140,borderRadius:16,background:k?accent:lime}}/>
+      <Copy text={items[0]} width={w-148} size={78} english={english} style={{color:accent}}/>
     </div>
-    <div style={{position:"absolute",left:width*.085,top:height*.179,color:ink,transform:"translateX("+(-32*(1-enter))+"px)"}}>
-      <Line text={board.headline} width={wide?450:560} size={account==="shipinhao"?104:96}/>
+    <div style={{display:"flex",alignItems:"center",padding:"0 20px",height:161,borderRadius:radius,background:k===1?focus:"#eef3ef"}}>
+      <Copy text={items[1]} width={w-130} size={54} english={english}/>
+    </div>{marker}
+  </div>;
+  const tags=labels[kind][Number(english)];
+  if(kind==="compare") return items.map((_,i)=>row(i,208,tags[i],true));
+  if(kind==="observation") return <div style={{borderLeft:"10px solid "+accent,paddingLeft:14}}>
+    {items.map((_,i)=>row(i,194,tags[i],true))}
+  </div>;
+  if(kind==="branch") return <>
+    {row(0,182,tags[0])}
+    <svg width={w} height="66" viewBox="0 0 800 66" style={{display:"block"}} fill="none" stroke={accent} strokeWidth="10">
+      <path d={branchConnector(english)}/></svg>
+    {row(1,182,tags[1])}
+  </>;
+  return items.map((text,i)=><div key={i} style={{...shell,position:"relative",height:224,padding:"18px 32px",
+    background:i===k?focus:"white",marginBottom:18,borderTopLeftRadius:i?5:radius,borderTopRightRadius:i?radius:5}}>
+    <Line text={tags[i]} width={w-92} size={34} style={{color:accent,marginBottom:6}}/>
+    <Copy text={text} width={w-92} size={50} english={english}/>{i===k&&marker}
+  </div>);
+}
+
+// Design units are shared between the scrolling portrait lesson and the wide workbench.
+// Keep the *whole* demonstration visible, including when a presenter enters mid-scene.
+function exampleLayout(wide,host,english) {
+  if(wide) return host
+    ? {diagram:[112,230,960,.71],example:[832,224,.69]}
+    : {diagram:[114,213,958,.85],example:[967,211,.96]};
+  return {diagram:[91,english?390:360,1210,.68],
+    example:host?[386,794,.65]:[91,english?780:759,1]};
+}
+
+function cueTerms(text) {
+  const parts=text.normalize("NFKC").toLowerCase().replace(/(\d)\s+(?=元|%)/gu,"$1")
+    .match(/(?:[$€£¥]|第)?\d+(?:[.]\d+)?(?:元|%|行)?|[a-z]+|[\u4e00-\u9fff]+/gu)||[];
+  const terms=[];
+  for(const word of parts) {
+    if(/\d/.test(word)) {
+      if(/^[€$¥£]|[元%行]$/.test(word)) terms.push(word);
+    } else if(/^[a-z]/.test(word)) {
+      if(word.length>3 && !/^(this|that|with|from|your|then|will|have|when|only|into|same)$/.test(word)) terms.push(word);
+    } else {
+      for(const {segment} of segmenter.segment(word))
+        if(segment.length>=2 && !/^(这个|一个|自己|我们|然后|如果|可以|需要|没有|就是|还是|已经|一下|不要|两个|现在|这里|先看|打开)$/.test(segment))
+          terms.push(segment);
+    }
+  }
+  return terms;
+}
+
+// Only a row accounting for every matched term is unique. A shared value alone
+// is ambiguous, but the spoken key plus that value may identify a single row.
+function spokenRow(rows,s,t,diagram=false) {
+  const i=s.beats?.findIndex(b=>b.at<=t && t<b.end);
+  const cue=s.beats?.[i];
+  if(!cue?.text) return -1;
+  const keys=rows.map(row=>new Set(row.flatMap(cueTerms)));
+  const match=text=>{
+    const terms=cueTerms(text).filter(w=>keys.some(k=>k.has(w)));
+    if(!terms.length) return null;
+    const hits=keys.flatMap((k,j)=>terms.every(w=>k.has(w))?[j]:[]);
+    return hits.length===1?hits[0]:-1;
+  };
+  const named=match(cue.text);
+  const times=s.item_times||[], active=times.findLastIndex(at=>at<=t);
+  const previous=s.beats[i-1], next=s.beats[i+1];
+  const continues=b=>/[,，:：]\s*$/u.test(b?.text||"");
+  if(active>=0 && times.filter(at=>at===times[active]).length===1){
+    // A noun repeated in a subordinate clause must not rewind an ordered procedure.
+    if(diagram && s.board.kind==="steps" && named!==null && named>=0 && named<active &&
+       continues(previous) && times[active]<cue.at && match(previous.text)===active) return active;
+    // A paraphrased lead-in can use a row only when BOTH the active label and
+    // its linked clause identify it, with no other step between the two.
+    if(!diagram && named===null && continues(cue) && next?.text && s.board.items?.[active] &&
+       times[active]>=cue.at-.01 && next.at<(times[active+1]??Infinity)){
+      const key=match(s.board.items[active]);
+      if(key!==null && key>=0 && key===match(next.text)) return key;
+    }
+  }
+  return named??-1;
+}
+
+function sharedLabels(rows,s,t) {
+  const phrase=s.beats?.find(b=>b.at<=t && t<b.end)?.text;
+  if(!phrase) return false;
+  const words=new Set(cueTerms(phrase));
+  const keys=rows.map(([key])=>cueTerms(key));
+  return keys.every((terms,i)=>terms.some(w=>words.has(w)&&keys.every((k,j)=>j===i||!k.includes(w))));
+}
+
+const segmenter=new Intl.Segmenter("zh",{granularity:"word"});
+
+function exampleState(s,t) {
+  const {kind,rows,focus,empty_rows=[]}=s.board.example||{};
+  if(!["grid","list","flow","timeline","diff","device"].includes(kind) ||
+      !Array.isArray(rows)||rows.length<2||rows.length>3||!Number.isInteger(focus)||!rows[focus]||
+      !Array.isArray(empty_rows)||empty_rows.some(i=>!Number.isInteger(i)||!rows[i]||
+        !/^(空白|留空|空白格|空单元格|blank|empty cell|left blank)$/i.test(rows[i][1]))||
+      rows.some(pair=>!Array.isArray(pair)||pair.length!==2||pair.some(v=>typeof v!=="string"||!v.trim())))
+    throw new Error("invalid_demonstration");
+  const start=s.speech_start??s.start_s;
+  // Walk from input to result on each narrated comparison; never mark a different row.
+  // The first literal label can occur several seconds into the explanation.
+  // Read the example with the spoken phrases, including the unlabeled lead-in.
+  const cues=s.beats?.length?s.beats.map(b=>b.at):s.item_times;
+  const times=[start,...cues.filter(at=>at>start+.03 && at<s.speech_end)];
+  const i=Math.max(0,times.findLastIndex(at=>at<=t));
+  const read=clamp((t-times[i])/Math.max(.05,(times[i+1]??s.speech_end)-times[i]));
+  return {kind,rows:rows.map(([a,b],n)=>[a,empty_rows.includes(n)?"":b]),
+    focus:spokenRow(rows,s,t),read,h:354/rows.length};
+}
+
+function Example({s,t,theme,english}) {
+  const [ink,accent,lime]=theme;
+  const {kind,rows,focus,h,read}=exampleState(s,t);
+  const grid=kind==="grid", list=kind==="list", flow=kind==="flow", device=kind==="device";
+  const timeline=kind==="timeline", diff=kind==="diff";
+  const pairedTags=list && sharedLabels(rows,s,t);
+  const marker=ink+"31";
+  const face=(text,w)=><Copy text={text} width={w-28} size={rows.length===2?48:english?34:39}
+    english={english} style={{textAlign:grid||flow||diff?"center":"left"}}/>;
+  // Sweep across the whole relation on each phrase, even if no single cell was named.
+  const sweep="linear-gradient(90deg,"+lime+" "+(read*100)+"%,"+lime+"32 "+(read*100+5)+"%)";
+  const wash="linear-gradient(90deg,"+accent+"21 "+(read*100)+"%,transparent "+(read*100+6)+"%)";
+  return <div style={{background:ink,width:864,height:454,boxSizing:"border-box",padding:"0 12px 12px",
+    borderRadius:device?54:grid?12:28,boxShadow:"0 13px 0 "+ink+"36",fontVariantNumeric:"tabular-nums"}}>
+    <div style={{height:76,display:"flex",alignItems:"center",padding:"0 24px",gap:21}}>
+      <div style={{color:lime,fontSize:37,fontWeight:900}}>{english?"Example":"演示示例"}</div>
+      {device?<><div style={{marginLeft:"auto",height:18,width:105,borderRadius:30,background:"white"}}/>
+        <div style={{height:20,width:20,borderRadius:30,background:lime}}/></>:
+        <div style={{background:"#ffffff42",height:6,flexGrow:1}}>
+          <div style={{width:"20%",marginLeft:read*80+"%",height:"100%",background:lime}}/>
+        </div>}
     </div>
-    <div style={{position:"absolute",top:wide?334:473,left:width*.085,width:wide?420:596,display:"flex",alignItems:"center"}}>
-      <Line text={board.anchor} width={wide?426:555} size={60} style={{color:accent,borderBottom:"8px solid "+accent}}/>
-    </div>
-    <div style={{position:"absolute",left:wide?200:676,top:wide?427:395,width:wide?300:246,height:wide?251:213}}>
-      <Illustration {...{ink,lime,accent,phase,kind}}/>
-    </div>
-    <div style={{position:"absolute",left:x,top:y,width:w,color:ink,transformOrigin:"top left",
-        transform:"translateY("+(20*(1-enter))+"px) scale("+(host?(wide?.69:.64):1)+")"}}>
-      {searchAt && t<searchAt.end ? <div style={{background:"white",border:"5px solid "+ink,borderRadius:30,
-          padding:38,boxShadow:"12px 16px 0 "+ink}}>
-        <Line text={searchAt.text.replace(/[，。]?([搜查]|检索).*/,"").replace(/^去/,"")||"官网"} width={w-144} size={57} style={{color:accent}}/>
-        <div style={{display:"flex",gap:30,border:"5px solid "+accent,borderRadius:18,marginTop:25,
-          background:"#f6faf6",alignItems:"center",padding:24}}>
-          <svg width="69" height="69" viewBox="0 0 80 80" fill="none" stroke={ink} strokeWidth="9">
-            <circle cx="33" cy="33" r="24"/><path d="M52 52L73 73"/>
-          </svg>
-          <Line text={searchAt.text.includes("全名")?"输入完整名称":board.anchor} width={w-300} size={55}/>
-          <div style={{width:6,height:64,background:accent,opacity:.55+.45*Math.sin(phase*64)}}/>
-        </div>
-        <Line text={board.headline} width={w-110} size={43} style={{marginTop:20}}/>
-      </div> : remove && removeAt && t<removeAt.end ? <div style={{background:"white",border:"5px solid "+ink,
-          borderRadius:32,padding:36,boxShadow:"12px 15px 0 "+ink}}>
-        <div style={{display:"flex",alignItems:"center",gap:16}}>
-          <Line text="只有转载" width={280} size={46} style={accentLine}/>
-          <Line text="原文待核实" width={357} size={46} style={{color:"#a42b27"}}/>
-        </div>
-        <div style={{position:"relative",display:"inline-block",margin:"24px auto"}}>
-          <Line text={"「"+example+"」"} width={w-104} size={69}/>
-          <div style={{position:"absolute",top:"52%",height:12,borderRadius:10,background:"#d9303a",
-            width:clamp((t-removeAt.at+.18)*2.4)*100+"%"}}/>
-        </div>
-        <Line text={removeAt.text} width={w-102} size={49} style={{color:accent}}/>
-      </div> : note ? <div style={{background:"white",border:"5px solid "+ink,borderRadius:32,padding:"26px 38px",
-        boxShadow:"12px 15px 0 "+ink}}>
-        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between"}}>
-          <Line text="备注示例" width={276} size={46} style={accentLine}/>
-          <Line text={remove?"找到原文后":board.anchor} width={438} size={40} style={{color:accent}}/>
-        </div>
-        {[["原句",example?"「"+example+"」":"摘录原文"],["页码","填入原句所在页"]].map(([label,text],i)=>
-          <div key={label} style={{marginTop:18,display:"flex",alignItems:"center",gap:32,padding:18,borderRadius:16,
-            background:(i===Number(phase>.53))?"#ddf6e8":"#eef2f2"}}>
-            <Line text={label} width={135} size={48} style={{color:accent}}/>
-            <Line text={text} width={w-331} size={54}/>
-          </div>)}
-        <div style={{height:9,marginTop:14,width:p*100+"%",background:accent}}/>
-      </div> : sourceMap ? <div style={{background:"white",border:"5px solid "+ink,borderRadius:28,padding:24,boxShadow:"9px 14px 0 "+ink}}>
-        <svg width="100%" viewBox="0 0 800 340" style={{display:"block"}}>
-          {[0,1,2].map(i=><g key={i}>
-            <rect x={i*266+14} y="12" width="232" height="82" rx="16" fill={ink}/>
-            <text x={i*266+130} y="70" textAnchor="middle" fontSize="48" fill="white" fontWeight="900">文章 {"ABC"[i]}</text>
-            <path d={"M"+(130+i*266)+" 94 Q"+(130+i*266)+" 164 396 182"} fill="none" stroke={accent} strokeWidth="9"
-              pathLength="1" strokeDasharray="1" strokeDashoffset={1-clamp(phase*2.8-i*.22)}/>
-          </g>)}
-          <rect x="176" y="172" width="442" height="92" rx="18" fill={lime}/>
-          <text x="397" y="236" textAnchor="middle" fontSize="58" fill={ink} fontWeight="900">同一篇转载</text>
-          <text x="396" y="326" fontSize="46" fill={accent} fontWeight="900" textAnchor="middle">{board.lines[1]||board.anchor}</text>
-        </svg>
-      </div> : kind==="command" || (kind==="evidence"&&!evidence) ? <div style={{background:"white",borderRadius:32,padding:42,border:"5px solid "+ink,
-        minHeight:wide?262:337,boxShadow:"12px 16px 0 "+accent}}>
-        <div style={{display:"flex",alignItems:"center",gap:20}}>
-          <Line text={kind==="command"?(english?"Try this":"照着做"):(english?"Check":"核对要点")} width={340} size={42} style={accentLine}/>
-          <div style={{display:"flex",gap:9}}>{beats.map((b,i)=><div key={i} style={{width:28,height:11,
-            background:i<=idx?accent:ink+"22",borderRadius:8}}/>)}</div>
-        </div>
-        {copy.length ? copy.map((line,j)=><Line key={j} text={line} width={w-111} size={53} style={{
-          color:Math.min(copy.length-1,Math.floor(phase*copy.length))===j?accent:ink,marginTop:16}}/>) :
-          <><Line text={board.lines[1]||board.anchor} width={w-111} size={64} style={{marginTop:32}}/>
-          <Line text={beats[idx].text} width={w-122} size={50} style={{color:accent,marginTop:24}}/></>}
-        <div style={{height:10,width:Math.round(p*100)+"%",background:lime,marginTop:12}}/>
-      </div>:base.map((text,i)=>{
-        const k=rows?offset+i:i;
-        const current=rows?k===excerpt:i===active;
-        const bg=current?lime:"#ffffff";
-        const h=rows?rowHeight*.75:rowHeight;
-        return <div key={k} style={{position:"relative",display:"flex",gap:22,padding:"0 30px",alignItems:"center",height:h,
-          background:bg,border:"5px solid "+ink,borderRadius:26,boxShadow:"8px 10px 0 "+ink,marginBottom:24,
-          transform:"translateX("+(current?(10+Math.sin(Math.PI*p)*12):0)+"px)"}}>
-          <div style={{flexShrink:0,display:"grid",placeItems:"center",width:78,height:78,background:rows||i?accent:ink,
-            color:"white",borderRadius:rows?18:44,fontSize:40,fontWeight:900}}>{rows?(k<excerpt?"✓":number(k+1)):evidence?(i?"✓":"×"):i?"B":"A"}</div>
-          <Line text={text} width={w-192} size={rows?56:66} style={{color:current?ink:accent}}/>
-          {current&&<div style={{position:"absolute",height:9,left:124,bottom:10,width:(w-188)*p,background:accent,borderRadius:9}}/>}
+    <div style={{background:"white",borderRadius:device?42:grid?3:18,overflow:"hidden"}}>
+      {rows.map(([a,b],i)=>{
+        const chosen=i===focus;
+        const tint=chosen?accent:marker;
+        const left=timeline?290:list||device?392:348;
+        return <div key={i} style={{height:h,position:"relative",display:"flex",alignItems:"center",
+          background:chosen?sweep:wash+(i%2?" "+ink+"0a":" white"),boxShadow:chosen?"inset 0 0 0 6px "+accent:"inset 0 -3px "+marker}}>
+          {grid&&<div style={{textAlign:"center",width:81,lineHeight:h+"px",background:ink+"0f",fontSize:29,
+            fontWeight:900,borderRight:"3px solid "+marker}}>{number(i+1)}</div>}
+          {list&&<svg width="87" height="66" viewBox="0 0 87 66">
+            <circle cx="46" cy="33" r={chosen?14:9} fill={chosen?accent:ink}/></svg>}
+          {device&&<div style={{width:44}}/>}
+          {(flow||diff||timeline)&&<div style={{width:26}}/>}
+          <div style={{width:left,textAlign:"center",display:"grid",justifyContent:grid||diff||flow?"center":"start",
+            paddingLeft:timeline||list?14:0}}>
+            {flow?<div style={{padding:"12px 10px",borderRadius:22,background:"white",border:"4px solid "+tint}}>
+              {face(a,left-8)}</div>:list?<div style={{padding:"6px 10px",borderRadius:13,
+              border:"3px solid "+(pairedTags?accent:marker),background:pairedTags?lime:"white",
+              transform:"translateX("+(pairedTags?8*read:0)+"px)"}}>{face(a,left-26)}</div>:face(a,left)}
+          </div>
+          {timeline?<svg width="94" height={h}>
+            <path d={"M47 "+(i?0:h/2)+" V"+(i===rows.length-1?h/2:h)} strokeWidth="9" stroke={marker}/>
+            <circle cx="47" cy={h/2} r={chosen?22:13} fill={chosen?accent:"white"} stroke={accent} strokeWidth="6"/>
+          </svg>:flow||diff?<svg width="92" height="62" fill="none" stroke={chosen?accent:ink}
+            strokeLinecap="round" strokeLinejoin="round" strokeWidth="7">
+            {flow?<path d="M14 31H69 M50 12L71 31L50 50" transform={"translate("+(12*read)+" 0)"}/>:
+              <path d="M46 6V56" opacity={chosen?.6+read*.4:.4}/>}
+          </svg>:grid?<div style={{height:h,width:4,background:marker}}/>:null}
+          <div style={{display:"grid",justifyContent:timeline?"start":"center",flex:1,
+            background:flow||device||list?chosen?ink:ink+"10":diff?accent+"17":null,
+            color:chosen&&(flow||device||list)?"white":diff?accent:ink,
+            padding:"11px 0",marginRight:grid?0:24,borderRadius:flow?22:device||list?52:9}}>
+            {b?face(b,timeline?386:list?310:device?366:348):<div style={{width:274,height:58,
+              border:"3px dashed "+tint,background:"white",borderRadius:5}}/>}
+          </div>
+          {chosen&&<div style={{position:"absolute",bottom:0,left:0,background:accent,
+            width:100*read+"%",height:12}}/>}
         </div>;
       })}
     </div>
-  </>;
+  </div>;
 }
 
+function Panel({s,scenes,account,phase,t,enter,english,presenter,width,height}) {
+  const theme=themes[account], [ink,accent,lime,,brand]=theme;
+  const wide=width>height;
+  // Each 12 fps graphic spans two output frames. Reserve the safe area on both.
+  const host=presenter?.some(x=>t+1/12>x.start && t<x.end);
+  if(!s.board.example) throw new Error("missing_demonstration");
+  const {diagram:[dx,dy,w,scale],example:[ex,ey,zoom]}=exampleLayout(wide,host,english);
+  const pop=account==="tiktok", memo=account==="shipinhao", sticker=account==="kuaishou";
+  const {headline,anchor}=s.board;
+  const slide=10*(1-enter);
+  return <div style={{position:"absolute",inset:0,color:ink}}>
+    <div style={{position:"absolute",left:wide?110:91,top:wide?59:103,
+      display:"flex",gap:28,alignItems:"center"}}>
+      <Line text={brand} width={317} size={33} style={{padding:"6px 23px",borderRadius:memo?0:pop?40:10,
+        background:pop||memo?ink:lime,color:pop?lime:memo?"white":ink}}/>
+      <Line text={number(s.scene)+" / "+number(scenes.length)} width={148} size={29}/>
+      <div style={{width:wide?959:270,height:8,background:ink+"24"}}>
+        <div style={{height:"100%",width:100*phase+"%",background:accent}}/>
+      </div>
+    </div>
+    <div style={{position:"absolute",left:wide?110:91,top:wide?119:186,display:wide?"flex":"block",
+      alignItems:"center",gap:52,borderLeft:english?"12px solid "+accent:null,paddingLeft:english?17:0}}>
+      {english?<Copy text={headline} width={774} size={55} english style={{background:pop?ink:null,
+        color:pop?lime:ink,borderRadius:19,padding:pop?"4px 17px":0}}/>:
+        <Line text={headline} width={wide?816:814} size={wide?57:memo?84:78}
+          style={{background:sticker?lime:null,width:"fit-content"}}/>}
+      <Line text={anchor} width={wide?666:799} size={english?37:41} style={{color:accent,marginTop:9}}/>
+    </div>
+    <div style={{position:"absolute",left:dx,top:dy+slide,width:w,
+      transformOrigin:"top left",transform:"scale("+scale+")"}}>
+      <Diagram {...{s,t,english,account,w,theme}}/>
+    </div>
+    <div style={{position:"absolute",left:ex,top:ey+slide,transformOrigin:"top left",transform:"scale("+zoom+")"}}>
+      <Example {...{s,t,theme,english}}/>
+    </div>
+  </div>;
+}
 
 function Overlay(props) {
-  const {scenes,cues,recipe} = props;
-  const {fps} = useVideoConfig();
-  const frame = useCurrentFrame();
+  const {scenes,cues,recipe,width,height,caption_band:band=0,account}=props;
+  const {fps}=useVideoConfig();
+  const frame=useCurrentFrame();
   if (props.plates) return <Plate {...props} s={scenes[frame]}/>;
-  const t = frame/fps;
-  if(props.account==="shipinhao" && props.outro && t>=props.outro.start) {
-    return <AbsoluteFill style={{fontFamily:sans}}><MagazineOutro outro={props.outro}/></AbsoluteFill>;
-  }
-  const s = scenes.find(x=>t>=x.start_s && t<x.end_s) || scenes.at(-1);
-  const cue = cues.find(x=>t>=x.start && t<x.end);
-  const age = (t-s.start_s)*rates[recipe.pacing];
-  const enter = 1-Math.pow(1-clamp(age/.37),3);
-  const phase = clamp((t-s.start_s)/s.duration_s);
-  if (s.board?.route==="remotion_demo") {
-    const wide=props.width>props.height;
-    return <AbsoluteFill style={{fontFamily:sans,color:"white"}}>
-      <Panel {...props} s={s} t={t} enter={enter} phase={phase}/>
-      <div style={{position:"absolute",left:0,top:wide?"7%":"2%",width:"100%",height:"100%"}}>
-        <Karaoke {...props} cue={cue} t={t} accent={themes[props.account][2]} pop={props.account==="tiktok"}/>
-      </div>
-    </AbsoluteFill>;
-  }
+  const t=frame/fps;
+  const s=scenes.find(x=>t>=x.start_s && t<x.end_s) || scenes.at(-1);
+  const cue=cues.find(x=>t>=x.start && t<x.end);
+  const age=(t-s.start_s)*rates[recipe.pacing];
+  const enter=1-Math.pow(1-clamp(age/.37),3);
+  const phase=clamp((t-s.start_s)/s.duration_s);
+  const demo=s.board?.route==="remotion_demo";
+  const outro=account==="shipinhao" && props.outro && t>=props.outro.start;
   const Layout=layouts[recipe.template_id];
+  const theme=themes[account];
+  const storyItem=s.item_times?.findLastIndex(at=>at<=t) ?? -1;
   return <AbsoluteFill style={{fontFamily:sans,color:"white"}}>
-    <Layout {...props} s={s} cue={cue} t={t} enter={enter} age={age} phase={phase}/>
-    <Demonstration {...props} s={s} phase={phase} enter={enter}/>
+    <div style={{position:"absolute",left:0,top:0,width,height,overflow:"hidden"}}>
+      {outro?<MagazineOutro outro={props.outro}/>:demo
+        ?<Panel {...props} {...{s,t,enter,phase}}/>
+        :<>
+          <Layout {...props} s={s} cue={band?null:cue} t={t} enter={enter} age={age} phase={phase}/>
+          {s.board?.items && storyItem>=0 && !s.i2v &&
+            <div style={{position:"absolute",left:93,top:940,padding:"14px 28px",
+              borderRadius:21,background:theme[0],borderLeft:"14px solid "+theme[2]}}>
+              <Line text={s.board.items[storyItem]} width={744} size={54}/>
+            </div>}
+        </>}
+    </div>
+    {band>0 && !outro && <div style={{position:"absolute",left:0,top:height,width,height:band,overflow:"hidden"}}>
+      <Karaoke {...props} cue={cue} t={t} accent={theme[2]} pop={account==="tiktok"} wide={width>height} band/>
+    </div>}
   </AbsoluteFill>;
 }
 
 const Studio = () => <Composition id="Studio" component={Overlay} fps={12} width={1080} height={1920}
-  durationInFrames={120} calculateMetadata={({props})=>({width:props.width,height:props.height,
+  durationInFrames={120} calculateMetadata={({props})=>({width:props.width,height:props.height+(props.caption_band||0),
     durationInFrames:props.frames})}/>;
 registerRoot(Studio);

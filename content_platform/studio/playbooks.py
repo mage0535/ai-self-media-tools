@@ -48,7 +48,7 @@ PLAYBOOKS = {
     "douyin_pet": _video(30, 50, "zh-CN-XiaoxiaoNeural", "pet_warm", "新手养宠的日常观察与陪伴，暖光实景，温暖女声，执业兽医免责"),
     "shipinhao": _video(45, 75, "zh-CN-YunyangNeural", "office_lofi", "上班族当天能照做的办公妙招，沉稳职场声线，办公摄影与易读大字幕"),
     "kuaishou": _video(30, 45, "zh-CN-YunjianNeural", "tech_pulse", "用家里常见物品直接演示生活妙招，高对比摄影与明快转场"),
-    "youtube_shorts": _video(30, 55, "en-US-AndrewMultilingualNeural", "global_upbeat",
+    "youtube_shorts": _video(30, 55, "en-US-GuyNeural", "global_upbeat",
                              "Everyday AI tips for first-time users, conversational US English and a simple visual test"),
     "tiktok": _video(25, 45, "en-US-AriaNeural", "global_upbeat",
                      "Quick everyday hacks for curious beginners, plain US English, kinetic cuts and vivid photography"),
@@ -71,7 +71,7 @@ def get_playbook(platform: str) -> dict:
 def check_lane(platform: str, topic: str) -> dict:
     get_playbook(platform)
     if platform == "douyin_pet":
-        if not re.search(r"猫|狗|萌宠|宠物|幼犬|犬只|兔子|仓鼠|鹦鹉|\b(?:cats?|dogs?|pets?|kitten|puppy)\b", topic, re.I) or re.search(
+        if not re.search(r"猫|狗|萌宠|宠物|幼犬|犬只|柯基|金毛犬|柴犬|拉布拉多犬|兔子|仓鼠|鹦鹉|\b(?:cats?|dogs?|pets?|kitten|puppy)\b", topic, re.I) or re.search(
             r"办公|会议纪要|报表|数据库|提效|自动化|工作流|[Ee]xcel|SQL|\bAI\b", topic, re.I
         ):
             raise ValueError("pet_lane_mismatch")
@@ -100,7 +100,8 @@ def check_invitation(platform: str, lines: list[str]) -> None:
         raise ValueError("platform_cta_mismatch")
 
 
-def validate_script(platform: str, topic: str, lines: list[str]) -> dict:
+def validate_script(platform: str, topic: str, lines: list[str], *, scenes=None,
+                    title="", subtitle="") -> dict:
     lane = check_lane(platform, topic)
     book = get_playbook(platform)
     if book["kind"] != "video" or not 4 <= len(lines) <= 6:
@@ -114,14 +115,37 @@ def validate_script(platform: str, topic: str, lines: list[str]) -> dict:
         check_lane(platform, " ".join(lines))
         if "执业兽医" not in "".join(lines):
             raise ValueError("vet_disclaimer_missing")
-    beats = [dict(beat_id=str(i), content_job="hook" if i == 0 else "cta" if i == len(lines)-1 else "demo",
-                  claim=line, evidence=line, viewer_result=lines[min(i+1, len(lines)-1)]) for i, line in enumerate(lines)]
+    from . import exposition
+
+    beats, ledger = [], []
+    if scenes is not None and [s["narration"] for s in scenes] != lines:
+        raise ValueError("evidence_mismatch")
+    for i, line in enumerate(lines):
+        comp = scenes[i].get("component") if scenes else None
+        if comp:
+            if scenes[i].get("semantic_review") != exposition.seal(platform, topic, scenes[i], title, subtitle):
+                raise ValueError("semantic_review_mismatch")
+            basis = comp["basis"]
+            check = comp["check"]
+            source = comp["url"] if basis == "fact" else check
+            status = "illustrative" if basis == "example" else "pending_validation"
+            if check.strip() == line.strip():
+                raise ValueError("circular_evidence")
+        else:
+            if exposition.unsupported_label(line, platform, ()):
+                raise ValueError("unsupported_fact")
+            # Old editorial examples are illustrations, not real measurements.
+            basis, status = "example", "illustrative"
+            source = check = "Replay the example and compare the observed steps with the stated result."
+        ledger.append(dict(claim=line, basis=basis, status=status, source=source,
+                           **({"quote": comp["quote"]} if basis == "fact" else {})))
+        beats.append(dict(beat_id=str(i), content_job="hook" if i == 0 else "cta" if i == len(lines)-1 else "demo",
+                          claim=line, evidence=check, viewer_result=lines[min(i+1, len(lines)-1)]))
     contract = dict(audience=book["audience"], repeated_task=topic, ai_intervention="storyboard, imagery and narration",
                     verifiable_result=lines[-2], human_handoff="review the rendered pack before manual upload",
                     viewer_promise=lines[1], beats=beats, account=lane,
                     hook=dict(scene=topic, conflict=lines[0], consequence=lines[1], watch_reason=lines[-2]),
-                    evidence_ledger=[dict(claim=line, status="illustrative", source=f"storyboard shot {i+1}")
-                                     for i, line in enumerate(lines)],
+                    evidence_ledger=ledger,
                     failure_boundary=dict(trigger="missing evidence", failure_mode="unverified demonstration",
                                           verification_action="repeat the steps and compare the result",
                                           authority_limit="manual review only"),

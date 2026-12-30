@@ -1,4 +1,4 @@
-"""Portable, three-track JianYing projects. Timelines are in microseconds."""
+"""Portable, multi-track JianYing projects. Timelines are in microseconds."""
 
 from __future__ import annotations
 
@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any
 
 from .runtime import atomic_write_text
+
+STEMS = (("voice_check.wav", "voiceover", "人声"), ("music_check.wav", "music", "配乐"), ("ui.wav", "effects", "音效"))
 
 _SRT_TS_RE = re.compile(r"(\d+):(\d+):(\d+),(\d+)\s*-->\s*(\d+):(\d+):(\d+),(\d+)")
 
@@ -72,6 +74,7 @@ def export_jianying_draft(
     width: int = 1080,
     height: int = 1920,
     fps: int = 24,
+    clean_video: Path | None = None,
 ) -> dict[str, Any]:
     """Export movable media references and fields used by pyJianYingDraft 0.3.1's template reader."""
     if not visual_paths or len(visual_paths) != len(durations_s):
@@ -88,13 +91,15 @@ def export_jianying_draft(
     assets.mkdir(parents=True, exist_ok=True)
 
     def copy_asset(source: Path, stem: str) -> str:
+        if source.is_symlink() or not source.is_file():
+            raise ValueError("invalid draft material")
         target = assets / (stem + source.suffix.lower())
         if target.is_symlink():
             raise ValueError("draft assets must not be symbolic links")
         shutil.copyfile(source, target)
         return f"./assets/{target.name}"
 
-    video, audio, text = _track("video", "画面"), _track("audio", "配音"), _track("text", "字幕")
+    video, text = _track("video", "画面"), _track("text", "字幕")
     materials: dict[str, list[dict[str, Any]]] = {
         kind: [] for kind in ("videos", "audios", "texts", "speeds", "transitions", "canvases", "audio_fades",
                               "material_animations", "effects", "stickers", "filters", "video_effects", "masks")
@@ -129,8 +134,29 @@ def export_jianying_draft(
         video["segments"].append(_segment("video", material_id, cursor_us, duration))
         cursor_us = end
 
-    if audio_path is not None:
-        path = copy_asset(audio_path, "voiceover")
+    audio_tracks = []
+    stems = [(audio_path, "voiceover", "配音")] if audio_path else []
+    if clean_video is not None:
+        if audio_path is not None:
+            raise ValueError("mixed_audio_with_stems")
+        # Keep original, approved photo and Wan sources in a separate manifest.
+        # The timeline itself references only the actual, caption-free picture.
+        sources = dict(fps=fps, duration=cursor_us, tracks=[video], materials=dict(videos=materials["videos"]))
+        atomic_write_text(root / "sources.json", json.dumps(sources, ensure_ascii=False))
+        path = copy_asset(clean_video, "picture")
+        material_id = _id()
+        materials["videos"] = [
+            dict(id=material_id, type="video", path=path, width=width, height=height,
+                 duration=cursor_us, material_name=Path(path).name, category_name="local",
+                 local_material_id="", crop_ratio="free", crop_scale=1.0, check_flag=63487)]
+        for seg in video["segments"]:
+            seg["material_id"] = material_id
+            seg["source_timerange"] = seg["target_timerange"].copy()
+        stems = [(clean_video.parent / filename, stem, title) for filename, stem, title in STEMS]
+    for source, stem, title in stems:
+        audio = _track("audio", title)
+        audio_tracks.append(audio)
+        path = copy_asset(source, stem)
         material_id = _id()
         materials["audios"].append({
             "id": material_id, "type": "extract_music", "path": path, "name": Path(path).name,
@@ -164,7 +190,7 @@ def export_jianying_draft(
         "canvas_config": {"width": width, "height": height, "ratio": "16:9" if width > height else "9:16"},
         "keyframes": {k: [] for k in ("videos", "audios", "texts", "adjusts", "effects", "filters", "handwrites", "stickers")},
         "keyframe_graph_list": [], "relationships": [], "render_index_track_mode_on": True,
-        "materials": materials, "tracks": [video, audio, text],
+        "materials": materials, "tracks": [video, *audio_tracks, text] if audio_tracks else [video, _track("audio", "配音"), text],
     }
     meta = {
         "draft_id": draft_id, "draft_name": draft_name, "tm_duration": cursor_us,
@@ -176,6 +202,127 @@ def export_jianying_draft(
     meta_path = atomic_write_text(root / "draft_meta_info.json", json.dumps(meta, ensure_ascii=False, indent=2))
     return {
         "draft_dir": str(root), "draft_content_path": str(content_path), "draft_meta_path": str(meta_path),
-        "video_tracks": len(video["segments"]), "audio_tracks": len(audio["segments"]),
+        "video_tracks": len(video["segments"]), "audio_tracks": len(audio_tracks),
         "subtitle_cues": len(text["segments"]), "duration_s": cursor_us / 1_000_000,
     }
+
+
+def verify_timeline(root, draft, scenes, master, srt, *, outro=False):
+    """Inspect the actual edit, then re-encode its picture at every scene's keyframes.
+
+    A portable FFmpeg round trip, not a claim that a desktop editor was launched.
+    Every cut must map exactly to the same frame of the continuous clean reel.
+    """
+    import wave
+
+    from .cinema_render import FPS, OUTRO_SECONDS
+    from .cinema_review import digest
+
+    tracks = draft["tracks"]
+    video, *audio, subtitles = tracks
+    if ([track["type"] for track in tracks] != ["video", "audio", "audio", "audio", "text"]
+            or any(t["attribute"] != 0 or t["flag"] != 0 for t in tracks)
+            or draft["fps"] != FPS or draft["duration"] != round(scenes[-1]["end_s"] * 1e6)):
+        raise ValueError("draft_tracks")
+    duration = draft["duration"]
+    materials = draft["materials"]
+    media, = materials["videos"]
+    assets = root / "jianying_draft" / "assets"
+    picture = assets / "picture.mp4"
+    if (picture.is_symlink() or assets.is_symlink() or assets.parent.is_symlink() or Path(media["path"]) != Path("assets/picture.mp4")
+            or media["type"] != "video" or media["duration"] != duration
+            or any(media[k] != draft["canvas_config"][k] for k in ("width", "height"))
+            or digest(picture) != digest(root / "clean.mp4")):
+        raise ValueError("draft_picture")
+    ends = [round(s["end_s"] * 1e6) for s in scenes]
+    if outro:
+        ends.insert(-1, duration - round(OUTRO_SECONDS * 1e6))
+    cursor = 0
+    probes = []
+    for seg, end in zip(video["segments"], ends, strict=True):
+        target = dict(start=cursor, duration=end-cursor)
+        normal = _segment("video", media["id"], cursor, end-cursor)
+        if (end <= cursor or seg["source_timerange"] != target or seg["target_timerange"] != target
+                or any(seg.get(key) != value for key, value in normal.items()
+                       if key not in ("id", "source_timerange"))):
+            raise ValueError("draft_video_segment")
+        probes.extend(round((cursor + fraction * (end - cursor)) * FPS / 1e6) for fraction in (.25, .72))
+        cursor = end
+    for track, item, (source, stem, name) in zip(audio, materials["audios"], STEMS, strict=True):
+        seg, = track["segments"]
+        path = assets / (stem + ".wav")
+        normal = _segment("audio", item["id"], 0, duration)
+        if (track["name"] != name or Path(item["path"]) != Path("assets") / path.name or path.is_symlink()
+                or digest(path) != digest(root / source) or item["duration"] != duration
+                or any(seg.get(k) != v for k, v in normal.items() if k != "id")):
+            raise ValueError("draft_audio_track")
+        with wave.open(str(path), "rb") as wav:
+            if (wav.getframerate() != 44100 or wav.getnchannels() not in (1, 2) or wav.getsampwidth() != 2
+                    or abs(wav.getnframes() - duration*44100/1e6) > 1 or not any(wav.readframes(wav.getnframes()))):
+                raise ValueError("draft_audio_signal")
+    cues = parse_srt_cues(srt)
+    if not cues:
+        raise ValueError("draft_no_captions")
+    for seg, item, cue in zip(subtitles["segments"], materials["texts"], cues, strict=True):
+        if (seg["material_id"] != item["id"] or not seg["visible"] or item["type"] != "subtitle"
+                or json.loads(item["content"])["text"] != cue["text"]
+                or seg["target_timerange"] != dict(start=cue["start_us"], duration=cue["duration_us"])):
+            raise ValueError("draft_caption")
+    return _roundtrip(picture, master, media, probes, FPS, duration, outro)
+
+
+def _roundtrip(picture, master, media, probes, fps, duration, outro):
+    """Re-encode selected frames, then compare the decoded teaching region with the master."""
+    import tempfile
+
+    import cv2
+    from .cinema_render import caption_band, caption_origin
+    from .cinema_review import digest
+
+    width, height = media["width"], media["height"]
+    check = subprocess.run(
+        ["ffprobe", "-v", "error", "-protocol_whitelist", "file", "-show_entries",
+         "stream=codec_type,nb_frames,avg_frame_rate,width,height", "-of", "json", str(picture)],
+        capture_output=True, timeout=20, check=True)
+    stream, = json.loads(check.stdout)["streams"]
+    if (stream["codec_type"] != "video" or Fraction(stream["avg_frame_rate"]) != fps
+            or (stream["width"], stream["height"]) != (width, height)
+            or int(stream["nb_frames"]) != round(duration * fps / 1e6)):
+        raise ValueError("draft_picture_geometry")
+
+    band = caption_band(width, height)
+    line = caption_origin(height, width, band)
+    cuts = "+".join(f"eq(n,{n})" for n in probes)
+    with tempfile.TemporaryDirectory(dir=picture.parent.parent.parent) as folder:
+        reencoded = Path(folder) / "keyframes.mp4"
+        subprocess.run(
+            ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-threads", "2", "-protocol_whitelist", "file",
+             "-i", str(picture), "-an", "-vf", f"select='{cuts}',setpts=N/({fps}*TB)", "-c:v", "libx264",
+             "-crf", "17", "-threads", "2", "-preset", "veryfast", str(reencoded)],
+            check=True, capture_output=True, timeout=150)
+        samples, original = cv2.VideoCapture(str(reencoded)), cv2.VideoCapture(str(master))
+        errors, separated = [], 0
+        try:
+            for i, n in enumerate(probes):
+                ok, edit = samples.read()
+                original.set(cv2.CAP_PROP_POS_FRAMES, n)
+                good, target = original.read()
+                if not ok or not good or original.get(cv2.CAP_PROP_POS_FRAMES) != n+1:
+                    raise ValueError("draft_frame_seek")
+                delta = cv2.absdiff(edit, target)
+                is_card = outro and i >= len(probes)-2
+                region = delta if is_card else delta[:line]
+                error = float(region.mean())
+                # Reject a lost card even when the rest of the background is intact.
+                if error > 5 or cv2.resize(region, (8, 8), interpolation=cv2.INTER_AREA).mean(axis=2).max() > 15:
+                    raise ValueError("draft_frame_mismatch")
+                errors.append(round(error, 4))
+                if not is_card and float(delta[line:line+band].mean()) > 1.5:
+                    separated += 1
+        finally:
+            samples.release()
+            original.release()
+    if not separated:
+        raise ValueError("draft_caption_not_separate")
+    return dict(method="ffmpeg_timeline_keyframes", frames=probes, mean_errors=errors,
+                caption_differences=separated, picture=digest(picture), master=digest(master), passed=True)

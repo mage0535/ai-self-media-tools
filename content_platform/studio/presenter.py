@@ -5,6 +5,9 @@ wakes hardware, takes another lease, or supplies a user-selected face.
 """
 from __future__ import annotations
 
+from contextlib import closing
+from pathlib import Path
+import sqlite3
 import base64
 import hashlib
 import json
@@ -19,19 +22,91 @@ import wave
 from . import control
 from .voice import local_request
 
-_ACCOUNTS = {"douyin_ai", "shipinhao", "bilibili", "youtube_shorts", "tiktok"}
 _SOCKET = "STUDIO_PRESENTER_SOCKET"
 
 
+# Limit verified appearances in the latest ten deliveries, never reserve a slot
+# for a failed or unverified clip. English identities need a separate rollout.
+_LIMIT = {"douyin_ai": 4, "shipinhao": 6, "bilibili": 4, "kuaishou": 2}
+
+
+def _recent(config, platform):
+    path = getattr(config, "db_path", None)
+    if not path or not Path(path).is_file():
+        return []
+    with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='studio_archives'").fetchone():
+            return []
+        return [state == "verified" for state, in db.execute("""
+            SELECT json_extract(detail,'$.qc.presenter_state') FROM studio_archives
+             WHERE platform=? AND json_valid(detail) AND json_extract(detail,'$.archive_status')='verified'
+             ORDER BY julianday(json_extract(detail,'$.created_at')) DESC, rowid DESC LIMIT 9""", (platform,))]
+
+
+def intent(config, platform, topic, choice):
+    """Editorial eligibility only. The gateway must still authorize the actual media."""
+    from .visual_sync import DEMO, route
+    if (platform not in _LIMIT or os.getenv("STUDIO_PRESENTER_ENABLED", "").lower() != "true"
+            or not os.getenv(_SOCKET) or not re.fullmatch(r"[\w.-]{1,64}", os.getenv("STUDIO_PRESENTER_ID", ""))
+            or route(platform, choice) != DEMO):
+        return "none"
+    try:
+        recent = _recent(config, platform)
+    except (OSError, sqlite3.Error):
+        return "none"
+    if sum(recent) >= _LIMIT[platform]:
+        return "none"
+    score = 0
+    if choice["archetype"] in {"contrarian", "postmortem", "reversal"} or re.search("该不该|值不值|误区|争议|观点", topic):
+        score += 3
+    if re.search("避坑|职场|汇报|合同|报销|求职|面试|踩坑|沟通|周报", topic):
+        score += 2
+    if platform in {"shipinhao", "bilibili"}:
+        score += 2
+    if re.search("信任|责任|风险|核实|被骗|焦虑|误解|隐私|承诺", topic):
+        score += 2
+    if choice["archetype"] == "walkthrough" or re.search("教程|快捷键|一键|复制|命令|脚本", topic):
+        score -= 3
+    if re.search("图表|表格|对照表|公式|参数|代码|录屏", topic):
+        score -= 3
+    if re.search("刚刚|突发|快讯|抢时效|紧急", topic):
+        return "none"
+    if recent[:2] == [True, True]:
+        score -= 2
+    return "hook_tail" if score >= 5 else "pip" if score >= 3 else "none"
+
+
 def _windows(data, fps):
+    """Use complete spoken clauses. Never crop a syllable to fill an arbitrary time box."""
     first, last = data["scenes"][0], data["scenes"][-1]
-    start = math.ceil(first["speech_start"] * fps)
-    stop = math.floor(last["speech_end"] * fps)
-    head = max(start + 3*fps, min(start + 5*fps, round(first["speech_end"] * fps)))
-    tail = max(math.ceil(last["speech_start"] * fps), stop - 4*fps)
-    if head >= tail or stop - tail < fps or stop / fps > data.get("outro", {}).get("start", math.inf):
-        raise ValueError("presenter_window")
-    return [(start, head), (tail, stop)]
+    mode = first.get("presenter_intent")
+    if mode not in ("hook_tail", "pip"):
+        return []
+    clips = []
+    for scene, at_start in [(first, True), (last, False)]:
+        if not at_start and (mode != "hook_tail" or scene.get("presenter_intent") != mode):
+            break
+        board = scene["board"]
+        if board["route"] != "remotion_demo" or board.get("requires_full_frame") or board.get("kind") in (
+                "command", "source_graph", "input_output", "branch", "parameters", "metric", "io", "source"):
+            return []
+        start, stop = scene["speech_start"], scene["speech_end"]
+        marks = [b["end"] for b in scene["beats"] if re.search(r"[。！？!?；;.]\s*$", b["text"])]
+        if at_start:
+            ends = [t for t in marks if (3 if mode == "hook_tail" else 1.2) <= t - start <= (5 if mode == "hook_tail" else 3)]
+            if not ends:
+                return []
+            stop = ends[0]
+        else:
+            starts = [t for t in [start, *marks] if 1 <= stop - t <= 4]
+            if not starts:
+                return []
+            start = starts[0]
+        a, b = math.ceil(start*fps), math.floor(stop*fps)
+        if b - a < fps or (clips and a <= clips[-1][1]) or b/fps > data.get("outro", {}).get("start", math.inf):
+            return []
+        clips.append((a, b))
+    return clips
 
 
 def _read_audio(path, bounds, fps):
@@ -69,17 +144,27 @@ def _check_video(path, fps, frames, deadline):
         raise ValueError("presenter_frozen")
 
 
-def prepare(data, scratch, fps):
-    """Attach both verified clips or neither. Only cut times go into browser props."""
+def prepare(data, scratch, fps, *, config=None):
+    """Attach all requested clips or none. Only cut times go into browser props."""
     if os.getenv("STUDIO_PRESENTER_ENABLED", "").lower() != "true":
         return dict(state="disabled")
-    if data["account"] not in _ACCOUNTS or any(s.get("i2v") for s in data["scenes"]):
+    if data["account"] not in _LIMIT or any(s.get("i2v") for s in data["scenes"]):
         return dict(state="not_applicable")
     identity = os.getenv("STUDIO_PRESENTER_ID", "")
     if not os.getenv(_SOCKET) or not re.fullmatch(r"[\w.-]{1,64}", identity):
         return dict(state="not_configured")
     try:
         control.check()
+        if config is not None:
+            try:
+                # The history may have changed while a reviewed checkpoint was waiting.
+                if sum(_recent(config, data["account"])) >= _LIMIT[data["account"]]:
+                    return dict(state="frequency_limit")
+            except (OSError, sqlite3.Error):
+                return dict(state="history_unavailable")
+        bounds = _windows(data, fps)
+        if not bounds:
+            return dict(state="demo_only")
         deadline = time.monotonic() + 25
         request = dict(request_id=uuid.uuid4().hex, presenter_id=identity, account=data["account"],
                        wake_gpu=False, queue=False)
@@ -91,7 +176,6 @@ def prepare(data, scratch, fps):
                 or status["ready"] is not True):
             return dict(state="not_authorized")
         control.check()
-        bounds = _windows(data, fps)
         sounds = list(_read_audio(scratch / "voice_check.wav", bounds, fps))
         response = local_request(_SOCKET, dict(op="speak", **request, fps=fps, clips=sounds,
                                  format="s16le", sample_rate=44100, channels=2), deadline, limit=16_000_000)

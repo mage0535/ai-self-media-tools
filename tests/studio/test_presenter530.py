@@ -21,6 +21,9 @@ class PresenterTests(TestCase):
                                     STUDIO_PRESENTER_SOCKET="mock", STUDIO_PRESENTER_ID="example"))
         self.data = dict(account="douyin_ai", width=360, height=640, scenes=[
             dict(speech_start=.5, speech_end=4.5), dict(speech_start=5., speech_end=9.)])
+        for scene in self.data["scenes"]:
+            scene.update(board=dict(route="remotion_demo", kind="compare"), presenter_intent="hook_tail",
+                         beats=[dict(text="先核对来源。", end=scene["speech_end"])])
         with wave.open(str(self.path / "voice_check.wav"), "wb") as voice:
             voice.setparams((2, 2, 44100, 0, "NONE", ""))
             voice.writeframes(b"\x10\x01\x10\x01" * (10*44100))

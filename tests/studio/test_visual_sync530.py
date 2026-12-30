@@ -88,7 +88,7 @@ class ContentProof(unittest.TestCase):
             checks = [dict(illustrates_line=good, meaningful_action=True, safe=True)]
             with patch("content_platform.studio.llm.StudioLLMClient") as model:
                 model.return_value.complete.side_effect = [
-                    SimpleNamespace(text=json.dumps(item)) for item in (candidate, {"checks": checks})]
+                    SimpleNamespace(text=json.dumps(item)) for item in (candidate, {"checks": checks})] * 2
                 if good:
                     sync.ground_action(None, account, shot)
                     self.assertIn(candidate["cause"], shot["scenes"][0]["keyframe_prompt"])

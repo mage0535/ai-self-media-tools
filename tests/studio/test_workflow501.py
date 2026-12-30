@@ -9,6 +9,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from content_platform.studio import cinema_script, jobs, operations, poster, production, shoot, video
+from tests.studio.test_narration501 import reviewed_examples
 from content_platform.studio.config import load_studio_config
 from content_platform.studio.ledger import StudioLedger
 from content_platform.studio.llm import LLMResponse
@@ -80,21 +81,14 @@ class StrictBatchTests(TestCase):
     def test_missing_or_rejected_motion_stops_before_fallback_and_writes_refusal(self):
         speech = dict(engine="edge-tts-concurrent", segments=["narration"] * 5)
         cues = [{"duration_s": 8}] * 5
-        topic = ACCOUNT_SEEDS["douyin_ai"][0]
-        # Legacy GPU workflows must still fail closed. A new demo is tested separately.
-        from content_platform.studio import director
-        def legacy(*args, **kwargs):
-            story = original(*args, **kwargs)
-            story.pop("retention")
-            story["director_digest"] = director._digest(story, "douyin_ai")
-            return story
-        original = video.plan
+        topic = ACCOUNT_SEEDS["douyin_pet"][0]
         for reason, available in (("gpu_batch_timeout_capped", False), ("disk_low", False),
                                    ("motion_rejected", True)):
-            with (self.subTest(reason=reason), patch.object(video, "plan", side_effect=legacy),
+            with (self.subTest(reason=reason), reviewed_examples("douyin_pet"),
                   patch.object(video, "synthesize_tts_segments", return_value=(speech, cues)),
                   patch.object(video, "_backgrounds") as fallback, patch.object(video, "render") as render,
-                  patch.object(video, "_music", return_value=(None, {"category":"tech_pulse", "bgm_match_reason":"ok"})),
+                  patch.object(video, "_music", return_value=(None, {"category":get_playbook("douyin_pet")["bgm"],
+                                                                    "bgm_match_reason":"ok"})),
                   patch.object(video, "_action_frame", side_effect=ValueError("motion_rejected")),
                   patch.object(shoot, "review_motion", return_value={"passed": False}),
                   patch.object(poster, "create_poster") as cover):
@@ -103,7 +97,7 @@ class StrictBatchTests(TestCase):
                     return dict(path=args[-1], passed=True, score=9)
 
                 cover.side_effect = art
-                work = video.build_video_pack(self.cfg, platform="douyin_ai", topic=topic, _defer=True)
+                work = video.build_video_pack(self.cfg, platform="douyin_pet", topic=topic, _defer=True)
                 self.assertTrue(work.ready)
                 work.generate(SimpleNamespace(client=available, reason="" if available else reason, images=0,
                                                   motion=lambda *a, **kw: None, config=self.cfg))
@@ -131,10 +125,13 @@ class StrictBatchTests(TestCase):
                 self.assertFalse(result["ok"])
                 archive.assert_not_called()
 
-    def test_one_editorial_repair_rechecks_every_direction_and_counts_both_calls(self):
+    def test_one_editorial_repair_rechecks_every_direction_and_counts_all_calls(self):
         platform = "youtube_shorts"
         spec = get_playbook(platform)
         valid = cinema_script.plan(None, platform, ACCOUNT_SEEDS[platform][0], spec, False, {})
+        for row in valid["scenes"]:
+            row["component"] = dict(kind="steps", items=[row["headline"], row["anchor"]], basis="demo",
+                                    check="Open the bag and check each compartment in order.")
         valid_response = LLMResponse(json.dumps(valid), "fixture", "test", 8, 7, 6)
         valid["scenes"][0]["anchor"] = "nonexistent phrase"
         invalid = LLMResponse(json.dumps(valid), "fixture", "test", 1, 2, 3)
@@ -142,12 +139,13 @@ class StrictBatchTests(TestCase):
         costs = {}
         with patch.object(cinema_script, "StudioLLMClient") as client:
             complete = client.return_value.complete
-            complete.side_effect = [invalid, valid_response]
+            review = dict(checks=[dict(index=i, verdict="ok") for i in range(5)])
+            complete.side_effect = [invalid, valid_response, LLMResponse(json.dumps(review), "fixture", "test", 4, 3, 2)]
             result = cinema_script.plan(*args, costs)
-            self.assertIn("missing_narration_anchor", complete.call_args.kwargs["system_prompt"])
-            self.assertNotIn("nonexistent phrase", complete.call_args.kwargs["system_prompt"])
+            self.assertIn("missing_narration_anchor", complete.call_args_list[1].kwargs["system_prompt"])
+            self.assertNotIn("nonexistent phrase", complete.call_args_list[1].kwargs["system_prompt"])
             self.assertEqual(result["mode"], "llm")
-            self.assertEqual([costs[k] for k in ("input_tokens", "output_tokens", "latency_ms")], [9, 9, 9])
+            self.assertEqual([costs[k] for k in ("input_tokens", "output_tokens", "latency_ms")], [13, 12, 11])
             complete.reset_mock()
             complete.side_effect = [invalid, invalid]
             with self.assertRaisesRegex(ValueError, "missing_narration_anchor"):

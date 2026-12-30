@@ -7,7 +7,7 @@ import os
 import re
 import sqlite3
 from contextlib import closing
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from pathlib import Path
 
 from . import articles, delivery, recommendations, strategy
@@ -15,6 +15,7 @@ from .delivery import CST, DRAFTS, XHS
 from .gates import EnterprisePIIGate
 from .video import VIDEO_PLATFORMS
 
+DAILY_ISOLATED = frozenset({"duplicate_draft", "duplicate_delivery", "zhihu_evidence_required"})
 _TARGETS = (*DRAFTS, XHS, *VIDEO_PLATFORMS)
 _VERSION = r"topic-([1-9][0-9]{0,17})-v[1-9][0-9]{0,17}"
 
@@ -175,6 +176,35 @@ def _pending(db, name):
     return any(len(ids) != 1 for ids in refs.values())
 
 
+def scheduled_accounts(config, slots, overrides):
+    """Never reserve GPU or repeat delivery for an exhausted, isolated account.
+    A newly ambiguous write must still freeze the whole schedule at dispatch.
+    """
+    skipped = {s["platform"] for s in slots if s.get("blocked") and s["reason"] in DAILY_ISOLATED
+               and s["platform"] not in overrides}
+    if skipped & set(DRAFTS):
+        try:
+            with closing(_read_db(config.db_path)) as db:
+                if any(_pending(db, name) for name in skipped):
+                    raise SelectionError("reconcile_required")
+        except (sqlite3.Error, OSError) as exc:
+            raise SelectionError("prior_draft_unverifiable") from exc
+    return [s for s in slots if s["platform"] not in skipped]
+
+
+def compute(config, platform, topic):
+    """Resolve resource needs before confirmation. A different fallback cannot escalate."""
+    if platform not in VIDEO_PLATFORMS:
+        return "article"
+    from . import retention, visual_sync
+    if platform in visual_sync.KNOWLEDGE:
+        return "cpu"
+    if platform == "douyin_pet":
+        return "gpu"
+    return ("cpu" if visual_sync.route(platform, retention.choose(config, platform, topic))
+            == visual_sync.DEMO else "gpu")
+
+
 def _choices(config, plan, scope, day):
     gate = EnterprisePIIGate(config.pii_blocklist_file)
     slots = slots_for(plan, scope, day)
@@ -183,8 +213,12 @@ def _choices(config, plan, scope, day):
     prior = plan.get("pre_analysis_report", {}).get("account_topics", {})
     reserves = []
     try:
-        report = recommendations.strategy_report(config, offline_only=True, _reserves=reserves)
-        pool = report["pre_analysis_report"]["recommendations"]["items"] + reserves
+        # The reserve tie-breaker and seasonal catalogue use a civil date.
+        # Reconstruct a night-only card on its original editorial day, but
+        # still check actual submissions and approvals at dispatch time.
+        report = recommendations.recommend(config, offline_only=True, _reserves=reserves,
+                                           now=datetime.combine(day, time.max, CST))
+        pool = report["items"] + reserves
     except (OSError, ValueError, sqlite3.Error):
         pool = []
     chosen, shown = [], []
@@ -210,6 +244,8 @@ def _choices(config, plan, scope, day):
             except ValueError:
                 continue
             if _duplicate(db, config, name, topic):
+                continue
+            if "compute" in slot and compute(config, name, topic) != slot["compute"]:
                 continue
             used.update(keys)
             angle = row["hooks_en" if english else "hooks"][0]
@@ -239,8 +275,9 @@ def _choices(config, plan, scope, day):
                     slot["replaced"] = reason
                 else:
                     slot.update(blocked=True, reason=reason)
+            slot["compute"] = compute(config, name, slot["topic"])
             chosen.append(slot)
-            shown.append(dict(platform=name, topic=slot["topic"], tier=row["tier"], source=row["source"],
+            shown.append(dict(platform=name, compute=slot["compute"], topic=slot["topic"], tier=row["tier"], source=row["source"],
                               alternative="", **({"blocked": True, "reason": reason} if slot.get("blocked") else {})))
         # Allocate primary choices before reserving backups. Protect scarce verifiable sources.
         order = sorted(range(len(chosen)), key=lambda i: chosen[i]["platform"] != "zhihu")
@@ -280,7 +317,8 @@ def preview(config, scope, mode):
         return {"ok": False, "error": "no_scheduled_work"}
     return dict(ok=True, scope=scope, mode=mode, business_date=now.date().isoformat(),
                 strategy_version=plan["version"], plan_digest=_binding(plan, scope, mode, now.date(), slots),
-                slots=shown, options=[card for card, _ in _cards(config, now)])
+                slots=shown, options=[dict(card, kuaishou_compute=compute(config, "kuaishou", card["title"]))
+                                      for card, _ in _cards(config, now)])
 
 
 def resolve(config, plan, slots, scope, mode, plan_digest, overrides, *, started_on=None, repair=None):
@@ -288,11 +326,14 @@ def resolve(config, plan, slots, scope, mode, plan_digest, overrides, *, started
     now = datetime.now(CST)
     if plan_digest != _binding(plan, scope, mode, started_on or now.date(), slots):
         raise SelectionError("plan_changed")
+    if any(s.get("reason") == "reconcile_required" for s in slots):
+        raise SelectionError("reconcile_required")
     selected = set(repair) if repair and mode == "daily" else {s["platform"] for s in slots}
     if started_on is None:
         for slot in slots:
             if (slot.get("blocked") and slot["platform"] in selected
-                    and (slot["reason"] == "reconcile_required" or slot["platform"] not in (overrides or {}))):
+                    and not (mode == "daily" and slot["reason"] in DAILY_ISOLATED)
+                    and slot["platform"] not in (overrides or {})):
                 raise SelectionError(slot["reason"])
     if not overrides:
         return {}

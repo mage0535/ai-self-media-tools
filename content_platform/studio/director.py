@@ -101,9 +101,8 @@ def bible_for(platform: str, topic: str) -> dict:
 
 def instructions(platform: str, *, embedded_anchor: bool = False) -> str:
     anchor = "For each scene add anchor (a short exact phrase from that narration identifying the physical cue). "
-    limit = "six English words" if platform in ENGLISH else "ten Chinese characters"
     solution = ("a safe, repeatable pet care demonstration without mentioning AI"
-                if platform == "douyin_pet" else "an AI demonstration with AI named in the third narration")
+                if platform == "douyin_pet" else "a reproducible demonstration of a specific problem")
     example = ("A calm animal in soft daylight" if platform == "douyin_pet" else
                "Seated presenter, relaxed shoulders in soft daylight")
     if embedded_anchor:
@@ -120,9 +119,8 @@ def instructions(platform: str, *, embedded_anchor: bool = False) -> str:
         )
     return (
         "Use five acts in order. Show a visible conflict within three seconds. "
-        f"Begin narration with a direct question of at most {limit} ending in a question mark. "
         f"Act out the practical problem, show {solution}, then compare the result and show relief. "
-        "Close with a question specific to this account and example. "
+        "Close with a useful check or specific takeaway. "
         f"{anchor}Use ONE large visible physical movement "
         "from the initial pose to a specific, stable target. Show a distinct halfway state, no extra gestures, "
         "blinking or camera moves. "
@@ -758,12 +756,13 @@ def for_render(story, platform, mode):
     from .visual_sync import binding, route, DEMO
     choice = out.get("retention")
     demo = choice and route(platform, choice) == DEMO
-    indices = set() if demo else planned_indices(platform, scenes, mode)
+    unrigged = demo and all(scene.get("component") for scene in scenes)
+    indices = set() if unrigged else planned_indices(platform, scenes, mode)
     house = _BRIEFS[ACCOUNT_SEEDS[platform][0]][4]
     for index, scene in enumerate(scenes):
         if choice:
             scene["board"] = binding(scene, platform, choice)
-        if index in planned_indices(platform, scenes, mode):
+        if index in indices:
             if not _subject(scene.get("motion")):
                 _require_supported_motion(scene, index)
                 # Only the exact built-in editorial compositions may be re-directed.
@@ -784,10 +783,10 @@ def for_render(story, platform, mode):
                 rebuilt = _direction(scene, scene["act"], out["bible"], index)
                 if any(rebuilt[k] != scene[k] for k in ("keyframe_prompt", "motion_prompt", "negative_prompt")):
                     raise ValueError("director_plan_changed")
-        scene["i2v"] = index in indices
+        scene["i2v"] = not demo and index in indices
         if scene.get("motion"):
             check_prop_cue(scene["motion"], scene["narration"], index, required=index in indices)
-        if any(requires_vector(x) for x in (scene.get("prompt"), scene.get("prop"),
+        if not demo and any(requires_vector(x) for x in (scene.get("prompt"), scene.get("prop"),
                 *((scene.get("motion") or {}).get(k) for k in ("prop_id", "start_state", "end_state")))):
             raise ValueError("vector_layer_only")
     out["motion_mode"] = mode
@@ -883,6 +882,8 @@ def _digest(story: dict, platform: str) -> str:
         keys += ("motion_mode",)
     if any("board" in s for s in story["scenes"]):
         keys += ("board",)
+    if any("component" in s for s in story["scenes"]):
+        keys += ("component", "presenter_intent", "semantic_review")
     data = [platform, story["bible"], [[s.get(k) for k in keys] for s in story["scenes"]]]
     if "retention" in story:
         data.append(story["retention"])
@@ -894,6 +895,12 @@ def validate(story: dict, platform: str) -> None:
     from .motion_review import required_shots
     mode = story.get("motion_mode", "acceptance")
     acts = ["hook", "payoff"][:required_shots(platform, mode)]
+    if all(s.get("component") for s in story["scenes"]):
+        from .visual_sync import route, DEMO
+        if route(platform, story["retention"]) == DEMO:
+            acts = []
+            if any(s.get("motion") or s.get("motion_prompt") for s in story["scenes"]):
+                raise ValueError("director_plan_changed")
     if any("board" in s for s in story["scenes"]):
         from .visual_sync import binding, route, DEMO
         choice = story["retention"]
@@ -908,12 +915,9 @@ def validate(story: dict, platform: str) -> None:
         raise ValueError("director_plan_changed")
 
 
-def opening_length(platform, line):
-    """The first question has a tighter limit than the general plain-language check."""
-    hook = re.match(r"([^?？.!。！]+)[?？]", line)
-    english = platform in ENGLISH
-    count = (len(hook[1].split()) if english else len(hook[1])) if hook else None
-    return count, 6 if english else 10
+def opening_clause(line):
+    """A concrete opening can be a result, contrast or warning as well as a question."""
+    return re.split(r"[!?？！，,：:。；;、]|(?<!\d)\.(?!\d)|[—–]", line, maxsplit=1)[0].strip()
 
 
 def speech_issues(platform, title, lines):
@@ -943,14 +947,10 @@ def speech_issues(platform, title, lines):
                 issue("plain_language_required", i, "use_plain_language")
         if len(errors) == before:
             issue("plain_language_required", 0, "use_plain_language")
-    count, limit = opening_length(platform, lines[0])
-    if count is None or count > limit:
-        issue("opening_must_fit_hook", 0, "short_opening_question")
-    if not re.search(r"[?？]", lines[-1]) or (platform == "bilibili" and not all(
-            word in lines[-1] for word in ("弹幕", "三连"))):
-        issue("specific_invitation_required", len(lines) - 1, "end_with_specific_question")
-    if platform != "douyin_pet" and not re.search(r"(?<![a-z])AI(?![a-z])|人工智能", lines[2], re.I):
-        issue("ai_solution_required", 2, "name_ai_in_solution")
+    if not opening_clause(lines[0]):
+        issue("opening_must_fit_hook", 0, "clear_opening")
+    if platform == "bilibili" and not all(word in lines[-1] for word in ("弹幕", "三连")):
+        issue("specific_invitation_required", len(lines) - 1, "include_account_invitation")
     return errors
 
 
@@ -966,6 +966,19 @@ def direct(story: dict, platform: str) -> dict:
     speech = speech_issues(platform, story["title"], lines)
     if speech:
         raise speech[0]
+    if all(s.get("component") for s in scenes):
+        from .visual_sync import route, DEMO
+        if route(platform, story["retention"]) == DEMO:
+            directed = []
+            for i, row in enumerate(scenes):
+                # The prompt is an audit label on the editable plate, never an image prompt.
+                label = row["component"]["kind"] + ": " + " / ".join(row["component"]["items"])
+                directed.append(dict(row, act=_act(i, len(scenes)), i2v=False, prompt=label,
+                                     action="", keyframe_prompt="", motion_prompt="", negative_prompt="",
+                                     **({"hook_seconds": 3.0} if i == 0 else {})))
+            output = dict(story, scenes=directed, bible={"style": "content demonstration"})
+            output["director_digest"] = _digest(output, platform)
+            return output
     if not all(isinstance(s.get("action"), str) for s in scenes):
         raise ValueError("missing_action")
     bible = bible_for(platform, story.get("topic", story["title"]))

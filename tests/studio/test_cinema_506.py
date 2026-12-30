@@ -59,7 +59,7 @@ class Cinema506(TestCase):
         self.assertEqual(observed["scenes[1].narration"]["shape"], dict(type="list", fragments=2, expected=3))
         self.assertIn("length_466_exceeds_360", observed["scenes[0].prompt"]["error"])
         correction = self.complete.call_args.kwargs
-        self.assertIn("8-15 words", correction["system_prompt"])
+        self.assertIn("8-15 words", json.loads(correction["user_prompt"])["repair_notes"]["scenes[0].prompt"])
         self.assertIn("Maximum 360", json.loads(correction["user_prompt"])["repair_notes"]["scenes[0].prompt"])
         self.assertNotIn("Z" * 10, json.dumps(observed) + str(correction))
 
@@ -162,25 +162,22 @@ class Cinema506(TestCase):
         self.assertNotIn("pocket", json.dumps(issue))
         director.validate(story, account)
 
-    def test_ai_must_be_spoken_in_scene_three_even_when_resizing(self):
+    def test_resizing_never_forces_an_unrelated_ai_plug(self):
         account = "tiktok"
         good = draft(account)
-        broken = deepcopy(good)
-        third = broken["scenes"][2]
+        third = good["scenes"][2]
         third["narration"][0] = third["narration"][0].replace("AI", "it")
-        third["narration"][2] += " Look over the grocery list one more time."
+        broken = deepcopy(good)
+        broken["scenes"][2]["narration"][2] += " Look over the grocery list one more time." * 3
         story = self.run_plan(account, broken, good)
-        self.assertIn("AI", story["scenes"][2]["narration"])
-        for call in self.complete.call_args_list:
-            self.assertIn("scenes[2].narration", call.kwargs["system_prompt"])
+        self.assertNotIn("AI", story["scenes"][2]["narration"])
         second = self.complete.call_args.kwargs
-        self.assertIn("name_ai_in_solution", second["system_prompt"])
+        self.assertNotIn("name_ai_in_solution", second["system_prompt"])
         self.assertIn("Required total 56-87", second["system_prompt"])
         data = json.loads(second["user_prompt"])
-        self.assertIn("Missing AI", data["repair_notes"]["scenes[2].narration"])
         self.assertNotIn("scenes[2].narration", data["fixed_fields"])
         self.assertNotIn("Look over the grocery", str(second))
-        with self.assertRaisesRegex(director.StoryboardError, "ai_solution_required"):
+        with self.assertRaisesRegex(director.StoryboardError, "narration_length"):
             self.run_plan(account, broken, broken, broken)
         self.assertEqual(self.complete.call_count, 3)
 
@@ -195,7 +192,7 @@ class Cinema506(TestCase):
         self.assertEqual(last["speech"]["unit"], "Chinese characters")
         self.assertGreater(last["speech"]["actual"], last["speech"]["maximum"])
 
-    def test_broken_cue_does_not_hide_another_scenes_missing_ai(self):
+    def test_broken_cue_does_not_rewrite_another_scene_without_ai(self):
         account = "tiktok"
         good = draft(account)
         broken = deepcopy(good)
@@ -203,8 +200,9 @@ class Cinema506(TestCase):
         broken["scenes"][2]["narration"][0] = "Please group it by store section. Put "
         story = self.run_plan(account, broken, good)
         self.assertEqual({i["field"] for i in story["storyboard_issues"]},
-                         {"scenes[1].narration[1]", "scenes[2].narration"})
-        self.assertIn("name_ai_in_solution", self.complete.call_args.kwargs["system_prompt"])
+                         {"scenes[1].narration[1]"})
+        self.assertIn("Please group it", story["scenes"][2]["narration"])
+        self.assertNotIn("name_ai_in_solution", self.complete.call_args.kwargs["system_prompt"])
 
     def test_pet_is_not_an_ai_tutorial(self):
         account = "douyin_pet"
@@ -241,12 +239,12 @@ class Cinema506(TestCase):
         self.assertNotIn("fold", data["repair_notes"][errors[0].field].split(", "))
         self.assertNotIn("fold", director._VERBS)
 
-    def test_last_question_must_fit_the_frozen_budget(self):
+    def test_last_takeaway_must_fit_the_frozen_budget(self):
         budget = dict(actual=84, counts=[14, 17, 18, 17, 18], target=70, minimum=56, maximum=87, unit="English words")
-        err = director.StoryboardError("specific_invitation_required", "scenes[4].narration", "end_with_specific_question")
+        err = director.StoryboardError("narration_length", "scenes[4].narration", "pace_the_story")
         note = script._speech_feedback(budget, [err])
         self.assertIn("Hard combined limit 21 words", note)
-        self.assertIn("one concise question", note)
+        self.assertIn("concrete takeaway", note)
 
     def test_bilibili_last_scene_repair_carries_forward_the_invitation(self):
         rows = [{"narration": ["哪个接口最容易插错？欢迎发弹幕讨论，有用的话请三连。"]} for _ in range(5)]
@@ -255,7 +253,8 @@ class Cinema506(TestCase):
             payload = script._correction_input(None, json.dumps(dict(platform="bilibili")), {"scenes": rows}, [err])
             return json.loads(payload)["repair_notes"][err.field]
         note = feedback()
-        for part in ("问号", "弹幕", "三连", "不能因修订丢失"):
+        self.assertNotIn("问号", note)
+        for part in ("弹幕", "三连", "不能因修订丢失"):
             self.assertIn(part, note)
         rows[4]["narration"] = ["你会先接", "哪根线", "？"]
         self.assertIn("上次缺少：弹幕、三连", feedback())

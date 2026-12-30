@@ -265,6 +265,13 @@ def _verify_action_clips(root, pack, record, draft):
     from . import visual_sync
     demo = record.get("render_backend") == visual_sync.DEMO
     if demo or any("board" in s for s in scenes):
+        from .jianying import verify_timeline
+        result = verify_timeline(root, draft, scenes, pack["video"]["path"],
+                                 (root / "captions.srt").read_text(encoding="utf-8"), outro=platform=="shipinhao")
+        if result != record["draft_roundtrip"] or result != pack["jianying_draft"]["roundtrip"]:
+            return False
+        # Preserve the old proof chain for each approved original as well.
+        draft = json.loads((root / "jianying_draft/sources.json").read_bytes())
         if not _verified_board_track(scenes, record["scene_manifest"]["scenes"], indices, draft,
                                      record["files"], platform == "shipinhao"):
             return False
@@ -482,12 +489,30 @@ def inventory(root: Path, movie: Path) -> dict[str, str]:
     return {str(p.relative_to(root)): digest(p) for p in files}
 
 
+def _script_ok(pack, lines):
+    """Revalidate the prepared claim basis. Never reclassify a lost component as an example."""
+    from .playbooks import validate_script
+
+    scenes = pack["scenes"]
+    for scene in scenes:
+        item = scene.get("component")
+        if (not isinstance(item, dict) or item.get("basis") not in ("demo", "fact", "example")
+                or not item.items() <= scene.get("board", {}).items()):
+            return False
+    summary = pack["paste_summary"]
+    title, subtitle = summary["title"], summary["body"].split("\n", 1)[0]
+    if not title.strip() or not subtitle.strip():
+        return False
+    return validate_script(pack["platform"], pack["topic"], lines, scenes=scenes,
+                           title=title, subtitle=subtitle).get("passed") is True
+
+
 def final_video_check(config, pack):
     """Re-open the exact files destined for manual archiving. Missing or changed proof blocks handoff."""
     from .cinema_render import remotion_complete, validate_recipe
     from .jianying import parse_srt_cues
     from .music import validate_match
-    from .playbooks import get_playbook, validate_script
+    from .playbooks import get_playbook
     from .runtime import assert_in_workspace
 
     failures = []
@@ -555,7 +580,7 @@ def final_video_check(config, pack):
         if (not validate_match(record["bgm"], pack["topic"], "\n".join(lines))
                 or record["bgm"]["bgm_match_reason"] != pack.get("bgm_match_reason")):
             failures.append("music_mood_mismatch")
-        if not validate_script(platform, pack["topic"], lines).get("passed"):
+        if not _script_ok(pack, lines):
             failures.append("script_contract")
         if not all(len(record["audio"][key]) == len(lines)
                    and all(type(db) in (float, int) and math.isfinite(db) and db >= floor for db in record["audio"][key])

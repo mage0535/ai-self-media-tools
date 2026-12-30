@@ -41,7 +41,7 @@ class RetentionTests(TestCase):
         self.assertEqual(retention.report(config)[platform]["measured_works"], 0)
         ledger.record_metrics(platform=platform, job_id="a", views=8000)
         info = retention.report(config)
-        self.assertEqual(len(info), 7)
+        self.assertEqual(len(info), 11)
         self.assertEqual(info[platform]["measured_works"], 1)
         self.assertEqual(info[platform]["recent_archetypes"], [first["archetype"]])
         self.assertGreater(info[platform]["hook_weights"][first["hook"]], 1)

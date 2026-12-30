@@ -22,16 +22,23 @@ ARCHETYPES = {
     "reversal": "Show a familiar dilemma, a mistaken decision and the detail that changes it.",
 }
 HOOKS = {
-    "consequence": "Ask about a concrete mistake and show what it would cost the viewer.",
+    "consequence": "Name a concrete mistake and show what it would cost the viewer.",
     "number": "Question a verifiable count in the example. Never invent a statistic.",
     "myth": "Challenge a specific misconception.",
     "result": "Show the useful outcome first and ask how it happened.",
-    "pain": "Name an everyday frustration in the opening question.",
+    "pain": "Name an everyday frustration in the first clause.",
     "contrast": "Ask which of two concrete outcomes is trustworthy.",
     "missing": "Ask about one missing fact that changes the outcome.",
     "test": "Give the viewer a quick, answerable test.",
 }
+_WRITTEN = {
+    "juejin": "用最小可复现的例子演示输入、执行结果和撤销方法。",
+    "zhihu": "区分主张和证据。给出反例、适用边界和可查证出处。",
+    "wechat": "从具体职场或生活场景切入，用步骤和清单给出可收藏的处理办法。",
+    "xiaohongshu": "封面明确收益，逐页推进一个操作，收尾给出可自查的结果。",
+}
 _CONTEXT = {
+    **_WRITTEN,
     "douyin_ai": "A copyable AI prompt, a worked result and a fast check for beginners.",
     "kuaishou": "Fast household demonstration in everyday spoken Mandarin. Give one immediately usable trick.",
     "shipinhao": "Use a familiar work or family decision. Short labels for large type, no industry slang.",
@@ -69,7 +76,12 @@ def _history(config):
             choice = json.loads(choice)
             if (platform in _CONTEXT and choice.get("archetype") in ARCHETYPES
                     and choice.get("hook") in HOOKS):
-                yield platform, datetime.fromisoformat(created), choice, views.get((platform, job))
+                try:
+                    stamp = datetime.fromisoformat(created)
+                except (ValueError, TypeError):
+                    continue
+                if stamp.tzinfo is not None:
+                    yield platform, stamp, choice, views.get((platform, job))
 
 
 def report(config):
@@ -96,11 +108,21 @@ def report(config):
     return result
 
 
+def _needs_diagram(platform, topic):
+    # An instruction that depends on an exact interface cannot be filmed as a
+    # generic reaction. Keep its illustrative route consistent from preview on.
+    return platform == "kuaishou" and bool(re.search(
+        r"软件|表格|屏幕|录屏|备忘录|备注|日历|设置提醒|[改设加写]提醒|手机.{0,8}(?:设置|清单|提醒|操作|应用)|"
+        r"操作界面|快捷键|小程序|截屏|截图|[Aa][Pp][Pp]|电子账单|生成清单|[Aa][Ii].{0,12}(?:整理|核对|清单|分类)", topic))
+
+
 def choose(config, platform, topic):
     stats = report(config)[platform]
     recent = stats["recent_archetypes"]
     counts = Counter(recent)
     eligible = [k for k in ARCHETYPES if not recent or k != recent[0]]
+    if _needs_diagram(platform, topic):
+        eligible = [k for k in eligible if k not in ("postmortem", "reversal")]
     least = min(counts[k] for k in eligible)
     rng = random.Random(json.dumps([platform, topic, recent]))
     archetype = rng.choice([k for k in eligible if counts[k] == least])
@@ -116,11 +138,28 @@ def validate_choice(config, platform, choice):
         raise ValueError("invalid_creative_choice")
 
 
+def written_brief(platform, choice):
+    angle = ARCHETYPES[choice["archetype"]].replace("30-second ", "")
+    return (f"{_WRITTEN[platform]} 叙事方向：{angle} 开头角度：{HOOKS[choice['hook']]} "
+            "只按上述方向创作自然中文，不写标签或套话。首句有具体困扰、反差或收益。"
+            "假设案例明说是假设，禁止编造数字或经历。结尾给读者实际可做的检验。")
+
+
+def written_issues(body):
+    # Code, URLs and literal quotations are not the author's narration.
+    prose = re.sub(r"(?ms)^```.*?^```|^>[^\n]*|https?://\S+|`[^`\n]*`", "", body)
+    if _EMPTY.search(prose):
+        return ["删去说明书式套话和无效道别，直接给出做法和判断依据"]
+    return []
+
+
 def guidance(platform, choice):
     return (
         f" {_CONTEXT[platform]} Narrative direction: {ARCHETYPES[choice['archetype']]} "
         f"Opening angle: {HOOKS[choice['hook']]} "
-        "Within three seconds the short first question must name a concrete risk, contrast or missing detail. "
+        "Within three seconds the first compact clause must express a concrete risk, contrast or missing detail. A question is optional. "
+        "Make the pain or payoff explicit within the FIRST 30 CHARACTERS including spaces (e.g. wrong, missed, "
+        "lost, avoid, save, missing / 算错、少算、漏掉、找不到、白跑、错过、避免、一眼). Use only what fits. "
         "Every spoken sentence must advance the example. Avoid generic tutorials, repetition and empty sign-offs. "
         "Write narration as complete, punctuated speech. headline is a separate screen label, never paste it into speech. "
         "Set anchor separately to a literal meaningful phrase copied from the spoken sentence, never a slogan."

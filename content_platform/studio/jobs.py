@@ -421,7 +421,7 @@ def enqueue(config: StudioConfig, ledger: StudioLedger, action: str,
     allowed = {"review": {"use_llm", "automatic"}, "sync_metrics": set()}.get(
         action, {"topic", "use_llm", "evidence_urls", "topic_version", "client_request_id", "mode", "resume_from",
                  "accounts", "plan_digest", "account_overrides", "production_part", "schedule_id", "plan_date",
-                 "schedule_due", "schedule_timezone"})
+                 "schedule_due", "schedule_timezone", "schedule_policy", "schedule_gpu"})
     if set(params) - allowed or any(type(params[k]) is not bool for k in {"automatic", "use_llm"} & params.keys()):
         raise ValueError("invalid action parameters")
     key = _client_key(params["client_request_id"]) if "client_request_id" in params else None
@@ -443,9 +443,24 @@ def enqueue(config: StudioConfig, ledger: StudioLedger, action: str,
     if "plan_digest" in params and params.get("production_part") != "videos":
         try:
             plan = topic_selection.active(config)
-            slots, _ = topic_selection.selection(config, plan, action, datetime.fromisoformat(day).date())
-            topic_selection.resolve(config, plan, slots, action, mode, params["plan_digest"],
-                                    params.get("account_overrides"), repair=params.get("accounts"))
+            scheduled = params.get("schedule_policy")
+            date_key = datetime.fromisoformat(day).date()
+            if scheduled:
+                from . import nightly
+                date_key = nightly.window("articles", params["plan_date"], params["schedule_due"],
+                                          params["schedule_timezone"], scheduled)
+            slots, _ = topic_selection.selection(config, plan, action, date_key)
+            approved = topic_selection.resolve(config, plan, slots, action, mode, params["plan_digest"],
+                                                params.get("account_overrides"), repair=params.get("accounts"),
+                                                started_on=date_key if scheduled else None)
+            if scheduled:
+                # A resource declaration is not trusted just because it came from the host.
+                eligible = topic_selection.scheduled_accounts(config, slots, approved)
+                needed = sorted(s["platform"] for s in eligible if topic_selection.compute(
+                    config, s["platform"], approved.get(s["platform"], (s["topic"],))[0]) == "gpu")
+                if params["schedule_gpu"] != needed:
+                    raise topic_selection.SelectionError("plan_changed")
+                nightly.verify_history(config, eligible, approved)
         except topic_selection.SelectionError as exc:
             rejected = str(exc)
     with ledger._tx() as db:

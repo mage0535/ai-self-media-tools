@@ -8,6 +8,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from content_platform.studio import cinema_review, comfy_client, delivery, operations, production, video
+from tests.studio.test_narration501 import reviewed_examples
 from content_platform.studio.config import PolicyViolationError, load_studio_config
 from content_platform.studio.ledger import StudioLedger
 from content_platform.studio.playbooks import ACCOUNT_SEEDS
@@ -53,13 +54,14 @@ class HandoffTests(TestCase):
         self.enterContext(patch.object(video, "synthesize_tts_segments", side_effect=AssertionError("no speech")))
 
     def test_experimental_schedule_never_reaches_production(self):
-        with patch.dict(os.environ, STUDIO_WAN_STEPS="6"):
-            self.assertEqual(operations._preflight(self.cfg, {"douyin_ai"}), "invalid_wan_steps")
+        with (patch.dict(os.environ, STUDIO_WAN_STEPS="6"),
+              reviewed_examples("douyin_pet")):
+            self.assertEqual(operations._preflight(self.cfg, {"douyin_pet"}), "invalid_wan_steps")
             with self.assertRaisesRegex(ValueError, "invalid_wan_steps"):
                 comfy_client._graph("i2v_action_clip", "lift the cup", seed=1, image="input.png", wide=False,
                                     prefix="sample", production=True)
-            result = video.build_video_pack(self.cfg, topic=ACCOUNT_SEEDS["douyin_ai"][0],
-                                             platform="douyin_ai", use_llm=False)
+            result = video.build_video_pack(self.cfg, topic=ACCOUNT_SEEDS["douyin_pet"][0],
+                                             platform="douyin_pet")
             self.assertEqual(result["error"], "preflight:invalid_wan_steps")
 
     def test_single_video_stops_before_spend_and_preview_never_probes_remote(self):
@@ -72,11 +74,17 @@ class HandoffTests(TestCase):
             self.assertEqual(probe.call_args.args[1], {"shipinhao"})
             preview = operations.video_delivery(self.cfg, self.ledger, **args, render_video=False)
             self.assertEqual(preview["error"], "preview_only")
-            local = operations.video_delivery(self.cfg, self.ledger, **args, sync_onedrive=False)
+            with reviewed_examples("shipinhao"):
+                local = operations.video_delivery(self.cfg, self.ledger, **dict(args, use_llm=True), sync_onedrive=False)
             self.assertEqual(local["error"], "official_code_unreadable")
             off = operations.video_delivery(replace(self.cfg, gpu_mode="off"), self.ledger, **args)
-            self.assertEqual(off["error"], "wan_motion_required")
-            probe.assert_called_once()
+            self.assertEqual(off["error"], "archive_unavailable")
+            self.assertEqual(probe.call_count, 2)
+            self.assertEqual(probe.call_args.kwargs["wan_accounts"], set())
+            pet = operations.video_delivery(replace(self.cfg, gpu_mode="off"), self.ledger,
+                                            topic=ACCOUNT_SEEDS["douyin_pet"][0], platform="douyin_pet")
+            self.assertEqual(pet["error"], "wan_motion_required")
+            self.assertEqual(probe.call_count, 2)
             archive.assert_not_called()
 
     def test_no_cross_account_or_fallback_archive_even_without_strict_flag(self):
@@ -149,3 +157,36 @@ class HandoffTests(TestCase):
         self.assertEqual(snapshot.read_bytes(), b"original")
         with self.assertRaisesRegex(ValueError, "track_changed"):
             video._mix_source(path, track, self.root)
+
+    def test_cpu_knowledge_path_retains_qr_and_delivery_checks_without_wan(self):
+        from content_platform.studio import mcp_server
+        cfg = replace(self.cfg, gpu_mode="off")
+        with (patch.dict(os.environ, STUDIO_WAN_STEPS="6"),
+              patch.object(operations, "archive") as archive,
+              patch.object(comfy_client, "wan_steps", side_effect=AssertionError("no Wan preflight")),
+              reviewed_examples("shipinhao"),
+              patch("content_platform.studio.draft_media.official_target", return_value="") as qr):
+            item = mcp_server.call_tool("studio_build_video_pack", dict(
+                platform="shipinhao", topic=ACCOUNT_SEEDS["shipinhao"][0], sync_onedrive=False),
+                config=cfg, ledger=self.ledger)
+            self.assertEqual(item["error"], "official_code_unreadable")
+            qr.assert_called_once()
+            archive.assert_not_called()
+
+    def test_single_cpu_account_must_still_pass_final_review(self):
+        cfg = replace(self.cfg, gpu_mode="off")
+        data = dict(ok=True, status="manual_pack_ready", platform="douyin_ai", gate_passed=True,
+                    render_backend="remotion_demo", motion_mode="acceptance")
+        with (patch.object(operations, "archive") as archive,
+              patch.object(operations, "_preflight", return_value="") as preflight,
+              patch.object(operations, "build_video_pack", return_value=data),
+              patch("content_platform.studio.visual_sync.demo_metrics", return_value=True),
+              patch("content_platform.studio.visual_sync.verified", return_value=True),
+              patch.object(operations.gates, "final_video_check", return_value={"passed": False}) as review):
+            result = operations.video_delivery(cfg, self.ledger, topic=ACCOUNT_SEEDS["douyin_ai"][0],
+                                               platform="douyin_ai", use_llm=True)
+            self.assertEqual(preflight.call_args.kwargs["wan_accounts"], set())
+            self.assertTrue(preflight.call_args.args[0].require_wan_motion)
+            review.assert_called_once()
+            self.assertEqual(result["error"], "video_final_review")
+            archive.assert_not_called()

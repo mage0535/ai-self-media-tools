@@ -74,7 +74,9 @@ def remember(ledger: StudioLedger, detail: dict) -> None:
     with ledger._tx() as db:
         prepare(db)
         db.execute("""INSERT INTO studio_archives(job_id, platform, detail) VALUES (?,?,?)
-                      ON CONFLICT(job_id, platform) DO UPDATE SET detail=excluded.detail""",
+                      ON CONFLICT(job_id, platform) DO UPDATE SET detail=excluded.detail
+                      WHERE json_extract(studio_archives.detail,'$.archive_status') IS NOT 'verified'
+                         OR json_extract(excluded.detail,'$.archive_status') = 'verified'""",
                    (detail["job_id"], detail["platform"], json.dumps(detail, ensure_ascii=False)))
 
 
@@ -94,6 +96,16 @@ def _verify_video_copy(folder, platform, checks, receipt):
         movie = "feature_16x9.mp4" if platform == "bilibili" else "short_9x16.mp4"
         required = {movie, "cover.png", "cover.review.json", "captions.srt", "script.md",
                     "发布粘贴卡.md", "jianying_draft/draft_content.json"}
+        if "retention" in evidence or checks.get("retention"):
+            from .jianying import STEMS
+            reel = "jianying_draft/assets/picture.mp4"
+            required.update({reel, "jianying_draft/sources.json", "jianying_draft/draft_meta_info.json"})
+            required.update(f"jianying_draft/assets/{name}.wav" for _, name, _ in STEMS)
+            proof = evidence["draft_roundtrip"]
+            if (proof["passed"] is not True or proof["method"] != "ffmpeg_timeline_keyframes"
+                    or proof["master"] != evidence["files"][movie] or proof["picture"] != evidence["files"][reel]
+                    or evidence["presenter"]["state"] != checks["presenter_state"]):
+                raise PolicyViolationError("editable timeline differs from final review")
         if platform == "shipinhao":
             required.add("evidence/shot_outro.png")
             if checks.get("outro_qr_embedded") is not True or evidence.get("outro_qr_embedded") is not True:

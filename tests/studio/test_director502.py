@@ -2,6 +2,7 @@
 import json
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -27,7 +28,8 @@ class Director502Tests(TestCase):
         self.cfg = load_studio_config(workspace_dir=temp.name, env={"STUDIO_REQUIRE_WAN_MOTION": "true"})
         self.path = Path(temp.name).resolve() / "frame.png"
         self.path.write_bytes(b"mock visual data")
-        self.args = self.cfg, "youtube_shorts", "How to pack", get_playbook("youtube_shorts"), True
+        # Legacy direction correction is tested offline, outside either production compute route.
+        self.args = SimpleNamespace(require_wan_motion=True), "youtube_shorts", "How to pack", get_playbook("youtube_shorts"), True
 
     def test_pose_rejection_is_distinct_from_invalid_review(self):
         shot = _example()["scenes"][0]

@@ -1,6 +1,6 @@
 """Bounded speech preparation before GPU admission, using local fixtures only."""
 import json
-from contextlib import closing
+from contextlib import closing, contextmanager
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
@@ -16,8 +16,29 @@ def response(story):
     return LLMResponse(json.dumps(story), "fixture", "test", 1, 2, 3)
 
 
+def review():
+    return response({"checks": [dict(index=i, verdict="ok") for i in range(5)]})
+
+
 def example(platform):
-    return cinema_script.plan(None, platform, ACCOUNT_SEEDS[platform][0], get_playbook(platform), False, {})
+    draft = cinema_script.plan(None, platform, ACCOUNT_SEEDS[platform][0], get_playbook(platform), False, {})
+    for row in draft["scenes"]:
+        row["component"] = dict(kind="steps", items=[row["headline"], row["anchor"]],
+                                basis="demo", check="Repeat the steps and compare the resulting list.")
+    return draft
+
+
+@contextmanager
+def reviewed_examples(platform):
+    """Reach real downstream gates without treating a legacy preview as production."""
+    from tests.studio.test_semantic531 import draft
+    script = draft(platform) if platform == "douyin_pet" else example(platform)
+    panels = [dict(kind="grid", rows=[["Box", str(i + 1)], ["Bag", "A"]], focus=0) for i in range(5)]
+    with (patch.object(cinema_script, "StudioLLMClient") as model,
+          patch("content_platform.studio.exposition.examples", return_value=panels),
+          patch("content_platform.studio.visual_sync.ground_action")):
+        model.return_value.complete.side_effect = [response(script), review()]
+        yield model
 
 
 def speech(seconds):
@@ -51,17 +72,17 @@ class NarrationTests(TestCase):
         args = self.cfg, "shipinhao", "怎样找出最后一次改期？", get_playbook("shipinhao"), True
         with patch.object(cinema_script, "StudioLLMClient") as client:
             complete = client.return_value.complete
-            complete.side_effect = [bad, response(original)]
+            complete.side_effect = [bad, response(original), review()]
             plan = cinema_script.plan(*args, {})
-            self.assertEqual(complete.call_count, 2)
-            self.assertIn("missing_narration_anchor", complete.call_args.kwargs["system_prompt"])
+            self.assertEqual(complete.call_count, 3)
+            self.assertIn("missing_narration_anchor", complete.call_args_list[1].kwargs["system_prompt"])
             self.assertEqual([s["narration"] for s in plan["scenes"]], expected)
             self.assertEqual(plan["scenes"][1]["anchor"], "三点半")
             director.validate(plan, "shipinhao")
             for invalid, reason in ((["早上", "三", "点半"], "missing_narration_anchor"),
                                     (["早上", "", "三点半"], "invalid_storyboard_text")):
                 line["narration"] = invalid
-                complete.side_effect = [bad, response(original)]
+                complete.side_effect = [bad, response(original), review()]
                 with self.assertRaisesRegex(ValueError, reason):
                     cinema_script.plan(*args, {})
 
@@ -79,20 +100,20 @@ class NarrationTests(TestCase):
                 fixed = response(valid)
                 for scene, text in zip(valid["scenes"], short):
                     scene["narration"] = text
-                complete.side_effect = [response(valid), fixed]
+                complete.side_effect = [response(valid), fixed, review()]
                 costs = {}
                 plan = cinema_script.plan(self.cfg, platform, "A different example", get_playbook(platform), True, costs)
-                self.assertEqual(complete.call_count, 2)
-                self.assertIn("Last draft had", complete.call_args.kwargs["system_prompt"])
-                self.assertNotIn(short[-1], complete.call_args.kwargs["system_prompt"])
-                self.assertEqual(costs["latency_ms"], 6)
+                self.assertEqual(complete.call_count, 3)
+                self.assertIn("Last draft had", complete.call_args_list[1].kwargs["system_prompt"])
+                self.assertNotIn(short[-1], complete.call_args_list[1].kwargs["system_prompt"])
+                self.assertEqual(costs["latency_ms"], 9)
                 director.validate(plan, platform)
                 self.assertNotEqual([s["narration"] for s in plan["scenes"]], short)
 
     def test_retake_uses_new_audio_timings_and_only_then_reaches_gpu_boundary(self):
         for platform, first, second, pace in (("kuaishou", 21, 24, "-12%"),
                                                 ("youtube_shorts", 65, 58, "+12%")):
-            with self.subTest(platform=platform), patch.object(video, "synthesize_tts_segments",
+            with self.subTest(platform=platform), reviewed_examples(platform), patch.object(video, "synthesize_tts_segments",
                     side_effect=[speech(first), speech(second)]) as synth, patch.object(
                         video, "_music", return_value=(None, {"category": get_playbook(platform)["bgm"],
                                                              "bgm_match_reason": "fixture"})):
@@ -107,9 +128,11 @@ class NarrationTests(TestCase):
         with closing(StudioLedger(self.cfg.db_path)) as ledger, patch.object(operations, "current_strategy") as strategy, \
                 patch.object(operations, "_preflight", return_value=""), \
                 patch.object(cinema_script, "StudioLLMClient") as model, \
+                patch("content_platform.studio.exposition.examples", return_value=[
+                    dict(kind="grid", rows=[["番茄库存", f"{i+1}个"], ["剩余黄瓜", "半根"]], focus=0) for i in range(5)]), \
                 patch.object(video, "synthesize_tts_segments", side_effect=[speech(14), speech(16)]) as synth, \
                 patch.object(production, "batch_session") as wake:
-            model.return_value.complete.return_value = response(example("kuaishou"))
+            model.return_value.complete.side_effect = [response(example("kuaishou")), review()]
             slot = dict(platform="kuaishou", topic=ACCOUNT_SEEDS["kuaishou"][0], time="",
                         pillar="fixture", content_style="test", title_pattern="test")
             strategy.return_value = dict(calendar={day: [slot] for day in operations.DAYS}, version=1)
@@ -118,5 +141,5 @@ class NarrationTests(TestCase):
             self.assertEqual(item["error"], "narration:speech_duration_out_of_range")
             self.assertEqual((item["narration_seconds"], item["narration_rate"]), (16, "-12%"))
             self.assertEqual(synth.call_count, 2)
-            model.return_value.complete.assert_called_once()
+            self.assertEqual(model.return_value.complete.call_count, 2)
             wake.assert_not_called()

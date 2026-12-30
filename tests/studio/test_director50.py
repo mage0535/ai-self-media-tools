@@ -100,9 +100,9 @@ class DirectorPlanTests(unittest.TestCase):
             director.direct(short, "shipinhao")
         for index, field, invalid, error in [
             (0, "narration", "如何把复杂的查询计划直接提供给所有的观众？", "plain_language"),
-            (0, "narration", "为什么每次开会之前大家都弄不清楚到底几点见？", "opening_must_fit_hook"),
-            (2, "narration", "单独列出来，先留给自己。", "ai_solution_required"),
-            (4, "narration", "记得核对日期。", "specific_invitation"),
+            (0, "narration", "你知道吗？", "plain_language"),
+            (2, "narration", "直接请求弹幕。", "platform_cta_mismatch"),
+            (4, "narration", "真实归档之后再检验。", "missing_narration_anchor"),
             (0, "anchor", "明天下午", "missing_narration_anchor"),
             (0, "action", "The worker lifts an apple from a basket", "motion_not_grounded"),
             (0, "action", "The hourglass is on the desk", "motion_not_grounded"),
@@ -151,7 +151,7 @@ class DirectorPlanTests(unittest.TestCase):
             film = cinema_script.plan(*args)
             self.assertIn("slides the adapter", film["scenes"][0]["motion_prompt"])
             inputs = json.loads(model.complete.call_args.kwargs["user_prompt"])
-            self.assertEqual(inputs["bible"], film["bible"])
+            self.assertNotIn("bible", inputs)
             self.assertNotIn("empty pouch", film["scenes"][0]["motion_prompt"])
             cfg.pii_blocklist_file.write_text("slides the adapter", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "visual_prompt_rejected"):

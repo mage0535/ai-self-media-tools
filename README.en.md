@@ -1,10 +1,18 @@
 # AI Self-Media Tools
 
-[中文](README.md) | Current version `5.3.0` | [Continuous Dev Guide (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) · [连续开发文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)
+[中文](README.md) | Current version `5.3.1` | [Continuous Dev Guide (EN)](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md) · [连续开发文档（中文）](docs/CONTINUOUS_DEVELOPMENT_STUDIO.zh.md)
 
-Studio v5.3.0 produces platform-specific articles, carousels and videos for 11 accounts. Use MCP and a private dashboard to inspect topics, run schedules, review work and reconcile deliveries. A SQLite ledger tracks strategy versions, jobs and receipts.
+Studio v5.3.1 produces platform-specific articles, carousels and videos for 11 accounts. Use MCP and a private dashboard to inspect topics, run schedules, review work and reconcile deliveries. A SQLite ledger tracks strategy versions, jobs and receipts.
 
-## 5.3.0 Match each scene to its spoken line before allocating compute
+## 5.3.1 Match each scene to its spoken line before allocating compute
+
+### Account routing and delivery evidence
+
+- Pick the topic, narrative and compute route before requesting a script. All four written formats use the creative rotation and filler checks alongside their own editorial and duplicate-draft checks. Daily runs isolate account failures. Storage, authority and global safety failures block the batch. Strict acceptance requires every selected account.
+- Knowledge videos request demonstrations. An authorized presenter can add whole spoken clauses. Story shots bind a subject and emotion to a visible cause and the spoken line. Allow one local grounding correction before GPU admission.
+- Each scene supplies ordered data for a source map, steps, comparison, metric, input and output, branch, or observation and response. Require independent checks for demos, explicit labels for hypothetical examples, and approved sources with matching excerpts for external claims. The first three seconds must establish value. Keep the account’s own engagement rules.
+- Verify the final MP4, caption-free moving picture track, voice, music, effects and editable subtitles. The `draft_roundtrip` evidence checks timeline re-encoding and keyframes. Report native editor export separately.
+
 
 Knowledge videos use Remotion to show steps, prompts, comparisons and sources. Keep `headline` for the screen, `narration` for complete punctuated speech and `anchor` for an exact phrase from that speech. Use only narration for voice and SRT. Name a consequence, contrast or missing detail in the first three seconds. Reject pasted titles, redundant passages, generic introductions and empty sign-offs. Both the picture and the explanation must advance within 3.5 seconds.
 
@@ -24,7 +32,7 @@ When a daily batch has just one motion shot and it is a human head turn, allow o
 
 Count the entire power window. Set aside the time from lease release to confirmed shutdown. Within the lease, reserve teardown once at 20% of the lease duration or 60 seconds, whichever is smaller. Admission, inference, review and the cutoff thread share that work deadline. Confirm shutdown separately from lease release.
 
-## 5.3.0 Topic confirmation
+## 5.3.1 Topic confirmation
 
 1. In the owner's private Magic chat, “开始全平台自媒体” or “开始今日自媒体” requests a read-only list via `studio_strategy` with `action=preview`. Check each account, proposed topic, tier, source and alternative. Unranked calendar items stay unranked. This step creates no job, GPU lease or draft.
 2. Reply “确认开始制作” to accept the list or “把公众号和知乎换成选题 #8，其余确认开始制作” to change only the two named accounts. Substitutions require a currently approved revision, verified official sources and separate production authorization. Reject missing evidence, expired authorization, unscheduled targets and pet overrides without silently reverting to the original topics.
@@ -34,11 +42,11 @@ Count the entire power window. Set aside the time from lease release to confirme
 ### Immediate and overnight production
 
 - **Start now.** In the owner's direct Magic chat, reply “确认开始制作”, “好的，确认开始制作”, “可以，开始制作” or “立即开始制作”. One reply can assign different approved topics, for example “把公众号和知乎换成选题 #8，掘金换成选题 #9，其余确认开始制作”. Verify the revision, official sources and production authorization for each. Reject duplicate account assignments, pet overrides, negations, group messages, forwards and quotes.
-- **Schedule video.** Reply “确认今晚制作” for the default 00:10 in `America/Los_Angeles`, “确认今晚 00:30 制作” for a custom local time, or “确认北京时间 00:10 制作” for `Asia/Shanghai`. Private settings `nightly_timezone` and `nightly_time` control defaults. Confirm the date, zone and time. Keep the Beijing editorial date. Process articles and Xiaohongshu first and queue videos as `scheduled_for_nightly`. Keep strict acceptance in one batch.
-- **Admission.** Poll every five minutes. An empty or not-yet-due queue never wakes the GPU. The latest slot is 05:55 local time. Reject 05:56–05:59 because the next poll falls outside the window. Claim due work within 15 minutes and before 06:00 local time, only when the avatar service and workflow queue are idle. If preparation crosses 06:00, block new GPU starts and let running inference finish. If busy, wait for the next poll. Never replay a missed window during the day.
-- **Cancel and reconcile.** “取消今晚排单” withdraws unclaimed video work only. Explicitly cancel a running job by its workflow ID and retain existing drafts and receipts. At 08:30 in the selected zone, or when work finishes if later, check the summary for draft links, OneDrive paths, shot scores, power and cost. Leave open billing windows unconfirmed. Deliver only drafts and manual packages. Never publish automatically.
+- **Schedule.** Review the compute split. “确认今晚制作” starts articles and CPU videos now and schedules GPU work for 00:10 in `Asia/Shanghai`. “确认今晚全部制作” defers both groups. Use “确认今晚 00:30 制作” or “确认洛杉矶时间 00:10 制作” for a custom slot or `America/Los_Angeles`. Keep the Beijing editorial date and recheck assignments after overrides. Strict acceptance stays in one batch.
+- **Admission.** Poll every five minutes. Accept valid local slots from 18:00 through 04:55. By default claim work from 00:10 until just before 05:00. CPU work proceeds independently. GPU work yields to the avatar service and rechecks budget, expected duration and the 06:00 safety boundary before starting. Never start a missed batch during the day.
+- **Cancel and reconcile.** “取消今晚排单” withdraws only unclaimed work. Explicitly cancel a running job by its workflow ID and retain existing drafts and receipts. At 08:30 in the selected zone, or when work finishes if later, check the summary for draft links, OneDrive paths, shot scores, power and cost. Leave open billing windows unconfirmed. Deliver only drafts and manual packages. Never publish automatically.
 
-### 5.3.0 video and topic checks
+### 5.3.1 video and topic checks
 
 | Account or narrative | Daily `daily` | Strict `acceptance` |
 | --- | --- | --- |
@@ -94,7 +102,7 @@ Article leads must have 4–28 editorial units and at most 30 normalized charact
 - A new request needs a new originating message ID. The four chat commands take no recovery parameters. Authorized Studio MCP recovery uses `resume_from` with `scope=all`, the original mode and the same sources. For daily recovery, list only undelivered `accounts` with no external writes started. Never resume a strict run in daily mode. Revalidate the strategy, approvals, asset digests and gates. Recreate temporary narration without restoring in-flight inference.
 - Distinguish lease release from shutdown, shared reuse and unconfirmed cleanup. Attribute shared usage only to the observed lease interval. Correct only failed script fields and recheck the complete script. Unsupported first-person experiences remain blocked.
 
-## Studio 5.3.0 production entry and receipts
+## Studio 5.3.1 production entry and receipts
 
 1. Only the host may submit `studio_run_workflow` once per batch after explicit confirmation. Supply the reviewed scope, mode, plan digest and `use_llm=true`. A direct MCP call with `scope=all` still defaults to strict acceptance when `mode` is omitted. Research and internal previews do not authorize production. Limit delivery to three draft inboxes with readback and eight manual packages. Never auto-publish.
 2. Bind `client_request_id` to the confirmation message and use the returned 32-character `workflow_id` for `studio_job_status`. Recover a lost receipt by request ID. Use `active=true` or `recent=true` for read-only discovery. Never guess the newest job or resubmit on timeout. Stable IDs survive the ten-minute equivalence window. A 12-character `content_id` identifies a work, and `external_id` identifies a platform draft. Legacy `job_id` depends on context. Check `ok` and `error` for business errors such as `code=-32004`.
@@ -110,7 +118,7 @@ Accept only current, account-specific Studio receipts and gate evidence. Never s
 - Use the scheduled workflow for daily production. An external topic for `studio_generate_bundle` requires `topic_version` and `evidence_urls`. The `generate` command accepts `--topic-version` and repeated `--url` arguments. Compare current sources and review evidence before reusing any archive.
 - Require four inference steps and the shot count specified for the account and mode. Six-step experiments are offline only. Check music before mixing, review the actual handoff text and media, and bind each upload to its final review evidence.
 
-## Start with Studio v5.3.0
+## Start with Studio v5.3.1
 
 - Run the local tests below and consult the [operations guide](skills/studio-ops/SKILL.md) and [handover](docs/CONTINUOUS_DEVELOPMENT_STUDIO.en.md). Offline examples exercise the workflow only and are ineligible for production delivery.
 - Check Zhihu evidence before writing. Retry review on the original clip and track inference, transfer and review separately. The owner initiates live acceptance.
@@ -121,7 +129,7 @@ Accept only current, account-specific Studio receipts and gate evidence. Never s
 
 ## Shared GPU and motion video
 
-Studio v5.3.0 retains the 16 MCP tools, seven account templates, WeChat cross-promotion and topic-based music. Shared compute defaults to off. Before enabling `STUDIO_GPU_MODE=auto`, require every GPU entry point to use the same `STUDIO_GPU_ADMISSION_LOCK` file. The shutdown watchdog still requires a separate lease.
+Studio v5.3.1 retains the 16 MCP tools, seven account templates, WeChat cross-promotion and topic-based music. Shared compute defaults to off. Before enabling `STUDIO_GPU_MODE=auto`, require every GPU entry point to use the same `STUDIO_GPU_ADMISSION_LOCK` file. The shutdown watchdog still requires a separate lease.
 
 - The batch limit is 45 minutes from lock acquisition. A shorter budget wins. The controller must reject writes below 5 GiB of available space. On completion, error or timeout, clean the batch’s temporary artifacts, release admission and the lease, and check shutdown independently.
 - Decode the official account QR in the source, resized copy and three positions in the encoded outro. Register the Channels card, owner, version and code region privately. Check the dots and sharpness. Keep `qr_destination_verified=false` without independent confirmation.
@@ -202,7 +210,7 @@ python -m content_platform.studio.cli serve
 
 ## Legacy toolkit reference
 
-The following general utilities, channel tables, onboarding and overnight examples provide historical context. Some publishing modes are obsolete. Use the 11-account table and operations guide above for Studio v5.3.0. Never invoke legacy publishing or upload scripts from Studio.
+The following general utilities, channel tables, onboarding and overnight examples provide historical context. Some publishing modes are obsolete. Use the 11-account table and operations guide above for Studio v5.3.1. Never invoke legacy publishing or upload scripts from Studio.
 
 ## What It Solves
 

@@ -74,6 +74,6 @@ def fallback_reason(result):
     failed = {key for report in reports.values() if isinstance(report, dict)
               for key, gate in report.get("gates", {}).items() if gate.get("passed") is False}
     if failed and failed <= {"depth", "anti_slop", "plain_language", "opening_hook",
-                             "native_editorial", "card_language"}:
+                             "native_editorial", "card_language", "written_retention"}:
         return "content_gate_failed"
     return ""

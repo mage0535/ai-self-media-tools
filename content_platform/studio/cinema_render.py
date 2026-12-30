@@ -269,7 +269,7 @@ def write_subtitles(root, data, enhanced):
         add(start, end, rf"{{\an5\pos({width//2},{caption_y})\fscx97\fscy97\t(0,120,\fscx100\fscy100)}}{label}")
     last = data["scenes"][-1]["end_s"]
     mark = "AI-assisted visuals & narration" if english else "AI 辅助画面与配音"
-    add(0, last, rf"{{\an7\pos({round(width * .08)},{round(height * .05)})\fs33\bord2}}{mark}   /   GB 45438-2025")
+    add(0, last, rf"{{\an7\pos({round(width * .08)},{round(height * .014)})\fs33\bord2}}{mark}   /   GB 45438-2025")
     if not enhanced:
         accent = data["accent"].lstrip("#")
         color = f"&H{accent[4:]}{accent[2:4]}{accent[:2]}&"
@@ -333,13 +333,13 @@ def _overlay(scratch, data):
         proc = subprocess.run(
             [str(cli), "render", "index.jsx", "Studio", str(dest), "--sequence", "--image-format=png",
              "--concurrency=4", "--log=error", f"--browser-executable={browser}", f"--props={props}"],
-            cwd=package, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=210, check=False,
+            cwd=package, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=max(210, math.ceil(data["frames"] * .45)), check=False,
         )
         if proc.returncode or len(list(dest.glob("*.png"))) != data["frames"]:
             return None, "remotion_incomplete"
         from PIL import Image
         with Image.open(sorted(dest.glob("*.png"))[data["frames"] // 3]) as check:
-            if check.size != (data["width"], data["height"]):
+            if check.size != (data["width"], data["height"] + data.get("caption_band", 0)):
                 return None, "overlay_size_invalid"
             if data.get("plates"):
                 from PIL import ImageStat
@@ -406,7 +406,7 @@ def _mix(scenes, speech, music, scratch):
         f"apad,atrim=end_sample={total},asetpts=N/SR/TB,asplit=3[voice][key][voice_check]",
         f"[{n}:a]aresample=44100,aformat=channel_layouts=stereo,atrim=end_sample={total},asetpts=N/SR/TB,"
         f"loudnorm=I=-23:TP=-4:LRA=8,aresample=44100,afade=t=in:d=0.35,"
-        f"afade=t=out:st={total/44100-fade_out:.4f}:d={fade_out},asetpts=N/SR/TB[bed]",
+        f"afade=t=out:st={total/44100-fade_out:.4f}:d={fade_out},apad,atrim=end_sample={total},asetpts=N/SR/TB[bed]",
         "[bed][key]sidechaincompress=threshold=0.022:ratio=7:attack=10:release=350:link=maximum,"
         "asplit=2[ducked][music_check]",
         f"[voice][ducked][{n+1}:a]amix=inputs=3:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=9,"
@@ -467,7 +467,7 @@ def official_qr(qr_file):
         return image.convert("RGB").resize((QR_SIDE, QR_SIDE), Image.Resampling.NEAREST)
 
 
-def _seal_outro(pattern, outro, qr_file):
+def _seal_outro(pattern, outro, qr_file, band=0):
     """Keep the full PNG sequence RGBA. An opaque RGB outro would reset FFmpeg's filter graph."""
     from io import BytesIO
     from PIL import Image
@@ -477,11 +477,12 @@ def _seal_outro(pattern, outro, qr_file):
         raise ValueError("incomplete_outro")
     with Image.open(frames[-1]) as original:
         card = original.convert("RGBA")
-    if card.getextrema()[3] != (255, 255):
+    h = card.height - band
+    if card.crop((0, 0, card.width, h)).getextrema()[3] != (255, 255):
         raise ValueError("transparent_outro")
     if outro["side"]:
         qr = official_qr(qr_file)
-        card.paste(qr, ((card.width - QR_SIDE)//2, (card.height - QR_SIDE)//2))
+        card.paste(qr, ((card.width - QR_SIDE)//2, (h - QR_SIDE)//2))
     # The end card is a still. Decode once and repeat identically, without browser access to the source.
     encoded = BytesIO()
     card.save(encoded, "PNG", compress_level=1)
@@ -602,10 +603,12 @@ def _picture(inputs, scenes, transitions, data, enhanced, root, scratch, target)
     args = ["ffmpeg", "-v", "error", "-nostdin", "-y"]
     filters = []
     fade, zoom = _PACE[data["recipe"]["pacing"]]
+    # Keep each xfade on integer frame ticks. A 24 fps boundary rounded to
+    # microseconds can miss the next transition and delay the 12 fps QR layer.
     for i, (scene, src) in enumerate(zip(scenes, inputs)):
         if scene.get("motion_edit"):
             args += ["-threads", "1", "-i", scene["motion_edit"]]
-            filters.append(f"[{i}:v]format=yuv444p,setsar=1,settb=AVTB,setpts=PTS-STARTPTS[v{i}]")
+            filters.append(f"[{i}:v]format=yuv444p,setsar=1,settb=1/{FPS},setpts=PTS-STARTPTS[v{i}]")
             continue
         args += ["-threads", "1", "-i", str(src)]
         frames = round((scene["duration_s"] + (fade if i+1 < len(inputs) else 0)) * FPS)
@@ -620,7 +623,7 @@ def _picture(inputs, scenes, transitions, data, enhanced, root, scratch, target)
         filters.append(
             f"[{i}:v]scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height},"
             f"format=yuv444p,zoompan=z='{z}':x='(iw-iw/zoom)*({x})':y='(ih-ih/zoom)*({y})':"
-            f"d={frames}:s={width}x{height}:fps={FPS},setsar=1,settb=AVTB,setpts=PTS-STARTPTS[v{i}]"
+            f"d={frames}:s={width}x{height}:fps={FPS},setsar=1,settb=1/{FPS},setpts=PTS-STARTPTS[v{i}]"
         )
     prev = "v0"
     for i, transition in enumerate(transitions, 1):
@@ -631,21 +634,48 @@ def _picture(inputs, scenes, transitions, data, enhanced, root, scratch, target)
     grade = "null" if all(s.get("board", {}).get("route") == "remotion_demo" for s in scenes) else _GRADES[data["account"]]
     filters.append(f"[{prev}]{grade}[base]")
     prev = "base"
+    band = data.get("caption_band", 0) if enhanced else 0
     if enhanced:
         args.extend(["-threads", "1", "-framerate", "12", "-pattern_type", "glob", "-i", str(enhanced)])
-        filters.append(f"[base][{n+1}:v]overlay=eof_action=repeat[enhanced]")
+        # A single browser pass produces two independent transparent layers.
+        # The bottom strip contains only the live karaoke graphics. It never
+        # enters the editable video. Both outputs share the AI disclosure.
+        layer = f"{n+1}:v"
+        if band:
+            filters += [f"[{layer}]split[board][strip]", f"[board]crop={width}:{height}:0:0[ink]",
+                        f"[strip]crop={width}:{band}:0:{height}[karaoke]"]
+            layer = "ink"
+        filters.append(f"[base][{layer}]overlay=eof_action=repeat[enhanced]")
         from .presenter import composite
         prev = composite(args, filters, data, scratch, n+2, "enhanced")
-    filters.append(f"[{prev}]ass=overlay.ass,format=yuv420p[final]")
+    if band:
+        y = caption_origin(height, width, band)
+        filters += [f"[{prev}]ass=overlay.ass,format=yuv420p,split[clean][content]",
+                    f"[content][karaoke]overlay=y={y}:eof_action=repeat,format=yuv420p[final]"]
+    else:
+        filters.append(f"[{prev}]ass=overlay.ass,format=yuv420p[final]")
     args += ["-filter_complex_threads", "3", "-filter_complex", ";".join(filters),
              "-map", "[final]", "-map", f"{n}:a", "-c:v", "libx264", "-threads:v", "4",
              "-preset", "veryfast", "-crf", "18", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "192k",
              *AIComplianceGate.preserve_metadata_ffmpeg_args(ai_tag="AI-Assisted visuals and narration (GB 45438-2025)"),
              str(target)]
+    if band:
+        args += ["-map", "[clean]", "-an", "-c:v", "libx264", "-threads:v", "3",
+                 "-preset", "veryfast", "-crf", "16",
+                 *AIComplianceGate.preserve_metadata_ffmpeg_args(ai_tag="AI-Assisted visuals (GB 45438-2025)"),
+                 str(scratch / "clean.mp4")]
     return subprocess.run(args, cwd=root, capture_output=True, timeout=480, check=False).returncode == 0
 
 
-def render(root, spec, account, scenes, inputs, speech, music, cues, *, recipe=None, qr_file=None):
+def caption_origin(height, width, band):
+    return 2 * round(((.81 if width > height else .755) * height - band / 2) / 2)
+
+
+def caption_band(width, height):
+    return 312 if width > height else 372
+
+
+def render(root, spec, account, scenes, inputs, speech, music, cues, *, recipe=None, qr_file=None, presenter_config=None):
     recipe = resolve_recipe(None, account) if recipe is None else recipe
     validate_recipe(recipe, spec)
     if account != spec["platform"]:
@@ -667,6 +697,8 @@ def render(root, spec, account, scenes, inputs, speech, music, cues, *, recipe=N
     data = {"width": spec["width"], "height": spec["height"], "english": english, "frames": frames,
             "brand": ACCOUNTS[account][int(english)], "accent": recipe["accent"], "account": account, "recipe": recipe,
             "scenes": overlay_scenes, "cues": cues}
+    if all(s.get("board") for s in scenes):
+        data["caption_band"] = caption_band(spec["width"], spec["height"])
     outro = _outro(account, scenes, qr_file)
     if outro:
         if any(cue["end"] > outro["start"] for cue in cues):
@@ -676,10 +708,10 @@ def render(root, spec, account, scenes, inputs, speech, music, cues, *, recipe=N
         scratch = Path(tmp)
         audio = _mix(scenes, speech, music, scratch)
         from . import presenter
-        presentation = presenter.prepare(data, scratch, FPS)
+        presentation = presenter.prepare(data, scratch, FPS, config=presenter_config)
         overlay, reason = _overlay(scratch, data)
         if overlay and outro:
-            _seal_outro(overlay, outro, qr_file)
+            _seal_outro(overlay, outro, qr_file, data.get("caption_band", 0))
         write_subtitles(root, data, bool(overlay))
         rendered = False
         if data.get("presenter") and overlay:
@@ -690,6 +722,14 @@ def render(root, spec, account, scenes, inputs, speech, music, cues, *, recipe=N
             if not rendered:
                 data.pop("presenter")
                 presentation = dict(state="composition_failed")
+                # The earlier graphics left space for the inset. Recompute
+                # rather than ship a vacant hole in the teaching material.
+                clean_layout = scratch / "without_host"
+                clean_layout.mkdir()
+                overlay, reason = _overlay(clean_layout, data)
+                if overlay and outro:
+                    _seal_outro(overlay, outro, qr_file, data.get("caption_band", 0))
+                write_subtitles(root, data, bool(overlay))
         if not rendered:
             rendered = _picture(inputs, scenes, transitions, data, overlay, root, scratch, dest)
         if not rendered and overlay:
@@ -698,7 +738,10 @@ def render(root, spec, account, scenes, inputs, speech, music, cues, *, recipe=N
             rendered = _picture(inputs, scenes, transitions, data, None, root, scratch, dest)
         if not rendered:
             raise RuntimeError("video_encode_failed")
-        shutil.copyfile(scratch / "mix.wav", root / "mix.wav")
+        if overlay and data.get("caption_band"):
+            for name in ("clean.mp4", "voice_check.wav", "music_check.wav", "ui.wav"):
+                os.replace(scratch / name, root / name)
+        os.replace(scratch / "mix.wav", root / "mix.wav")
     return {"path": str(dest), "width": spec["width"], "height": spec["height"], "duration_s": scenes[-1]["end_s"],
             "rendered": True, "burned_subtitles": True, "fps": FPS, "transitions": transitions, "audio": audio,
             "presenter": presentation if overlay else dict(state="renderer_unavailable"),
