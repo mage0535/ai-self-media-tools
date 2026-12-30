@@ -57,6 +57,13 @@ def fallback_reason(result):
         return ""
     if error in ("duplicate_draft", "zhihu_evidence_required"):
         return error
+    if error in ("storyboard_invalid", "storyboard_failed", "no_valid_storyboard",
+                 "article_visuals", "failed:visual_verbal_sync"):
+        return error
+    if error.startswith(("poster:", "narration:", "demonstrations:", "example_")):
+        return error
+    if result.get("stage") == "demonstrations" and result.get("passed") is False:
+        return "demonstrations_failed"
     if error.startswith("storyboard:") and result.get("storyboard_issues"):
         permitted = {"invalid_motion", "invalid_storyboard_shape", "invalid_storyboard_text",
                      "missing_narration_anchor", "motion_not_grounded", "narration_length",

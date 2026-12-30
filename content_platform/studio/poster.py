@@ -197,7 +197,7 @@ def _visual(config, image, instruction, context, *, audit_trace=None, single_sub
                 reason = "incomplete"
             except urllib.error.HTTPError as exc:
                 _LOG.warning("vision transport status=%d attempt=%d", exc.code, attempt+1)
-                if exc.code not in (408, 429, 500, 502, 503, 504):
+                if exc.code not in (408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524):
                     raise ValueError("vision_transport_rejected") from None
                 reason = "http_" + str(exc.code)
             except TimeoutError:

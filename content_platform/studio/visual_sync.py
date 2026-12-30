@@ -170,9 +170,38 @@ def ground_action(config, platform, story):
     director.validate(story, platform)
 
 
+def _split_long_cue(cue, max_span=3.5):
+    """Split an overlong cue at a measured token boundary without inventing timestamps."""
+    start, end = cue["start"], cue["end"]
+    tokens = cue.get("tokens") or []
+    if end - start <= max_span or len(tokens) < 2:
+        return [cue]
+    target = (start + end) / 2.0
+    best_idx, best_dist = None, float("inf")
+    for idx in range(1, len(tokens)):
+        split_t = tokens[idx]["start"]
+        if start < split_t < end and (split_t - start) <= max_span and (end - split_t) <= max_span:
+            dist = abs(split_t - target)
+            if dist < best_dist:
+                best_idx, best_dist = idx, dist
+    if best_idx is None:
+        return [cue]
+    left_toks, right_toks = tokens[:best_idx], tokens[best_idx:]
+    split_t = right_toks[0]["start"]
+    left_text = "".join(t.get("leading", "") + t.get("word", "") + t.get("tail", "") for t in left_toks).strip()
+    right_text = "".join(t.get("leading", "") + t.get("word", "") + t.get("tail", "") for t in right_toks).strip()
+    if not left_text or not right_text or left_text == right_text:
+        return [cue]
+    return [
+        dict(cue, text=left_text, start=start, end=split_t, tokens=left_toks),
+        dict(cue, text=right_text, start=split_t, end=end, tokens=right_toks),
+    ]
+
+
 def bind_cues(scenes, cues):
     for scene in scenes:
-        parts = [c for c in cues if scene["speech_start"]-.001 <= c["start"] < scene["speech_end"]]
+        raw_parts = [c for c in cues if scene["speech_start"]-.001 <= c["start"] < scene["speech_end"]]
+        parts = [seg for c in raw_parts for seg in _split_long_cue(c)]
         times = [c["start"] for c in parts] + [scene["speech_end"]]
         if (not parts or any(b-a > 3.50001 or a >= b for a, b in zip(times, times[1:]))
                 or len(set(c["text"] for c in parts)) != len(parts)):

@@ -1,0 +1,53 @@
+"""Tests for Studio self-healing recovery: long-cue splitting, expanded fallback_reason, and transient HTTP 52x retries."""
+from __future__ import annotations
+
+import pytest
+
+from content_platform.studio import preparation, visual_sync
+
+
+def test_bind_cues_splits_overlong_cue_at_measured_token_boundary():
+    scenes = [{"scene": 1, "speech_start": 0.0, "speech_end": 4.0, "narration": "先看原文出处，再核对口径。"}]
+    cues = [{
+        "text": "先看原文出处，再核对口径。",
+        "start": 0.0,
+        "end": 4.0,
+        "tokens": [
+            {"word": "先看原文出处，", "start": 0.0, "end": 1.9},
+            {"word": "再核对口径。", "start": 2.0, "end": 4.0},
+        ],
+    }]
+    visual_sync.bind_cues(scenes, cues)
+    assert len(scenes[0]["beats"]) == 2
+    assert scenes[0]["beats"][0]["at"] == 0.0
+    assert scenes[0]["beats"][0]["end"] == 2.0
+    assert scenes[0]["beats"][1]["at"] == 2.0
+    assert scenes[0]["beats"][1]["end"] == 4.0
+
+
+def test_bind_cues_still_rejects_unsplittable_beat_gap():
+    scenes = [{"scene": 2, "speech_start": 0.0, "speech_end": 5.0, "narration": "单词太长"}]
+    cues = [{"text": "单词太长", "start": 0.0, "end": 5.0, "tokens": [{"word": "单词太长", "start": 0.0, "end": 5.0}]}]
+    with pytest.raises(ValueError, match="visual_beat_gap"):
+        visual_sync.bind_cues(scenes, cues)
+
+
+@pytest.mark.parametrize("result,expected", [
+    ({"error": "poster:poster_review_rejected"}, "poster:poster_review_rejected"),
+    ({"error": "poster:vision_transport_rejected"}, "poster:vision_transport_rejected"),
+    ({"error": "narration:visual_beat_gap"}, "narration:visual_beat_gap"),
+    ({"error": "failed:visual_verbal_sync"}, "failed:visual_verbal_sync"),
+    ({"error": "article_visuals"}, "article_visuals"),
+    ({"stage": "demonstrations", "passed": False}, "demonstrations_failed"),
+])
+def test_fallback_reason_allows_local_prewrite_failures(result, expected):
+    assert preparation.fallback_reason(result) == expected
+
+
+@pytest.mark.parametrize("result", [
+    {"error": "poster:poster_review_rejected", "reconcile_required": True},
+    {"error": "narration:visual_beat_gap", "external_id": "draft_123"},
+    {"error": "article_visuals", "status": "unconfirmed"},
+])
+def test_fallback_reason_never_retries_unconfirmed_or_written_items(result):
+    assert preparation.fallback_reason(result) == ""
