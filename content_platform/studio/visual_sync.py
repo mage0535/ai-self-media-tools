@@ -201,15 +201,30 @@ def _diagnostic(verdict):
     if approved(verdict):
         return ""
     code = verdict.get("diagnostic")
-    return code if code in ("values", "direction", "layout", "test", "timing", "evidence",
-                            "legibility", "unsupported", "speech", "hook") else "other"
+    return code if code in _DIAGNOSTICS else "other"
 
 
 # Keep the visual reviewer's words and transcriptions out of the receipt.
+_DIAGNOSTICS = ("values", "direction", "layout", "test", "timing", "evidence", "legibility",
+                "unsupported", "speech", "hook", "other")
 _SUBCAUSES = ("missing_source", "missing_operand", "missing_result", "ambiguous_subject",
               "unbound_field", "wrong_value", "wrong_unit", "incorrect_calculation",
               "reversed_change", "test_inapplicable", "test_contradiction", "cue_mismatch",
-              "unreadable_cell", "unsubstantiated_claim", "unspecified")
+              "unreadable_cell", "unsubstantiated_claim", "missing_contrast", "missing_value",
+              "unclear_hierarchy", "unrelated_example", "missing_hook", "unclear_speech",
+              "no_progress", "incorrect_timing", "insufficient_fit")
+
+
+def response_format():
+    """Constrain the independent reviewer at generation time. Never save observations."""
+    props = {"observations": {"type": "array", "items": {"type": "string"}},
+             **{key: {"type": "boolean"} for key in REQUIRED},
+             "score": {"type": "number"},
+             "diagnostic": {"type": "string", "enum": [*_DIAGNOSTICS, "none"]},
+             "subcause": {"type": "string", "enum": [*_SUBCAUSES, "none"]}}
+    return dict(type="json_schema", name="scene_review", strict=True,
+                schema=dict(type="object", additionalProperties=False,
+                            properties=props, required=list(props)))
 
 
 def _review_fields(verdict):
@@ -224,7 +239,10 @@ def _review_fields(verdict):
             failed.append("score")
         cause = verdict.get("subcause")
         fields["failed_dimensions"] = failed
-        fields["subcause"] = cause if cause in _SUBCAUSES else "unspecified"
+        # Fail closed even if a broker ignores structured output. Keep the
+        # protocol violation separate from the actual failed dimensions.
+        fields["subcause"] = cause if cause in _SUBCAUSES else (
+            "missing_subcause" if cause is None or cause == "none" else "invalid_subcause")
     return fields
 
 
@@ -368,7 +386,8 @@ def audit(config, pack):
                     "stated circumstance. For rejection provide diagnostic as one of values, direction, layout, test, "
                     "timing, evidence, legibility, unsupported, speech, hook, other. No personal information. "
                     "On rejection also select the primary subcause from " + ", ".join(_SUBCAUSES) + ". "
-                    "Use unspecified when the available evidence does not identify a subcause. "
+                    "Never return none for a failed boolean or a fit score below 0.72. "
+                    "Use none for both codes only on approval. "
                     "Return image_observed, meaning_matches, specific_visual (the component "
                     "demonstrates this line), readable (legible without collisions), new_information (meaning advances "
                     "beyond previous lines), spoken_copy_clean (speech reads naturally, no screen heading or "

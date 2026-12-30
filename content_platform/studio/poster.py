@@ -147,6 +147,8 @@ def _visual(config, image, instruction, context, *, audit_trace=None):
                    input=[dict(role="user", content=[dict(type="input_text", text=context[:1800]),
                                                      dict(type="input_image", image_url=pic)])])
     if audit_trace is not None:
+        from .visual_sync import response_format
+        payload["text"] = {"format": response_format()}
         if len(context) > 1800:
             raise ValueError("incomplete_sync_context")
         if route.get("supports_temperature") is True:
@@ -532,10 +534,9 @@ def _cover_example(platform, scenes):
         cases.append(brief)
     if not cases:
         raise ValueError("missing_cover_case")
-    # Prefer a complete compact comparison to a three-row derivative of the same case.
-    return max(cases, key=lambda b: (bool(b.get("empty_rows")), len(b["rows"]) == 2,
-                                     len({v for _, v in b["rows"]}) == len(b["rows"]),
-                                     b["kind"] in ("diff", "grid")))
+    # Only the opening case establishes the premise. A later exception or
+    # repair can have the opposite outcome, even for the same named subject.
+    return cases[0]
 
 
 def _hero_placement(image, frame=None):
@@ -594,10 +595,10 @@ def _worked_short(platform, bg, headline, deck, w, h, example):
     background:radial-gradient(ellipse at 90% 17%,#ffffff20,transparent 57%),{paper};
     color:{ink};font-family:Arial,'Liberation Sans',sans-serif;white-space:nowrap}}
     aside{{position:absolute;background-image:url(data:image/png;base64,{encoded});{hero}}}
-    main{{position:absolute;top:8%;left:8%;width:81%;line-height:1.1;text-align:{'left' if pop else 'center'}}}
+    main{{position:absolute;top:8%;left:8%;width:84%;line-height:1.1;text-align:{'left' if pop else 'center'}}}
     h1{{font-size:{w*.145}px;letter-spacing:-.035em;font-weight:800}}
     p{{margin-top:17px;font-size:{w*.06}px;font-weight:600;color:{accent}}}
-    section{{position:absolute;left:8%;width:{77 if pop else 81}%;top:23%;font-size:{46 if len(cells)>2 else 54}px;
+    section{{position:absolute;left:8%;width:84%;top:23%;font-size:{46 if len(cells)>2 else 54}px;
     line-height:1.25;padding:15px 28px 19px;background:#fff;color:#182538;border-radius:{28 if pop else 9}px;
     box-shadow:0 14px 32px #0c15262c;border-left:13px solid {rule}}}
     small{{display:block;font-size:30px;letter-spacing:.08em;color:{rule};font-weight:800;margin-bottom:6px}}

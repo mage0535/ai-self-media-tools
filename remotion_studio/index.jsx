@@ -255,11 +255,11 @@ function Plate({s,account,width,height}) {
       <defs><pattern id="dots" width="36" height="36" patternUnits="userSpaceOnUse">
         <circle cx="12" cy="12" r="2.2" fill={accent} opacity=".18"/></pattern></defs>
       <rect width="100%" height="100%" fill="url(#dots)"/>
-      <path d={wide?"M0 854 L1920 684 V1080 H0Z":"M0 1150 L1080 965 V1920 H0Z"} fill={ink}/>
+      <path d={wide?"M0 854 L1920 684 V1080 H0Z":"M0 1350 L1080 1266 V1920 H0Z"} fill={ink}/>
       <circle r={wide?570:430} cx={wide?1380:735} cy={wide?272:440} fill={accent} opacity=".1"/>
       <path d={"M-80 "+(height*.93)+"q"+width*.39+" -210 "+width*1.25+" -12"} stroke={lime} strokeWidth={24+n*2} fill="none" opacity=".8"/>
     </svg>
-    <div style={{position:"absolute",top:"55%",left:"-3%",color:accent,fontWeight:900,lineHeight:1,
+    <div style={{position:"absolute",top:wide?"55%":"66%",left:"-3%",color:accent,fontWeight:900,lineHeight:1,
       fontSize:wide?480:550,opacity:.24,transform:"rotate("+tilt+"deg)"}}>{number(n)}</div>
     <div style={{position:"absolute",bottom:"5%",left:"10%",color:paper,display:"flex",gap:12}}>
       {Array.from({length:n},(_,i)=><div key={i} style={{background:lime,width:52,height:6}}/>)}
@@ -512,89 +512,86 @@ function tableBeats(s,cues) {
   return [...cuts,end];
 }
 
-// Caption starts are absolute. The diagram above has its own timeline and row count.
-function contrastFocus(matrix,s,t,cues) {
-  const start=s.speech_start??s.start_s, end=s.speech_end;
-  const words=cues.flatMap(c=>c.tokens||[]).filter(w=>w.start>=start && w.start<end);
-  const phrases=words.length?words.map(w=>[w.start,w.word]):(s.beats||[]).map(b=>[b.at,b.text]);
-  const terms=text=>(text.normalize("NFKC").toLowerCase().match(/[a-z]+|\d+(?:\.\d+)?|[\u4e00-\u9fff]+/gu)||[])
-    .map(word=>word.replace(/^([a-z]{3,}[^s])s$/u,"$1"));
-  // Keep word boundaries (1 vs 10) and rejoin CJK tokens split by the aligner.
-  const events=phrases.flatMap(([at,text])=>terms(text)
-    .flatMap(w=>/^[\u4e00-\u9fff]/u.test(w)?Array.from(w):[w]).map(word=>({at,word})));
-  const keys=matrix.slice(1).map(row=>new Set(row.flatMap(terms)
-    .filter(w=>!/^([a-z]{1,2}|and|the|not|for|value|值)$/u.test(w))));
-  const hits=new Map();
-  for(let i=0;i<events.length;i++) {
-    const {at,word}=events[i];
-    let text=word,matched=i;
-    for(let j=i;j<events.length;j++) {
-      if(j!==i) {
-        if(!/^[\u4e00-\u9fff]+$/u.test(text+events[j].word) || text.length>=9) break;
-        text+=events[j].word;
-      }
-      for(const [row,key] of keys.entries()) {
-        // Do not let a field suffix inside the subject steal its highlight.
-        if(key.has(text)&&!keys[1-row].has(text)) {
-          hits.set(at,row);
-          matched=j;
-        }
-      }
-    }
-    i=matched;
+// Follow the spoken clock once. Keep every operand in view, then carry the
+// evidence forward to the conclusion. Never certify an example as a real fact.
+function readingPhase(s,t,cues) {
+  const cuts=tableBeats(s,cues);
+  const i=Math.max(0,cuts.slice(0,-1).findLastIndex(at=>at<=t));
+  const through=clamp((t-cuts[i])/(cuts[i+1]-cuts[i]));
+  const mid=(cuts[0]+cuts.at(-1))/2;
+  const pivot=cuts.filter(v=>Math.abs(v-mid)<(cuts.at(-1)-cuts[0])*.14)
+    .sort((a,b)=>Math.abs(a-mid)-Math.abs(b-mid))[0]??mid;
+  return {result:t>=pivot, progress:(i+through)/(cuts.length-1)};
+}
+
+function evidenceSummary(s,english) {
+  const {kind,matrix}=s.board.example;
+  const board=s.board;
+  if(kind==="contrast"){
+    if(board.kind==="branch") return board.items.at(-1);
+    const [subject,change]=matrix.rows;
+    return subject.values[0]+" · "+change.field+"  "+change.values.join(" / ");
   }
-  const mid=(start+end)/2;
-  const marks=[...hits];
-  if(!marks.length) return t<mid?0:1;
-  // If only one row is named, lead into or follow it with the other row.
-  if(new Set(hits.values()).size===1) {
-    const [at,row]=marks[0];
-    if(at>mid || (row===1 && at>start)) return t<at?1-row:row;
-    return t<mid?row:1-row;
+  if(kind==="diff" && matrix.rows.length===2){
+    const [a,b]=matrix.rows;
+    if(a.values[0]===b.values[0]) return a.values[0]+"  "+a.values[1]+" → "+b.values[1];
   }
-  return (marks.findLast(([at])=>at<=t)??marks[0])[1];
+  if(kind==="flow" && board.kind==="steps"){
+    // The final spoken condition can be absent from the shorter step captions.
+    const lines=board.speech.split(/[。！？!?]|\.\s+/u).map(line=>line.trim()).filter(Boolean);
+    const clause=lines.at(-1);
+    if(clause && clause.length<=(english?48:22)) return clause;
+  }
+  return board.items.at(-1);
 }
 
 function Example({s,t,theme,english,cues=[]}) {
   const [ink,accent,lime]=theme;
   const {kind,rows,focus,h,read,progress,quote}=exampleState(s,t);
   const showQuote=quote && fitted(quote,32,598)>=25;
-  if(["contrast","grid","diff"].includes(kind)) {
-    const matrix=displayMatrix(s.board.example.matrix);
-    const active=kind==="contrast"?contrastFocus(matrix,s,t,cues):focus;
-    const cuts=tableBeats(s,cues), i=Math.max(0,cuts.slice(0,-1).findLastIndex(at=>at<=t));
-    const fraction=clamp((t-cuts[i])/(cuts[i+1]-cuts[i]));
-    const col=i%2?2:1;
-    const widths=kind==="contrast"?[210,305,305]:[256,260,304];
-    const height=322/(matrix.length-1);
-    return <div data-evidence={kind} data-active-row={active} data-active-column={col}
+  if(["contrast","grid","diff","flow","timeline"].includes(kind)) {
+    const paired=kind==="flow"||kind==="timeline";
+    const matrix=paired?[english?["Record","Value"]:["核验记录","数值或状态"],...rows]:
+      displayMatrix(s.board.example.matrix);
+    const {result,progress:step}=readingPhase(s,t,cues);
+    const last=matrix.length-2;
+    const active=result?(kind==="contrast"||paired?last:s.board.example.focus):0;
+    const widths=paired?[408,418]:kind==="contrast"?[210,305,305]:[256,260,304];
+    const height=304/(last+1);
+    const summary=evidenceSummary(s,english);
+    const title=result?summary:s.board.anchor;
+    const badge=english?(result?"Example · Result":"Example · Check"):(result?"示例 · 核对结果":"示例 · 核验依据");
+    return <div data-evidence={kind} data-active-row={active} data-stage={result?"result":"basis"}
       style={{width:864,height:454,boxSizing:"border-box",padding:"0 16px",borderRadius:24,
         background:ink,fontVariantNumeric:"tabular-nums"}}>
-      <div style={{height:53,display:"flex",gap:15,alignItems:"center",paddingLeft:10,color:lime}}>
-        <span style={{fontSize:30,fontWeight:900}}>{english?"Example":"演示示例"}</span>
-        {showQuote&&<Line text={quote} size={31} width={640} style={{color:"white"}}/>}
+      <div style={{height:78,display:"flex",gap:16,alignItems:"center",color:"white"}}>
+        <div style={{background:result?lime:"#ffffff22",color:result?ink:"white",padding:"9px 13px",borderRadius:12}}>
+          <Line text={badge} width={218} size={29}/></div>
+        <Line text={title} size={35} width={564}/>
       </div>
-      {matrix.map((row,r)=><div key={r} style={{display:"flex",gap:6,height:r?height:63}}>
+      {matrix.map((row,r)=><div key={r} style={{display:"flex",gap:6,height:r?height:62}}>
         {row.map((text,c)=>{
-          const lit=r===active+1, pointed=c===col;
-          const fill="linear-gradient(90deg,"+lime+" "+(fraction*100)+"%,#fff4bf "+(fraction*100+4)+"%)";
-          return <div key={c} data-cell={r+"-"+c} style={{width:widths[c],height:r?height-6:58,borderRadius:10,
+          const heading=!r, lit=r===active+1;
+          const fill=clamp(step*(last+1)-(r-1))*100;
+          const emphasis=result&&lit;
+          const base=emphasis?"#c2fff0":lit?"#d0e7ff":"#edf2fa";
+          const done=emphasis?lime:lit?"#84c6ff":"#b0d5f5";
+          const bg="linear-gradient(90deg,"+done+" "+fill+"%,"+base+" "+(fill+2)+"%)";
+          return <div key={c} data-cell={r+"-"+c} style={{width:widths[c],height:r?height-6:56,borderRadius:10,
             display:"flex",alignItems:"center",justifyContent:"center",textAlign:"center",
-            color:r||pointed?ink:"white",background:!r?(pointed?lime:"#ffffff1c"):
-              lit?(pointed?fill:lime):pointed?"#c9e4fa":c?"white":"#e5eaf1",
-            boxShadow:lit&&pointed?"inset 0 -8px "+accent:"none"}}>
-            <Copy cell text={text} width={widths[c]-18} size={!r?30:matrix.length===3?42:37} english={english}/>
+            color:heading?"white":ink,background:heading?(result?"#ffffff35":"#ffffff18"):bg,
+            boxShadow:lit?"inset 0 -7px "+accent:"none"}}>
+            <Copy cell text={text} width={widths[c]-18} size={heading?29:matrix.length===3?42:36} english={english}/>
           </div>;
         })}
       </div>)}
     </div>;
   }
-  const list=kind==="list", flow=kind==="flow", device=kind==="device";
-  const timeline=kind==="timeline";
+  const list=kind==="list", device=kind==="device";
   const pairedTags=list && sharedLabels(rows,s,t);
   const marker=ink+"31";
   const face=(text,w)=><Copy text={text} width={w-28} size={rows.length===2?48:english?34:39}
-    english={english} style={{textAlign:flow?"center":"left"}}/>;
+    english={english} style={{textAlign:"left"}}/>;
   // Sweep across the whole relation on each phrase, even if no single cell was named.
   const sweep="linear-gradient(90deg,"+lime+" "+(read*100)+"%,"+lime+"32 "+(read*100+5)+"%)";
   const wash="linear-gradient(90deg,"+accent+"38 "+(progress*100)+"%,transparent "+(progress*100+3)+"%)";
@@ -613,33 +610,21 @@ function Example({s,t,theme,english,cues=[]}) {
       {rows.map(([a,b],i)=>{
         const chosen=i===focus;
         const tint=chosen?accent:marker;
-        const left=timeline?290:list||device?392:348;
+        const left=392;
         return <div key={i} style={{height:h,position:"relative",display:"flex",alignItems:"center",
           background:chosen?sweep:wash+(i%2?" "+ink+"0a":" white"),boxShadow:chosen?"inset 0 0 0 6px "+accent:"inset 0 -3px "+marker}}>
           {list&&<svg width="87" height="66" viewBox="0 0 87 66">
             <circle cx="46" cy="33" r={chosen?14:9} fill={chosen?accent:ink}/></svg>}
           {device&&<div style={{width:44}}/>}
-          {(flow||timeline)&&<div style={{width:26}}/>}
-          <div style={{width:left,textAlign:"center",display:"grid",justifyContent:flow?"center":"start",
-            paddingLeft:timeline||list?14:0}}>
-            {flow?<div style={{padding:"12px 10px",borderRadius:22,background:"white",border:"4px solid "+tint}}>
-              {face(a,left-8)}</div>:list?<div style={{padding:"6px 10px",borderRadius:13,
+          <div style={{width:left,textAlign:"center",display:"grid",justifyContent:"start",paddingLeft:list?14:0}}>
+            {list?<div style={{padding:"6px 10px",borderRadius:13,
               border:"3px solid "+(pairedTags?accent:marker),background:pairedTags?lime:"white",
               transform:"translateX("+(pairedTags?8*read:0)+"px)"}}>{face(a,left-26)}</div>:face(a,left)}
           </div>
-          {timeline?<svg width="94" height={h}>
-            <path d={"M47 "+(i?0:h/2)+" V"+(i===rows.length-1?h/2:h)} strokeWidth="9" stroke={marker}/>
-            <circle cx="47" cy={h/2} r={chosen?22:13} fill={chosen?accent:"white"} stroke={accent} strokeWidth="6"/>
-          </svg>:flow?<svg width="92" height="62" fill="none" stroke={chosen?accent:ink}
-            strokeLinecap="round" strokeLinejoin="round" strokeWidth="7">
-            {/* A pair can describe two inputs. Only the reviewed diagram defines direction. */}
-            <path d="M46 6V56" opacity={chosen?.6+read*.4:.4}/>
-          </svg>:null}
-          <div style={{display:"grid",justifyContent:timeline?"start":"center",flex:1,
-            background:flow||device||list?chosen?ink:ink+"10":null,
-            color:chosen&&(flow||device||list)?"white":ink,
-            padding:"11px 0",marginRight:24,borderRadius:flow?22:device||list?52:9}}>
-            {b?face(b,timeline?386:list?310:device?366:348):<div style={{width:274,height:58,
+          <div style={{display:"grid",justifyContent:"center",flex:1,
+            background:chosen?ink:ink+"10",color:chosen?"white":ink,
+            padding:"11px 0",marginRight:24,borderRadius:52}}>
+            {b?face(b,list?310:366):<div style={{width:274,height:58,
               border:"3px dashed "+tint,background:"white",borderRadius:5}}/>}
           </div>
           {chosen&&<div style={{position:"absolute",bottom:0,left:0,background:accent,

@@ -20,7 +20,7 @@ class ReviewCausesTests(TestCase):
         self.assertEqual(sync._review_fields(dict(self.good, subcause="wrong_unit")), legacy)
         failed = sync._review_fields(dict(self.good, score=.7199, diagnostic="values"))
         self.assertEqual(failed["failed_dimensions"], ["score"])
-        self.assertEqual(failed["subcause"], "unspecified")
+        self.assertEqual(failed["subcause"], "missing_subcause")
         self.assertFalse(sync.approved(failed))
 
     def test_dimensions_come_from_the_vetoes_not_reviewer_text(self):
@@ -39,7 +39,7 @@ class ReviewCausesTests(TestCase):
             verdict = dict(self.good, score=value, diagnostic=value, subcause=value, readable=False)
             row = sync._review_fields(verdict)
             self.assertEqual(row["failed_dimensions"], ["readable", "score"])
-            self.assertEqual((row["diagnostic"], row["subcause"]), ("other", "unspecified"))
+            self.assertEqual((row["diagnostic"], row["subcause"]), ("other", "invalid_subcause"))
             self.assertIsNone(row["score"])
             self.assertFalse(sync.approved(row))
             self.assertNotIn("private", json.dumps(row, allow_nan=False))
@@ -51,6 +51,16 @@ class ReviewCausesTests(TestCase):
             def replay(url, *, data, **kwargs):
                 query = json.loads(data)
                 self.assertIn("missing_operand", query["instructions"])
+                fmt = query["text"]["format"]
+                self.assertTrue(fmt["strict"])
+                self.assertIn("subcause", fmt["schema"]["required"])
+                causes = fmt["schema"]["properties"]["subcause"]["enum"]
+                self.assertNotIn("unspecified", causes)
+                for code in ("missing_contrast", "missing_value", "unclear_hierarchy", "unrelated_example"):
+                    self.assertIn(code, causes)
+                    row = sync._review_fields(dict(self.good, specific_visual=False, subcause=code))
+                    self.assertEqual(row["subcause"], code)
+                    self.assertFalse(sync.approved(row))
                 context = json.loads(query["input"][0]["content"][0]["text"])
                 if context["is_opening"]:
                     return _reply(score=.84, specific_visual=False, diagnostic="test",

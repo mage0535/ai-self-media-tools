@@ -294,7 +294,13 @@ class ScriptAndCoverTests(TestCase):
 
         compact = scene(dict(kind="grid", rows=[["Booking", "Train A 9:00"], ["AI plan", "Train B 9:30"]], focus=1))
         longer = scene(dict(kind="diff", rows=[["A", "9:00"], ["B", "9:30"], ["Gap", "30 minutes"]], focus=2))
-        self.assertIs(poster._cover_example("youtube_shorts", [longer, compact]), compact["board"]["example"])
+        self.assertIs(poster._cover_example("youtube_shorts", [longer, compact]), longer["board"]["example"])
+        opening = scene(dict(kind="contrast", focus=2, rows=[
+            ["Task", "Send the draft"], ["Notes A Due", "Not stated"], ["AI summary B Due", "Added: Friday"]]))
+        exception = scene(dict(kind="diff", focus=1, rows=[
+            ["Original date", "Friday"], ["Revised date", "Monday"]]))
+        self.assertIs(poster._cover_example("youtube_shorts", [opening, exception]),
+                      opening["board"]["example"])
         simple = scene(dict(kind="list", rows=[["Color", "Blue"], ["Material", "Cotton"]], focus=0))
         diff = scene(dict(kind="diff", rows=[["Draft departure", "8:40"], ["Train departure", "8:10"]], focus=1))
         missing = scene(dict(kind="grid", rows=[["Source", "Blue tee, small"], ["List", "Blue tee"],
@@ -303,8 +309,8 @@ class ScriptAndCoverTests(TestCase):
             image = Path(folder) / "photo.png"
             Image.new("RGB", (1024, 1024), (87, 128, 132)).save(image)
             for account, scenes, expected, absent in (
-                    ("tiktok", [simple, missing], ["Blue tee, small", "<i></i>"], ["Blank", "Cotton"]),
-                    ("youtube_shorts", [simple, diff], ["8:40", "8:10"], ["Cotton", "Blue tee"])):
+                    ("tiktok", [missing, simple], ["Blue tee, small", "<i></i>"], ["Blank", "Cotton"]),
+                    ("youtube_shorts", [diff, simple], ["8:40", "8:10"], ["Cotton", "Blue tee"])):
                 selected = poster._cover_example(account, scenes)
                 html = poster._html(account, image, "Check & Match", "See the difference", 0, example=selected)
                 for text in ["Check &amp; Match", "EXAMPLE", *expected]:
@@ -434,29 +440,34 @@ class ExampleSurfaceTests(TestCase):
         self.assertEqual((cuts[:2], cuts[-1]), ([10, 12], 25))
         self.assertLessEqual(max(b-a for a, b in zip(cuts, cuts[1:])), 2.2)
 
-    def test_contrast_follows_actual_speech_in_both_directions(self):
-        result = self.run_component("""
-          const scene={speech_start:3,speech_end:9,item_times:[3,8],beats:[]};
-          function focus(rows,english,words,times) {
-            const tokens=words.map(([start,word])=>({start,word}));
-            const m=displayMatrix({columns:["Field","A","B"],rows:[{field:rows[0][0],values:[rows[0][1],rows[0][1]]},{field:english?(rows[0][0]==="Task"?"Deadline":"Size"):"地点",values:[rows[1][1],rows[2][1]]}]});
-            return times.map(t=>contrastFocus(m,scene,t,[{tokens}]));
+    def test_comparison_advances_once_even_with_repeated_speech(self):
+        paths = self.run_component("""
+          const runs=[];
+          for(const duration of [3.5,6,12,18,25]) {
+            const s={start_s:3,speech_start:3.25,speech_end:3+duration,end_s:3+duration,
+              beats:[{at:4},{at:5},{at:7}]};
+            const tokens=[3.4,4,5,6,7,9,12].map(start=>({word:"Name",start}));
+            runs.push(Array.from({length:101},(_,i)=>readingPhase(s,3+i*duration/100,[{tokens}])));
           }
-          const item=[["Names match","Cloud Tee"],["Order size","medium"],["Draft size","Missing"]];
-          console.log(JSON.stringify([
-            focus(item,true,[[1,"Missing"],[3,"Name"],[4,"sizes"],[5,"Cloud"],[7,"medium"]],[3,3.99,4,5,7]),
-            focus([["Task","Send the draft"],["Notes A deadline","Not stated"],["AI summary B due","Added: Friday"]],
-                  true,[[3,"deadlines"],[5,"send"],[7.25,"Friday"]],[4,5,7.24,7.25]),
-            focus([["项目","晨会"],["旧通知地点","一楼"],["新通知地点","二楼"]],false,
-                  [[3,"晨"],[3.2,"会"],[5.5,"一"],[5.7,"楼"],[6,"二楼"]],[3,5.49,5.5,8]),
-            focus([["项目","会议地点"],["旧通知地点","一楼"],["新通知地点","二楼"]],false,
-                  [[3,"核对会议地点"],[7,"改在二楼开会"]],[3,6.8,7]),
-            focus(item,true,[],[3,5,6,8]),
-            focus([["Code","10"],["Shop A size","1"],["Shop B size","2"]],true,
-                  [[3,"10"],[7,"1"]],[3,6.99,7])
-          ]))
+          console.log(JSON.stringify(runs));
         """)
-        self.assertEqual(result, [[0, 0, 1, 0, 1], [1, 0, 0, 1], [0, 0, 1, 1], [0, 0, 1], [0, 0, 1, 1], [0, 0, 1]])
+        for path in paths:
+            self.assertFalse(path[25]["result"])
+            self.assertTrue(path[72]["result"])
+            for key in ("progress", "result"):
+                values = [item[key] for item in path]
+                self.assertEqual(values, sorted(values))
+            self.assertEqual((path[0]["progress"], path[-1]["progress"]), (0, 1))
+
+    def test_evidence_summary_uses_both_states_or_the_spoken_condition(self):
+        self.assertEqual(self.run_component("""
+          const m={rows:[{values:["原位置","一楼"]},{values:["原位置","三楼"]}]};
+          const board={kind:"steps",items:["核对时间","确认班次"],speech:"先核对时间。班次不一致就分开看。",
+            example:{kind:"diff",matrix:m}};
+          const first=evidenceSummary({board},false);
+          board.example.kind="flow";
+          console.log(JSON.stringify([first,evidenceSummary({board},false)]))
+        """), ["原位置  一楼 → 三楼", "班次不一致就分开看"])
 
     def test_contrast_preserves_both_explicit_values_at_every_cue(self):
         values, invalid = self.run_component("""
