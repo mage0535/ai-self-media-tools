@@ -602,10 +602,18 @@ def _clean_hero(path):
         kernel = (span // 10, 1) if horizontal else (1, span // 10)
         lines = cv2.morphologyEx(edges, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, kernel))
         rows = np.where(np.count_nonzero(lines, axis=1 if horizontal else 0) > span * .12)[0]
-        return int(bool(rows.size)) + int(np.sum(np.diff(rows) > 5))
+        mask = np.zeros_like(edges)
+        if horizontal:
+            mask[rows, :] = lines[rows, :]
+        else:
+            mask[:, rows] = lines[:, rows]
+        return int(bool(rows.size)) + int(np.sum(np.diff(rows) > 5)), mask
 
-    x, y = rules(True), rules(False)
-    if (x >= 3 and y >= 2) or max(x, y) >= 6:
+    (x, across), (y, down) = rules(True), rules(False)
+    # A sparse grid needs intersecting rules, not just unrelated parallel edges.
+    junction = np.ones((7, 7), np.uint8)
+    crossings = cv2.bitwise_and(cv2.dilate(across, junction), cv2.dilate(down, junction))
+    if (x >= 3 and y >= 2 and cv2.connectedComponents(crossings)[0] >= 5) or max(x, y) >= 6:
         raise ValueError("cover_background_grid")
     # Aligned repeated strokes can resemble type even when OCR cannot decode it.
     contours, _ = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
@@ -613,17 +621,40 @@ def _clean_hero(path):
               if 7 <= dh <= h*.08 and .17*dh < dw < 1.6*dh]
     if len(glyphs) > 2000:
         raise ValueError("cover_background_clutter")
-    for x, y, _, dh in glyphs:
-        if len({a//3 for a, b, _, height in glyphs if x <= a < x+8*dh
-                and abs(y-b) < .22*dh and .7*dh <= height <= 1.4*dh}) >= 6:
-            raise ValueError("cover_background_glyphs")
+    # A printed run has distinct glyphs on a common baseline. Do not count
+    # concentric contours or long, irregularly spaced edges as separate letters.
+    glyphs.sort()
+    for x, y, width, dh in glyphs:
+        right, count = x + width, 1
+        for a, b, dw, height in glyphs:
+            if a < right-1 or abs(y-b) > .16*dh or not .75*dh <= height <= 1.3*dh:
+                continue
+            if a-right > .85*dh:
+                break
+            right = a + dw
+            count += 1
+            if count >= 6:
+                raise ValueError("cover_background_glyphs")
     result = cover_quality._run_ocr(image, expected_text="文字")
     if not result["available"]:
         raise ValueError("cover_background_ocr_unavailable")
     for word in result["words"]:
         token = re.sub(r"[^\w]", "", word["text"])
         if token and word["confidence"] >= (55 if len(token) >= 2 else 85):
-            raise ValueError("cover_background_text")
+            if (word["confidence"] >= 90 or len(token) >= 4 or token.isdigit()
+                    or not all(k in word for k in ("left", "top", "width", "height"))):
+                raise ValueError("cover_background_text")
+            # Re-read isolated short fragments at word scale. A real mark
+            # survives resampling; reflections often give unrelated guesses.
+            x, y, dw, dh = (word[k] for k in ("left", "top", "width", "height"))
+            patch = image.crop((max(0, x-3), max(0, y-3), min(w, x+dw+3), min(h, y+dh+3)))
+            local = cover_quality._run_ocr(patch.resize((patch.width*2, patch.height*2)),
+                                           expected_text="文字", page_mode=8)
+            if not local["available"]:
+                raise ValueError("cover_background_ocr_unavailable")
+            if any(re.sub(r"[^\w]", "", v["text"]).casefold() == token.casefold()
+                   or v["confidence"] >= 85 and re.search(r"\w", v["text"]) for v in local["words"]):
+                raise ValueError("cover_background_text")
 
 
 def _worked_zh(platform, bg, headline, deck, w, h, example):

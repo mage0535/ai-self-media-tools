@@ -279,6 +279,23 @@ def _cadence(path, scenes):
         cap.release()
 
 
+def _review_test(board):
+    """Select an independent operation on the audited exhibit, never its assumed result."""
+    example = board.get("example")
+    if not example:
+        return board.get("check", "")
+    kind = example["kind"]
+    if kind in ("grid", "contrast", "diff"):
+        matrix = example["matrix"]
+        fields = [row["field"] for row in matrix["rows"]]
+        operation = ("Recompute the displayed equation from the independent inputs, checking units and sign"
+                     if any("=" in v or "＝" in v for row in matrix["rows"] for v in row["values"])
+                     else "Compare the labelled values, including unchanged and absent fields")
+        return operation + " across " + " / ".join(matrix["columns"]) + " for " + " / ".join(fields)
+    return "Verify each displayed input and reproduce the stated step or condition in order: " + " / ".join(
+        row[0] for row in example["rows"])
+
+
 def audit(config, pack):
     from .poster import _visual
     import cv2
@@ -326,7 +343,8 @@ def audit(config, pack):
         # from the opening, especially when a hypothetical example spans several scenes.
         for key in ("excerpts", "lines"):
             board.pop(key, None)
-        test = board.pop("check", "")
+        test = _review_test(board)
+        board.pop("check", None)
         context = {"is_opening": not i, "live_action": scene["i2v"], "this_scene": board,
                    "previous_spoken_lines": [s["narration"] for s in scenes[:i]],
                    "independent_test_for_reviewer": test}

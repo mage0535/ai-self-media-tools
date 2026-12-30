@@ -510,6 +510,52 @@ class ExampleSurfaceTests(TestCase):
         """)
         self.assertEqual(result, [[0,1,1,1,2,2],[0,0,1,1,2,2]])
 
+    def test_cell_follows_spoken_page_and_revisits_split_chinese_label(self):
+        result = self.run_component("""
+          const s={speech_start:0,speech_end:10};
+          const cues=[["晨会","从","一","楼","到","二楼"],["没","变","的","会","名不算"]]
+            .map((words,i)=>({tokens:words.map((word,j)=>({start:i*5+j*.5,word}))}));
+          const matrix=[["字段","旧","新"],["会名","晨会","晨会"],["楼层","一楼","二楼"]];
+          const rows=[["Field","Notes","AI"],["Task","Send the draft","Send the draft"],
+            ["Due","Not stated","Added: Friday"]];
+          const en=[{tokens:[{word:"send",start:0},{word:"the",start:.3},{word:"draft",start:.5}]},
+            {tokens:[{word:"but",start:3},{word:"adds",start:4},{word:"Friday",start:5}]}];
+          console.log(JSON.stringify([...([0,1,2.6,5,7].map(t=>evidenceCell(matrix,s,t,cues,-1))),
+            evidenceCell(rows,s,3.1,en,0)].map(x=>[x.row,x.column])));
+        """)
+        self.assertEqual(result, [[0,-1],[1,1],[1,2],[0,0],[0,0],[1,2]])
+
+    def test_independent_operation_uses_final_matrix_not_old_analogy(self):
+        from content_platform.studio.visual_sync import _review_test
+        rows = [{"field": name, "values": ["meeting", value]} for name, value in
+                [("old", "9"), ("new", "10"), ("delta", "10−9=1")]]
+        board = {"check": "Use a clock", "example": {"kind": "grid", "matrix": {
+            "columns": ["record", "subject", "time"], "rows": rows}}}
+        test = _review_test(board)
+        self.assertNotIn("clock", test)
+        self.assertIn("Recompute", test)
+        self.assertIn("delta", test)
+        rows.pop()
+        self.assertIn("Compare", _review_test(board))
+        self.assertEqual(_review_test({"check": "original"}), "original")
+
+    def test_short_real_word_reconfirmed_and_pseudo_type_still_rejected(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/"texture.png"
+            bg = Image.new("RGB",(800,500),"white")
+            bg.save(path)
+            word = dict(text="ON", left=14, top=10, width=32, height=20, confidence=76)
+            with patch.object(poster.cover_quality, "_run_ocr",return_value={"available":True,"words":[word]}):
+                with self.assertRaisesRegex(ValueError,"background_text"):
+                    poster._clean_hero(path)
+            draw = ImageDraw.Draw(bg)
+            for x in range(20,210,24):
+                draw.line([(x,100),(x,120),(x+12,120),(x+12,100)],fill="black",width=3)
+            bg.save(path)
+            with patch.object(poster.cover_quality, "_run_ocr",return_value={"available":True,"words":[]}):
+                with self.assertRaisesRegex(ValueError,"background_glyphs"):
+                    poster._clean_hero(path)
+
     def test_comparison_advances_once_even_with_repeated_speech(self):
         paths = self.run_component("""
           const runs=[];

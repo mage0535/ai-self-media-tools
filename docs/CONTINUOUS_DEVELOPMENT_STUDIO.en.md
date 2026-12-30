@@ -83,6 +83,8 @@ Review at least five real CPU-only videos covering Chinese terminology, a long h
 explanation, English shorts and a WeChat Channels video. Verify visual evidence, subtitles, loudness
 and editor timeline re-encoding for each. Record actual results independently of these criteria.
 
+Table focus follows the spoken clause and may return to earlier rows. Independent review derives its test from the final exhibit and checks the actual frames. Background screening checks intersecting rules, aligned glyphs and local readings of uncertain short words.
+
 ## 5.3.1 Match each scene to its spoken line before allocating compute
 
 ### Account routing and delivery evidence

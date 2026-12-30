@@ -524,25 +524,45 @@ function readingPhase(s,t,cues) {
   return {result:t>=pivot, progress:(i+through)/(cuts.length-1)};
 }
 
-// Bind visible cells to the measured words, including phrases split across two
-// caption pages. A shared name cannot pick a row. Never rewind the reading order.
-function evidenceFocus(matrix,s,t,cues,fallback) {
+// A page is a spoken clause. Resolve its first operand at the page boundary,
+// then follow subsequent mentions, even when the speaker revisits an earlier row.
+function evidenceCell(matrix,s,t,cues,fallback) {
   const norm=x=>x.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");
-  const words=cues.flatMap(c=>c.tokens||[]).filter(w=>w.start>=s.speech_start-.001 &&
-    w.start<s.speech_end && typeof w.word==="string").map(w=>({...w,key:norm(w.word)}));
-  const keys=matrix.slice(1).map(row=>row.map(norm));
-  let active=-1;
-  for(let i=0;i<words.length && words[i].start<=t;i++){
-    let phrase="",winner=-1;
-    for(let j=i;j<words.length && j<i+6;j++){
-      phrase+=words[j].key;
-      if(!phrase || /^(a|an|the|of|in|on|to|for|and|from|with|at|or|is|it|not)$/u.test(phrase))continue;
-      const matches=keys.flatMap((row,k)=>row.includes(phrase)?[k]:[]);
-      if(matches.length===1) winner=matches[0];
+  const words=cues.flatMap((c,page)=>(c.tokens||[]).filter(w=>w.start>=s.speech_start-.001 &&
+    w.start<s.speech_end && typeof w.word==="string").map(w=>({page,start:w.start,key:norm(w.word)})));
+  const cells=matrix.slice(1).flatMap((row,r)=>row.flatMap((v,c)=>{
+    // Include a labelled value ("Added: Friday") without losing the full phrase.
+    return [...new Set([v,...v.split(/[:：]/u)].map(norm))].filter(k=>k.length>=2 &&
+      !/^(a|an|the|of|in|on|to|for|and|from|with|at|or|is|it|not)$/u.test(k))
+      .map(k=>({r,c,k}));
+  }));
+  let page=-1,hit=null,until=0;
+  const stream=words.map(w=>w.key).join("");
+  let end=0,offset=0;
+  const ends=new Set(words.map(w=>end+=w.key.length));
+  for(const w of words){
+    if(w.start<=t)page=w.page;
+    else if(page!==w.page || hit?.page===page)break;
+    for(let j=0;j<w.key.length;j++){
+      const pos=offset+j;
+      if(pos<until)continue;
+      const matches=cells.filter(({k})=>stream.startsWith(k,pos) &&
+        (/\p{Script=Han}/u.test(k) || (!j && ends.has(pos+k.length))));
+      if(!matches.length)continue;
+      const best=matches.sort((a,b)=>b.k.length-a.k.length)[0];
+      const tied=matches.filter(x=>x.k===best.k);
+      if(tied.every(x=>x.r===best.r)){
+        hit={row:best.r,column:tied.length===1?best.c:-1,page:w.page};
+        until=pos+best.k.length;
+      }
     }
-    active=Math.max(active,winner);
+    offset+=w.key.length;
   }
-  return active<0?fallback:active;
+  return hit??{row:fallback,column:-1};
+}
+
+function evidenceFocus(matrix,s,t,cues,fallback) {
+  return evidenceCell(matrix,s,t,cues,fallback).row;
 }
 
 function evidenceSummary(s,english) {
@@ -577,13 +597,13 @@ function Example({s,t,theme,english,cues=[]}) {
     const {result,progress:step}=readingPhase(s,t,cues);
     const last=matrix.length-2;
     const target=kind==="contrast"||paired?last:s.board.example.focus;
-    const active=evidenceFocus(matrix,s,t,cues,result?target:0);
+    const {row:active,column}=evidenceCell(matrix,s,t,cues,result?target:0);
     const widths=paired?[408,418]:kind==="contrast"?[210,305,305]:[256,260,304];
     const height=304/(last+1);
     const summary=evidenceSummary(s,english);
     const title=result?summary:s.board.anchor;
     const badge=english?(result?"Example · Result":"Example · Check"):(result?"示例 · 核对结果":"示例 · 核验依据");
-    return <div data-evidence={kind} data-active-row={active} data-stage={result?"result":"basis"}
+    return <div data-evidence={kind} data-active-row={active} data-active-column={column} data-stage={result?"result":"basis"}
       style={{width:864,height:454,boxSizing:"border-box",padding:"0 16px",borderRadius:24,
         background:ink,fontVariantNumeric:"tabular-nums"}}>
       <div style={{height:78,display:"flex",gap:16,alignItems:"center",color:"white"}}>
@@ -594,7 +614,7 @@ function Example({s,t,theme,english,cues=[]}) {
       {matrix.map((row,r)=><div key={r} style={{display:"flex",gap:6,height:r?height:62}}>
         {row.map((text,c)=>{
           const heading=!r, lit=r===active+1;
-          const fill=clamp(step*(last+1)-(r-1))*100;
+          const fill=step*100;
           const emphasis=result&&lit;
           const base=emphasis?"#c2fff0":lit?"#d0e7ff":"#edf2fa";
           const done=emphasis?lime:lit?"#84c6ff":"#b0d5f5";
@@ -602,7 +622,7 @@ function Example({s,t,theme,english,cues=[]}) {
           return <div key={c} data-cell={r+"-"+c} style={{width:widths[c],height:r?height-6:56,borderRadius:10,
             display:"flex",alignItems:"center",justifyContent:"center",textAlign:"center",
             color:heading?"white":ink,background:heading?(result?"#ffffff35":"#ffffff18"):bg,
-            boxShadow:lit?"inset 0 -7px "+accent:"none"}}>
+            boxShadow:lit?(column===c?"inset 0 0 0 6px ":"inset 0 -7px ")+accent:"none"}}>
             <Copy cell text={text} width={widths[c]-18} size={heading?29:matrix.length===3?42:36} english={english}/>
           </div>;
         })}
