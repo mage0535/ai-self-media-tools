@@ -204,7 +204,7 @@ const gpuReason={off:'算力卡已停用',budget:'未分配算力预算',not_con
  gpu_cleanup_failed:'算力卡临时文件清理失败',control_release:'算力卡释放状态待确认',
  gpu_budget_exhausted:'剩余时间不足，已保留清理时间',keyframe_pose_rejected:'起始姿态未通过',
  t2i_unavailable:'GPU 生图不可用',comfy_cancel_unconfirmed:'尚未确认推理任务已取消'};
-const gpuNote='按分摊工作时长估算，每小时 ¥2.05，不含空闲关机等待。实际费用以云账单为准。';
+const gpuNote='按分摊工作时长估算，每小时 ¥2.37，不含空闲关机等待。实际费用以云账单为准。';
 function gpuStats(data){
  const amounts=el('dl','gpu-stats');
  for(const [key,label,unit] of [['gpu_images_count','GPU 生图',' 张'],['i2v_shots_count','动态镜头',' 个'],
@@ -232,7 +232,7 @@ function gpuMonth(data){
   amounts.append(el('div','',el('dt','',label),number))
  }
  if(hints[data.billing_status])panel.append(tag(hints[data.billing_status],'warn'));
- panel.append(amounts,dim(data.month+' · 北京时间。按已确认的开关机记录估算，含空闲等待，每小时 ¥2.05。实际费用以云账单为准。镜头按本月核验交付统计，含已移出的作品。'));
+ panel.append(amounts,dim(data.month+' · 北京时间。按已确认的开关机记录估算，含空闲等待，每小时 ¥2.37。实际费用以云账单为准。镜头按本月核验交付统计，含已移出的作品。'));
  return panel
 }
 

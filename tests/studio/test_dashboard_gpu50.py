@@ -62,7 +62,7 @@ class ComputePanelTests(unittest.TestCase):
         self.assertEqual(summary["i2v_shots_count"], 8)
         self.assertEqual(summary["gpu_images_count"], 11)
         self.assertEqual(summary["gpu_elapsed_s"], 1260)
-        self.assertEqual(summary["gpu_cost_cny"], 0.7175)
+        self.assertEqual(summary["gpu_cost_cny"], round(1260 * 2.37 / 3600, 5))
         works = {x["job_id"]: x for x in self.board.read("deliveries")["items"]}
         self.assertNotIn("render_backend", works["legacy"])
         self.assertIsNone(works["article"]["vlm_motion_score"])
@@ -124,7 +124,7 @@ class ComputePanelTests(unittest.TestCase):
                 panel = tab.locator("#gpu-overview")
                 self.assertIn("Wan 2.2 动态 · 1", panel.inner_text())
                 self.assertIn("不含空闲关机等待", panel.inner_text())
-                self.assertEqual(panel.locator("[data-gpu=gpu_cost_cny]").inner_text(), "¥0.615")
+                self.assertEqual(panel.locator("[data-gpu=gpu_cost_cny]").inner_text(), "¥0.711")
                 self.assertTrue(tab.evaluate("document.documentElement.scrollWidth<=innerWidth"))
                 tab.get_by_role("button", name="作品交付").click()
                 cards = tab.locator("#delivery-list")

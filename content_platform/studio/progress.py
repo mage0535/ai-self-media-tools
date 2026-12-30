@@ -181,7 +181,7 @@ def _power_update(event, windows, owner):
     seconds = released - start
     update = dict(lease_ref=ref, lease_started_at=acquired, lease_released_at=released)
     if event["state"] != "cleanup_unconfirmed":
-        update.update(gpu_elapsed_s=round(seconds, 3), gpu_cost_cny=round(seconds * 2.05 / 3600, 5))
+        update.update(gpu_elapsed_s=round(seconds, 3), gpu_cost_cny=round(seconds * 2.37 / 3600, 5))
     if end is not None:
         return dict(update, state="stopped", gpu_window_s=round(end - start, 3))
     if owner and owner >= released and event["state"] == "awaiting_watchdog":

@@ -38,7 +38,7 @@ def metrics(seconds=0, *, shots=0, score=None, reason="", images=0):
     return dict(render_backend="digital_24g_wan22" if shots else
                 ("digital_24g_t2i" if images else "v42_fallback"),
                 i2v_shots_count=shots, vlm_motion_score=score, gpu_images_count=images,
-                gpu_elapsed_s=round(seconds, 3), gpu_cost_cny=round(seconds * 2.05 / 3600, 5),
+                gpu_elapsed_s=round(seconds, 3), gpu_cost_cny=round(seconds * 2.37 / 3600, 5),
                 gpu_fallback_reason=reason)
 
 

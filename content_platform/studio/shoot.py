@@ -165,7 +165,14 @@ def _decide(gpu, film, index, number, event, path, proof):
                 raise ValueError("motion_review_failed")
         proof["retries"] = number
         proof.pop("feedback", None)
+        from .wave_receipts import save
         film.accepted[index] = path, proof
+        try:
+            save(film, index)
+        except Exception:
+            film.accepted.pop(index)
+            control.require_reconcile("motion_receipt_unconfirmed")
+            raise
         return ""
     tip = proof.get("feedback")
     if (not isinstance(tip, str) or not tip.strip()
@@ -177,7 +184,8 @@ def _decide(gpu, film, index, number, event, path, proof):
 
 def run_rounds(gpu, films, *, pipeline=True):
     """Reserve the first pass for every account before spending global retries."""
-    actions = [(film, film.actions[slot]) for slot in range(2) for film in films if slot < len(film.actions)]
+    actions = [(film, film.actions[slot]) for slot in range(2) for film in films
+               if slot < len(film.actions) and film.actions[slot] not in film.accepted]
     # Keep one resident model per phase. Seven two-shot titles have two
     # bounded waves, with a drain and a new budget check between them.
     waves = [actions[:7], actions[7:]] if len(actions) > 8 else [actions]

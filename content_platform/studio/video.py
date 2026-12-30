@@ -516,6 +516,8 @@ def _video_stages(
                 pack.update(dict(gpu_worker.metrics(), render_backend=visual_sync.DEMO))
             else:
                 film = Film(pack, draw)
+                from .wave_receipts import bind
+                bind(film)
                 gpu = yield film
                 shots, score = 0, None
                 reason = film.error or (gpu.reason if len(film.accepted) != len(film.actions) else "")

@@ -76,6 +76,16 @@ def run_batch(config, tasks):
             for task in others:
                 _run_stage(task, Production.generate, Session(config))
             waiting = [task for task in waiting if isinstance(task.request, Film)]
+        reused = [f for f in films if getattr(f, "wave_owner", None) and f.accepted and
+                  set(f.accepted) == set(f.actions)]
+        if reused:
+            cached = {id(f) for f in reused}
+            for task in waiting:
+                if id(task.request) in cached:
+                    _run_stage(task, Production.generate, Session(config))
+            waiting = [task for task in waiting if id(task.request) not in cached]
+            films = [film for film in films if id(film) not in cached]
+        progress.emit("wave_ready", state="sealed", total=len(tasks), completed=len(films))
         if films:
             # The scheduler owns both waves. Never grant a second session or
             # reset the shared retry pool when acceptance asks for fourteen clips.

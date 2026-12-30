@@ -528,5 +528,5 @@ with open(sys.argv[1], 'r+') as f:
         self.assertEqual(gpu.metrics(30, images=1)["render_backend"], "digital_24g_t2i")
         result = gpu.metrics(1800, shots=3, score=9.1, images=4)
         self.assertEqual(result["render_backend"], "digital_24g_wan22")
-        self.assertAlmostEqual(result["gpu_cost_cny"], 1.025)
+        self.assertAlmostEqual(result["gpu_cost_cny"], 1.185)
         self.assertEqual(gpu.telemetry({**result, "raw_response": "ignored"}), result)
