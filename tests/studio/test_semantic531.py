@@ -257,7 +257,10 @@ class WorkedExampleTests(TestCase):
                       second=["新通知", "十点开会"], third=None, focus=1)
         sample = exposition._worksheet(fields)
         self.assertEqual(sample["rows"], [fields["first"], fields["second"]])
-        self.assertFalse(exposition.cited_cell("旧通知：九点", sample["rows"]))
+        self.assertEqual(exposition._review_literals(sample), ["旧通知: 九点开会", "新通知: 十点开会"])
+        self.assertTrue(exposition.cited_cell("旧通知：九点开会", sample["rows"]))
+        for fragment in ("旧通知：九点", "旧通知", "九点开会", "新通知: 九点开会"):
+            self.assertFalse(exposition.cited_cell(fragment, sample["rows"]))
         with self.assertRaisesRegex(ValueError, "example_shape"):
             exposition._worksheet(dict(fields, fourth=["对应", "无"]))
 
@@ -268,8 +271,11 @@ class WorkedExampleTests(TestCase):
                 exposition._arithmetic([["求和", error]])
 
     def test_display_dimensions_values_and_arithmetic(self):
-        for kind in ("grid", "timeline", "list", "flow", "diff", "device"):
+        for kind in ("grid", "timeline", "list", "flow", "device"):
             exposition.validate_example(dict(self.sample, kind=kind), "douyin_ai", self.scene)
+        diff = dict(kind="diff", rows=[["旧版车费", "18元"], ["新版车费", "30元"], ["差额", "12元"]], focus=2)
+        exposition.validate_example(diff, "douyin_ai", dict(self.scene, narration="核对两版车费的差值。"))
+        self.assertEqual(exposition._review_literals(diff), ["旧版车费: 18元", "新版车费: 30元", "差额: 12元"])
         for change in (
             dict(focus=True), dict(focus=3), dict(kind="made_up"), dict(extra=True), dict(rows=[["发票", "10"]]),
             dict(rows=[["核对金额", "18元"], ["餐费", "12元"]]),
@@ -293,7 +299,7 @@ class WorkedExampleTests(TestCase):
         panel = dict(kind="contrast", rows=rows, focus=1)
         exposition.validate_example(panel, "youtube_shorts", case)
         self.assertEqual(exposition._review_literals(panel),
-                         ["Notes deadline: Not stated", "AI deadline: Added: Friday", "Added: Friday"])
+                         ["Notes deadline: Not stated", "AI deadline: Added: Friday"])
         for left, right in (("1.5", "15"), ("-5", "5"), ("9:30", "930")):
             values = [rows[0], ["Old value", left], ["New value", right]]
             exposition.validate_example(dict(panel, rows=values), "youtube_shorts", case)
@@ -306,20 +312,24 @@ class WorkedExampleTests(TestCase):
         cases = [
             ("tiktok", "Name checks miss sizes.", [["Both names", "Cloud Tee"], ["Order size", "Medium"],
                                                     ["Draft size", "Missing"]],
-             ["Draft size: Missing", "draft  SIZE ：  missing", "MEDIUM", "Order size: Medium"],
-             ["Missing", "Cloud Tee", "Draft size", "Order size: Missing", "Draft size: Medium", "Med"]),
+             ["Draft size: Missing", "Draft  size ：  Missing", "Order size: Medium"],
+             ["Missing", "Cloud Tee", "Draft size", "Order size: Missing", "Draft size: Medium", "Med",
+              "MEDIUM", "Medium", "draft  SIZE ：  missing", "Draft size: missing", "order size: Medium",
+              "Both names: Cloud Tee"]),
             ("youtube_shorts", "The AI summary adds Friday.", [["Task", "Send the draft"],
              ["Notes deadline", "Not stated"], ["AI deadline", "Added: Friday"]],
-             ["Notes deadline: Not stated", "Added: Friday", "AI deadline：Added: Friday"],
-             ["Not stated", "AI deadline: Not stated", "Friday", "Notes deadline: Friday"]),
+             ["Notes deadline: Not stated", "AI deadline：Added: Friday"],
+             ["Not stated", "AI deadline: Not stated", "Friday", "Notes deadline: Friday", "Added: Friday",
+              "AI deadline: Friday", "Task: Send the draft"]),
             ("shipinhao", "原记录未注明，摘要多出了周五。", [["对照事项", "提交初稿"], ["原记录截止日", "未注明"],
                                                       ["摘要截止日", "新增周五"]],
-             ["原记录截止日: 未注明", "原记录截止日：未注明", "新增周五"],
-             ["未注明", "摘要截止日: 未注明", "原记录截止日：新增周五"]),
+             ["原记录截止日: 未注明", "原记录截止日：未注明", "摘要截止日: 新增周五"],
+             ["未注明", "新增周五", "摘要截止日: 未注明", "原记录截止日：新增周五"]),
             ("shipinhao", "原记录有日期，新版缺失。", [["对照事项", "提交初稿"], ["原版日期", "周五"], ["新版日期", "缺失"]],
-             ["新版日期：缺失", "周五"], ["缺失", "原版日期：缺失", "新版日期：周五"]),
+             ["新版日期：缺失", "原版日期：周五"], ["缺失", "周五", "原版日期：缺失", "新版日期：周五"]),
             ("shipinhao", "一楼改到二楼。", [["对照项目", "晨会楼层"], ["旧通知地点", "一楼"], ["新通知地点", "二楼"]],
-             ["一楼", "新通知地点: 二楼"], ["旧通知地点: 二楼", "楼", "晨会楼层", "二楼改一楼"]),
+             ["旧通知地点: 一楼", "新通知地点: 二楼"],
+             ["一楼", "二楼", "旧通知地点: 二楼", "楼", "晨会楼层", "二楼改一楼"]),
         ]
         for account, speech, rows, good, bad in cases:
             story = dict(self.story, scenes=[dict(self.scene, narration=speech)])
@@ -337,7 +347,7 @@ class WorkedExampleTests(TestCase):
                 self.assertEqual(calls.call_count, len(good + bad))
                 payload = json.loads(calls.call_args.kwargs["user_prompt"])
                 literals = payload["exhibits"][0]["literals"]
-                self.assertIn(": ".join(rows[2]), literals)
+                self.assertEqual(literals, [": ".join(row) for row in rows[1:]])
                 self.assertFalse(set(literals).intersection(bad))
                 calls.return_value = audit(0, issues={0: "wrong_meaning"}, samples=[good[0]])
                 with self.assertRaisesRegex(ValueError, "wrong_meaning"):
@@ -361,7 +371,7 @@ class WorkedExampleTests(TestCase):
                                                     ["新通知地点", "二楼"]])]
         with patch.object(exposition, "StudioLLMClient") as model:
             calls = model.return_value.complete
-            calls.side_effect = [audit(0, samples=["二楼"]), audit(0, issues={0: "wrong_meaning"}, samples=[""])]
+            calls.side_effect = [audit(0, samples=["新通知地点: 二楼"]), audit(0, issues={0: "wrong_meaning"}, samples=[""])]
             self.assertEqual(exposition.examples(None, "shipinhao", story, proposed_rows=fixed), fixed)
             with self.assertRaisesRegex(ValueError, "wrong_meaning"):
                 exposition.examples(None, "shipinhao", story, proposed_rows=fixed)
@@ -373,10 +383,10 @@ class WorkedExampleTests(TestCase):
         fixed = dict(kind="timeline", rows=[["车费", "周三"], ["餐费", "未填"]], focus=1)
         first = reply({"examples": [self.sample, fixed]})
         second = reply({"examples": [fixed]})
-        correction = audit(0, 1, issues={1: "wrong_meaning"}, samples=["30元", ""])
+        correction = audit(0, 1, issues={1: "wrong_meaning"}, samples=["合计: 30元", ""])
         with patch.object(exposition, "StudioLLMClient") as model:
             calls = model.return_value.complete
-            calls.side_effect = [first, correction, second, audit(1, samples=["", "周三"])]
+            calls.side_effect = [first, correction, second, audit(1, samples=["", "车费: 周三"])]
             self.assertEqual(exposition.examples(None, "douyin_ai", self.story), [self.sample, fixed])
             payload = json.loads(calls.call_args_list[2].kwargs["user_prompt"])
             self.assertEqual(payload["requested_indices"], [1])
@@ -386,6 +396,9 @@ class WorkedExampleTests(TestCase):
                 self.assertEqual(review["case_lines"], [s["narration"] for s in self.story["scenes"]])
             self.assertEqual([r["index"] for r in review["exhibits"]], [1])
             self.assertEqual(review["context_rows"], [self.sample["rows"]])
+            for panel, bare_value in ((self.sample, "30元"), (fixed, "周三")):
+                self.assertEqual(exposition._review_literals(panel), [": ".join(row) for row in panel["rows"]])
+                self.assertFalse(exposition.cited_cell(bare_value, panel["rows"]))
             calls.reset_mock()
             calls.side_effect = [first, correction, second, audit(1, issues={1: "fake_interface"})]
             with self.assertRaisesRegex(ValueError, "example_rejected:1:fake_interface"):
@@ -404,7 +417,7 @@ class WorkedExampleTests(TestCase):
         proper = reply({"examples": [self.sample]})
         with patch.object(exposition, "StudioLLMClient") as model:
             calls = model.return_value.complete
-            calls.side_effect = [short, audit(1, samples=["", "周三"]), proper, audit(0, samples=["30元"])]
+            calls.side_effect = [short, audit(1, samples=["", "车费: 周三"]), proper, audit(0, samples=["合计: 30元"])]
             self.assertEqual(exposition.examples(None, "douyin_ai", self.story), [self.sample, fixed])
             work = [json.loads(call.kwargs["user_prompt"]) for call in calls.call_args_list]
             self.assertTrue(work[0]["script"][0]["needs_figures"])
@@ -416,7 +429,7 @@ class WorkedExampleTests(TestCase):
             self.assertIn("Keep the exact search phrase", work[2]["corrections"][0]["fix"])
             self.assertEqual(work[0]["script"][0]["quoted_labels"], ["空行未标红"])
             self.assertEqual([w["index"] for w in work[3]["exhibits"]], [0])
-            calls.side_effect = [short, audit(0, 1, samples=["30元", "周三"])]
+            calls.side_effect = [short, audit(0, 1, samples=["合计: 30元", "车费: 周三"])]
             with self.assertRaisesRegex(ValueError, "invalid_example_review"):
                 exposition.examples(None, "douyin_ai", self.story)
             one = dict(self.story, scenes=[self.scene])
@@ -446,7 +459,7 @@ class WorkedExampleTests(TestCase):
         full = reply(dict(examples=[self.sample, fixed]))
         with patch.object(exposition, "StudioLLMClient") as model:
             calls = model.return_value.complete
-            calls.side_effect = [partial, full, audit(0, 1, samples=["30元", "周三"])]
+            calls.side_effect = [partial, full, audit(0, 1, samples=["合计: 30元", "车费: 周三"])]
             self.assertEqual(exposition.examples(None, "douyin_ai", self.story), [self.sample, fixed])
             payload = json.loads(calls.call_args_list[1].kwargs["user_prompt"])
             self.assertEqual(payload["count_error"]["actual"], 1)
@@ -464,7 +477,7 @@ class WorkedExampleTests(TestCase):
         fixed = dict(kind="timeline", rows=[["车费", "周三"], ["餐费", "未填"]], focus=1)
         with patch.object(exposition, "StudioLLMClient") as model:
             calls = model.return_value.complete
-            calls.side_effect = [repeated, audit(0, samples=["30元"]), reply(dict(examples=[fixed])),
+            calls.side_effect = [repeated, audit(0, samples=["合计: 30元"]), reply(dict(examples=[fixed])),
                                  audit(1, issues={1: "repeated_label"})]
             with self.assertRaisesRegex(ValueError, "^example_rejected:1:repeated_label;source:1=review$"):
                 exposition.examples(None, "douyin_ai", self.story)
@@ -479,7 +492,7 @@ class WorkedExampleTests(TestCase):
     def test_repaired_example_cannot_replay_approved_first_panel(self):
         bad = dict(kind="grid", rows=[["第3行", "空行"], ["合计", "少算"]], focus=0)
         initial = reply(dict(examples=[self.sample, bad]))
-        verdict = audit(0, 1, issues={1: "wrong_math"}, samples=["30元", ""])
+        verdict = audit(0, 1, issues={1: "wrong_math"}, samples=["合计: 30元", ""])
         with patch.object(exposition, "StudioLLMClient") as model:
             calls = model.return_value.complete
             calls.side_effect = [initial, verdict, reply(dict(examples=[self.sample]))]
@@ -494,16 +507,16 @@ class WorkedExampleTests(TestCase):
         for code, original, narration, fixed, literal, hint in (
             ("example_shape", [["原样三行", "餐费20元"], ["空行", "保留不删"], ["逐笔列出", "餐费20元"],
                                ["车费30元", "合计50元"]], "逐笔列出总额。",
-             [["餐费", "20元"], ["车费", "30元"], ["合计", "50元"]], "50元", "4 rows"),
+             [["餐费", "20元"], ["车费", "30元"], ["合计", "50元"]], "合计: 50元", "4 rows"),
             ("missing_example", [["原话", "周三前交"], ["只记", "报销"], ["核对", "截止时间"]],
-             "只记报销，找不到周三前交的原话。", [["检索1", "报销"], ["检索2", "周三前交"]], "周三前交", "Arabic digit")
+             "只记报销，找不到周三前交的原话。", [["检索1", "报销"], ["检索2", "周三前交"]], "检索2: 周三前交", "Arabic digit")
         ):
             trial = dict(self.story, scenes=[self.scene, dict(self.scene, narration=narration)])
             bad = dict(kind="grid", rows=original, focus=0)
             repaired = dict(kind="grid", rows=fixed, focus=1)
             with self.subTest(code=code), patch.object(exposition, "StudioLLMClient") as model:
                 calls = model.return_value.complete
-                calls.side_effect = [reply(dict(examples=[self.sample, bad])), audit(0, samples=["18元"]),
+                calls.side_effect = [reply(dict(examples=[self.sample, bad])), audit(0, samples=["车费: 18元"]),
                                      reply(dict(examples=[repaired])), audit(1, samples=["", literal])]
                 result = exposition.examples(None, "douyin_ai", trial)
                 self.assertEqual(result, [self.sample, repaired])
@@ -516,13 +529,16 @@ class WorkedExampleTests(TestCase):
                 self.assertEqual(calls.call_count, 4)
 
     def test_exact_value_after_record_prefix_and_safe_local_feedback(self):
-        self.assertTrue(exposition.cited_cell("带充电盒", [["备注", "1：带充电盒"]]))
-        for tail in ("30", "分", "5元"):
-            self.assertFalse(exposition.cited_cell(tail, [["记录", "1:30" if tail != "5元" else "1：5元"]]))
-        rows = [["Note A", "A: rain boots"], ["Price", "B: $1.50"]]
-        for good in ("rain boots", "A: rain boots", "$1.50"):
+        rows = [["备注", "1：带充电盒"], ["记录", "1:30"], ["价格", "1：5元"]]
+        for good in ("备注: 1：带充电盒", "记录: 1:30", "价格：1：5元"):
             self.assertTrue(exposition.cited_cell(good, rows))
-        for bad in ("rain", "boots", "1.50", "$1.5", "A: $1.50"):
+        for bad in ("带充电盒", "备注: 带充电盒", "30", "分", "5元", "记录: 30", "价格: 5元"):
+            self.assertFalse(exposition.cited_cell(bad, rows))
+        rows = [["Note A", "A: rain boots"], ["Price", "B: $1.50"]]
+        for good in ("Note A: A: rain boots", "Price: B: $1.50"):
+            self.assertTrue(exposition.cited_cell(good, rows))
+        for bad in ("rain", "boots", "1.50", "$1.5", "A: $1.50", "rain boots", "A: rain boots", "$1.50",
+                    "Note A: rain boots", "Price: $1.50", "Price: B: $1.5", "Price: B: 1.50"):
             self.assertFalse(exposition.cited_cell(bad, rows))
         guard = exposition.EnterprisePIIGate()
         for cell in ("统计得出", "我上周帮朋友检查", "https://example.org", "x" * 33):

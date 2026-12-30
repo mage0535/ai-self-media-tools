@@ -133,20 +133,22 @@ class DemoIntegrityTests(TestCase):
                                             "douyin_ai", story["scenes"][0])
 
 
-    def test_auditor_may_quote_the_bound_pair_but_must_preserve_actual_value(self):
+    def test_auditor_must_quote_the_bound_pair_and_preserve_actual_value(self):
         from content_platform.studio.exposition import cited_cell
         rows = [["Battery", "Dead"], ["实际", "1.5元"]]
-        for evidence in ("Battery: Dead", "Dead", "实际 1.5元", "实际：1.5元"):
+        for evidence in ("Battery: Dead", " Battery ：  Dead ", "实际: 1.5元", "实际：1.5元"):
             self.assertTrue(cited_cell(evidence, rows))
-        for evidence in ("Battery: Good", "实际 15元", "实际 Dead", "1.5", None, ""):
+        for evidence in ("Battery: Good", "实际 15元", "实际 Dead", "1.5", None, "", "Dead", "Battery",
+                         "实际 1.5元", "1.5元", "实际: 15元", "实际: Dead", "battery: Dead", "Battery: dead"):
             self.assertFalse(cited_cell(evidence, rows))
 
     def test_cross_cell_quotation_requires_a_complete_contiguous_row(self):
         from content_platform.studio.exposition import cited_cell
         rows = [["A: Send it", "soon"], ["B: Send it by", "Friday"]]
-        self.assertTrue(cited_cell("Send it by Friday", rows))
-        self.assertFalse(cited_cell("Send it Friday", rows))
-        self.assertFalse(cited_cell("Send it by", rows))
+        self.assertTrue(cited_cell("B: Send it by: Friday", rows))
+        for evidence in ("Send it by Friday", "Send it Friday", "Send it by", "Send it by: Friday",
+                         "B: Send it by", "B: Send it by: soon", "A: Send it: Friday"):
+            self.assertFalse(cited_cell(evidence, rows))
 
     def test_writer_preserves_normal_routing_for_independent_review(self):
         from content_platform.studio.llm import demonstration_writer
