@@ -415,6 +415,16 @@ class ExampleSurfaceTests(TestCase):
                     self.assertGreater(x, .33*width)
                     self.assertLess(dy + 10 + ds*542, .51*height)
 
+    def test_grid_and_diff_keep_label_and_value_in_the_same_record(self):
+        fields = self.run_component("""
+          const inputs=["旧版晨会","新版晨会","附件甲·旧版晨会","附件乙·新版晨会","输出晨会",
+                        "Draft Cloud Tee","Order Cloud Tee","Notes A task","A: 08:30","9点→10点","A·B·C"];
+          console.log(JSON.stringify(inputs.map(evidenceFields)));
+        """)
+        self.assertEqual(fields, [["旧版", "晨会"], ["新版", "晨会"], ["附件甲", "旧版晨会"],
+                                  ["附件乙", "新版晨会"], ["输出", "晨会"], ["Draft", "Cloud Tee"],
+                                  ["Order", "Cloud Tee"], ["Notes A", "task"], ["A: 08:30"], ["9点→10点"], ["A·B·C"]])
+
     def test_contrast_matrix_preserves_sources_missing_values_and_shared_subject(self):
         result = self.run_component("""
           console.log(JSON.stringify([

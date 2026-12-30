@@ -61,6 +61,10 @@ Record lookups, concrete rework and invitations for viewer feedback are evaluate
 All exhibits require an exact source or field paired with its value. Preserve record prefixes, case, times and units. A heading alone, a value alone, a crossed pair or a reviewer veto blocks approval.
 A `contrast` exhibit cites only the two sides below its shared subject. A `diff` identifies the original, revision or reference and an optional correction. Mark absence in the affected field value so the item itself cannot be mistaken for missing. Require a substantive change.
 Show the shared subject under both source headers, with each differing value directly below its subject. Split out a field only when both labels identify it. Otherwise keep both headers intact. Keep both rows visible and follow word or phrase timings for emphasis. Check long cells, wide and portrait layouts, and presenter insets for clipping and overlap.
+
+Render each `diff` or `grid` record with its source, field and actual value or state. A viewer must be able to reproduce a comparison from the visible inputs. Show missing inputs explicitly. Reviewer instructions cannot supply missing evidence. Failed reviews retain controlled diagnostics, `subcause` and `failed_dimensions` without free-form review text.
+
+Check headline recall separately from duplicates. Disregard scattered matches only in a clearly smaller field/value row below a confidently identified title. Contiguous copies, near-copies and suspected background text still block approval.
 Verify old seals and independently review the unchanged exhibits before resuming. Only new checkpoints carry the paired citation seal. Existing ledgers stay intact.
 The final audit records frame order, a request digest and temperature evidence. Omit temperature for undeclared routes and keep missing reports null.
 

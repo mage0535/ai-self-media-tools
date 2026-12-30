@@ -23,6 +23,34 @@ CASES = (
 
 
 class ExhibitPairTests(TestCase):
+    def test_comparison_inputs_are_independently_observable(self):
+        def audit(rows, account="douyin_ai", kind="grid"):
+            scene = dict(headline="Compare", narration="Compare the two times.",
+                         component=dict(kind="io", items=["Read", "Compare both"]))
+            ex.validate_example(dict(kind=kind, rows=rows, focus=1), account, scene)
+
+        old, new, result = ["附件甲·旧版晨会", "9点"], ["附件乙·新版晨会", "10点"], ["输出晨会", "9点→10点"]
+        audit([old, new, result])
+        audit([new, old, result])
+        audit([["旧版晨会", "9点"], ["新版晨会", "10点"]], kind="diff")
+        audit([["Old train", "08:00"], ["New train", "09:15"], ["Time", "08:00→09:15"]], "tiktok")
+        for rows in (
+            [["附件甲", "旧版日程"], ["附件乙", "新版日程"], result],
+            [["附件甲", "旧版日程"], new, result],
+            [["旧版晨会", "19点"], new, result],
+            [old, new, ["结果", "10点→9点"]],
+            [old, new, ["结果", "9点→11点"]],
+            [["记录甲", "9点或10点"], ["记录乙", "9点或10点"], result],
+        ):
+            with self.subTest(rows=rows), self.assertRaisesRegex(ValueError, "missing_example|wrong_meaning"):
+                audit(rows)
+        for kind in ("diff", "grid"):
+            with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, "missing_example"):
+                audit([["A file", "Old schedule"], ["B file", "New schedule"]], "tiktok", kind)
+        # An explicitly absent source is a valid observation for a missing-input demonstration.
+        audit([["甲旧版", "已贴9点"], ["乙新版", "未贴"], ["结果", "无法判断"]])
+        audit([["项目", "空白"], ["数量", "2件"]])
+
     def test_five_accounts_require_full_local_evidence_and_an_independent_ok(self):
         for account, kind, voice, rows in CASES:
             with self.subTest(account=account), patch.object(ex, "StudioLLMClient") as llm:

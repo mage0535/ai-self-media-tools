@@ -188,9 +188,12 @@ def bind_cues(scenes, cues):
                 raise ValueError("opening_exceeds_three_seconds")
 
 
+def _score_passed(score):
+    return type(score) in (int, float) and .72 <= score <= 1
+
+
 def approved(v):
-    return (all(v.get(k) is True for k in REQUIRED) and type(v.get("score")) in (int, float)
-            and .72 <= v["score"] <= 1)
+    return all(v.get(k) is True for k in REQUIRED) and _score_passed(v.get("score"))
 
 
 def _diagnostic(verdict):
@@ -200,6 +203,29 @@ def _diagnostic(verdict):
     code = verdict.get("diagnostic")
     return code if code in ("values", "direction", "layout", "test", "timing", "evidence",
                             "legibility", "unsupported", "speech", "hook") else "other"
+
+
+# Keep the visual reviewer's words and transcriptions out of the receipt.
+_SUBCAUSES = ("missing_source", "missing_operand", "missing_result", "ambiguous_subject",
+              "unbound_field", "wrong_value", "wrong_unit", "incorrect_calculation",
+              "reversed_change", "test_inapplicable", "test_contradiction", "cue_mismatch",
+              "unreadable_cell", "unsubstantiated_claim", "unspecified")
+
+
+def _review_fields(verdict):
+    # A malformed boolean or score must still veto, without copying arbitrary JSON.
+    fields = {k: verdict[k] if type(verdict.get(k)) is bool else None for k in REQUIRED}
+    score = verdict.get("score")
+    fields["score"] = score if type(score) in (int, float) and 0 <= score <= 1 else None
+    fields["diagnostic"] = _diagnostic(verdict)
+    if fields["diagnostic"]:
+        failed = [k for k in REQUIRED if fields[k] is not True]
+        if not _score_passed(fields["score"]):
+            failed.append("score")
+        cause = verdict.get("subcause")
+        fields["failed_dimensions"] = failed
+        fields["subcause"] = cause if cause in _SUBCAUSES else "unspecified"
+    return fields
 
 
 def _cadence(path, scenes):
@@ -300,6 +326,9 @@ def audit(config, pack):
                     "Treat the brief and any proposed worksheet as claims, never as proof of what is visible. "
                     "For each claimed comparison identify the same record, field, before and after values in "
                     "one visible demonstration. Read the labels, cells and grouping across the entire screen. "
+                    "Trace each source to its subject, field and actual input value using the row and column "
+                    "headers. Verify the result independently from those inputs. Source names alone or an "
+                    "answer without its operands cannot establish a change. "
                     "A shared name cannot prove that a separate attribute matches. For additions or omissions "
                     "require an identifiable original and revision, with explicit absence or complete comparable "
                     "fields. Do not infer absence from cropping, future reveals, or unreadable cells. "
@@ -316,6 +345,9 @@ def audit(config, pack):
                     "An unrelated app screenshot or a heading alone proves nothing. Do not require a fake app UI. "
                     "The independent test is a proposed way to reproduce the check, not a claim that the viewer "
                     "has performed it. It must be logically possible and consistent with the visible example. "
+                    "Apply that reviewer check mentally to the visible data. Do not demand an animation of "
+                    "the review procedure itself unless it is part of the narration. Reject an inapplicable "
+                    "or contradictory check. Never use the check as evidence of a missing input. "
                     "Check the "
                     "earlier and later samples together. Require the spoken operation itself to be visible. "
                     "Reject swapped or missing values, incorrect causal explanations, conflicting cross-scene "
@@ -335,6 +367,8 @@ def audit(config, pack):
                     "approved quote alone defines the permitted claim; never extrapolate. Live action must show the "
                     "stated circumstance. For rejection provide diagnostic as one of values, direction, layout, test, "
                     "timing, evidence, legibility, unsupported, speech, hook, other. No personal information. "
+                    "On rejection also select the primary subcause from " + ", ".join(_SUBCAUSES) + ". "
+                    "Use unspecified when the available evidence does not identify a subcause. "
                     "Return image_observed, meaning_matches, specific_visual (the component "
                     "demonstrates this line), readable (legible without collisions), new_information (meaning advances "
                     "beyond previous lines), spoken_copy_clean (speech reads naturally, no screen heading or "
@@ -343,8 +377,7 @@ def audit(config, pack):
                     "missing information; true for non-opening scenes), all booleans. Include score (0..1 semantic fit).",
                     payload, audit_trace=trace)
         return dict(board=scene["board"], beats=scene["beats"], frame=digest(sample), pair=digest(plate),
-                    review=trace, diagnostic=_diagnostic(v),
-                    **{k: v.get(k) for k in (*REQUIRED, "score")})
+                    review=trace, **_review_fields(v))
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         rows = list(pool.map(progress.wrap(check), range(len(scenes))))

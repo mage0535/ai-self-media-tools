@@ -544,6 +544,15 @@ function contrastFocus(matrix,s,t,cues) {
   return (marks.findLast(([at])=>at<=t)??marks[0])[1];
 }
 
+// Derive layout only from the signed label. Never infer a missing operand from the result.
+function evidenceFields(label) {
+  const explicit=label.match(/^([^·]+)·([^·]+)$/u);
+  if(explicit) return explicit.slice(1);
+  const cn=label.match(/^(旧版|新版|原定|改期|原文|输入|输出|改前|改后)(.+)$/u);
+  const en=label.match(/^((?:original|draft|order|summary|notes|before|after|input|output)(?:\s+[a-z0-9])?)\s+(.+)$/iu);
+  return (cn||en)?.slice(1)??[label];
+}
+
 function Example({s,t,theme,english,cues=[]}) {
   const [ink,accent,lime]=theme;
   const {kind,rows,focus,h,read,progress,quote}=exampleState(s,t);
@@ -571,17 +580,56 @@ function Example({s,t,theme,english,cues=[]}) {
     </div>;
   }
   const showQuote=quote && fitted(quote,32,598)>=25;
-  const grid=kind==="grid", list=kind==="list", flow=kind==="flow", device=kind==="device";
-  const timeline=kind==="timeline", diff=kind==="diff";
+  if(kind==="grid" || kind==="diff") {
+    const widths=[232,276,310],rowHeight=318/rows.length;
+    const titles=english?["Source","Item / field","Value / state"]:["来源","核验项","数值或状态"];
+    const merged=rows.every(([key])=>evidenceFields(key).length===1);
+    return <div data-evidence={kind} data-active-row={focus} style={{width:864,height:454,
+      boxSizing:"border-box",padding:"0 16px",borderRadius:24,background:ink,fontVariantNumeric:"tabular-nums"}}>
+      <div style={{height:58,display:"flex",gap:15,alignItems:"center",paddingLeft:10,color:lime}}>
+        <span style={{fontSize:30,fontWeight:900}}>{english?"Example":"演示示例"}</span>
+        {showQuote&&<Line text={quote} size={31} width={640} style={{color:"white"}}/>}
+      </div>
+      <div style={{display:"flex",gap:7,height:48,alignItems:"center",color:"white"}}>
+        {titles.map((title,c)=>merged && c===1?null:
+          <div key={c} data-cell={"0-"+c} style={{width:merged&&!c?515:widths[c],height:48,display:"grid",placeItems:"center"}}>
+            <Copy cell text={merged&&!c?(english?"Source / field":"来源或字段"):title}
+              size={30} width={(merged&&!c?515:widths[c])-14} english={english}/>
+          </div>)}
+      </div>
+      {rows.map(([key,value],r)=>{
+        const parts=evidenceFields(key);
+        const chosen=r===focus;
+        return <div key={r} data-record={r} data-key={key} data-value={value}
+          style={{display:"flex",height:rowHeight,gap:7,alignItems:"center",color:ink}}>
+          {[parts[0],parts[1],value].map((text,c)=>{
+            if(text===undefined) return null;
+            const width=!c&&parts.length===1?515:widths[c];
+            return <div key={c} data-cell={(r+1)+"-"+c} style={{width,height:rowHeight-6,
+              display:"flex",alignItems:"center",justifyContent:"center",textAlign:"center",borderRadius:9,
+              background:chosen?lime:c===2?"white":"#e5eaf1",boxShadow:chosen?"inset 0 -5px "+accent:"none"}}>
+              {text?<Copy cell text={text} size={rows.length===2?48:39} width={width-18} english={english}/>:
+                <div style={{width:260,height:55,border:"3px dashed "+ink,borderRadius:6}}/>}
+            </div>;
+          })}
+        </div>;
+      })}
+      <div style={{height:9,marginTop:5,background:"#ffffff42"}}>
+        <div style={{height:"100%",width:100*progress+"%",background:lime}}/>
+      </div>
+    </div>;
+  }
+  const list=kind==="list", flow=kind==="flow", device=kind==="device";
+  const timeline=kind==="timeline";
   const pairedTags=list && sharedLabels(rows,s,t);
   const marker=ink+"31";
   const face=(text,w)=><Copy text={text} width={w-28} size={rows.length===2?48:english?34:39}
-    english={english} style={{textAlign:grid||flow||diff?"center":"left"}}/>;
+    english={english} style={{textAlign:flow?"center":"left"}}/>;
   // Sweep across the whole relation on each phrase, even if no single cell was named.
   const sweep="linear-gradient(90deg,"+lime+" "+(read*100)+"%,"+lime+"32 "+(read*100+5)+"%)";
   const wash="linear-gradient(90deg,"+accent+"38 "+(progress*100)+"%,transparent "+(progress*100+3)+"%)";
   return <div style={{background:ink,width:864,height:454,boxSizing:"border-box",padding:"0 12px 12px",
-    borderRadius:device?54:grid?12:28,boxShadow:"0 13px 0 "+ink+"36",fontVariantNumeric:"tabular-nums"}}>
+    borderRadius:device?54:28,boxShadow:"0 13px 0 "+ink+"36",fontVariantNumeric:"tabular-nums"}}>
     <div style={{height:76,display:"flex",alignItems:"center",padding:"0 24px",gap:21}}>
       <div style={{color:lime,fontSize:37,fontWeight:900}}>{english?"Example":"演示示例"}</div>
       {showQuote?<Line text={quote} width={598} size={32} style={{color:"white"}}/>:
@@ -591,20 +639,18 @@ function Example({s,t,theme,english,cues=[]}) {
           <div style={{width:"20%",marginLeft:read*80+"%",height:"100%",background:lime}}/>
         </div>}
     </div>
-    <div style={{background:"white",borderRadius:device?42:grid?3:18,overflow:"hidden"}}>
+    <div style={{background:"white",borderRadius:device?42:18,overflow:"hidden"}}>
       {rows.map(([a,b],i)=>{
         const chosen=i===focus;
         const tint=chosen?accent:marker;
         const left=timeline?290:list||device?392:348;
         return <div key={i} style={{height:h,position:"relative",display:"flex",alignItems:"center",
           background:chosen?sweep:wash+(i%2?" "+ink+"0a":" white"),boxShadow:chosen?"inset 0 0 0 6px "+accent:"inset 0 -3px "+marker}}>
-          {grid&&<div style={{textAlign:"center",width:81,lineHeight:h+"px",background:ink+"0f",fontSize:29,
-            fontWeight:900,borderRight:"3px solid "+marker}}>{number(i+1)}</div>}
           {list&&<svg width="87" height="66" viewBox="0 0 87 66">
             <circle cx="46" cy="33" r={chosen?14:9} fill={chosen?accent:ink}/></svg>}
           {device&&<div style={{width:44}}/>}
-          {(flow||diff||timeline)&&<div style={{width:26}}/>}
-          <div style={{width:left,textAlign:"center",display:"grid",justifyContent:grid||diff||flow?"center":"start",
+          {(flow||timeline)&&<div style={{width:26}}/>}
+          <div style={{width:left,textAlign:"center",display:"grid",justifyContent:flow?"center":"start",
             paddingLeft:timeline||list?14:0}}>
             {flow?<div style={{padding:"12px 10px",borderRadius:22,background:"white",border:"4px solid "+tint}}>
               {face(a,left-8)}</div>:list?<div style={{padding:"6px 10px",borderRadius:13,
@@ -614,15 +660,15 @@ function Example({s,t,theme,english,cues=[]}) {
           {timeline?<svg width="94" height={h}>
             <path d={"M47 "+(i?0:h/2)+" V"+(i===rows.length-1?h/2:h)} strokeWidth="9" stroke={marker}/>
             <circle cx="47" cy={h/2} r={chosen?22:13} fill={chosen?accent:"white"} stroke={accent} strokeWidth="6"/>
-          </svg>:flow||diff?<svg width="92" height="62" fill="none" stroke={chosen?accent:ink}
+          </svg>:flow?<svg width="92" height="62" fill="none" stroke={chosen?accent:ink}
             strokeLinecap="round" strokeLinejoin="round" strokeWidth="7">
             {/* A pair can describe two inputs. Only the reviewed diagram defines direction. */}
             <path d="M46 6V56" opacity={chosen?.6+read*.4:.4}/>
-          </svg>:grid?<div style={{height:h,width:4,background:marker}}/>:null}
+          </svg>:null}
           <div style={{display:"grid",justifyContent:timeline?"start":"center",flex:1,
-            background:flow||device||list?chosen?ink:ink+"10":diff?accent+"17":null,
-            color:chosen&&(flow||device||list)?"white":diff?accent:ink,
-            padding:"11px 0",marginRight:grid?0:24,borderRadius:flow?22:device||list?52:9}}>
+            background:flow||device||list?chosen?ink:ink+"10":null,
+            color:chosen&&(flow||device||list)?"white":ink,
+            padding:"11px 0",marginRight:24,borderRadius:flow?22:device||list?52:9}}>
             {b?face(b,timeline?386:list?310:device?366:348):<div style={{width:274,height:58,
               border:"3px dashed "+tint,background:"white",borderRadius:5}}/>}
           </div>

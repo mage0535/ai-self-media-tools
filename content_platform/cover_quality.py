@@ -234,6 +234,37 @@ def _rescale_ocr(ocr: dict[str, Any], factor: float) -> dict[str, Any]:
     return scaled
 
 
+def _duplicate_title_count(lines: list[dict[str, Any]], expected_title: str) -> int:
+    """Separate a repeated heading from scattered matches in a smaller example row."""
+    title = _normalize_text(expected_title)
+    candidates = [line for line in lines if _recall(expected_title, line["text"]) >= 0.78]
+    if len(candidates) < 2:
+        return len(candidates)
+
+    def height(line):
+        return line["box"][3] - line["box"][1]
+
+    # Require an independently legible, complete headline in the actual OCR.
+    # If its position or hierarchy is uncertain, keep every original suspect.
+    primary = max((line for line in candidates if _normalize_text(line["text"]) == title
+                   and line["confidence"] >= MIN_OCR_CONFIDENCE), key=height, default=None)
+    if primary is None:
+        return len(candidates)
+
+    def repeated(line):
+        text = _normalize_text(line["text"])
+        if (line["confidence"] < MIN_OCR_CONFIDENCE or not 0 < height(line) <= height(primary) * 0.55
+                or line["box"][1] < primary["box"][3] + height(primary) / 2
+                or len(text) < 2 * len(title) or not re.search(r"\w\s*[:：]\s*\w", line["text"])):
+            return True
+        # A complete phrase or near-copy remains a duplicate even in small print.
+        # Allow one stray OCR character, never join distant parts of the row.
+        window = len(title) + 1
+        return any(_recall(title, text[i:i+window]) >= 0.78 for i in range(len(text) - window + 1))
+
+    return sum(repeated(line) for line in candidates)
+
+
 def _ocr_metrics(ocr: dict[str, Any], expected_title: str, width: int, height: int) -> dict[str, Any]:
     words = list(ocr.get("words") or [])
     lines = _group_ocr(words)
@@ -255,7 +286,7 @@ def _ocr_metrics(ocr: dict[str, Any], expected_title: str, width: int, height: i
         if line["box"][3] - line["box"][1] >= max(36, int(height * 0.022))
         and line["box"][2] - line["box"][0] >= int(width * 0.12)
     ]
-    duplicate_title_count = sum(_recall(expected_title, line["text"]) >= 0.78 for line in lines)
+    duplicate_title_count = _duplicate_title_count(lines, expected_title)
     title_like_lines = [line for line in lines if _recall(expected_title, line["text"]) >= 0.45]
     low_confidence_title_like = len(title_like_lines) > 1 and any(
         line["confidence"] < 35 for line in title_like_lines
