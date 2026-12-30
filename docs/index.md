@@ -18,6 +18,7 @@ Start offline. Before connecting providers, check permissions, costs, storage bo
 ## 专题 · Reference
 
 - [MCP 工具与操作流程 / Operator skill](../skills/studio-ops/SKILL.md)
+- [自适应模板与程序化包装 / Adaptive template & programmatic packaging](ADAPTIVE_TEMPLATE_CONTENT_PLAN.md) · [English](ADAPTIVE_TEMPLATE_CONTENT_PLAN.en.md)
 - [语音、字幕与授权主播 / Voice, captions and presenter contract](STUDIO_VOICE_BRIDGE.zh.md)
 - [官方指标导入 / Official metrics import](OFFICIAL_METRICS_IMPORT_CONTRACT.md)
 - [公开发行检查 / Distribution checklist](PUBLIC_DISTRIBUTION.md)

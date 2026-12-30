@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased (post-1.1.1) — Adaptive 11-exemplar packaging, safe zones, and performance hardening
+
+- **Adaptive open exemplar routing (`video_effect_modules_v2` & `video_recipe.py`):** Added 11 equal open exemplars (8 short-video + 3 article/card), soft multi-feature routing with 7-day anti-repetition penalties, elastic A/B asset selection (`pure_programmatic`, `hybrid_still_to_video`, `real_broll_first`), commercial CJK font whitelisting, 3-platform UI + official AI badge safe-zone checks (top/right/bottom/AI badge + bounds validation), and speech-clock-preserving micro-SFX planning.
+- **Compiled registry caching:** Added `(path, mtime_ns, size)` caching with a 1-second monotonic fast path, cutting hot-path validation latency by 21×–425× offline.
+- **Remotion modular blocks & Studio wiring (`remotion_studio/index.jsx`, `cinema_render.py`):** Added 6 restraint-first overlay blocks (`ThreeTierPosterFrame`, `BubbleBarrage`, `NumberedPipCompare`, `SplitViewCard`, `LandmarkBadge`, `CommentCtaBar`) via opt-in `AdaptiveBlocksLayer` and optional `adaptive_blocks` pass-through in `cinema_render.render(...)` with zero regression to existing renders.
+- **Programmatic cards, infographics & multi-format derivation (`adaptive_packaging.py`):** Added 3:4 Xiaohongshu HTML/CSS carousels (4 skins, proportional safe-zone validation), distinct whiteboard SVG layouts (`flow`, `matrix`, `cycle`, `before_after`), WeChat PREP long-form Markdown, and single-source `claim_ledger` cross-format bundling.
+- **Versioned hooks & creative feedback (`hooks_library.json`, `hooks_loader.py`, `performance_aggregate.py`):** Version-tracked `Hook-Retain-Reward`, 5 psychological hooks, fortune-cookie endings, and comment starters with automatic runtime merging; added `by_creative_key` aggregation with bounded `[0.90, 1.30]` feedback weights. See [Adaptive Template Architecture](docs/ADAPTIVE_TEMPLATE_CONTENT_PLAN.en.md).
+
 ## 1.1.1 — Exhibit repair guidance and retention-ratio hook weighting
 
 - Preserve rejected-exhibit repair context across all retry attempts on 5-scene videos
