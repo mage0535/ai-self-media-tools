@@ -363,8 +363,8 @@ def synthesize_tts_segments(
                     return est_dur
 
                 async def _one(idx: int, txt: str, voice: str, default_dur: float) -> float:
-                    # Previously three attempts with two connections each. Only
-                    # a close before any audio can use the unused connection budget.
+                    # The batch deadline always covers queueing and backoff. Only
+                    # failures before the first byte may use the spare connection budget.
                     before_audio_only = True
                     for attempt in range(1, 7):
                         phase = "stream"
@@ -385,9 +385,12 @@ def synthesize_tts_segments(
                                 raise ValueError("empty or unreadable speech segment")
                             return (probed or est_dur) if keep_segments else round(max(2.2, probed or est_dur), 2)
                         except Exception as exc:
-                            seg_files[idx].unlink(missing_ok=True)
+                            segment = seg_files[idx]
+                            empty = not segment.exists() or not segment.stat().st_size
+                            segment.unlink(missing_ok=True)
                             code = _tts_error(exc, phase)
-                            before_audio_only = before_audio_only and code == "tts_closed_before_audio"
+                            before_audio_only = (before_audio_only and empty and phase == "stream"
+                                                 and code in {"tts_closed_before_audio", "tts_connect_timeout"})
                             limit = 6 if before_audio_only else 3
                             _LOG.warning("Speech segment %d attempt %d failed (%s)", idx + 1, attempt, code)
                             if attempt >= limit:

@@ -198,6 +198,30 @@ class SpeechQueueTests(TestCase):
         self.assertEqual([Path(p).read_text() for p in result["segments"]], ["short", "done"])
         self.assertEqual(media._tts_error(ConnectionClosedBeforeAudio(), "stream"), "tts_closed_before_audio")
 
+    def test_mixed_transport_faults_can_use_only_the_unused_pre_audio_budget(self):
+        class ConnectionClosedBeforeAudio(Exception):
+            pass
+        class ConnectionTimeoutError(TimeoutError):
+            pass
+        attempts = []
+        class Mixed(Speech):
+            async def stream(self):
+                attempts.append(self.text)
+                if self.text == "partial":
+                    yield {"type": "audio", "data": b"partial"}
+                if attempts.count(self.text) <= 3:
+                    if attempts.count(self.text) % 2:
+                        raise ConnectionTimeoutError()
+                    raise ConnectionClosedBeforeAudio()
+                yield {"type": "audio", "data": self.text.encode()}
+
+        self.sdk.Communicate = Mixed
+        result, _ = self.take("resume", ["drop"])
+        self.assertEqual(Path(result["segments"][0]).read_bytes(), b"drop")
+        denied, _ = self.take("stop", ["partial"])
+        self.assertEqual(denied["tts_issue"]["attempt"], 3)
+        self.assertNotIn("segments", denied)
+
     def test_missing_duration_is_a_probe_failure(self):
         with patch.object(media, "probe_duration", return_value=0):
             result, _ = self.take("invalid", ["bad"])
