@@ -2,7 +2,7 @@
 
 [中文](README.md) · [Documentation](docs/index.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
 
-**Public release v1.1.1 · Studio engine 5.3.1 · Python 3.11+**
+**Public release v1.1.2 · Studio engine 5.3.1 · Python 3.11+**
 
 Plan different stories for 11 accounts, turn them into articles, image sets or videos, and verify what reached each destination.
 Start with a local example before connecting any accounts.

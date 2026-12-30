@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (post-1.1.1) — Experimental adaptive packaging and audit fixes
+## 1.1.2 — Experimental adaptive packaging, safe zones, and audit hardening
 
 The adaptive layer is **experimental, opt-in and not connected to production**. Default recipes
 match `1.1.1`. See [Adaptive Template Architecture](docs/ADAPTIVE_TEMPLATE_CONTENT_PLAN.en.md).

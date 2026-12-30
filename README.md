@@ -2,7 +2,7 @@
 
 [English](README.en.md) · [文档索引](docs/index.md) · [发行记录](CHANGELOG.md) · [MIT 许可](LICENSE)
 
-**公开发行版 v1.1.1 · Studio 引擎 5.3.1 · Python 3.11+**
+**公开发行版 v1.1.2 · Studio 引擎 5.3.1 · Python 3.11+**
 
 为同一个人的多个账号规划选题、制作差异化内容，并核对最终交付。
 Studio 支持 3 个文章草稿箱、1 个图卡账号和 7 个视频账号。
