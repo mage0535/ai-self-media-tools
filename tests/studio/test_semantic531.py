@@ -227,7 +227,10 @@ class Semantic531(TestCase):
                                     reply(proposal), reply({"checks": [ok]})]
             visual_sync.ground_action(self.cfg, account, film)
             self.assertEqual(requests.call_count, 4)
-            self.assertIn("illustrates_line", json.loads(requests.call_args_list[2].kwargs["user_prompt"])["revise"])
+            revision = json.loads(requests.call_args_list[2].kwargs["user_prompt"])
+            self.assertIn("illustrates_line", revision["revise"])
+            self.assertEqual(revision["rejected_context"]["cause"], proposal["cause"])
+            self.assertNotIn("rejected_context", json.loads(requests.call_args_list[0].kwargs["user_prompt"]))
         self.assertEqual(film["scenes"][0]["prompt"], initial)
         self.assertIn(proposal["cause"], film["scenes"][0]["keyframe_prompt"])
         self.assertEqual(film["scenes"][0]["motion"]["action"], "look_down")

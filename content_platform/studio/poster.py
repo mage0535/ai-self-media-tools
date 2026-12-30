@@ -486,10 +486,13 @@ def _cover_example(platform, scenes):
         cases.append(brief)
     if not cases:
         raise ValueError("missing_cover_case")
-    return max(cases, key=lambda b: (bool(b.get("empty_rows")), b["kind"] == "diff", len(b["rows"]) == 2))
+    # Prefer a complete compact comparison to a three-row derivative of the same case.
+    return max(cases, key=lambda b: (bool(b.get("empty_rows")), len(b["rows"]) == 2,
+                                     len({v for _, v in b["rows"]}) == len(b["rows"]),
+                                     b["kind"] in ("diff", "grid")))
 
 
-def _hero_placement(image):
+def _hero_placement(image, frame=None):
     """Center visible detail, not the blank margin. Keep all texture and contact edges."""
     from PIL import ImageFilter
     small = image.convert("L").resize((128, 128), Image.Resampling.LANCZOS)
@@ -499,14 +502,19 @@ def _hero_placement(image):
         return 100, 50, 50
     x, y, right, bottom = box
     # Quantities are relative to the actual photograph, not a generated safe area.
-    scale = max(1, min(1.55, 103 / (right - x), 105 / (bottom - y)))
+    # The letterboxed axis has spare room. Fit both axes against the visible subject.
+    fit_x = fit_y = 1.
+    if frame:
+        sx, sy = frame[0] / image.width, frame[1] / image.height
+        fit_x, fit_y = sx / min(sx, sy), sy / min(sx, sy)
+    scale = max(1, min(1.55, 103 * fit_x / (right - x), 105 * fit_y / (bottom - y)))
     return round(scale*100), (x + right + 2)*50/128, (y + bottom + 2)*50/128
 
 
 def _short_photo(image, w, h, top):
     """Fit the visible subject below the text, even for tall or off-centre photos."""
-    zoom, cx, cy = _hero_placement(image)
     frame_w, frame_h = .90 * w, (.95 - top) * h
+    zoom, cx, cy = _hero_placement(image, (frame_w, frame_h))
     scale = min(frame_w / image.width, frame_h / image.height) * zoom / 100
     width, height = image.width * scale, image.height * scale
     # Crop only blank margins. Never stretch a portrait to fill a square card.
@@ -533,7 +541,8 @@ def _worked_short(platform, bg, headline, deck, w, h, example):
     for i, (label, value) in enumerate(example["rows"]):
         val = '<i></i>' if i in example.get("empty_rows", []) else html.escape(value)
         emphasis = ' class="key"' if i == example["focus"] else ""
-        cells.append(f'<div{emphasis}><b>{html.escape(label.rstrip(":"))}:</b> <span>{val}</span></div>')
+        separator = " ·" if ":" in label or ":" in value and pop else ":"
+        cells.append(f'<div{emphasis}><b>{html.escape(label.rstrip(":"))}{separator}</b> <span>{val}</span></div>')
     return f"""<!doctype html><meta charset="utf-8"><style>
     *{{box-sizing:border-box;margin:0}}body{{width:{w}px;height:{h}px;overflow:hidden;
     background:radial-gradient(ellipse at 90% 17%,#ffffff20,transparent 57%),{paper};

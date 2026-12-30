@@ -72,13 +72,17 @@ def ground_action(config, platform, story):
             "never output a trajectory, description, number, translation, array or object as action), "
             "emotion (visible static emotional cue), "
             "cause (a visible physical cause in the setting), illustrates_line (boolean). Each description must "
-            "be a concrete English noun phrase of 10-70 characters, e.g. relaxed whiskers or a quiet fabric den. "
+            "be a concrete English noun phrase of 10-70 characters; target 15-55. Prefer simple static cues "
+            "like relaxed whiskers or softly perked ears, no participles like pointing. "
             "The director supplies the actor and posture: do not mention any people, species, gaze, pose or movement "
             "in these two fields. No text, print, screen, contact, instructions or camera directions. Reject unsafe "
             "pet treatment, generic host gestures or an unrelated head turn. Focus on the one spoken action "
             "that is physically visible in the opening moment. Other steps are explained through the overlay. "
             "For a subject inspecting the floor, use look_down and name the exact visible object on the floor; "
             "for attention drawn toward a distant stimulus use turn_away or raise_head with its specific cause. "
+            "Include the observable constraint that makes the action informative: e.g. clean front paws "
+            "flat on the mat below the chin for paw inspection, or a clear right exit beside a box "
+            "for unobstructed retreat. Only use details supported by this line. Do not add another animal. "
             "Sound, smells, emotions and concepts alone are invisible. Name a concrete visible cue from that line "
             "and its location relative to the actor, in the direction of the END pose. A right profile must "
             "face an object on the right. Keep windows closed. On revision, address the rejected link between "
@@ -129,6 +133,8 @@ def ground_action(config, platform, story):
             raise ValueError("ungrounded_action")
         missing = [k for k in ("illustrates_line", "safe", "meaningful_action") if checks[0].get(k) is not True]
         if missing:
+            if "safe" not in missing:
+                brief["rejected_context"] = dict(action=action_id, emotion=extra[0], cause=extra[1])
             raise ValueError("ungrounded_action:" + ",".join(missing))
         for key in ("motion_prompt", "keyframe_prompt"):
             trial[key] += f" Emotional cue: {extra[0]}. Physical context: {extra[1]}."
@@ -154,7 +160,7 @@ def ground_action(config, platform, story):
                                and reason not in ("ungrounded_action", "unsafe_visual_context")):
                     raise
                 brief["revise"] = exc.reason if isinstance(exc, director.StoryboardError) else str(exc)
-                brief["requirements"] = "Supply a visible static object, safe location and matching endpoint."
+                brief["requirements"] = "Correct the causal link using the specific visible constraint in the line, safe location and matching endpoint. Never simply repeat a rejected context."
             else:
                 shot.update(trial)
                 selected.add(trial["motion"]["action"])

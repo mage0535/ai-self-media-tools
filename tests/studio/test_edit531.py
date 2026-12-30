@@ -292,6 +292,9 @@ class ScriptAndCoverTests(TestCase):
             return dict(narration="Find the mismatch", headline="Check the list",
                         board=dict(items=["Read the source", "Compare entries"], example=case))
 
+        compact = scene(dict(kind="grid", rows=[["Booking", "Train A 9:00"], ["AI plan", "Train B 9:30"]], focus=1))
+        longer = scene(dict(kind="diff", rows=[["A", "9:00"], ["B", "9:30"], ["Gap", "30 minutes"]], focus=2))
+        self.assertIs(poster._cover_example("youtube_shorts", [longer, compact]), compact["board"]["example"])
         simple = scene(dict(kind="list", rows=[["Color", "Blue"], ["Material", "Cotton"]], focus=0))
         diff = scene(dict(kind="diff", rows=[["Draft departure", "8:40"], ["Train departure", "8:10"]], focus=1))
         missing = scene(dict(kind="grid", rows=[["Source", "Blue tee, small"], ["List", "Blue tee"],
@@ -324,6 +327,9 @@ class ScriptAndCoverTests(TestCase):
         self.assertTrue(100 < zoom <= 155)
         self.assertLess(abs(cx-50), 2)
         self.assertGreater(cy, 55)
+        tall = Image.new("RGB", (600, 1200), "black")
+        ImageDraw.Draw(tall).rectangle((8, 430, 592, 780), fill="orange")
+        self.assertGreater(poster._hero_placement(tall, (960, 1050))[0], 125)
         draw.rectangle((10, 100, 1013, 930), outline="white", width=19)
         self.assertEqual(poster._hero_placement(image)[0], 100)
 
