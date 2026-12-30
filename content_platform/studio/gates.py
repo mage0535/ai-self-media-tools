@@ -435,6 +435,11 @@ class PlainLanguageGate:
         r"(?:少|多|错|漏|重复)[算计报扣收填跑买交记发付带装]|白跑|白花|白费|(?:早到|迟到|晚到|误车|晚点).{0,5}(?:分钟|小时|天|半个钟头)|会漏|漏没漏|漏了没|白折腾|冤枉路|买错|翻错|(?:顺|成功|通过|看懂|能跑|能用).{0,5}不(?:等于|代表)|不肯靠近|不想靠近|不敢上前|漏查|会卡住|反复舔|不停舔|忘[写带存加关]|"
         r"(?:就|却|总|容易|反而|老是)(?:卡住?|出错|漏|丢|失败|没用|找不到)|"
         r"(?:查|找|搜|算|听|认|看|说|对|分|问|装|用|拿)(?:不到|不出|不清|不上|不了|不准|不对)|"
+        # A blocked operation must name the affected resource or the missing prerequisite.
+        r"(?<!并非)(?<!不是)(?<!并没有)(?<!没有)(?:"
+        r"(?:表格?|文件|附件|账单|清单|数据|文档|CSV|PDF)(?:总是|一直|却|还)?"
+        r"(?:导不进|导不出|打不开|传不上|存不了|载不入|读不出)|"
+        r"(?:没(?:有)?(?:门卡|卡|钥匙|权限)|库房|房间|大门|账号)(?:就|却)?进不去)|"
         r"\b(?:losing|lose|loses|dead battery|slows? .{1,12} down|runs? out|dies|drains?|kills? (?:your |the )?(?:battery|charge)|shuts? down|costly|disappears?|misses|fails?|ignored|mistakes?|"
         r"incomplete|misread|dropped|forgotten|mismatch|missing|too late|can['’]t|won['’]t)\b|"
         r"(?:吓[跑到坏退住着]|受惊|惊吓|害怕|紧张|躲开|挣扎|不敢靠近|错拿|晚了|回头路|过期|超期|超时|来回跑)|"
