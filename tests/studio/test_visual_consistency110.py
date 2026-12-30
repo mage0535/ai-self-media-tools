@@ -134,3 +134,56 @@ def test_only_response_envelope_can_report_sampling(value, expected):
     event = {"type": "response.completed", "response": response}
     assert poster._reported_temperature("data: " + json.dumps(event) + "\n\ndata: [DONE]\n") == expected
     assert poster._reported_temperature(json.dumps({"output_text": response["output_text"]})) is None
+
+
+def test_visual_sync_separates_text_gates_from_visual_dimensions():
+    assert sync.REQUIRED == ("image_observed", "meaning_matches", "specific_visual", "readable", "new_information")
+    assert "hook_valid" not in sync.REQUIRED and "spoken_copy_clean" not in sync.REQUIRED
+
+
+def test_tiebreak_2_of_3_filters_nondeterministic_single_flip_and_keeps_true_defects(tmp_path):
+    pack = _plate(tmp_path, ("Old: floor 1", "New: floor 2"), "The floor changed.", "We started on floor 1.")
+
+    def make_replay(scene1_replies):
+        it = iter(scene1_replies)
+        def _replay(url, *, data, **kwargs):
+            ctx = json.loads(json.loads(data)["input"][0]["content"][0]["text"])
+            return _reply(score=.96) if ctx["is_opening"] else next(it)
+        return _replay
+
+    # Case 1: Nondeterministic route (temperature=1.0), single subjective flip -> 2/3 passes conservatively.
+    seq_noise = [
+        _reply(score=.70, specific_visual=False, diagnostic="evidence", subcause="missing_contrast"),
+        _reply(score=.94),
+        _reply(score=.90),
+    ]
+    with patch.object(poster, "http_fetch", side_effect=make_replay(seq_noise)) as send:
+        res = sync.audit(_config(False), pack)
+    assert send.call_count == 4
+    row = res["rows"][1]
+    assert sync.approved(row)
+    assert row["score"] == .90  # conservative minimum among passing votes
+    assert row["review"]["majority_rule"] == "2_of_3" and len(row["review"]["votes"]) == 3
+
+    # Case 2: True defect fails 2/3 votes -> stays rejected.
+    seq_defect = [
+        _reply(score=.70, specific_visual=False, diagnostic="evidence", subcause="missing_contrast"),
+        _reply(score=.72, specific_visual=False, diagnostic="evidence", subcause="missing_contrast"),
+        _reply(score=.92),
+    ]
+    with patch.object(poster, "http_fetch", side_effect=make_replay(seq_defect)) as send:
+        res = sync.audit(_config(False), pack)
+    assert send.call_count == 4
+    row = res["rows"][1]
+    assert not sync.approved(row)
+    assert row["review"]["majority_rule"] == "2_of_3"
+
+    # Case 3: Clearly low score (<0.65) or unreadable -> immediate 1-vote veto, no tiebreak.
+    seq_hard = [
+        _reply(score=.58, specific_visual=False, diagnostic="evidence", subcause="missing_contrast"),
+    ]
+    with patch.object(poster, "http_fetch", side_effect=make_replay(seq_hard)) as send:
+        res = sync.audit(_config(False), pack)
+    assert send.call_count == 2
+    assert not sync.approved(res["rows"][1])
+    assert "majority_rule" not in res["rows"][1]["review"]

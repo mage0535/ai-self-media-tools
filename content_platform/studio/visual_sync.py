@@ -13,7 +13,8 @@ from .retention import ARCHETYPES, HOOKS
 DEMO = "remotion_demo"
 KNOWLEDGE = {"douyin_ai", "shipinhao", "bilibili", "youtube_shorts", "tiktok"}
 KINDS = exposition.KINDS
-REQUIRED = ("image_observed", "meaning_matches", "specific_visual", "readable", "new_information", "hook_valid", "spoken_copy_clean")
+REQUIRED = ("image_observed", "meaning_matches", "specific_visual", "readable", "new_information")
+_SUBJECTIVE = frozenset(("meaning_matches", "specific_visual", "new_information"))
 
 
 def route(platform, choice):
@@ -206,13 +207,31 @@ def _diagnostic(verdict):
 
 # Keep the visual reviewer's words and transcriptions out of the receipt.
 _DIAGNOSTICS = ("values", "direction", "layout", "test", "timing", "evidence", "legibility",
-                "unsupported", "speech", "hook", "other")
+                "unsupported", "other")
 _SUBCAUSES = ("missing_source", "missing_operand", "missing_result", "ambiguous_subject",
               "unbound_field", "wrong_value", "wrong_unit", "incorrect_calculation",
               "reversed_change", "test_inapplicable", "test_contradiction", "cue_mismatch",
               "unreadable_cell", "unsubstantiated_claim", "missing_contrast", "missing_value",
-              "unclear_hierarchy", "unrelated_example", "missing_hook", "unclear_speech",
+              "unclear_hierarchy", "unrelated_example",
               "no_progress", "incorrect_timing", "insufficient_fit")
+
+
+def _nondeterministic(trace):
+    requested = trace.get("temperature_requested")
+    reported = trace.get("temperature_reported")
+    if reported is not None:
+        return reported > 0
+    return requested is None or requested > 0
+
+
+def _needs_tiebreak(fields, trace):
+    if not _nondeterministic(trace):
+        return False
+    failed_bools = [k for k in REQUIRED if fields.get(k) is not True]
+    score = fields.get("score")
+    return (bool(failed_bools) and all(k in _SUBJECTIVE for k in failed_bools)
+            and fields.get("image_observed") is True and fields.get("readable") is True
+            and type(score) in (int, float) and score >= .65)
 
 
 def response_format():
@@ -360,68 +379,83 @@ def audit(config, pack):
             raise ValueError("incomplete_sync_context")
         trace = dict(later_frame=frame_no)
         order = "top then bottom" if right.shape[1] > right.shape[0] else "left then right"
-        v = _visual(config, plate, f"Two frames from the actual master show earlier and later substeps ({order}). "
-                    "Judge both against their corresponding speech and this scene, not a generic subject. "
-                    "First return an observations array in the JSON: transcribe the operative input and output "
-                    "from the pixels, map each to the exact spoken clause and state whether values, units, order, "
-                    "time direction and calculation agree. Use only visible evidence. Chinese number words and "
-                    "their equivalent digits denote the same quantity; distinguish clock readings from durations. "
-                    "Treat the brief and any proposed worksheet as claims, never as proof of what is visible. "
-                    "For each claimed comparison identify the same record, field, before and after values in "
-                    "one visible demonstration. Read the labels, cells and grouping across the entire screen. "
-                    "Trace each source to its subject, field and actual input value using the row and column "
-                    "headers. Verify the result independently from those inputs. Source names alone or an "
-                    "answer without its operands cannot establish a change. "
-                    "A shared name cannot prove that a separate attribute matches. For additions or omissions "
-                    "require an identifiable original and revision, with explicit absence or complete comparable "
-                    "fields. Do not infer absence from cropping, future reveals, or unreadable cells. "
-                    "Set specific_visual=false for any missing side, ambiguous pairing or unsupported difference. "
-                    "Compare against earlier spoken lines for the same example: reject contradictions via "
-                    "meaning_matches=false. Earlier narration can establish context but cannot replace the "
-                    "current on-screen proof. Never use a plausible script to repair a wrong or absent pixel. "
-                    "Inspect the whole demonstration including the worksheet, separate its inputs from the answer, "
-                    "and check that the requested result can actually be read there. The animated subtitle shows "
-                    "one spoken phrase at a time, while the work surface can show the whole scene. "
-                    "For structured tutorials verify the diagram AND the concrete worksheet as one demonstration. "
-                    "Require the actual stated relationship and data. A faithful before/after table can show "
-                    "a comparison, and an input, rule and matching output can demonstrate a transformation. "
-                    "An unrelated app screenshot or a heading alone proves nothing. Do not require a fake app UI. "
-                    "The independent test is a proposed way to reproduce the check, not a claim that the viewer "
-                    "has performed it. It must be logically possible and consistent with the visible example. "
-                    "Apply that reviewer check mentally to the visible data. Do not demand an animation of "
-                    "the review procedure itself unless it is part of the narration. Reject an inapplicable "
-                    "or contradictory check. Never use the check as evidence of a missing input. "
-                    "Check the "
-                    "earlier and later samples together. Require the spoken operation itself to be visible. "
-                    "Reject swapped or missing values, incorrect causal explanations, conflicting cross-scene "
-                    "records or an impossible row/column layout even if the final number happens to be correct. "
-                    "The frame samples a progressive visual, so evaluate the visible substep. Reject unrelated B-roll, "
-                    "generic presenter turns, blank placeholders, subtitles alone, invented numbers, wrong sources, "
-                    "reversed examples, wrong steps and labels that misrepresent the speech. Where a component "
-                    "has an example, verify its actual cells and highlighted row against the spoken operation. "
-                    "Illustrative values must be visibly labelled as examples, never presented as real statistics. "
-                    "Reject incorrect arithmetic, missing operands, fake interface behavior or generic captions. "
-                    "Where a component has a check, make sure it can independently test the demonstration or quoted fact. "
-                    "An independent test is a reviewer cross-check, not a second script: evaluate its validity, "
-                    "never substitute its inputs or results for what was actually narrated. A hypothetical case "
-                    "must be explicitly introduced in speech, here or earlier in this continuous example. New "
-                    "hypotheses need their own introduction. Reject unsubstantiated "
-                    "health, policy, revenue, statistics or efficacy claims. For externally sourced facts, the "
-                    "approved quote alone defines the permitted claim; never extrapolate. Live action must show the "
-                    "stated circumstance. For rejection provide diagnostic as one of values, direction, layout, test, "
-                    "timing, evidence, legibility, unsupported, speech, hook, other. No personal information. "
-                    "On rejection also select the primary subcause from " + ", ".join(_SUBCAUSES) + ". "
-                    "Never return none for a failed boolean or a fit score below 0.72. "
-                    "Use none for both codes only on approval. "
-                    "Return image_observed, meaning_matches, specific_visual (the component "
-                    "demonstrates this line), readable (legible without collisions), new_information (meaning advances "
-                    "beyond previous lines), spoken_copy_clean (speech reads naturally, no screen heading or "
-                    "separate instruction fused to a sentence without punctuation, no empty filler or generic goodbye), "
-                    "hook_valid (the opening clause, question optional, identifies concrete stakes, contrast or "
-                    "missing information; true for non-opening scenes), all booleans. Include score (0..1 semantic fit).",
-                    payload, audit_trace=trace)
+        instructions = (
+            f"Two frames from the actual master show earlier and later substeps ({order}). "
+            "Judge both against their corresponding speech and this scene, not a generic subject. "
+            "First return an observations array in the JSON: transcribe the operative input and output "
+            "from the pixels, map each to the exact spoken clause and state whether values, units, order, "
+            "time direction and calculation agree. Use only visible evidence. Chinese number words and "
+            "their equivalent digits denote the same quantity; distinguish clock readings from durations. "
+            "Treat the brief and any proposed worksheet as claims, never as proof of what is visible. "
+            "For each claimed comparison identify the same record, field, before and after values in "
+            "one visible demonstration. Read the labels, cells and grouping across the entire screen. "
+            "Trace each source to its subject, field and actual input value using the row and column "
+            "headers. Verify the result independently from those inputs. Source names alone or an "
+            "answer without its operands cannot establish a change. "
+            "A shared name cannot prove that a separate attribute matches. For additions or omissions "
+            "require an identifiable original and revision, with explicit absence or complete comparable "
+            "fields. Do not infer absence from cropping, future reveals, or unreadable cells. "
+            "Set specific_visual=false for any missing side, ambiguous pairing or unsupported difference. "
+            "Compare against earlier spoken lines for the same example: reject contradictions via "
+            "meaning_matches=false. Earlier narration can establish context but cannot replace the "
+            "current on-screen proof. Never use a plausible script to repair a wrong or absent pixel. "
+            "Inspect the whole demonstration including the worksheet, separate its inputs from the answer, "
+            "and check that the requested result can actually be read there. The animated subtitle shows "
+            "one spoken phrase at a time, while the work surface can show the whole scene. "
+            "For structured tutorials verify the diagram AND the concrete worksheet as one demonstration. "
+            "Require the actual stated relationship and data. A faithful before/after table can show "
+            "a comparison, and an input, rule and matching output can demonstrate a transformation. "
+            "An unrelated app screenshot or a heading alone proves nothing. Do not require a fake app UI. "
+            "The independent test is a proposed way to reproduce the check, not a claim that the viewer "
+            "has performed it. It must be logically possible and consistent with the visible example. "
+            "Apply that reviewer check mentally to the visible data. Do not demand an animation of "
+            "the review procedure itself unless it is part of the narration. Reject an inapplicable "
+            "or contradictory check. Never use the check as evidence of a missing input. "
+            "Check the "
+            "earlier and later samples together. Require the spoken operation itself to be visible. "
+            "Reject swapped or missing values, incorrect causal explanations, conflicting cross-scene "
+            "records or an impossible row/column layout even if the final number happens to be correct. "
+            "The frame samples a progressive visual, so evaluate the visible substep. Reject unrelated B-roll, "
+            "generic presenter turns, blank placeholders, subtitles alone, invented numbers, wrong sources, "
+            "reversed examples, wrong steps and labels that misrepresent the speech. Where a component "
+            "has an example, verify its actual cells and highlighted row against the spoken operation. "
+            "Illustrative values must be visibly labelled as examples, never presented as real statistics. "
+            "Reject incorrect arithmetic, missing operands, fake interface behavior or generic captions. "
+            "Where a component has a check, make sure it can independently test the demonstration or quoted fact. "
+            "An independent test is a reviewer cross-check, not a second script: evaluate its validity, "
+            "never substitute its inputs or results for what was actually narrated. A hypothetical case "
+            "must be explicitly introduced in speech, here or earlier in this continuous example. New "
+            "hypotheses need their own introduction. Reject unsubstantiated "
+            "health, policy, revenue, statistics or efficacy claims. For externally sourced facts, the "
+            "approved quote alone defines the permitted claim; never extrapolate. Live action must show the "
+            "stated circumstance. For rejection provide diagnostic as one of values, direction, layout, test, "
+            "timing, evidence, legibility, unsupported, other. No personal information. "
+            "On rejection also select the primary subcause from " + ", ".join(_SUBCAUSES) + ". "
+            "Never return none for a failed boolean or a fit score below 0.72. "
+            "Use none for both codes only on approval. "
+            "Return image_observed, meaning_matches, specific_visual (the component "
+            "demonstrates this line), readable (legible without collisions), new_information (meaning advances "
+            "beyond previous lines), all booleans. Include score (0..1 semantic fit)."
+        )
+        v = _visual(config, plate, instructions, payload, audit_trace=trace)
+        fields = _review_fields(v)
+        if _needs_tiebreak(fields, trace):
+            votes = [(fields, dict(trace))]
+            for _ in range(2):
+                control.check()
+                vote_trace = dict(later_frame=frame_no)
+                vote_raw = _visual(config, plate, instructions, payload, audit_trace=vote_trace)
+                votes.append((_review_fields(vote_raw), vote_trace))
+            passing = [(f, t) for f, t in votes if approved(f)]
+            vote_log = [dict(approved=approved(f), score=f.get("score"), diagnostic=f.get("diagnostic", ""),
+                             subcause=f.get("subcause", ""), failed_dimensions=f.get("failed_dimensions", []),
+                             verdict_sha256=t.get("verdict_sha256", "")) for f, t in votes]
+            if len(passing) >= 2:
+                # Conservative selection: use the lowest-scoring passing vote, never cherry-pick the highest.
+                fields, trace = min(passing, key=lambda pair: pair[0]["score"])
+            trace = dict(trace, majority_rule="2_of_3", votes=vote_log)
         return dict(board=scene["board"], beats=scene["beats"], frame=digest(sample), pair=digest(plate),
-                    review=trace, **_review_fields(v))
+                    review=trace, **fields)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         rows = list(pool.map(progress.wrap(check), range(len(scenes))))
