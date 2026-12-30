@@ -4,6 +4,18 @@
 
 Each workspace reserves the final cover SHA-256 before review. A timeout cannot resubmit the same image. Redraws require a new digest and repeated scores invalidate cached evidence. Input/output checks compare the subject, both values and their order. Correction highlights follow the spoken replacement value.
 
+## Unreleased: v1.2.0 audit handover (2026-12-30, branch `fix/v1.2.0-audit`)
+
+- The adaptive template layer is **experimental, opt-in and not enabled in production**. Default
+  recipes match `v1.1.1`. See the [architecture guide](ADAPTIVE_TEMPLATE_CONTENT_PLAN.en.md) for its limits.
+- `asset_strategy` is part of the core fingerprint. Changing its contents hides earlier rows from
+  the 7-day reuse gate, so plan a migration first. `test_core_fingerprint_is_unchanged_since_v111` pins it.
+- Before merging: check the 6 blocks against captions in real Chromium pixels, especially the CTA
+  bar with two-line captions and the caption strip.
+- Still open: `claim_ledger` does not recognise numbers such as "3 倍" or "1200 人"; an old local hook
+  library beats newer config; the registry cache returns a mutable object; PREP Markdown keeps raw
+  HTML; `tests/test_body_visual_gate.py` contains one host path.
+
 ## Public release 1.1.0 handover and verification
 
 The package and dashboard identify release `1.1.0`. MCP initialization still identifies

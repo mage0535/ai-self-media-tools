@@ -1,12 +1,26 @@
 # Changelog
 
-## Unreleased (post-1.1.1) — Adaptive 11-exemplar packaging, safe zones, and performance hardening
+## Unreleased (post-1.1.1) — Experimental adaptive packaging and audit fixes
 
-- **Adaptive open exemplar routing (`video_effect_modules_v2` & `video_recipe.py`):** Added 11 equal open exemplars (8 short-video + 3 article/card), soft multi-feature routing with 7-day anti-repetition penalties, elastic A/B asset selection (`pure_programmatic`, `hybrid_still_to_video`, `real_broll_first`), commercial CJK font whitelisting, 3-platform UI + official AI badge safe-zone checks (top/right/bottom/AI badge + bounds validation), and speech-clock-preserving micro-SFX planning.
-- **Compiled registry caching:** Added `(path, mtime_ns, size)` caching with a 1-second monotonic fast path, cutting hot-path validation latency by 21×–425× offline.
-- **Remotion modular blocks & Studio wiring (`remotion_studio/index.jsx`, `cinema_render.py`):** Added 6 restraint-first overlay blocks (`ThreeTierPosterFrame`, `BubbleBarrage`, `NumberedPipCompare`, `SplitViewCard`, `LandmarkBadge`, `CommentCtaBar`) via opt-in `AdaptiveBlocksLayer` and optional `adaptive_blocks` pass-through in `cinema_render.render(...)` with zero regression to existing renders.
-- **Programmatic cards, infographics & multi-format derivation (`adaptive_packaging.py`):** Added 3:4 Xiaohongshu HTML/CSS carousels (4 skins, proportional safe-zone validation), distinct whiteboard SVG layouts (`flow`, `matrix`, `cycle`, `before_after`), WeChat PREP long-form Markdown, and single-source `claim_ledger` cross-format bundling.
-- **Versioned hooks & creative feedback (`hooks_library.json`, `hooks_loader.py`, `performance_aggregate.py`):** Version-tracked `Hook-Retain-Reward`, 5 psychological hooks, fortune-cookie endings, and comment starters with automatic runtime merging; added `by_creative_key` aggregation with bounded `[0.90, 1.30]` feedback weights. See [Adaptive Template Architecture](docs/ADAPTIVE_TEMPLATE_CONTENT_PLAN.en.md).
+The adaptive layer is **experimental, opt-in and not connected to production**. Default recipes
+match `1.1.1`. See [Adaptive Template Architecture](docs/ADAPTIVE_TEMPLATE_CONTENT_PLAN.en.md).
+
+### Added (experimental)
+
+- Add 11 open exemplars (8 short-video, 3 article/card) with soft feature routing and
+  least-recently-used rotation. Enable with `adaptive_routing=True`. An explicit `template_family` wins.
+- Add 6 Remotion overlay blocks through the optional `adaptive_blocks` argument of
+  `cinema_render.render(...)`. Accounts without safe-zone geometry are rejected.
+- Add 3:4 carousels, whiteboard SVGs, PREP articles and a bundle derived from one `claim_ledger`.
+  Require a source for every published row, audit each format and reject copy that does not fit.
+- Add versioned hook sections, and `by_creative_key` aggregation with weights in `[0.90, 1.30]`.
+  Weights stay neutral below 5 completion samples. Label 0–100 data with `completion_rate_unit: "percent"`.
+
+### Fixed before release
+
+- Restore the `1.1.1` core recipe fingerprint so the 7-day reuse gate still sees earlier history.
+- Fail safe-zone checks for platforms without recorded geometry.
+- Run the adaptive, hook, aggregation, claim and reuse tests in CI, including a clean clone.
 
 ## 1.1.1 — Exhibit repair guidance and retention-ratio hook weighting
 

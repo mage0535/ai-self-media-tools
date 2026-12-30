@@ -735,58 +735,55 @@ function Panel({s,scenes,cues,account,phase,t,enter,english,presenter,width,heig
 
 // --- Adaptive Restraint-First Modular Blocks (Stage 2) ---
 const COMMERCIAL_FONT_STACK = '"Noto Sans CJK SC","Source Han Sans SC","Smiley Sans","Alibaba PuHuiTi 3.0","ZCOOL QingKe HuangYou",sans-serif';
-const SAFE_ZONES = {
-  douyin: { top: 0.08, right: 0.16, bottom: 0.22, aiBadge: "bottom_left" },
-  xiaohongshu: { top: 0.12, right: 0.14, bottom: 0.33, aiBadge: "top_banner" },
-  shipinhao: { top: 0.10, right: 0.16, bottom: 0.24, aiBadge: "top_right" },
-};
-const eyeLockScale = (t, period = 6.0) => 1.10 + 0.08 * (0.5 - 0.5 * Math.cos((Math.PI * 2 * (Math.max(0, t) % period)) / period));
-const withBreathBuffer = (endTimeSec, fps = 12, frames = 4) => endTimeSec + Math.max(3, Math.min(6, Number(frames) || 4)) / Math.max(1, fps);
-const safeBox = (safe, extra) => ({ position: "absolute", left: "6%", right: `${Math.round((safe.right + 0.02) * 100)}%`, fontFamily: COMMERCIAL_FONT_STACK, ...extra });
+// Overlay props are external input. Anything that is not text renders as nothing instead of aborting the film.
+const plainText = v => typeof v === "string" || typeof v === "number" ? v : null;
+const objectRows = v => (Array.isArray(v) ? v : []).filter(it => it && typeof it === "object");
+// Two-line captions and the live caption strip start at about 65% of the frame height.
+const CTA_BOTTOM = 0.37;
+const safeBox = (safe, extra) => ({ position: "absolute", left: "6%", right: `${Math.round((safe.right_ui_pct + 0.02) * 100)}%`, fontFamily: COMMERCIAL_FONT_STACK, ...extra });
 function ThreeTierPosterFrame({ title, subtitle, accent = "#1D4ED8", safe }) {
-  return <div style={safeBox(safe, { top: `${Math.round((safe.top + 0.02) * 100)}%`, padding: "16px 22px", borderRadius: 14, background: "#0F172AE6", borderLeft: `8px solid ${accent}` })}>
-    <div style={{ fontSize: 40, fontWeight: 800, color: "#FFFFFF", lineHeight: 1.2 }}>{title}</div>
-    {subtitle && <div style={{ fontSize: 24, color: "#CBD5E1", marginTop: 6 }}>{subtitle}</div>}
+  return <div style={safeBox(safe, { top: `${Math.round((safe.top_pct + 0.02) * 100)}%`, padding: "16px 22px", borderRadius: 14, background: "#0F172AE6", borderLeft: `8px solid ${accent}` })}>
+    <div style={{ fontSize: 40, fontWeight: 800, color: "#FFFFFF", lineHeight: 1.2 }}>{plainText(title)}</div>
+    {plainText(subtitle) && <div style={{ fontSize: 24, color: "#CBD5E1", marginTop: 6 }}>{plainText(subtitle)}</div>}
   </div>;
 }
 function BubbleBarrage({ items, t, safe }) {
-  const visible = (Array.isArray(items) ? items : []).filter(it => t >= (it?.at || 0) && t <= (it?.end ?? 999)).slice(0, 2);
+  const visible = objectRows(items).filter(it => plainText(it.text) !== null && t >= (it.at || 0) && t <= (it.end ?? 999)).slice(0, 2);
   return <div style={safeBox(safe, { top: "30%", display: "flex", flexDirection: "column", gap: 12 })}>
-    {visible.map((it, idx) => <div key={idx} style={{ alignSelf: it.kind === "skeptic" ? "flex-start" : "flex-end", maxWidth: "82%", padding: "12px 18px", borderRadius: 18, background: it.kind === "skeptic" ? "#1E293BE8" : "#065F46E8", color: "#FFFFFF", fontSize: 26, fontWeight: 600 }}>{it.text}</div>)}
+    {visible.map((it, idx) => <div key={idx} style={{ alignSelf: it.kind === "skeptic" ? "flex-start" : "flex-end", maxWidth: "82%", padding: "12px 18px", borderRadius: 18, background: it.kind === "skeptic" ? "#1E293BE8" : "#065F46E8", color: "#FFFFFF", fontSize: 26, fontWeight: 600 }}>{plainText(it.text)}</div>)}
   </div>;
 }
 function NumberedPipCompare({ items, t, accent = "#0EA5E9", safe }) {
-  const list = Array.isArray(items) ? items : [];
-  const active = list.find(it => t >= (it?.at || 0) && t < (it?.end ?? 999)) || list[0];
+  const list = objectRows(items);
+  const active = list.find(it => t >= (it.at || 0) && t < (it.end ?? 999)) || list[0];
   if (!active) return null;
   return <div style={safeBox(safe, { top: "46%", padding: "16px 20px", borderRadius: 16, background: "#FFFFFFF2", color: "#0F172A", borderTop: `6px solid ${accent}` })}>
-    <div style={{ fontSize: 22, fontWeight: 800, color: accent }}>{active.badge || "01"} · {active.title}</div>
-    <div style={{ fontSize: 26, fontWeight: 600, marginTop: 6 }}>{active.detail}</div>
+    <div style={{ fontSize: 22, fontWeight: 800, color: accent }}>{plainText(active.badge) || "01"} · {plainText(active.title)}</div>
+    <div style={{ fontSize: 26, fontWeight: 600, marginTop: 6 }}>{plainText(active.detail)}</div>
   </div>;
 }
 function SplitViewCard({ leftTitle, leftText, rightTitle, rightText, safe }) {
   return <div style={safeBox(safe, { top: "44%", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 })}>
     {[["#FEF2F2F2", "#991B1B", "❌", leftTitle, leftText], ["#ECFDF5F2", "#065F46", "✔️", rightTitle, rightText]].map(([bg, fg, icon, h, body], i) =>
-      <div key={i} style={{ padding: 16, borderRadius: 14, background: bg, color: fg }}><div style={{ fontSize: 22, fontWeight: 800 }}>{icon} {h}</div><div style={{ fontSize: 24, marginTop: 6, color: "#1F2937" }}>{body}</div></div>
+      <div key={i} style={{ padding: 16, borderRadius: 14, background: bg, color: fg }}><div style={{ fontSize: 22, fontWeight: 800 }}>{icon} {plainText(h)}</div><div style={{ fontSize: 24, marginTop: 6, color: "#1F2937" }}>{plainText(body)}</div></div>
     )}
   </div>;
 }
-function LandmarkBadge({ label, safe }) {
-  return <div style={{ position: "absolute", left: "6%", top: `${Math.round((safe.top + 0.14) * 100)}%`, padding: "8px 16px", borderRadius: 999, background: "#0F172AD9", color: "#F8FAFC", fontSize: 24, fontWeight: 700, fontFamily: COMMERCIAL_FONT_STACK }}>{label}</div>;
+function LandmarkBadge({ text, safe }) {
+  return <div style={{ position: "absolute", left: "6%", top: `${Math.round((safe.top_pct + 0.14) * 100)}%`, padding: "8px 16px", borderRadius: 999, background: "#0F172AD9", color: "#F8FAFC", fontSize: 24, fontWeight: 700, fontFamily: COMMERCIAL_FONT_STACK }}>{text}</div>;
 }
 function CommentCtaBar({ text, safe }) {
-  return <div style={safeBox(safe, { bottom: `${Math.round((safe.bottom + 0.03) * 100)}%`, padding: "12px 18px", borderRadius: 12, background: "#111827E6", color: "#FDE68A", fontSize: 24, fontWeight: 700, textAlign: "center" })}>{text}</div>;
+  return <div style={safeBox(safe, { bottom: `${Math.round(Math.max(safe.bottom_copy_pct + 0.03, CTA_BOTTOM) * 100)}%`, padding: "12px 18px", borderRadius: 12, background: "#111827E6", color: "#FDE68A", fontSize: 24, fontWeight: 700, textAlign: "center" })}>{text}</div>;
 }
-function AdaptiveBlocksLayer({ blocks, t, account }) {
-  if (!blocks || typeof blocks !== "object") return null;
-  const safe = SAFE_ZONES[account] || SAFE_ZONES.douyin;
+function AdaptiveBlocksLayer({ blocks, t, safe }) {
+  if (!blocks || typeof blocks !== "object" || !safe) return null;
   return <>
-    {blocks.poster && <ThreeTierPosterFrame {...blocks.poster} safe={safe} />}
-    {blocks.landmark && <LandmarkBadge label={blocks.landmark} safe={safe} />}
+    {plainText(blocks.poster?.title) && <ThreeTierPosterFrame {...blocks.poster} safe={safe} />}
+    {plainText(blocks.landmark) && <LandmarkBadge text={blocks.landmark} safe={safe} />}
     {blocks.bubbles && <BubbleBarrage items={blocks.bubbles} t={t} safe={safe} />}
     {blocks.pip && <NumberedPipCompare items={blocks.pip} t={t} safe={safe} />}
     {blocks.split && <SplitViewCard {...blocks.split} safe={safe} />}
-    {blocks.cta && t >= (blocks.cta.at || 0) && <CommentCtaBar text={blocks.cta.text} safe={safe} />}
+    {plainText(blocks.cta?.text) && t >= (blocks.cta.at || 0) && <CommentCtaBar text={blocks.cta.text} safe={safe} />}
   </>;
 }
 
@@ -817,7 +814,7 @@ function Overlay(props) {
               borderRadius:21,background:theme[0],borderLeft:"14px solid "+theme[2]}}>
               <Line text={s.board.items[storyItem]} width={744} size={54}/>
             </div>}
-          {props.adaptive_blocks && <AdaptiveBlocksLayer blocks={props.adaptive_blocks} t={t} account={account}/>}
+          {props.adaptive_blocks && <AdaptiveBlocksLayer blocks={props.adaptive_blocks} t={t} safe={props.safe_zone}/>}
         </>}
     </div>
     {band>0 && !outro && <div style={{position:"absolute",left:0,top:height,width,height:band,overflow:"hidden"}}>

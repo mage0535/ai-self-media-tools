@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import html
+import re
+import unicodedata
 from typing import Any
 
-from .claim_ledger import validate_claims
+from .claim_ledger import has_valid_evidence, validate_claims
 from .video_recipe import build_visual_recipe, plan_micro_sfx, validate_commercial_font, validate_safe_zone
 
 CAROUSEL_SKINS: dict[str, dict[str, str]] = {
@@ -13,6 +15,33 @@ CAROUSEL_SKINS: dict[str, dict[str, str]] = {
     "retro_collage":       {"label": "复古拼贴", "bg": "#FEF3C7", "ink": "#292524", "accent": "#DC2626", "font": "Alibaba PuHuiTi 3.0"},
     "clean_handwritten":   {"label": "清爽手写", "bg": "#F0FDF4", "ink": "#14532D", "accent": "#16A34A", "font": "Noto Sans CJK SC"},
 }
+
+
+def _line_count(text: str, size: int, width: float) -> int:
+    """Upper-bound line count for browser wrapping, using wide glyph widths and one spare glyph per line."""
+    limit = max(size, width - size)
+    lines, used = 1, 0.0
+    for token in re.findall(r"[!-~]+|.", str(text), re.S):
+        if token == "\n":
+            token = " "
+        # Latin capitals and m/w can be nearly as wide as a CJK glyph.
+        size_of = lambda ch: size * (1.0 if unicodedata.east_asian_width(ch) in "WFA" or ch in "mwMW@%" else 0.8 if ch.isupper() else 0.65)
+        extent = sum(map(size_of, token))
+        if used and used + extent > limit:
+            lines, used = lines + 1, 0.0
+        if extent > limit:  # overflow-wrap:anywhere splits long words and URLs
+            lines += int(extent // limit)
+            extent %= limit
+        used += extent
+    return lines
+
+
+def _content_height(h1: str, body: list[str], is_list: bool, width: float) -> float:
+    """Upper-bound rendered height of badge + h1 + body. Keep in step with the CSS below."""
+    badge = 28 * 1.5 + 16 + 24
+    heading = _line_count(h1, 64, width) * 64 * 1.25 + 28
+    inner = width - (40 if is_list else 0)
+    return badge + heading + 72 + sum(_line_count(t, 36, inner) for t in body) * 36 * 1.55
 
 
 def render_xhs_carousel(
@@ -25,7 +54,11 @@ def render_xhs_carousel(
     width: int = 1080,
     height: int = 1440,
 ) -> dict[str, Any]:
-    """Generate 4-6 page 3:4 HTML/CSS Xiaohongshu carousel cards (<=3 colors, free commercial font, truthful safe zones)."""
+    """Generate 4-6 page 3:4 HTML/CSS Xiaohongshu carousel cards (<=3 colors, free commercial font).
+
+    Copy is never truncated. ``safe_zone`` is checked against an upper-bound text height for
+    each page, so copy that would spill into platform UI fails. It is an estimate, not a pixel measurement.
+    """
     if skin not in CAROUSEL_SKINS:
         raise ValueError(f"unknown_carousel_skin:{skin}")
     if width <= 0 or height <= 0:
@@ -43,21 +76,28 @@ def render_xhs_carousel(
         f"padding:{pad_t}px {pad_r}px {pad_b}px {pad_l}px;display:flex;flex-direction:column;justify-content:center;}}"
         f".badge{{display:inline-block;padding:8px 18px;border-radius:999px;background:{theme['accent']};"
         f"color:{theme['bg']};font-size:28px;font-weight:700;width:fit-content;margin-bottom:24px;}}"
-        f"h1{{font-size:64px;line-height:1.25;margin:0 0 28px 0;}}p,li{{font-size:36px;line-height:1.55;}}"
-    )
-    wrap = lambda badge, h1, body: (
-        f"<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'/><style>{css}</style></head>"
-        f"<body><div class='badge'>{html.escape(badge)}</div><h1>{html.escape(h1)}</h1>{body}</body></html>"
+        f"h1{{font-size:64px;line-height:1.25;margin:0 0 28px 0;}}h1,p,li{{overflow-wrap:anywhere;}}p,li{{font-size:36px;line-height:1.55;}}ul{{padding-left:40px;}}p,ul{{margin:36px 0;}}"
     )
     point_slides = list(slides[:3]) or [{"title": "核心要点", "body": cta_text or cover_title}]
     specs = [
-        ("cover", f"01 · {theme['label']}", (cover_title or "核心拆解")[:18], "<p>滑动查看完整拆解清单</p>"),
-        ("pain_toc", "02 · 核心痛点与目录", "先看这几个最容易踩的坑", "<ul>" + "".join(f"<li>{html.escape(p)}</li>" for p in (pain_points[:4] or ["先核对出处再引用"])) + "</ul>"),
-        *[("point", f"0{i} · 要点拆解", str(s.get("title") or f"要点 {i - 2}"), f"<p>{html.escape(str(s.get('body') or ''))}</p>") for i, s in enumerate(point_slides, 3)],
-        ("cta", f"0{len(point_slides) + 3} · 总结与行动", "带走这份核对顺序", f"<p>{html.escape(cta_text or '收藏备用')}</p>"),
+        ("cover", f"01 · {theme['label']}", cover_title or "核心拆解", ["滑动查看完整拆解清单"]),
+        ("pain_toc", "02 · 核心痛点与目录", "先看这几个最容易踩的坑", [str(p) for p in pain_points[:4]] or ["先核对出处再引用"]),
+        *[("point", f"0{i} · 要点拆解", str(s.get("title") or f"要点 {i - 2}"), [str(s.get("body") or "")]) for i, s in enumerate(point_slides, 3)],
+        ("cta", f"0{len(point_slides) + 3} · 总结与行动", "带走这份核对顺序", [cta_text or "收藏备用"]),
     ]
-    pages = [{"page": idx, "role": role, "html": wrap(badge, h1, body)} for idx, (role, badge, h1, body) in enumerate(specs, 1)]
-    content_box = {"name": "card_content", "x": pad_l / width, "y": pad_t / height, "w": (width - pad_l - pad_r) / width, "h": (height - pad_t - pad_b) / height}
+    inner_w, inner_h = width - pad_l - pad_r, height - pad_t - pad_b
+    pages, boxes = [], []
+    for idx, (role, badge, h1, body) in enumerate(specs, 1):
+        is_list = role == "pain_toc"
+        body_html = "<ul>" + "".join(f"<li>{html.escape(t)}</li>" for t in body) + "</ul>" if is_list else f"<p>{html.escape(body[0])}</p>"
+        pages.append({
+            "page": idx, "role": role, "text": "\n".join([h1, *body]),
+            "html": f"<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'/><style>{css}</style></head>"
+                    f"<body><div class='badge'>{html.escape(badge)}</div><h1>{html.escape(h1)}</h1>{body_html}</body></html>",
+        })
+        # The column is vertically centred, so overflow spills equally past the top and bottom.
+        used = _content_height(h1, body, is_list, inner_w)
+        boxes.append({"name": f"page_{idx}", "x": pad_l / width, "y": (pad_t + (inner_h - used) / 2) / height, "w": inner_w / width, "h": used / height})
     palette = [theme["bg"], theme["ink"], theme["accent"]]
     return {
         "exemplar_id": "xhs_carousel_3x4",
@@ -66,7 +106,7 @@ def render_xhs_carousel(
         "palette": palette,
         "color_count": len(set(palette)),
         "font": theme["font"],
-        "safe_zone": validate_safe_zone("xiaohongshu", [content_box]),
+        "safe_zone": validate_safe_zone("xiaohongshu", boxes),
         "page_count": len(pages),
         "pages": pages,
         "text_separated_from_base_media": True,
@@ -144,21 +184,31 @@ def derive_cross_format_bundle(
     claim_audit = validate_claims(f"{title}\n{script_body}", claim_ledger)
     if not claim_audit["passed"]:
         raise ValueError("claim_ledger_failed:" + ",".join(claim_audit["failures"]))
-    verified = [str(r.get("claim") or "").strip() for r in claim_ledger if r.get("verified") is True and r.get("claim")]
-    video_recipe = build_visual_recipe({"platforms": [video_platform]}, script_body=script_body, title=title, prompt=prompt, platform=video_platform, recent_templates=recent_templates, performance_weights=performance_weights)
+    claimed = [r for r in claim_ledger if isinstance(r, dict) and r.get("verified") is True and str(r.get("claim") or "").strip()]
+    # The text audit only sees numeric and first-person claims. Every published row needs its own source.
+    if not all(map(has_valid_evidence, claimed)):
+        raise ValueError("claim_ledger_failed:verified_claim_without_source")
+    verified = [str(r["claim"]).strip() for r in claimed]
+    opening = next((line.strip() for line in script_body.splitlines() if line.strip()), title)
+    video_recipe = build_visual_recipe({"platforms": [video_platform], "adaptive_routing": True}, script_body=script_body, title=title, prompt=prompt, platform=video_platform, recent_templates=recent_templates, performance_weights=performance_weights)
     carousel = render_xhs_carousel(
-        cover_title=title[:12] or "核心拆解",
+        cover_title=title,
         pain_points=verified[:3] or ["核对出处再使用", "分清事实与示例"],
-        slides=[{"title": f"实证 {i + 1}", "body": c} for i, c in enumerate(verified[:3])] or [{"title": "核心动作", "body": script_body[:80]}],
+        slides=[{"title": f"实证 {i + 1}", "body": c} for i, c in enumerate(verified[:3])] or [{"title": "核心动作", "body": opening}],
         cta_text="先把这份核对顺序收藏下来，评论区留言你最常卡住的步骤。",
         skin=carousel_skin,
     )
+    carousel_audit = validate_claims("\n".join(page["text"] for page in carousel["pages"]), claim_ledger)
+    if not carousel_audit["passed"]:
+        raise ValueError("derived_carousel_claim_mismatch:" + ",".join(carousel_audit["failures"]))
+    if not carousel["safe_zone"]["passed"]:
+        raise ValueError("derived_carousel_safe_zone:" + ",".join(sorted({c["overlay"] for c in carousel["safe_zone"]["collisions"]})))
     article = build_wechat_prep_article(
         title=title,
-        hook_story=script_body.splitlines()[0] if script_body.strip() else title,
+        hook_story=opening,
         point=verified[0] if verified else title,
         reasons=verified[:3] or ["保持事实与表达口径一致"],
-        examples=verified[1:3] or [script_body[:120]],
+        examples=verified[1:3] or [opening],
         summary_point="所有形态共享同一份已核实事实账本，确保短视频、图文与长文零口径冲突。",
         private_cta="评论区回复你遇到的具体场景，下一期按高频问题拆解。",
     )

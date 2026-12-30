@@ -15,6 +15,7 @@ from .cinema_script import ACCOUNTS
 from .comfy_client import WAN_FPS, WAN_FRAMES
 from .gates import AIComplianceGate, PlatformComplianceGate, WECHAT_ECOSYSTEM_CTA, WECHAT_ECOSYSTEM_TEXT
 from .recipes import TEMPLATES, resolve_recipe
+from ..video_recipe import platform_safe_zone
 from .runtime import atomic_write_text
 
 FPS = 24
@@ -686,6 +687,12 @@ def render(root, spec, account, scenes, inputs, speech, music, cues, *, recipe=N
     validate_recipe(recipe, spec)
     if account != spec["platform"]:
         raise ValueError("platform_layout_mismatch")
+    # Experimental, opt-in overlays. The registry is the only source of safe-zone geometry.
+    blocks = adaptive_blocks if adaptive_blocks is not None else recipe.get("adaptive_blocks")
+    blocks = blocks if isinstance(blocks, dict) else None
+    safe_zone = platform_safe_zone(account) if blocks else None
+    if blocks and not safe_zone:
+        raise ValueError("adaptive_blocks_unsupported_platform")
     wide = spec["width"] > spec["height"]
     dest = root / ("feature_16x9.mp4" if wide else "short_9x16.mp4")
     frames = math.ceil(scenes[-1]["end_s"] * 12)
@@ -703,9 +710,8 @@ def render(root, spec, account, scenes, inputs, speech, music, cues, *, recipe=N
     data = {"width": spec["width"], "height": spec["height"], "english": english, "frames": frames,
             "brand": ACCOUNTS[account][int(english)], "accent": recipe["accent"], "account": account, "recipe": recipe,
             "scenes": overlay_scenes, "cues": cues}
-    blocks = adaptive_blocks if adaptive_blocks is not None else (recipe.get("adaptive_blocks") if isinstance(recipe, dict) else None)
-    if isinstance(blocks, dict) and blocks:
-        data["adaptive_blocks"] = blocks
+    if blocks:
+        data.update(adaptive_blocks=blocks, safe_zone=safe_zone)
     if all(s.get("board") for s in scenes):
         data["caption_band"] = caption_band(spec["width"], spec["height"])
     outro = _outro(account, scenes, qr_file)

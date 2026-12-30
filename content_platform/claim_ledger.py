@@ -30,6 +30,11 @@ def _valid_evidence(row: dict[str, Any], *, first_person: bool) -> bool:
     return bool(evidence) if first_person else True
 
 
+def has_valid_evidence(row: dict[str, Any]) -> bool:
+    """A verified row that also cites a source, plus an evidence path for first-person claims."""
+    return _valid_evidence(row, first_person=bool(FIRST_PERSON_OPERATION.search(str(row.get("claim") or ""))))
+
+
 def _covered(sentence: str, ledger: list[dict[str, Any]], *, first_person: bool) -> bool:
     normalized = re.sub(r"\s+", "", sentence).casefold()
     for row in ledger:

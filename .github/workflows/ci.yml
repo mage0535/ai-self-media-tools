@@ -38,5 +38,17 @@ jobs:
         run: python -m pytest tests/test_release_bundle.py -q
       - name: Run Studio unit tests
         run: python -m pytest tests/studio -q
+      - name: Install Remotion for the overlay block tests
+        run: npm ci --prefix remotion_studio
+      - name: Run adaptive packaging and recipe reuse tests
+        env:
+          REQUIRE_JSX_TESTS: "1"
+        run: >-
+          python -m pytest -q
+          tests/test_adaptive_template_plan.py
+          tests/test_hooks_loader.py
+          tests/test_performance_aggregate.py
+          tests/test_claim_ledger.py
+          tests/test_d99_quality_and_ghost_dedup.py
       - name: Run zero-cookie Studio demo smoke check
         run: python -m content_platform.cli studio demo --output /tmp/ci-studio-demo --no-video

@@ -8,8 +8,24 @@ from pathlib import Path
 from .performance_manifest import validate_performance_manifest
 
 
+MIN_FEEDBACK_SAMPLES = 5
+
+
 class InvalidPerformanceAggregate(ValueError):
     pass
+
+
+def _completion_ratio(manifest: dict) -> float | None:
+    """Completion as 0..1. Studio stores 0..100, so such manifests must say completion_rate_unit="percent"."""
+    raw = manifest.get("completion_rate")
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not math.isfinite(float(raw)):
+        return None
+    unit = manifest.get("completion_rate_unit", "ratio")
+    if unit not in {"ratio", "percent"}:
+        return None
+    ratio = float(raw) / 100 if unit == "percent" else float(raw)
+    # An unlabelled 5.0 may be 5% or a bad row. Drop it rather than clamp it to the top weight.
+    return ratio if 0 <= ratio <= 1 else None
 
 
 def _percentile(values: list[float], percentile: float) -> float:
@@ -52,18 +68,18 @@ def aggregate_performance_manifests(manifests: list[dict], *, target_seconds: fl
         b = by_creative.setdefault(key, {"template_id": tid or "default", "hook_type": ht or "default", "asset_mode": am or "default", "platform": plat, "n": 0, "el": 0.0, "cs": 0.0, "cn": 0})
         b["n"] += 1
         b["el"] += float(item["elapsed_seconds"])
-        comp = item.get("completion_rate")
-        if isinstance(comp, (int, float)) and not isinstance(comp, bool) and math.isfinite(float(comp)) and comp >= 0:
-            b["cs"] += min(1.0, float(comp))
+        comp = _completion_ratio(item)
+        if comp is not None:
+            b["cs"] += comp
             b["cn"] += 1
     creative_summary = {}
     for key, b in sorted(by_creative.items()):
         avg_comp = round(b["cs"] / b["cn"], 4) if b["cn"] else None
-        # Bounded feedback weight (0.90..1.30): <0.25 mildly demoted, >=0.25 mildly boosted
-        weight = round(max(0.90, min(1.30, 0.90 + avg_comp * 0.40)), 3) if avg_comp is not None else 1.0
+        # Bounded feedback weight (0.90..1.30): <0.25 mildly demoted, >=0.25 mildly boosted. Neutral on thin data.
+        weight = round(0.90 + avg_comp * 0.40, 3) if b["cn"] >= MIN_FEEDBACK_SAMPLES else 1.0
         creative_summary[key] = {
             "template_id": b["template_id"], "hook_type": b["hook_type"], "asset_mode": b["asset_mode"], "platform": b["platform"],
-            "sample_count": b["n"], "avg_elapsed_seconds": round(b["el"] / b["n"], 3), "avg_completion_rate": avg_comp, "feedback_weight": weight,
+            "sample_count": b["n"], "completion_sample_count": b["cn"], "avg_elapsed_seconds": round(b["el"] / b["n"], 3), "avg_completion_rate": avg_comp, "feedback_weight": weight,
         }
     return {
         "version": "performance_aggregate_v1",

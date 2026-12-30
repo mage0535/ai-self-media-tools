@@ -2,22 +2,31 @@
 
 [中文版](ADAPTIVE_TEMPLATE_CONTENT_PLAN.md) · [Docs Index](index.md) · [Changelog](../CHANGELOG.md)
 
-> **Status:** Implemented locally on `main` (post-`v1.1.1`, commit `948a0ff`), offline-verified, pending independent peer review before `v1.2.0` release.
+> **Status: experimental, opt-in, not enabled in production.** Implemented in `948a0ff`, corrected after the pre-`v1.2.0` audit. Verified offline only. No Chromium pixel check has been recorded yet.
+
+### What is and is not connected
+
+- `build_visual_recipe` returns the same recipe as `v1.1.1` unless the caller passes `adaptive_routing=True` or sets it on the plan. An explicit `template_family` always wins.
+- The production planner (`content_platform/video_toolchain.py`) always sets `template_family`, so production videos do not use the router.
+- `video_toolchain_runner.py` does not render the Remotion blocks listed in an adaptive recipe. They appear only when a caller passes `adaptive_blocks` to the Studio `render(...)`.
+- Nothing in production supplies `recent_templates`, `performance_weights` or `adaptive_blocks`, and nothing calls `adaptive_packaging.py`. The production 7-day check is still the recipe reuse gate in `video_toolchain_runner.py`.
+
+Connecting any of these changes real output and needs its own acceptance pass (`v1.3+`).
 
 ## 1. Design Philosophy & Non-Negotiables
 
 This upgrade moves the content pipeline away from rigid template lock-in toward **content-driven, restraint-first programmatic packaging** across short-form video, 3:4 image carousels, and long-form articles:
 
-1. **No Single-Template Lock-In:** Every piece of content is dynamically routed across **11 equal open exemplars** (8 short-video styles + 3 article/card styles) using soft multi-feature scoring on `title + script + prompt + visual_assets`, platform affinity, bounded performance feedback, and a **7-day anti-repetition penalty** (`-3.0`). A high-contrast comparison/CTA format is just one of 11 peers—never a hardcoded default.
+1. **No Single-Template Lock-In:** Every piece of content is dynamically routed across **11 equal open exemplars** (8 short-video styles + 3 article/card styles) using soft multi-feature scoring on `title + script + prompt + visual_assets`, platform affinity, bounded performance feedback, and **least-recently-used rotation**: an unused exemplar always outranks one in the supplied 7-day history (oldest first), and once all were used the oldest is chosen. A high-contrast comparison/CTA format is just one of 11 peers—never a hardcoded default.
 2. **Restraint-First Visual Discipline:**
-   - At most **1 primary visual motion per 3 seconds** (plus 3–6 frame breath buffers and subtle 110%–118% eye-lock zoom).
+   - At most **1 primary visual motion per 3 seconds**.
    - **Strict text/media separation:** Text is never baked into base images or generated video frames; overlays are composited programmatically.
    - **Color cap:** At most **3 colors per card** (background, ink, single accent).
    - **Subtle micro-SFX:** Royalty-free cues at `-16..-12 dB`, spaced `>= 3.0s`, guaranteed to preserve the speech clock (`preserves_speech_clock: true`).
 3. **100% Commercial-Safe CJK Fonts:** Enforced whitelist (`Noto Sans CJK SC`, `Noto Serif CJK SC`, `Smiley Sans`, `Alibaba PuHuiTi 3.0`, `ZCOOL QingKe HuangYou`, plus Source Han fallbacks).
-4. **Platform UI & Official AI Badge Safe Zones:** Dedicated normalized safe-zone geometry for Douyin (top 8%, right 16%, bottom 22%, bottom-left AI badge), Xiaohongshu (top 12% / top AI banner, right 14%, bottom 33%), and WeChat Channels / Shipinhao (top 10%, right 16%, bottom 24%, top-right AI badge).
-5. **Single-Source Multi-Format Derivation:** One verified `claim_ledger` drives consistent short-video recipes, 3:4 Xiaohongshu carousels, and WeChat PREP long-form Markdown articles with zero factual drift.
-6. **Elastic A/B Visual Asset Routing:** Automatically chooses `pure_programmatic` (¥0 GPU default for knowledge/listicle content), `hybrid_still_to_video` (multi-scene visual proofs), or `real_broll_first` (when real verified clips/assignments are supplied).
+4. **Platform UI & Official AI Badge Safe Zones:** Dedicated normalized safe-zone geometry for Douyin (top 8%, right 16%, bottom 22%, bottom-left AI badge), Xiaohongshu (top 12% / top AI banner, right 14%, bottom 33%), and WeChat Channels / Shipinhao (top 10%, right 16%, bottom 24%, top-right AI badge). Other platforms have no recorded geometry and fail the check. These figures have not been verified against the platforms' current UI.
+5. **Single-Source Multi-Format Derivation:** One verified `claim_ledger` drives consistent short-video recipes, 3:4 Xiaohongshu carousels, and WeChat PREP long-form Markdown articles. Every published row needs a source, and both the carousel and the article are audited again after rendering.
+6. **Elastic A/B Visual Asset Routing:** When routing is enabled, suggests `pure_programmatic` (¥0 GPU default for knowledge/listicle content), `hybrid_still_to_video` (multi-scene visual proofs), or `real_broll_first` (when real verified clips/assignments are supplied).
 
 ---
 
@@ -25,29 +34,22 @@ This upgrade moves the content pipeline away from rigid template lock-in toward 
 
 | Area | File | What Was Added / Changed |
 | --- | --- | --- |
-| Registry & Policy | `config/video_effect_modules.json` | Upgraded to `video_effect_modules_v2` (preserving all 6 legacy `template_families` and 15 modules); added `restraint_policy`, `commercial_fonts`, `platform_safe_zones`, 13 modular capabilities, and 11 equal `adaptive_exemplars`. |
+| Registry & Policy | `config/video_effect_modules.json` | Upgraded to `video_effect_modules_v2` (preserving all 6 legacy `template_families` and 15 modules); added `restraint_policy`, `commercial_fonts`, `platform_safe_zones`, 12 modular capabilities, and 11 equal `adaptive_exemplars`. |
 | Hook Framework | `config/hooks_library.json`, `content_platform/hooks_loader.py` | Added version-tracked `Hook-Retain-Reward` meta-framework (25-char sentence cap), 5 psychological hooks, fortune-cookie endings, and comment starters; `_merge_adaptive_hook_sections` auto-merges these into older runtime `data/hooks_library.json` files. |
-| Adaptive Router & Gates | `content_platform/video_recipe.py` | Added `select_adaptive_exemplar`, `validate_safe_zone`, `validate_commercial_font`, `plan_micro_sfx`, and compiled registry caching (`_get_compiled_registry`); wired into `build_visual_recipe` while preserving legacy signatures, explicit `template_family` overrides, and `requires_visual_asset_resolution`. |
-| Remotion Blocks | `remotion_studio/index.jsx` | Added `COMMERCIAL_FONT_STACK`, `SAFE_ZONES`, `eyeLockScale`, `withBreathBuffer`, and 6 modular blocks (`ThreeTierPosterFrame`, `BubbleBarrage`, `NumberedPipCompare`, `SplitViewCard`, `LandmarkBadge`, `CommentCtaBar`) mounted via `AdaptiveBlocksLayer` only when `props.adaptive_blocks` is supplied (zero impact on existing Studio renders). |
-| Studio Render Wiring | `content_platform/studio/cinema_render.py` | Added optional keyword-only `adaptive_blocks=None` to `render(...)` (also falls back to `recipe["adaptive_blocks"]`) to forward blocks cleanly into Remotion `props.json`. |
-| Article / Card Packaging | `content_platform/adaptive_packaging.py` | Implemented `render_xhs_carousel` (4 skins, 4–6 pages, 3:4 proportional safe-zone validation), `render_whiteboard_infographic` (distinct SVG layouts for `flow`, `matrix`, `cycle`, and `before_after`), `build_wechat_prep_article` (PREP Markdown), and `derive_cross_format_bundle` (`claim_ledger`-enforced multi-format derivation). |
-| Feedback Aggregation | `content_platform/performance_aggregate.py` | Added `by_creative_key` aggregating `(template_id, hook_type, asset_mode, platform)` with bounded `feedback_weight` (`0.90..1.30`) ready to feed back into `video_recipe.py`. |
-| Offline Test Suite | `tests/test_adaptive_template_plan.py` | Covers 5 diverse topic routes, 7-day anti-collision, 3-platform safe zones, commercial fonts, micro-SFX, 4 carousel skins, whiteboard layouts, `claim_ledger` enforcement, hooks merge, Studio render wiring, and edge-case regressions. |
+| Adaptive Router & Gates | `content_platform/video_recipe.py` | Added `select_adaptive_exemplar`, `validate_safe_zone`, `validate_commercial_font`, `plan_micro_sfx`, and registry caching keyed on file mtime and size; available through `build_visual_recipe(adaptive_routing=True)`. |
+| Remotion Blocks | `remotion_studio/index.jsx` | Added `COMMERCIAL_FONT_STACK` and 6 modular blocks (`ThreeTierPosterFrame`, `BubbleBarrage`, `NumberedPipCompare`, `SplitViewCard`, `LandmarkBadge`, `CommentCtaBar`) mounted via `AdaptiveBlocksLayer` only when `props.adaptive_blocks` is supplied (zero impact on existing Studio renders). Safe-zone geometry arrives in `props.safe_zone`. |
+| Studio Render Wiring | `content_platform/studio/cinema_render.py` | Added optional keyword-only `adaptive_blocks=None` to `render(...)` (also falls back to `recipe["adaptive_blocks"]`) to forward blocks and the registry's safe zone into Remotion `props.json`. Accounts without geometry are rejected. |
+| Article / Card Packaging | `content_platform/adaptive_packaging.py` | Implemented `render_xhs_carousel` (4 skins, 4–6 pages, upper-bound text height checked against the safe zone on every page), `render_whiteboard_infographic` (distinct SVG layouts for `flow`, `matrix`, `cycle`, and `before_after`), `build_wechat_prep_article` (PREP Markdown), and `derive_cross_format_bundle` (`claim_ledger`-enforced multi-format derivation). |
+| Feedback Aggregation | `content_platform/performance_aggregate.py` | Added `by_creative_key` aggregating `(template_id, hook_type, asset_mode, platform)` with bounded `feedback_weight` (`0.90..1.30`), neutral below 5 completion samples. `completion_rate` is 0–1 unless `completion_rate_unit` is `percent`. |
+| Offline Test Suite | `tests/test_adaptive_template_plan.py` | Covers routing, rotation, `v1.1.1` fingerprint compatibility, safe zones, carousel overflow, escaping, claim auditing, hooks merge and Studio wiring. Renders the real `Overlay` component to markup when Node and the Remotion packages are installed. Runs in CI. |
 
 ---
 
-## 3. Verified Performance Hardening
+## 3. Registry Caching
 
-Eliminated per-call disk I/O and JSON reparsing via an `(path, mtime_ns, size)` compiled index cache plus a 1-second monotonic fast path for the default registry (`N=200` before, `N=5000` warm after):
+The compiled registry is cached by `(path, mtime_ns, size)`, so a config change is visible on the next call. An earlier 1-second fast path saved only 1–3 µs per call and could serve stale config, so it was removed.
 
-| Hot Path | Before | After | Speedup |
-| --- | ---: | ---: | ---: |
-| `validate_commercial_font` | 97.90 µs | 0.23 µs | **425.7×** |
-| `validate_safe_zone` | 82.40 µs | 1.12 µs | **73.6×** |
-| `render_xhs_carousel` | 193.90 µs | 8.93 µs | **21.7×** |
-| `select_adaptive_exemplar` | 107.40 µs | 18.54 µs | **5.8×** |
-
-*Note:* End-to-end wall-clock runtime in production is dominated by TTS, Chromium/Remotion rendering, and FFmpeg encoding—not Python microseconds. Real pipeline speedups come from zero-GPU programmatic routing and segment audio caching.
+These calls take microseconds. Production time goes to TTS, Chromium/Remotion rendering and FFmpeg encoding, so this caching does not shorten a run noticeably.
 
 ---
 
@@ -60,7 +62,11 @@ Eliminated per-call disk I/O and JSON reparsing via an `(path, mtime_ns, size)` 
 5. **Hardcoded XHS safe-zone box:** `render_xhs_carousel` now derives CSS padding and the validated safe-zone box proportionally from `width`/`height` rather than hardcoding a static box.
 6. **Empty-slides page-count violation:** `render_xhs_carousel` guarantees at least 4 pages even when `slides=[]`.
 7. **Identical whiteboard SVG layouts:** `flow`, `matrix`, `cycle`, and `before_after` now render distinct SVG structures with escaped font names.
-8. **Remotion runtime resilience:** Fixed `withBreathBuffer` clamping against the 1-arg `clamp` helper and added `Array.isArray` / non-negative `t` guards across adaptive blocks.
+8. **7-day reuse gate blinded:** `948a0ff` changed `asset_strategy`, which is part of the core fingerprint. Rows written by `v1.1.1` stopped matching, and title keywords could change the fingerprint. The `v1.1.1` fingerprint is restored and pinned by a test. Rows written by a local build of `948a0ff` itself will not match.
+9. **Vacuous safe-zone passes:** Unlisted platforms passed every check, and the carousel validated only its own padding. Both now fail closed.
+10. **Claim-ledger gaps:** Verified rows without a source reached cards, the carousel was not audited, and character limits could cut a number off its unit. Copy is no longer truncated.
+11. **Percent completion rates:** Studio's 0–100 values were clamped to the maximum weight. Percent data must now be labelled, and out-of-range values are dropped.
+12. **Remotion blocks:** Null rows and non-text values no longer throw, and the CTA bar sits above captions.
 
 ---
 
@@ -91,5 +97,7 @@ pytest -q \
 # Full Studio offline regression suite (840+ tests)
 pytest -q tests/studio/
 ```
+
+The JSX tests are skipped unless Node and the Remotion packages are present. Run `npm ci --prefix remotion_studio` first, or point `STUDIO_REMOTION_DIR` at an existing install. Set `REQUIRE_JSX_TESTS=1` to fail instead of skip.
 
 *Baseline note:* Three pre-existing tests in `tests/test_video_toolchain.py` (`media_bridge` tests expecting an external delivery manifest and a legacy `strategy_router` literal assertion) predate this work and were intentionally left untouched.

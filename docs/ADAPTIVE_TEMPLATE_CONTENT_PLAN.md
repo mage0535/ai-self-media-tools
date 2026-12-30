@@ -5,6 +5,14 @@
 > **制定日期**：2026-12-30  
 > **性质**：架构与实施指导方案（请本会话先核对当前最新代码与测试基线，再分步实施与离线验证；未经负责人单独授权不执行生产部署或付费外发）。
 
+> **当前状态：实验性，需显式开启，生产未启用。** 下文是设计目标，不代表已接入生产。
+>
+> - 除非调用方传入 `adaptive_routing=True`（或写入 plan），`build_visual_recipe` 的输出与 `v1.1.1` 相同；显式 `template_family` 始终优先。
+> - 生产规划器总会设置 `template_family`，因此生产视频不使用该路由；`video_toolchain_runner.py` 也不渲染配方中的 Remotion 积木。
+> - 生产中没有 `recent_templates`、`performance_weights`、`adaptive_blocks` 的数据来源，`adaptive_packaging.py` 也没有调用方。生产 7 天去重仍由 `video_toolchain_runner.py` 的配方复用门禁负责。
+> - 眼位锁定微推与呼吸帧尚未实现。安全区数值未与平台当前界面核对，尚无 Chromium 像素验收记录。
+> - 实现细节、审计修复与离线验证命令见[英文版](ADAPTIVE_TEMPLATE_CONTENT_PLAN.en.md)。
+
 ---
 
 ## 一、核心设计原则（必须严格遵守）

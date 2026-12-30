@@ -7,9 +7,7 @@
     "text_separated_from_base_media": true,
     "micro_sfx_db_range": [-16, -12],
     "micro_sfx_min_interval_sec": 3.0,
-    "micro_sfx_preserves_speech_clock": true,
-    "eye_lock_zoom_range": [1.10, 1.18],
-    "breath_buffer_frames": [3, 6]
+    "micro_sfx_preserves_speech_clock": true
   },
   "commercial_fonts": [
     {"id": "noto_sans_cjk_sc", "family": "Noto Sans CJK SC", "license": "SIL OFL 1.1 (Free Commercial)", "fallback": "Source Han Sans SC"},
@@ -60,7 +58,6 @@
     "split_view_card": {"kind": "remotion_block", "implementation": "remotion_studio/index.jsx::SplitViewCard"},
     "landmark_badge": {"kind": "remotion_block", "implementation": "remotion_studio/index.jsx::LandmarkBadge"},
     "comment_cta_bar": {"kind": "remotion_block", "implementation": "remotion_studio/index.jsx::CommentCtaBar"},
-    "eye_lock_zoom": {"kind": "motion", "implementation": "remotion_studio/index.jsx::eyeLockScale"},
     "platform_safe_zone": {"kind": "quality_gate", "implementation": "content_platform/video_recipe.py::validate_safe_zone"},
     "commercial_font_whitelist": {"kind": "quality_gate", "implementation": "content_platform/video_recipe.py::validate_commercial_font"},
     "micro_sfx_cue": {"kind": "audio", "implementation": "content_platform/video_recipe.py::plan_micro_sfx"},
@@ -96,7 +93,7 @@
       "platforms": ["douyin", "shipinhao", "xiaohongshu", "kuaishou", "bilibili"],
       "preferred_asset_mode": "pure_programmatic",
       "feature_weights": {"narrative": 1.4, "contrast": 0.6, "checklist": 0.7, "qa": 0.7, "cta": 0.7, "multi_scene": 0.4},
-      "default_modules": ["three_tier_poster_frame", "eye_lock_zoom", "lower_third_subtitles", "licensed_bgm_mix", "platform_safe_zone", "commercial_font_whitelist", "post_render_anti_template_gate"]
+      "default_modules": ["three_tier_poster_frame", "lower_third_subtitles", "licensed_bgm_mix", "platform_safe_zone", "commercial_font_whitelist", "post_render_anti_template_gate"]
     },
     "generation_contrast_barrage_cta": {
       "modality": "short_video",
@@ -114,7 +111,7 @@
       "platforms": ["shipinhao", "douyin", "kuaishou"],
       "preferred_asset_mode": "pure_programmatic",
       "feature_weights": {"narrative": 1.6, "checklist": 1.7, "contrast": 1.0, "cta": 0.9, "qa": 0.6, "multi_scene": 0.5},
-      "default_modules": ["three_tier_poster_frame", "landmark_badge", "eye_lock_zoom", "lower_third_subtitles", "licensed_bgm_mix", "platform_safe_zone", "commercial_font_whitelist", "post_render_anti_template_gate"]
+      "default_modules": ["three_tier_poster_frame", "landmark_badge", "lower_third_subtitles", "licensed_bgm_mix", "platform_safe_zone", "commercial_font_whitelist", "post_render_anti_template_gate"]
     },
     "pitfall_red_black_split": {
       "modality": "short_video",
@@ -141,7 +138,7 @@
       "platforms": ["douyin", "xiaohongshu", "shipinhao", "bilibili"],
       "preferred_asset_mode": "pure_programmatic",
       "feature_weights": {"qa": 2.6, "contrast": 1.1, "checklist": 1.2, "cta": 1.0, "narrative": 0.7, "multi_scene": 0.4},
-      "default_modules": ["three_tier_poster_frame", "comment_bubble_group", "eye_lock_zoom", "comment_cta_bar", "lower_third_subtitles", "platform_safe_zone", "commercial_font_whitelist", "post_render_anti_template_gate"]
+      "default_modules": ["three_tier_poster_frame", "comment_bubble_group", "comment_cta_bar", "lower_third_subtitles", "platform_safe_zone", "commercial_font_whitelist", "post_render_anti_template_gate"]
     },
     "dialogue_value_anchor": {
       "modality": "short_video",
@@ -159,7 +156,7 @@
       "platforms": ["bilibili", "shipinhao", "douyin"],
       "preferred_asset_mode": "pure_programmatic",
       "feature_weights": {"narrative": 2.4, "multi_scene": 1.1, "contrast": 0.9, "checklist": 1.0, "qa": 0.5, "cta": 0.7},
-      "default_modules": ["three_tier_poster_frame", "eye_lock_zoom", "landmark_badge", "lower_third_subtitles", "licensed_bgm_mix", "platform_safe_zone", "commercial_font_whitelist", "post_render_anti_template_gate"]
+      "default_modules": ["three_tier_poster_frame", "landmark_badge", "lower_third_subtitles", "licensed_bgm_mix", "platform_safe_zone", "commercial_font_whitelist", "post_render_anti_template_gate"]
     },
     "xhs_carousel_3x4": {
       "modality": "article_card",
