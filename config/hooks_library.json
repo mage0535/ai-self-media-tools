@@ -26,6 +26,35 @@
   "sections": {
     "title": "标题钩子",
     "opening": "开场钩子",
-    "ending": "结尾钩子"
-  }
+    "ending": "结尾钩子",
+    "psychological_hooks": "5类心理钩子（Hook-Retain-Reward）",
+    "fortune_cookie_endings": "幸运饼干自然收尾",
+    "comment_starters": "评论区首条置顶引导话术"
+  },
+  "meta_framework": {
+    "name": "Hook-Retain-Reward",
+    "beats": [
+      {"phase": "hook", "window_sec": [0, 3], "goal": "0-0.5s 叠加首句+标题+轻动态，零废话建立留存缺口"},
+      {"phase": "retain", "window_sec": [3, 35], "goal": "单句 20-25 字，按 3 秒一主效节拍递进交付信息"},
+      {"phase": "reward", "window_sec": [35, 50], "goal": "幸运饼干式金句收束 + 自然低压力互动转化"}
+    ],
+    "max_sentence_chars": 25
+  },
+  "psychological_hooks": [
+    {"id": "P1", "category": "counter_intuitive", "name": "反常识反转", "template": "大家都以为越贵越稳，其实第一步选错就会全盘返工。", "platforms": "全平台"},
+    {"id": "P2", "category": "curiosity_gap", "name": "悬念缺口", "template": "同样一句话喂给工具，为什么别人的结果能直接交付？差在这一个细节。", "platforms": "全平台"},
+    {"id": "P3", "category": "concrete_result", "name": "具象结果/数字", "template": "把原来 40 分钟的核对压到 3 步，直接看前后对比。", "platforms": "抖音/快手/B站/小红书"},
+    {"id": "P4", "category": "insider_truth", "name": "行业内幕", "template": "做这行久了才敢说实话：外行看效果，内行只盯这 3 条底线。", "platforms": "视频号/抖音/知乎"},
+    {"id": "P5", "category": "identity_callout", "name": "精准身份直呼", "template": "每天要交周报、做方案的打工人，这条先别划走。", "platforms": "小红书/抖音/视频号"}
+  ],
+  "fortune_cookie_endings": [
+    {"id": "F1", "name": "顺手带走", "template": "工具会一直更新，但会核对细节的人永远不吃亏。", "platforms": "全平台"},
+    {"id": "F2", "name": "克制共鸣", "template": "少一点花哨堆砌，多一步提前核验，效率自然就出来了。", "platforms": "全平台"},
+    {"id": "F3", "name": "自然转化", "template": "先把这套核对顺序存下来，下次开工直接照着走就行。", "platforms": "小红书/抖音/视频号"}
+  ],
+  "comment_starters": [
+    {"id": "C1", "name": "痛点投票", "template": "你平时卡得最久的是哪一步？评论区扣 1（找素材）/ 2（改脚本）/ 3（排版核验），我按最多人选的出下期拆解。", "platforms": "小红书/抖音"},
+    {"id": "C2", "name": "清单领取", "template": "文里用到的核对清单和提示词结构我都整理成纯文本了，想看具体哪一类场景留言告诉我。", "platforms": "小红书/视频号"},
+    {"id": "C3", "name": "真实反例征集", "template": "你踩过最离谱的一次返工坑是什么？留在评论区帮大家避个雷。", "platforms": "抖音/B站/知乎"}
+  ]
 }

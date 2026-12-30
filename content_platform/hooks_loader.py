@@ -82,6 +82,36 @@ def pick_hooks(platform: str, count: int = 3) -> list[dict]:
 _CACHE = None
 
 
+_ADAPTIVE_HOOK_KEYS = (
+    "meta_framework",
+    "psychological_hooks",
+    "fortune_cookie_endings",
+    "comment_starters",
+)
+
+
+def _merge_adaptive_hook_sections(lib: dict) -> dict:
+    """Ensure versioned adaptive hook sections from config/hooks_library.json are always available."""
+    if not isinstance(lib, dict) or not CONFIG_LIB_JSON.is_file():
+        return lib
+    if all(lib.get(k) for k in _ADAPTIVE_HOOK_KEYS):
+        return lib
+    try:
+        cfg = json.loads(CONFIG_LIB_JSON.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return lib
+    if isinstance(cfg, dict):
+        for key in _ADAPTIVE_HOOK_KEYS:
+            if not lib.get(key) and cfg.get(key):
+                lib[key] = cfg[key]
+        if isinstance(cfg.get("sections"), dict):
+            sections = dict(lib.get("sections") or {})
+            for sk, sv in cfg["sections"].items():
+                sections.setdefault(sk, sv)
+            lib["sections"] = sections
+    return lib
+
+
 def load_hooks() -> dict:
     global _CACHE
     if _CACHE is not None:
@@ -90,6 +120,7 @@ def load_hooks() -> dict:
         try:
             _CACHE = json.loads(LIB_JSON.read_text(encoding="utf-8"))
             if len(_CACHE.get("title", [])) >= 10 and len(_CACHE.get("opening", [])) >= 5:
+                _CACHE = _merge_adaptive_hook_sections(_CACHE)
                 return _CACHE
         except Exception:
             pass
@@ -112,6 +143,7 @@ def load_hooks() -> dict:
                 _CACHE = fallback
         except (OSError, json.JSONDecodeError):
             pass
+    _CACHE = _merge_adaptive_hook_sections(_CACHE)
     if _CACHE and any(_CACHE.get(key) for key in ("title", "opening", "ending")):
         LIB_JSON.parent.mkdir(parents=True, exist_ok=True)
         LIB_JSON.write_text(json.dumps(_CACHE, ensure_ascii=False, indent=1), encoding="utf-8")

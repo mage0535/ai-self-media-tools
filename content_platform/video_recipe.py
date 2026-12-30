@@ -4,12 +4,80 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import os
+import re
+import time
 from pathlib import Path
 from typing import Any
 
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_REGISTRY = ROOT / "config" / "video_effect_modules.json"
+_REGISTRY_CACHE: dict[tuple[str, int, int], dict[str, Any]] = {}
+_DEFAULT_FAST_CACHE: tuple[float, dict[str, Any]] | None = None
+_PLATFORM_ALIASES = {"douyin_ai": "douyin", "douyin_pet": "douyin", "xhs": "xiaohongshu"}
+
+
+def _normalize_platform(platform: str) -> str:
+    key = str(platform or "").strip().casefold()
+    return _PLATFORM_ALIASES.get(key, key)
+
+
+def _compile_registry_index(registry: dict[str, Any]) -> dict[str, Any]:
+    fonts_raw = registry.get("commercial_fonts") or []
+    allowed_fonts = frozenset(
+        str(val).casefold()
+        for item in fonts_raw if isinstance(item, dict)
+        for val in (item.get("family"), item.get("fallback")) if val
+    )
+    default_font = fonts_raw[0]["family"] if (fonts_raw and isinstance(fonts_raw[0], dict) and fonts_raw[0].get("family")) else "Noto Sans CJK SC"
+    forbidden_by_plat: dict[str, tuple[tuple[float, float, float, float, str], ...]] = {}
+    for plat, spec in (registry.get("platform_safe_zones") or {}).items():
+        if not isinstance(spec, dict):
+            continue
+        boxes: list[tuple[float, float, float, float, str]] = []
+        top_pct = float(spec.get("top_pct") or 0.0)
+        if top_pct > 0:
+            boxes.append((0.0, 0.0, 1.0, top_pct, "top_safe_zone"))
+        right_pct = float(spec.get("right_ui_pct") or 0.0)
+        if right_pct > 0:
+            boxes.append((1.0 - right_pct, 0.0, right_pct, 1.0, "right_ui_buttons"))
+        bottom_pct = float(spec.get("bottom_copy_pct") or 0.0)
+        if bottom_pct > 0:
+            boxes.append((0.0, 1.0 - bottom_pct, 1.0, bottom_pct, "bottom_copy_zone"))
+        ai_box = spec.get("ai_badge_box")
+        if isinstance(ai_box, dict):
+            boxes.append((float(ai_box["x"]), float(ai_box["y"]), float(ai_box["w"]), float(ai_box["h"]), str(ai_box.get("label") or "ai_badge")))
+        forbidden_by_plat[str(plat).casefold()] = tuple(boxes)
+    return {"registry": registry, "allowed_fonts": allowed_fonts, "default_font": default_font, "forbidden_by_plat": forbidden_by_plat}
+
+
+def _get_compiled_registry(registry: dict[str, Any] | None = None, path: str | Path | None = None) -> dict[str, Any]:
+    global _DEFAULT_FAST_CACHE
+    if registry is not None:
+        return _compile_registry_index(registry)
+    if path is None and _DEFAULT_FAST_CACHE is not None and (time.monotonic() - _DEFAULT_FAST_CACHE[0]) < 1.0:
+        return _DEFAULT_FAST_CACHE[1]
+    source = DEFAULT_REGISTRY if path is None else Path(path)
+    try:
+        st = os.stat(source)
+    except OSError:
+        return _compile_registry_index({"version": "video_effect_modules_v1", "modules": {}, "template_families": {}})
+    cache_key = (str(source), st.st_mtime_ns, st.st_size)
+    compiled = _REGISTRY_CACHE.get(cache_key)
+    if compiled is None:
+        compiled = _compile_registry_index(json.loads(source.read_text(encoding="utf-8-sig")))
+        if len(_REGISTRY_CACHE) >= 8:
+            _REGISTRY_CACHE.clear()
+        _REGISTRY_CACHE[cache_key] = compiled
+    if path is None:
+        _DEFAULT_FAST_CACHE = (time.monotonic(), compiled)
+    return compiled
+
+
+def load_effect_module_registry(path: str | Path | None = None) -> dict[str, Any]:
+    return _get_compiled_registry(path=path)["registry"]
 
 
 DEFAULT_REQUIRED_KEYS = {
@@ -24,54 +92,84 @@ DEFAULT_REQUIRED_KEYS = {
 }
 
 
-def load_effect_module_registry(path: str | Path | None = None) -> dict[str, Any]:
-    source = Path(path or DEFAULT_REGISTRY)
-    if not source.is_file():
-        return {"version": "video_effect_modules_v1", "modules": {}, "template_families": {}}
-    return json.loads(source.read_text(encoding="utf-8-sig"))
-
-
 def build_visual_recipe(
     plan: dict[str, Any] | None,
     *,
     script_body: str = "",
     title: str = "",
+    prompt: str = "",
+    platform: str = "",
     cinema_scenes: list[dict[str, Any]] | None = None,
     shotcraft_plan: dict[str, Any] | None = None,
     visual_assets: dict[str, Any] | None = None,
+    recent_templates: list[str] | None = None,
+    performance_weights: dict[str, float] | None = None,
     registry: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Build a conservative recipe from the existing plan and verified modules."""
+    """Build a conservative, adaptive visual recipe from plan, copy, assets, and verified modules."""
     plan = plan or {}
+    registry = registry or load_effect_module_registry()
     explicit = plan.get("visual_recipe")
     if isinstance(explicit, dict) and explicit:
         recipe = dict(explicit)
     else:
-        registry = registry or load_effect_module_registry()
         selected_pipeline = str(plan.get("selected_pipeline") or "knowledge_card_video")
-        template_family = str(plan.get("template_family") or "knowledge_card_motion_case")
+        effective_platform = platform or (str((plan.get("platforms") or [""])[0]) if plan.get("platforms") else "")
+        adaptive = select_adaptive_exemplar(
+            title=title or str(plan.get("title") or plan.get("topic") or ""),
+            script_body=script_body,
+            prompt=prompt or str(plan.get("prompt") or ""),
+            platform=effective_platform,
+            visual_assets=visual_assets or {},
+            recent_templates=recent_templates or list(plan.get("recent_templates") or []),
+            performance_weights=performance_weights or dict(plan.get("performance_weights") or {}),
+            modality=str(plan.get("modality") or "short_video"),
+            registry=registry,
+        )
+        template_family = str(plan.get("template_family") or adaptive["template_family"] or "knowledge_card_motion_case")
         effect_stack = [str(item) for item in (plan.get("effect_stack") or []) if str(item).strip()]
         if not effect_stack:
-            effect_stack = _default_modules(selected_pipeline, template_family, registry)
+            effect_stack = (
+                adaptive["modules"]
+                if not plan.get("template_family") and adaptive.get("modules")
+                else _default_modules(selected_pipeline, template_family, registry)
+            )
         scene_count = max(3, min(8, len(cinema_scenes or []) or len(_beats(script_body)) or 3))
         has_visual_assets = bool((visual_assets or {}).get("assignments"))
+        asset_mode = adaptive["asset_mode"]
+        primary_asset = (
+            "verified_visual_assets" if has_visual_assets
+            else ("pure_programmatic_remotion_or_html" if asset_mode == "pure_programmatic" else "hybrid_still_to_video_free_chain")
+        )
         recipe = {
             "version": "visual_recipe_v1",
             "auto_generated": True,
             "selected_pipeline": selected_pipeline,
             "content_form": str(plan.get("content_form") or selected_pipeline),
             "template_family": template_family,
-            "modules": effect_stack[:8],
+            "adaptive_exemplar": adaptive["exemplar_id"],
+            "adaptive_scores": adaptive["feature_scores"],
+            "asset_mode": asset_mode,
+            "modules": effect_stack[:9],
             "style_variants": _style_variants(cinema_scenes or [], plan, title, script_body),
+            "restraint_guard": dict(registry.get("restraint_policy") or {
+                "max_primary_motion_per_3s": 1,
+                "max_colors_per_card": 3,
+                "text_separated_from_base_media": True,
+                "micro_sfx_preserves_speech_clock": True,
+            }),
+            "commercial_font": adaptive["commercial_font"],
             "asset_strategy": {
-                "primary": "verified_visual_assets" if has_visual_assets else "generated_or_stock_visual_assets",
-                "fallback": "html_css_knowledge_card_fallback",
-                "forbidden": ["random_unmatched_background", "single_static_background_loop"],
+                "mode": asset_mode,
+                "primary": primary_asset,
+                "fallback": "pure_programmatic_html_css_card_fallback",
+                "forbidden": ["random_unmatched_background", "single_static_background_loop", "text_baked_in_base_media"],
             },
-            "selection_reason": _selection_reason(selected_pipeline, template_family, title),
+            "selection_reason": adaptive["selection_reason"],
             "differentiation_reason": _differentiation_reason(selected_pipeline, template_family, plan, title),
             "scene_asset_match": _scene_asset_match(scene_count, visual_assets or {}),
             "requires_visual_asset_resolution": not has_visual_assets,
+            "requires_external_media": (not has_visual_assets) and asset_mode != "pure_programmatic",
             "avoid": [
                 "same_template_as_last_7_days",
                 "same_recipe_fingerprint",
@@ -304,3 +402,147 @@ def _differentiation_reason(selected_pipeline: str, template_family: str, plan: 
 
 def _beats(text: str) -> list[str]:
     return [part.strip() for part in str(text or "").replace("\r", "\n").split("\n") if part.strip()]
+
+
+_FEATURE_PATTERNS = {
+    "contrast": re.compile(r"对比|前后|反差|代际|红黑榜|对错|升级|旧版|新版|旧方案|3\.0|before|after|vs\.?|区别|淘汰|替代", re.I),
+    "checklist": re.compile(r"步骤|清单|避坑|标准|第[一二三四五1-5]步?|教程|拆解|流程|干货|攻略|方法|指南|架构|原理|要点", re.I),
+    "qa": re.compile(r"粉丝|私信|问答|提问|有同学问|很多人问|质疑|真假|真的吗|是不是|Q&A|\?|？|评论区问", re.I),
+    "cta": re.compile(r"评论区|留言|扣\s*[1-9]|领取|私信|免费|低门槛|福利|引流|置顶|收藏|关注|带走", re.I),
+    "narrative": re.compile(r"故事|经历|老板|实诚说|复盘|创业|内心|感受|情绪|那年|那天|真话|金句|观点|思考|朋友", re.I),
+    "multi_scene": re.compile(r"多场景|镜头|分屏|画中画|实拍|户外|对比画面|切换|前后效果|展示|演示|视觉|盲测|场景", re.I),
+}
+
+
+def _extract_content_features(title: str, script_body: str, prompt: str = "") -> dict[str, float]:
+    """Soft semantic feature extraction (0.0..1.0) without rigid single-keyword lock-in."""
+    combined = f"{title}\n{script_body}\n{prompt}"
+    scores: dict[str, float] = {}
+    for key, pattern in _FEATURE_PATTERNS.items():
+        hits = len(pattern.findall(combined))
+        # Smooth saturating curve: 0 -> 0.0, 1 -> 0.45, 2 -> 0.72, 3+ -> 0.88..1.0
+        scores[key] = round(1.0 - (0.55 ** hits), 3) if hits else 0.0
+    # Structural bonus for multi-line numbered beats
+    if len(_beats(script_body)) >= 4:
+        scores["checklist"] = round(min(1.0, scores["checklist"] + 0.15), 3)
+    return scores
+
+
+def _safe_perf_multiplier(perf: dict[str, Any], eid: str) -> float:
+    raw = perf.get(eid)
+    if raw is None:
+        # Also accept performance_aggregate by_creative_key entries keyed by "eid|..."
+        for k, v in perf.items():
+            if isinstance(k, str) and k.startswith(f"{eid}|"):
+                raw = v.get("feedback_weight") if isinstance(v, dict) else v
+                break
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not math.isfinite(float(raw)):
+        return 1.0
+    return max(0.85, min(1.35, float(raw)))
+
+
+def select_adaptive_exemplar(
+    *,
+    title: str = "",
+    script_body: str = "",
+    prompt: str = "",
+    platform: str = "",
+    visual_assets: dict[str, Any] | None = None,
+    recent_templates: list[str] | None = None,
+    performance_weights: dict[str, float] | None = None,
+    modality: str = "short_video",
+    registry: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Adaptively route topic + copy + script + prompt + assets across open exemplars."""
+    compiled = _get_compiled_registry(registry=registry)
+    exemplars = compiled["registry"].get("adaptive_exemplars") or {}
+    features = _extract_content_features(title, script_body, prompt)
+    recent_set = {str(item).strip().casefold() for item in (recent_templates or []) if item is not None and str(item).strip()}
+    perf = performance_weights or {}
+    norm_platform = _normalize_platform(platform)
+
+    candidates = [(eid, spec) for eid, spec in exemplars.items() if not modality or spec.get("modality") == modality] or list(exemplars.items())
+    scored: list[tuple[float, str, dict[str, Any]]] = []
+    for eid, spec in candidates:
+        dot = sum(features.get(k, 0.0) * float(w) for k, w in (spec.get("feature_weights") or {}).items())
+        plat_bonus = 0.25 if norm_platform and norm_platform in (spec.get("platforms") or ()) else 0.0
+        perf_mult = _safe_perf_multiplier(perf, eid)
+        repeat_penalty = -3.0 if (eid.casefold() in recent_set or str(spec.get("template_family") or "").casefold() in recent_set) else 0.0
+        scored.append((round((dot + plat_bonus) * perf_mult + repeat_penalty, 4), eid, spec))
+
+    scored.sort(key=lambda row: (-row[0], row[1]))
+    best_score, best_id, best_spec = scored[0] if scored else (0.0, "clean_talking_head", {})
+
+    has_real_assets = bool((visual_assets or {}).get("assignments") or (visual_assets or {}).get("clips"))
+    asset_mode = (
+        "real_broll_first" if has_real_assets
+        else ("hybrid_still_to_video" if features.get("multi_scene", 0.0) >= 0.65 and best_spec.get("preferred_asset_mode") == "hybrid_still_to_video" else "pure_programmatic")
+    )
+    top_feats = [k for k, v in sorted(features.items(), key=lambda kv: -kv[1]) if v > 0][:3]
+    return {
+        "exemplar_id": best_id,
+        "label": best_spec.get("label", best_id),
+        "modality": best_spec.get("modality", modality),
+        "template_family": best_spec.get("template_family", "knowledge_card_motion_case"),
+        "modules": list(best_spec.get("default_modules") or ()),
+        "asset_mode": asset_mode,
+        "feature_scores": features,
+        "commercial_font": compiled["default_font"],
+        "selection_reason": f"adaptive_exemplar={best_id} (score={best_score}, asset_mode={asset_mode}, signals={','.join(top_feats) or 'general'}, avoided={len(recent_set)})",
+        "candidates": [{"id": eid, "score": sc} for sc, eid, _ in scored[:4]],
+    }
+
+
+def validate_safe_zone(
+    platform: str,
+    overlay_boxes: list[dict[str, Any]],
+    registry: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Verify normalized (0..1) overlay boxes stay in-bounds and avoid top/right/bottom UI + official AI badges."""
+    key = _normalize_platform(platform)
+    forbidden = _get_compiled_registry(registry=registry)["forbidden_by_plat"].get(key)
+    if not forbidden:
+        return {"passed": True, "platform": key, "collisions": []}
+
+    collisions: list[dict[str, str]] = []
+    for box in overlay_boxes:
+        name = str(box.get("name") or "overlay")
+        try:
+            x, y, w, h = (float(box[k]) for k in ("x", "y", "w", "h"))
+        except (KeyError, TypeError, ValueError):
+            collisions.append({"overlay": name, "zone": "invalid_box"})
+            continue
+        if not all(math.isfinite(v) for v in (x, y, w, h)) or w <= 0 or h <= 0 or x < 0 or y < 0 or x + w > 1.0 + 1e-6 or y + h > 1.0 + 1e-6:
+            collisions.append({"overlay": name, "zone": "out_of_bounds"})
+            continue
+        for zx, zy, zw, zh, zlabel in forbidden:
+            if not (x + w <= zx or zx + zw <= x or y + h <= zy or zy + zh <= y):
+                collisions.append({"overlay": name, "zone": zlabel})
+    return {"passed": not collisions, "platform": key, "collisions": collisions}
+
+
+def validate_commercial_font(font_family: str, registry: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Verify font family is in the 100% free-commercial CJK font whitelist."""
+    allowed = _get_compiled_registry(registry=registry)["allowed_fonts"]
+    return {"passed": str(font_family or "").strip().casefold() in allowed, "font_family": font_family, "allowed_count": len(allowed)}
+
+
+def plan_micro_sfx(
+    beat_times_sec: list[float],
+    *,
+    min_interval_sec: float = 3.0,
+    db_level: float = -14.0,
+) -> list[dict[str, Any]]:
+    """Schedule restrained royalty-free micro-SFX (<=1 per 3-4s, -16..-12 dB) without altering speech clock."""
+    raw_db = float(db_level) if isinstance(db_level, (int, float)) and not isinstance(db_level, bool) and math.isfinite(float(db_level)) else -14.0
+    raw_iv = float(min_interval_sec) if isinstance(min_interval_sec, (int, float)) and not isinstance(min_interval_sec, bool) and math.isfinite(float(min_interval_sec)) else 3.0
+    clamped_db = round(max(-16.0, min(-12.0, raw_db)), 1)
+    interval = max(3.0, raw_iv)
+    valid_times = sorted(float(x) for x in beat_times_sec if isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(float(x)) and float(x) >= 0.0)
+    events: list[dict[str, Any]] = []
+    last = -interval
+    for raw_t in valid_times:
+        if raw_t - last >= interval - 1e-6:
+            events.append({"at_sec": round(raw_t, 3), "sfx": ("soft_whoosh", "light_thud")[len(events) & 1], "gain_db": clamped_db, "preserves_speech_clock": True})
+            last = raw_t
+    return events

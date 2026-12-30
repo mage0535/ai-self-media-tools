@@ -41,6 +41,30 @@ def aggregate_performance_manifests(manifests: list[dict], *, target_seconds: fl
         except Exception as exc:
             excluded.append({"platform_run_id": manifest.get("platform_run_id", ""), "reason": str(exc)})
     durations = [float(item["elapsed_seconds"]) for item in eligible]
+    by_creative: dict[str, dict] = {}
+    for item in eligible:
+        tid = str(item.get("template_id") or item.get("adaptive_exemplar") or "")
+        ht, am = str(item.get("hook_type") or ""), str(item.get("asset_mode") or "")
+        if not (tid or ht or am):
+            continue
+        plat = str(item.get("platform") or "unknown")
+        key = f"{tid or 'default'}|{ht or 'default'}|{am or 'default'}|{plat}"
+        b = by_creative.setdefault(key, {"template_id": tid or "default", "hook_type": ht or "default", "asset_mode": am or "default", "platform": plat, "n": 0, "el": 0.0, "cs": 0.0, "cn": 0})
+        b["n"] += 1
+        b["el"] += float(item["elapsed_seconds"])
+        comp = item.get("completion_rate")
+        if isinstance(comp, (int, float)) and not isinstance(comp, bool) and math.isfinite(float(comp)) and comp >= 0:
+            b["cs"] += min(1.0, float(comp))
+            b["cn"] += 1
+    creative_summary = {}
+    for key, b in sorted(by_creative.items()):
+        avg_comp = round(b["cs"] / b["cn"], 4) if b["cn"] else None
+        # Bounded feedback weight (0.90..1.30): <0.25 mildly demoted, >=0.25 mildly boosted
+        weight = round(max(0.90, min(1.30, 0.90 + avg_comp * 0.40)), 3) if avg_comp is not None else 1.0
+        creative_summary[key] = {
+            "template_id": b["template_id"], "hook_type": b["hook_type"], "asset_mode": b["asset_mode"], "platform": b["platform"],
+            "sample_count": b["n"], "avg_elapsed_seconds": round(b["el"] / b["n"], 3), "avg_completion_rate": avg_comp, "feedback_weight": weight,
+        }
     return {
         "version": "performance_aggregate_v1",
         "sample_count": len(eligible),
@@ -50,6 +74,7 @@ def aggregate_performance_manifests(manifests: list[dict], *, target_seconds: fl
         "p50_seconds": _percentile(durations, 0.50) if durations else None,
         "p80_seconds": _percentile(durations, 0.80) if durations else None,
         "target_seconds": float(target_seconds),
+        "by_creative_key": creative_summary,
         "slo": {
             "passed": bool(durations) and all(value <= target_seconds for value in durations),
             "quality_preserved": bool(durations),

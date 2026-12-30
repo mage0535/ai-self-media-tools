@@ -1,6 +1,43 @@
 {
-  "version": "video_effect_modules_v1",
-  "notes": "Registry only lists existing, verified ai-self-media-tools/Hermes video capabilities. It is used by visual_recipe validation and does not replace quality_gate_rules or duplication_policy.",
+  "version": "video_effect_modules_v2",
+  "notes": "Registry lists verified ai-self-media-tools capabilities plus adaptive open exemplars (8 short-video + 3 article/card). Used by visual_recipe validation and does not replace quality_gate_rules or duplication_policy.",
+  "restraint_policy": {
+    "max_primary_motion_per_3s": 1,
+    "max_colors_per_card": 3,
+    "text_separated_from_base_media": true,
+    "micro_sfx_db_range": [-16, -12],
+    "micro_sfx_min_interval_sec": 3.0,
+    "micro_sfx_preserves_speech_clock": true,
+    "eye_lock_zoom_range": [1.10, 1.18],
+    "breath_buffer_frames": [3, 6]
+  },
+  "commercial_fonts": [
+    {"id": "noto_sans_cjk_sc", "family": "Noto Sans CJK SC", "license": "SIL OFL 1.1 (Free Commercial)", "fallback": "Source Han Sans SC"},
+    {"id": "noto_serif_cjk_sc", "family": "Noto Serif CJK SC", "license": "SIL OFL 1.1 (Free Commercial)", "fallback": "Source Han Serif SC"},
+    {"id": "smiley_sans", "family": "Smiley Sans", "license": "SIL OFL 1.1 (Free Commercial)", "fallback": "Noto Sans CJK SC"},
+    {"id": "alibaba_puhuiti", "family": "Alibaba PuHuiTi 3.0", "license": "Alibaba Free Commercial License", "fallback": "Noto Sans CJK SC"},
+    {"id": "zcool_qingke_huangyou", "family": "ZCOOL QingKe HuangYou", "license": "Free Commercial License", "fallback": "Noto Sans CJK SC"}
+  ],
+  "platform_safe_zones": {
+    "douyin": {
+      "right_ui_pct": 0.16,
+      "bottom_copy_pct": 0.22,
+      "top_pct": 0.08,
+      "ai_badge_box": {"x": 0.0, "y": 0.78, "w": 0.36, "h": 0.10, "label": "bottom_left_official_ai_badge"}
+    },
+    "xiaohongshu": {
+      "right_ui_pct": 0.14,
+      "bottom_copy_pct": 0.33,
+      "top_pct": 0.12,
+      "ai_badge_box": {"x": 0.0, "y": 0.0, "w": 1.0, "h": 0.10, "label": "top_official_ai_banner"}
+    },
+    "shipinhao": {
+      "right_ui_pct": 0.16,
+      "bottom_copy_pct": 0.24,
+      "top_pct": 0.10,
+      "ai_badge_box": {"x": 0.64, "y": 0.0, "w": 0.36, "h": 0.10, "label": "top_right_official_ai_badge"}
+    }
+  },
   "modules": {
     "template_theme": {"kind": "template", "implementation": "scripts/video_toolchain_runner.py::THEME_BY_TEMPLATE"},
     "cinema_color_css": {"kind": "visual", "implementation": "scripts/cinema_composition.py::color_narrative"},
@@ -16,7 +53,20 @@
     "visual_asset_assignments": {"kind": "asset", "implementation": "VIDEO_VISUAL_ASSETS_PATH assignments"},
     "screencast_template": {"kind": "screencast", "implementation": "Hermes skill content/screencast-studio"},
     "knowledge_card_designer": {"kind": "card", "implementation": "Hermes skill content/knowledge-card-designer"},
-    "image_provider_free_chain": {"kind": "image_provider", "implementation": "scripts/image_gen.py --provider auto"}
+    "image_provider_free_chain": {"kind": "image_provider", "implementation": "scripts/image_gen.py --provider auto"},
+    "three_tier_poster_frame": {"kind": "remotion_block", "implementation": "remotion_studio/index.jsx::ThreeTierPosterFrame"},
+    "comment_bubble_group": {"kind": "remotion_block", "implementation": "remotion_studio/index.jsx::BubbleBarrage"},
+    "numbered_pip_compare": {"kind": "remotion_block", "implementation": "remotion_studio/index.jsx::NumberedPipCompare"},
+    "split_view_card": {"kind": "remotion_block", "implementation": "remotion_studio/index.jsx::SplitViewCard"},
+    "landmark_badge": {"kind": "remotion_block", "implementation": "remotion_studio/index.jsx::LandmarkBadge"},
+    "comment_cta_bar": {"kind": "remotion_block", "implementation": "remotion_studio/index.jsx::CommentCtaBar"},
+    "eye_lock_zoom": {"kind": "motion", "implementation": "remotion_studio/index.jsx::eyeLockScale"},
+    "platform_safe_zone": {"kind": "quality_gate", "implementation": "content_platform/video_recipe.py::validate_safe_zone"},
+    "commercial_font_whitelist": {"kind": "quality_gate", "implementation": "content_platform/video_recipe.py::validate_commercial_font"},
+    "micro_sfx_cue": {"kind": "audio", "implementation": "content_platform/video_recipe.py::plan_micro_sfx"},
+    "carousel_html_cards": {"kind": "article_card", "implementation": "content_platform/adaptive_packaging.py::render_xhs_carousel"},
+    "whiteboard_infographic": {"kind": "article_card", "implementation": "content_platform/adaptive_packaging.py::render_whiteboard_infographic"},
+    "prep_longform_layout": {"kind": "article_longform", "implementation": "content_platform/adaptive_packaging.py::build_wechat_prep_article"}
   },
   "template_families": {
     "pet_repost_real_behavior": {
@@ -36,6 +86,108 @@
     },
     "knowledge_card_motion_case": {
       "default_modules": ["template_theme", "knowledge_card_designer", "cinema_color_css", "shotcraft_motion_css", "motion_card_layouts", "lower_third_subtitles", "licensed_bgm_mix", "post_render_anti_template_gate"]
+    }
+  },
+  "adaptive_exemplars": {
+    "clean_talking_head": {
+      "modality": "short_video",
+      "label": "简洁真诚口播（通用保底）",
+      "template_family": "knowledge_card_motion_case",
+      "platforms": ["douyin", "shipinhao", "xiaohongshu", "kuaishou", "bilibili"],
+      "preferred_asset_mode": "pure_programmatic",
+      "feature_weights": {"narrative": 1.4, "contrast": 0.6, "checklist": 0.7, "qa": 0.7, "cta": 0.7, "multi_scene": 0.4},
+      "default_modules": ["three_tier_poster_frame", "eye_lock_zoom", "lower_third_subtitles", "licensed_bgm_mix", "platform_safe_zone", "commercial_font_whitelist", "post_render_anti_template_gate"]
+    },
+    "generation_contrast_barrage_cta": {
+      "modality": "short_video",
+      "label": "代际对比 + 弹幕自证 + 互动引流",
+      "template_family": "social_note_motion_cards",
+      "platforms": ["xiaohongshu", "douyin", "shipinhao"],
+      "preferred_asset_mode": "hybrid_still_to_video",
+      "feature_weights": {"contrast": 2.2, "cta": 2.0, "multi_scene": 1.5, "qa": 0.8, "checklist": 0.6, "narrative": 0.5},
+      "default_modules": ["three_tier_poster_frame", "comment_bubble_group", "numbered_pip_compare", "comment_cta_bar", "micro_sfx_cue", "lower_third_subtitles", "platform_safe_zone", "commercial_font_whitelist", "post_render_anti_template_gate"]
+    },
+    "founder_insider_standards": {
+      "modality": "short_video",
+      "label": "老板实诚说 / 行业内幕",
+      "template_family": "wechat_ecosystem_microcase",
+      "platforms": ["shipinhao", "douyin", "kuaishou"],
+      "preferred_asset_mode": "pure_programmatic",
+      "feature_weights": {"narrative": 1.6, "checklist": 1.7, "contrast": 1.0, "cta": 0.9, "qa": 0.6, "multi_scene": 0.5},
+      "default_modules": ["three_tier_poster_frame", "landmark_badge", "eye_lock_zoom", "lower_third_subtitles", "licensed_bgm_mix", "platform_safe_zone", "commercial_font_whitelist", "post_render_anti_template_gate"]
+    },
+    "pitfall_red_black_split": {
+      "modality": "short_video",
+      "label": "避坑红黑榜 / 对错对照",
+      "template_family": "chaptered_tutorial",
+      "platforms": ["douyin", "xiaohongshu", "bilibili", "kuaishou"],
+      "preferred_asset_mode": "pure_programmatic",
+      "feature_weights": {"contrast": 2.0, "checklist": 2.2, "cta": 0.8, "qa": 0.6, "narrative": 0.5, "multi_scene": 0.6},
+      "default_modules": ["three_tier_poster_frame", "split_view_card", "micro_sfx_cue", "lower_third_subtitles", "licensed_bgm_mix", "platform_safe_zone", "commercial_font_whitelist", "post_render_anti_template_gate"]
+    },
+    "before_after_field_review": {
+      "modality": "short_video",
+      "label": "实测复盘 / Before-After 反差",
+      "template_family": "chaptered_explainer",
+      "platforms": ["bilibili", "douyin", "youtube_shorts", "tiktok"],
+      "preferred_asset_mode": "hybrid_still_to_video",
+      "feature_weights": {"contrast": 1.8, "multi_scene": 1.8, "checklist": 1.4, "narrative": 0.9, "qa": 0.5, "cta": 0.6},
+      "default_modules": ["three_tier_poster_frame", "numbered_pip_compare", "split_view_card", "micro_sfx_cue", "lower_third_subtitles", "platform_safe_zone", "commercial_font_whitelist", "post_render_anti_template_gate"]
+    },
+    "fan_qa_debunk": {
+      "modality": "short_video",
+      "label": "粉丝问答体",
+      "template_family": "knowledge_card_motion_case",
+      "platforms": ["douyin", "xiaohongshu", "shipinhao", "bilibili"],
+      "preferred_asset_mode": "pure_programmatic",
+      "feature_weights": {"qa": 2.6, "contrast": 1.1, "checklist": 1.2, "cta": 1.0, "narrative": 0.7, "multi_scene": 0.4},
+      "default_modules": ["three_tier_poster_frame", "comment_bubble_group", "eye_lock_zoom", "comment_cta_bar", "lower_third_subtitles", "platform_safe_zone", "commercial_font_whitelist", "post_render_anti_template_gate"]
+    },
+    "dialogue_value_anchor": {
+      "modality": "short_video",
+      "label": "轻情景对话 / 价值锚点算账体",
+      "template_family": "social_note_motion_cards",
+      "platforms": ["douyin", "kuaishou", "shipinhao"],
+      "preferred_asset_mode": "pure_programmatic",
+      "feature_weights": {"qa": 1.6, "contrast": 1.7, "cta": 1.5, "narrative": 1.3, "checklist": 0.7, "multi_scene": 0.8},
+      "default_modules": ["three_tier_poster_frame", "comment_bubble_group", "split_view_card", "micro_sfx_cue", "lower_third_subtitles", "platform_safe_zone", "commercial_font_whitelist", "post_render_anti_template_gate"]
+    },
+    "case_study_quote_ip": {
+      "modality": "short_video",
+      "label": "真实案例拆解 / 观点金句 IP",
+      "template_family": "chaptered_explainer",
+      "platforms": ["bilibili", "shipinhao", "douyin"],
+      "preferred_asset_mode": "pure_programmatic",
+      "feature_weights": {"narrative": 2.4, "multi_scene": 1.1, "contrast": 0.9, "checklist": 1.0, "qa": 0.5, "cta": 0.7},
+      "default_modules": ["three_tier_poster_frame", "eye_lock_zoom", "landmark_badge", "lower_third_subtitles", "licensed_bgm_mix", "platform_safe_zone", "commercial_font_whitelist", "post_render_anti_template_gate"]
+    },
+    "xhs_carousel_3x4": {
+      "modality": "article_card",
+      "label": "小红书 3:4 HTML/CSS 轮播卡片",
+      "template_family": "social_note_motion_cards",
+      "platforms": ["xiaohongshu"],
+      "preferred_asset_mode": "pure_programmatic",
+      "skins": ["magazine_whitespace", "color_block_impact", "retro_collage", "clean_handwritten"],
+      "feature_weights": {"checklist": 1.8, "contrast": 1.4, "cta": 1.4, "qa": 1.0, "narrative": 1.0, "multi_scene": 0.6},
+      "default_modules": ["carousel_html_cards", "platform_safe_zone", "commercial_font_whitelist", "post_render_anti_template_gate"]
+    },
+    "whiteboard_infographic_card": {
+      "modality": "article_card",
+      "label": "手绘白板 / 信息图拆解",
+      "template_family": "knowledge_card_motion_case",
+      "platforms": ["xiaohongshu", "zhihu", "juejin", "wechat"],
+      "preferred_asset_mode": "pure_programmatic",
+      "feature_weights": {"checklist": 2.3, "contrast": 1.6, "multi_scene": 1.2, "narrative": 0.8, "qa": 0.7, "cta": 0.6},
+      "default_modules": ["whiteboard_infographic", "commercial_font_whitelist", "post_render_anti_template_gate"]
+    },
+    "wechat_prep_longform": {
+      "modality": "article_longform",
+      "label": "公众号 PREP 深度信任长文",
+      "template_family": "wechat_ecosystem_microcase",
+      "platforms": ["wechat", "zhihu", "juejin"],
+      "preferred_asset_mode": "pure_programmatic",
+      "feature_weights": {"narrative": 2.2, "checklist": 1.7, "contrast": 1.3, "cta": 1.2, "qa": 0.8, "multi_scene": 0.5},
+      "default_modules": ["prep_longform_layout", "whiteboard_infographic", "commercial_font_whitelist", "post_render_anti_template_gate"]
     }
   }
 }

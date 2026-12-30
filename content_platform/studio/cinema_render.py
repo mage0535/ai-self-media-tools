@@ -681,7 +681,7 @@ def caption_band(width, height):
     return 312 if width > height else 372
 
 
-def render(root, spec, account, scenes, inputs, speech, music, cues, *, recipe=None, qr_file=None, presenter_config=None):
+def render(root, spec, account, scenes, inputs, speech, music, cues, *, recipe=None, qr_file=None, presenter_config=None, adaptive_blocks=None):
     recipe = resolve_recipe(None, account) if recipe is None else recipe
     validate_recipe(recipe, spec)
     if account != spec["platform"]:
@@ -703,6 +703,9 @@ def render(root, spec, account, scenes, inputs, speech, music, cues, *, recipe=N
     data = {"width": spec["width"], "height": spec["height"], "english": english, "frames": frames,
             "brand": ACCOUNTS[account][int(english)], "accent": recipe["accent"], "account": account, "recipe": recipe,
             "scenes": overlay_scenes, "cues": cues}
+    blocks = adaptive_blocks if adaptive_blocks is not None else (recipe.get("adaptive_blocks") if isinstance(recipe, dict) else None)
+    if isinstance(blocks, dict) and blocks:
+        data["adaptive_blocks"] = blocks
     if all(s.get("board") for s in scenes):
         data["caption_band"] = caption_band(spec["width"], spec["height"])
     outro = _outro(account, scenes, qr_file)
