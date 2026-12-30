@@ -24,7 +24,8 @@ class PolicyTests(TestCase):
                      "A name vanished.", "Cold slows phones."):
             with self.subTest(lead=lead):
                 self.assertTrue(PlainLanguageGate.has_hook(lead))
-        for empty in ("纸箱在前面", "遮挡了一张图", "挡了路由器", "橘猫转头", "现在来看看今天的内容", "This is a simple example.", "你知道吗？"):
+        for empty in ("纸箱在前面", "遮挡了一张图", "挡了路由器", "挡路由器", "漏一笔画",
+                      "纸箱没有挡前路", "报表并非漏一笔", "橘猫转头", "现在来看看今天的内容", "This is a simple example.", "你知道吗？"):
             self.assertFalse(PlainLanguageGate.has_hook(empty))
 
     def setUp(self):
