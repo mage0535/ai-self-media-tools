@@ -175,6 +175,7 @@ class Semantic531(TestCase):
 
     def test_missing_source_rejected_for_population_policy_and_health_including_labels(self):
         for platform, phrases in (
+            ("tiktok", ("Avoid a false diagnosis",)),
             ("douyin_ai", ("全市有3万人在用这款工具", "每月能领2000元", "每小时领一千块钱",
                            "这项产品每年退费上万块", "成功率提高30%")),
             ("douyin_pet", ("猫咪经常咳嗽说明缺钙", "经常舔脚说明有真菌", "得了猫瘟就不用就医",

@@ -689,7 +689,7 @@ _REPAIR_NOTES = {
     "remove_print_or_display": "Describe posture and light only. Documents belong to the vector layer.",
     "use_eye_level_pose": "Remove camera directions. Use a relaxed pose in soft daylight.",
     "mark_hypothetical_in_speech": "Use demo for reproducible operations. For an invented example start it explicitly with 比如 or For example in the same spoken line.",
-    "unsupported_fact": "Remove unsupported numbers, health, safety, benefits or policy claims. Show only verifiable steps.",
+    "unsupported_fact": "Remove unsupported numbers, health, safety, benefits or policy claims. Avoid medical vocabulary like diagnosis, even as a troubleshooting metaphor. Show only verifiable steps.",
     "approved_verbatim_fact_required": "Rewrite as a reproducible demonstration, no statistics, unsupported facts or policy claims.",
     "short_distinct_ordered_items": "Use two short distinct labels with DIFFERENT WORDS. For source use three. Punctuation and symbols alone are not a difference. Name the input and the observable result.",
     "use_plain_language": "Replace a vague lead: say what is 漏掉、找不到、走错、白跑、堵住、受惊 or lost, missing, wrong in the first short clause. When basis is example retain explicit 比如 or For example.",
@@ -971,7 +971,7 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
     units = "English words" if english else "Chinese characters"
     low, high = _bounds(target)
     floor, ceiling = _line_window(low, high, 5)
-    rhythm = ("Use idiomatic spoken US English ONLY, including labels. Count hyphenated words as one. "
+    rhythm = ("Use idiomatic spoken US English ONLY, including labels. Count hyphenated words as one. For device issues, describe exactly what changes in a controlled comparison. Never use diagnosis or treatment as metaphors and never infer causes. "
               "Use one or two compact sentences per scene, a 3-4 word first clause followed by punctuation. "
               if english else f"用中文大白话，{_ZH_CADENCE[platform][0]}。"
               "第一场先用4到7个汉字说清具体风险、反差或疑问，接标点，再继续举例。不要把标题拼到口播。"
