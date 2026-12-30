@@ -58,7 +58,7 @@ savings from incomplete windows, shared reuse or missing receipts. Check the pro
 ### Release acceptance criteria
 
 Record lookups, concrete rework and invitations for viewer feedback are evaluated in context. Multipliers, health, earnings and personal measurement claims still require evidence.
-A `contrast` exhibit keeps the shared subject and both source values visible. Label missing values explicitly. Edited exhibits require independent review. The final audit records frame order, a request digest and temperature evidence. Omit temperature for undeclared routes and keep missing reports null.
+A `contrast` exhibit keeps the shared subject and both source values visible. Label missing values explicitly. Cite a complete source field and its value or a concrete side value. Reject isolated statuses, crossed pairs and comparisons without a concrete observation. Edited exhibits require independent review. The final audit records frame order, a request digest and temperature evidence. Omit temperature for undeclared routes and keep missing reports null.
 
 Freeze the candidate and weekly strategy. Test three topics on each of seven video accounts and
 four written or carousel items. Require at least 18/21 first-pass complete video preparations,

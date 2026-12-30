@@ -292,7 +292,8 @@ class WorkedExampleTests(TestCase):
         case = dict(self.scene, narration="The original had no deadline. The summary added Friday.")
         panel = dict(kind="contrast", rows=rows, focus=1)
         exposition.validate_example(panel, "youtube_shorts", case)
-        self.assertEqual(exposition._review_literals(panel), ["Added: Friday"])
+        self.assertEqual(exposition._review_literals(panel),
+                         ["Notes deadline: Not stated", "AI deadline: Added: Friday", "Added: Friday"])
         for left, right in (("1.5", "15"), ("-5", "5"), ("9:30", "930")):
             values = [rows[0], ["Old value", left], ["New value", right]]
             exposition.validate_example(dict(panel, rows=values), "youtube_shorts", case)
@@ -300,6 +301,58 @@ class WorkedExampleTests(TestCase):
                     rows[:2] + [["AI deadline", "Not stated"]], rows[:2] + [["Notes deadline", "Friday"]]):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 exposition.validate_example(dict(panel, rows=bad), "youtube_shorts", case)
+
+    def test_contrast_citations_bind_whole_source_and_value(self):
+        cases = [
+            ("tiktok", "Name checks miss sizes.", [["Both names", "Cloud Tee"], ["Order size", "Medium"],
+                                                    ["Draft size", "Missing"]],
+             ["Draft size: Missing", "draft  SIZE ：  missing", "MEDIUM", "Order size: Medium"],
+             ["Missing", "Cloud Tee", "Draft size", "Order size: Missing", "Draft size: Medium", "Med"]),
+            ("youtube_shorts", "The AI summary adds Friday.", [["Task", "Send the draft"],
+             ["Notes deadline", "Not stated"], ["AI deadline", "Added: Friday"]],
+             ["Notes deadline: Not stated", "Added: Friday", "AI deadline：Added: Friday"],
+             ["Not stated", "AI deadline: Not stated", "Friday", "Notes deadline: Friday"]),
+            ("shipinhao", "原记录未注明，摘要多出了周五。", [["对照事项", "提交初稿"], ["原记录截止日", "未注明"],
+                                                      ["摘要截止日", "新增周五"]],
+             ["原记录截止日: 未注明", "原记录截止日：未注明", "新增周五"],
+             ["未注明", "摘要截止日: 未注明", "原记录截止日：新增周五"]),
+            ("shipinhao", "原记录有日期，新版缺失。", [["对照事项", "提交初稿"], ["原版日期", "周五"], ["新版日期", "缺失"]],
+             ["新版日期：缺失", "周五"], ["缺失", "原版日期：缺失", "新版日期：周五"]),
+            ("shipinhao", "一楼改到二楼。", [["对照项目", "晨会楼层"], ["旧通知地点", "一楼"], ["新通知地点", "二楼"]],
+             ["一楼", "新通知地点: 二楼"], ["旧通知地点: 二楼", "楼", "晨会楼层", "二楼改一楼"]),
+        ]
+        for account, speech, rows, good, bad in cases:
+            story = dict(self.story, scenes=[dict(self.scene, narration=speech)])
+            fixed = [dict(kind="contrast", rows=rows, focus=2)]
+            with patch.object(exposition, "StudioLLMClient") as model:
+                calls = model.return_value.complete
+                for sample in good + bad:
+                    calls.return_value = audit(0, samples=[sample])
+                    with self.subTest(account=account, sample=sample):
+                        if sample in good:
+                            self.assertEqual(exposition.examples(None, account, story, proposed_rows=fixed), fixed)
+                        else:
+                            with self.assertRaisesRegex(ValueError, "missing_example"):
+                                exposition.examples(None, account, story, proposed_rows=fixed)
+                self.assertEqual(calls.call_count, len(good + bad))
+                payload = json.loads(calls.call_args.kwargs["user_prompt"])
+                literals = payload["exhibits"][0]["literals"]
+                self.assertIn(": ".join(rows[2]), literals)
+                self.assertFalse(set(literals).intersection(bad))
+                calls.return_value = audit(0, issues={0: "wrong_meaning"}, samples=[good[0]])
+                with self.assertRaisesRegex(ValueError, "wrong_meaning"):
+                    exposition.examples(None, account, story, proposed_rows=fixed)
+
+    def test_contrast_cannot_cite_two_statuses_or_placeholders(self):
+        for before, after in (("Missing", "Not stated"), ("未注明", "缺失"), ("Present", "Missing"),
+                              ("N/A", "Missing"), ("Medium", "N/A"), ("待填", "二楼"),
+                              ("Not provided", "Unknown"), ("1.5", "1.5"), ("A: Friday", "B: Friday"),
+                              ("缺失", "未提供"), ("N/A", "None"), ("A: N/A", "Friday")):
+            panel = dict(kind="contrast", rows=[["Item", "Brief"], ["Old field", before], ["New field", after]], focus=2)
+            case = dict(self.scene, narration="Check the change.")
+            account = "tiktok" if before.isascii() else "shipinhao"
+            with self.subTest(before=before, after=after), self.assertRaisesRegex(ValueError, "wrong_meaning"):
+                exposition.validate_example(panel, account, case)
 
     def test_fixed_editorial_table_still_needs_independent_review_once(self):
         scene = dict(self.scene, narration="对照两份晨会通知，确认一楼改到二楼。")

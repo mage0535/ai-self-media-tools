@@ -385,8 +385,7 @@ def validate_example(example, platform, scene):
         # Shared subject above two explicitly named sources. Absence is a visible value.
         if len(rows) != 3 or empty or len({_lex(k) for k, _ in rows}) != 3:
             raise ValueError("example_shape")
-        values = {" ".join(unicodedata.normalize("NFKC", value).lower().split()) for _, value in rows[1:]}
-        if len(values) != 2:
+        if not _contrast_citations(rows):
             raise ValueError("wrong_meaning")
     if "empty_rows" in example and (example["empty_rows"] != empty or any(
             type(n) is not int for n in example["empty_rows"])):
@@ -414,13 +413,52 @@ def validate_example(example, platform, scene):
     _arithmetic(rows)
 
 
-def cited_cell(sample, rows):
-    """Accept a quoted cell or its complete key/value pair, never a partial or invented value."""
+# A named absence is evidence only alongside an actual observation, never on its own.
+_PLACEHOLDERS = {"", "na", "none", "null", "tbd", "todo", "placeholder", "待填", "待补", "占位", "不适用"}
+_STATUSES = {
+    "missing", "notstated", "notgiven", "notprovided", "notspecified", "notlisted", "absent",
+    "present", "added", "removed", "changed", "unchanged", "unknown", "pending", "unspecified",
+    "未注明", "未填写", "缺失", "未填", "未提供", "未说明", "未标明", "未列出", "无", "有", "未知",
+    "新增", "已添加", "删除", "已删除", "已变更", "未变", "待确认",
+}
+
+
+def _contrast_value(value):
+    # Remove only a record marker, not a time, a sign or the units of a measurement.
+    value = unicodedata.normalize("NFKC", value)
+    return " ".join(re.sub(r"^[A-Z]: +", "", value).casefold().split())
+
+
+def _contrast_citations(rows):
+    if len(rows) != 3 or any(_lex(cell) in _PLACEHOLDERS for row in rows for cell in row):
+        return []
+    sides = rows[1:]
+    values = [_contrast_value(v) for _, v in sides]
+    if values[0] == values[1] or any(_lex(v) in _PLACEHOLDERS for v in values):
+        return []
+    concrete = [v for (_, v), normalized in zip(sides, values) if _lex(normalized) not in _STATUSES]
+    if not concrete:
+        return []
+    return [f"{key}: {value}" for key, value in sides] + concrete
+
+
+def _review_literals(item):
+    if item["kind"] == "contrast":
+        return _contrast_citations(item["rows"])
+    return [cell for pair in item["rows"] for cell in pair]
+
+
+def cited_cell(sample, rows, *, contrast=False):
+    """Contrast citations must identify a complete source-value pair or a concrete side value."""
     if not isinstance(sample, str) or not sample.strip():
         return False
     def clean(value):
         return " ".join(value.strip().casefold().split())
     sample = clean(sample)
+    if contrast:
+        def normalized(value):
+            return re.sub(r"\s*[:：]\s*", ":", clean(value))
+        return normalized(sample) in {normalized(choice) for choice in _contrast_citations(rows)}
     # A single record ID on the value side is metadata, not part of its
     # literal. Never strip units, substantive labels, signs or digits.
     return any(sample in {clean(key), clean(value), clean(re.sub(
@@ -429,13 +467,6 @@ def cited_cell(sample, rows):
                    for label in (key, re.sub(r"^[A-Z][:：] +", "", key))
                    for sep in (" ", ": ", ":", "：", " → ", " -> "))
                for key, value in rows)
-
-
-def _review_literals(item):
-    if item["kind"] == "contrast":
-        return [v for _, v in item["rows"][1:] if _lex(v) not in {
-            "missing", "notstated", "notgiven", "absent", "未注明", "未填写", "缺失", "未填", "未提供"}]
-    return [cell for pair in item["rows"] for cell in pair]
 
 
 def _repair_data(item, platform, guard):
@@ -540,7 +571,7 @@ def examples(config, platform, story, *, proposed_rows=None):
         "focus (integer 0 for first row, 1 for second, 2 ONLY if there are three rows). "
         "For a missing, added or changed field use contrast: first identifies the shared item, "
         "second and third name the SAME field in source and result, with distinct explicit values. "
-        "Use a visible Missing or Not stated for absence, never an empty cell, and identify additions. "
+        "Use a visible Missing or Not stated for absence. Supply a real value on the other side, never two statuses. "
         "Only show a change supported by the spoken case. "
         "If more than three results are needed, combine related inputs within a pair or summarize "
         "the relevant difference with valid operands, NEVER add a fourth pair. " + language +
@@ -629,9 +660,12 @@ def examples(config, platform, story, *, proposed_rows=None):
                 "table shapes, missing inputs, changed counts, inverted branches or unrelated values as wrong_meaning. "
                 "When the line asks for a filtered result, verify that exclusions hold. A change is not its cause. "
                 "Return JSON with checks: one {index,verdict,sample} per exhibit, original integer index. "
-                "For ok, copy exactly ONE entire concrete cell value, including any role or record prefix "
-                "in the cell (no extra label, commentary or multiple rows), into sample. "
-                "Select it VERBATIM from that exhibit's literals array. Never abbreviate, combine or paraphrase. "
+                "For ok, copy ONE string VERBATIM from that exhibit's literals array into sample. "
+                "For kind contrast, copy a complete 'source field: value' entry exactly as listed, including "
+                "the source for Missing, Not stated, 未注明 or 缺失. A concrete side value is also valid. "
+                "Never return just a status, shared subject, heading or a value paired with the wrong source. "
+                "For other kinds copy an entire concrete cell including any role or record prefix. "
+                "Never abbreviate, combine or paraphrase. "
                 "A command, column name, type or generic status alone is not sample data. For instance, "
                 "old date to new date has no sample, Monday to Wednesday has one. Without any specific input, "
                 "observation or output in THAT exhibit return missing_example, even if other scenes have data. "
@@ -660,9 +694,7 @@ def examples(config, platform, story, *, proposed_rows=None):
                     raise ValueError("invalid_example_review")
                 item = submitted.pop(index)
                 sample = check.get("sample")
-                if reason == "ok" and item["kind"] == "contrast" and sample not in _review_literals(item):
-                    reason = "missing_example"
-                if reason == "ok" and not cited_cell(sample, item["rows"]):
+                if reason == "ok" and not cited_cell(sample, item["rows"], contrast=item["kind"] == "contrast"):
                     reason = "missing_example"
                 if reason == "ok":
                     ready[index] = item
