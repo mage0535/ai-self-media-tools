@@ -69,7 +69,9 @@ def ground_action(config, platform, story):
             "Sound, smells, emotions and concepts alone are invisible. Name a concrete visible cue from that line "
             "and its location relative to the actor, in the direction of the END pose. A right profile must "
             "face an object on the right. Keep windows closed. On revision, address the rejected link between "
-            "the cue and the action, not just a different action.",
+            "the cue and the action, not just a different action. On pet safety topics show only the "
+            "specific clean, safe setting described in speech. Never stage salt, residue, irritants, "
+            "drugs, toxins or hazardous objects near a pet. If the line requires exposure, reject it.",
             user_prompt=json.dumps(brief, ensure_ascii=False), expect_json=True, temperature=0.1)
         proposal = extract_json_object(result.text) or {}
         if proposal.get("illustrates_line") is not True:
@@ -86,6 +88,10 @@ def ground_action(config, platform, story):
             if (len(value) > 70 or director.requires_vector(value) or rejected.search(value)
                     or director._CONTACT.search(value) or director._active_pose(value)):
                 raise ValueError("unsafe_visual_context")
+            if platform == "douyin_pet" and re.search(
+                    r"\b(?:de[ -]?icing|salts?|ice melt|residue|irritants?|pesticides?|toxins?|poison|"
+                    r"antifreeze|bleach|detergents?|medicines?|pills?|chocolate|grapes?|raisins?)\b", value, re.I):
+                raise ValueError("ungrounded_action:unsafe_exposure")
             extra.append(value)
         # Never feed environmental nouns to the stationary pose parser.
         motion, action, errors = director.compile_motion(

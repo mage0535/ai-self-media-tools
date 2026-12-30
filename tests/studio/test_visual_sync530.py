@@ -97,6 +97,22 @@ class ContentProof(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "ungrounded_action"):
                         sync.ground_action(None, account, shot)
 
+    def test_never_stage_exposure_as_a_pet_safety_demonstration(self):
+        from types import SimpleNamespace
+        import json
+        from content_platform.studio import director, cinema_script
+        from content_platform.studio.playbooks import ACCOUNT_SEEDS, get_playbook
+        account = "douyin_pet"
+        story = cinema_script.plan(None, account, ACCOUNT_SEEDS[account][0], get_playbook(account), False, {})
+        shot = director.for_render(story, account, "daily")
+        unsafe = dict(action="look_down", emotion="soft relaxed ears",
+                      cause="white deicing salt grains on the indoor mat", illustrates_line=True)
+        with patch("content_platform.studio.llm.StudioLLMClient") as model:
+            model.return_value.complete.return_value = SimpleNamespace(text=json.dumps(unsafe))
+            with self.assertRaisesRegex(ValueError, "unsafe_exposure"):
+                sync.ground_action(None, account, shot)
+            self.assertEqual(model.return_value.complete.call_count, 2)
+
     def test_display_list_must_use_the_same_signed_inventory(self):
         p = evidence()
         p["visual_inventory"] = p.pop("files")
