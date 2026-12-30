@@ -254,13 +254,19 @@ def _mix_source(track_path, bgm, scratch):
     return snapshot
 
 
-def _attach_examples(config, platform, story, saved):
+def _attach_examples(config, platform, story, saved, *, proposed_rows=None):
     """Bind the independently checked examples to the same scene and checkpoint."""
     from . import exposition
     previous = (saved or {}).get("demonstrations")
     scenes = story["scenes"]
-    examples = (exposition.examples(config, platform, story) if previous is None
-                else [row["example"] for row in previous])
+    if proposed_rows is not None:
+        if previous is not None:
+            raise ValueError("demonstration_changed")
+        examples = exposition.examples(config, platform, story, proposed_rows=proposed_rows)
+    elif previous is None:
+        examples = exposition.examples(config, platform, story)
+    else:
+        examples = [row["example"] for row in previous]
     if not isinstance(examples, list) or len(examples) != len(scenes):
         raise ValueError("incomplete_demonstrations")
     records = []

@@ -415,6 +415,21 @@ class ExampleSurfaceTests(TestCase):
                     self.assertGreater(x, .33*width)
                     self.assertLess(dy + 10 + ds*542, .51*height)
 
+    def test_contrast_preserves_both_explicit_values_at_every_cue(self):
+        values, invalid = self.run_component("""
+          const s={start_s:0,speech_start:1,speech_end:7,item_times:[1,4],board:{}};
+          const rows=[["Both names","Cloud Tee"],["Order size","Medium"],["Draft size","Missing"]];
+          s.board.example={kind:"contrast",rows,focus:2};
+          const values=[0,2,4,7].map(t=>exampleState(s,t).rows);
+          s.board.example.rows=rows.slice(1); s.board.example.focus=1;
+          let invalid=false;
+          try {exampleState(s,2)} catch(e) {invalid=e.message==="invalid_contrast"}
+          console.log(JSON.stringify([values, invalid]));
+        """)
+        self.assertEqual(values, [[["Both names", "Cloud Tee"], ["Order size", "Medium"],
+                                    ["Draft size", "Missing"]]] * 4)
+        self.assertTrue(invalid)
+
     def test_no_spoken_match_keeps_each_demonstration_neutral(self):
         results = self.run_component("""
           const rows=[["A","6"],["B","8"],["A + B","14"]];

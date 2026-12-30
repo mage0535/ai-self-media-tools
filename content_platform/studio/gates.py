@@ -424,6 +424,11 @@ class PlainLanguageGate:
         r"简单说|说白了|指的是|意思是|就是|think of|is like|means|works like)\s*"
         r"([^。！？.!?()\n（）]{5,60})", re.I,
     )
+    # Count a missed shot only when it forces concrete work, not a neutral mention.
+    _reshoot = re.compile(
+        r"^(?:如果|一旦|要是|若)?漏拍(?!了?[，,；;])了?[\u3400-\u9fffA-Za-z0-9]{1,10}[，,；;]"
+        r"(?:(?:(?![不没无未非])[\u3400-\u9fff]){1,6}后)?(?:就|还|又)?(?:得|要|需要|必须|只能)"
+        r"(?:拆开|拆箱|开箱|重新|回去)?(?:补拍|重拍|返工)")
     _benefit = re.compile(
         r"(?:[一二三四五六七八九十两百\d]+[份个条篇张次项家封套]).{1,10}[，、,却].{0,4}(?:只有|只剩|却|仅有|都不|竟)|"
         r"(?:看似|以为|明明|本以为).{1,12}(?:却|反而|其实|竟)|(?:误删|误发|误判|白忙|多付|错过|丢失|失败|无效|搜不到|省一半)|"
@@ -460,7 +465,8 @@ class PlainLanguageGate:
         window = opening_text(text)[:30]
         if re.match(r"^你(?:想)?知道吗[?？]", window):
             return False
-        return bool(cls._benefit.search(window) or re.search(r"[\w\u3400-\u9fff].{3,}[?？]", window))
+        return bool(cls._benefit.search(window) or cls._reshoot.match(window)
+                    or re.search(r"[\w\u3400-\u9fff].{3,}[?？]", window))
 
     def _unknown(self, text: str) -> list[int]:
         positions = []

@@ -287,6 +287,35 @@ class WorkedExampleTests(TestCase):
         with self.assertRaises(ValueError):
             exposition.validate_example(self.sample, "douyin_pet", self.scene)
 
+    def test_contrast_requires_named_sources_and_explicit_distinct_values(self):
+        rows = [["Task", "Send the draft"], ["Notes deadline", "Not stated"], ["AI deadline", "Added: Friday"]]
+        case = dict(self.scene, narration="The original had no deadline. The summary added Friday.")
+        panel = dict(kind="contrast", rows=rows, focus=1)
+        exposition.validate_example(panel, "youtube_shorts", case)
+        self.assertEqual(exposition._review_literals(panel), ["Added: Friday"])
+        for left, right in (("1.5", "15"), ("-5", "5"), ("9:30", "930")):
+            values = [rows[0], ["Old value", left], ["New value", right]]
+            exposition.validate_example(dict(panel, rows=values), "youtube_shorts", case)
+        for bad in (rows[1:], rows[:2] + [["AI deadline", "blank"]],
+                    rows[:2] + [["AI deadline", "Not stated"]], rows[:2] + [["Notes deadline", "Friday"]]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                exposition.validate_example(dict(panel, rows=bad), "youtube_shorts", case)
+
+    def test_fixed_editorial_table_still_needs_independent_review_once(self):
+        scene = dict(self.scene, narration="对照两份晨会通知，确认一楼改到二楼。")
+        story = dict(self.story, scenes=[scene])
+        fixed = [dict(kind="contrast", focus=2, rows=[["对照项目", "晨会楼层"], ["旧通知地点", "一楼"],
+                                                    ["新通知地点", "二楼"]])]
+        with patch.object(exposition, "StudioLLMClient") as model:
+            calls = model.return_value.complete
+            calls.side_effect = [audit(0, samples=["二楼"]), audit(0, issues={0: "wrong_meaning"}, samples=[""])]
+            self.assertEqual(exposition.examples(None, "shipinhao", story, proposed_rows=fixed), fixed)
+            with self.assertRaisesRegex(ValueError, "wrong_meaning"):
+                exposition.examples(None, "shipinhao", story, proposed_rows=fixed)
+            self.assertEqual(calls.call_count, 2)
+            for call in calls.call_args_list:
+                self.assertIn("Independent worked-example audit", call.kwargs["system_prompt"])
+
     def test_examples_correct_only_rejected_scene_once_and_fail_closed(self):
         fixed = dict(kind="timeline", rows=[["车费", "周三"], ["餐费", "未填"]], focus=1)
         first = reply({"examples": [self.sample, fixed]})

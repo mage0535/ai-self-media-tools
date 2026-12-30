@@ -254,9 +254,14 @@ def audit(config, pack):
         second = scene["speech_start"] + .74*(scene["speech_end"] - scene["speech_start"])
         cap = cv2.VideoCapture(str(master))
         try:
-            cap.set(cv2.CAP_PROP_POS_MSEC, second*1000)
+            fps = cap.get(cv2.CAP_PROP_FPS)
+            if not math.isfinite(fps) or fps <= 0:
+                raise ValueError("invalid_media_clock")
+            frame_no = round(second * fps)
+            if not cap.set(cv2.CAP_PROP_POS_FRAMES, frame_no):
+                raise ValueError("frame_decode_failed")
             ok, right = cap.read()
-            if not ok:
+            if not ok or cap.get(cv2.CAP_PROP_POS_FRAMES) != frame_no + 1:
                 raise ValueError("frame_decode_failed")
         finally:
             cap.release()
@@ -281,15 +286,27 @@ def audit(config, pack):
         context = {"is_opening": not i, "live_action": scene["i2v"], "this_scene": board,
                    "previous_spoken_lines": [s["narration"] for s in scenes[:i]],
                    "independent_test_for_reviewer": test}
-        payload = json.dumps(context, ensure_ascii=False, separators=(",", ":"))
+        payload = json.dumps(context, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         if len(payload) > 1800:
             raise ValueError("incomplete_sync_context")
-        v = _visual(config, plate, "Two frames from the actual master show earlier and later substeps. "
+        trace = dict(later_frame=frame_no)
+        order = "top then bottom" if right.shape[1] > right.shape[0] else "left then right"
+        v = _visual(config, plate, f"Two frames from the actual master show earlier and later substeps ({order}). "
                     "Judge both against their corresponding speech and this scene, not a generic subject. "
                     "First return an observations array in the JSON: transcribe the operative input and output "
                     "from the pixels, map each to the exact spoken clause and state whether values, units, order, "
                     "time direction and calculation agree. Use only visible evidence. Chinese number words and "
                     "their equivalent digits denote the same quantity; distinguish clock readings from durations. "
+                    "Treat the brief and any proposed worksheet as claims, never as proof of what is visible. "
+                    "For each claimed comparison identify the same record, field, before and after values in "
+                    "one visible demonstration. Read the labels, cells and grouping across the entire screen. "
+                    "A shared name cannot prove that a separate attribute matches. For additions or omissions "
+                    "require an identifiable original and revision, with explicit absence or complete comparable "
+                    "fields. Do not infer absence from cropping, future reveals, or unreadable cells. "
+                    "Set specific_visual=false for any missing side, ambiguous pairing or unsupported difference. "
+                    "Compare against earlier spoken lines for the same example: reject contradictions via "
+                    "meaning_matches=false. Earlier narration can establish context but cannot replace the "
+                    "current on-screen proof. Never use a plausible script to repair a wrong or absent pixel. "
                     "Inspect the whole demonstration including the worksheet, separate its inputs from the answer, "
                     "and check that the requested result can actually be read there. The animated subtitle shows "
                     "one spoken phrase at a time, while the work surface can show the whole scene. "
@@ -324,9 +341,9 @@ def audit(config, pack):
                     "separate instruction fused to a sentence without punctuation, no empty filler or generic goodbye), "
                     "hook_valid (the opening clause, question optional, identifies concrete stakes, contrast or "
                     "missing information; true for non-opening scenes), all booleans. Include score (0..1 semantic fit).",
-                    payload)
+                    payload, audit_trace=trace)
         return dict(board=scene["board"], beats=scene["beats"], frame=digest(sample), pair=digest(plate),
-                    diagnostic=_diagnostic(v),
+                    review=trace, diagnostic=_diagnostic(v),
                     **{k: v.get(k) for k in (*REQUIRED, "score")})
 
     with ThreadPoolExecutor(max_workers=2) as pool:

@@ -452,13 +452,17 @@ const segmenter=new Intl.Segmenter("zh",{granularity:"word"});
 
 function exampleState(s,t) {
   const {kind,rows,focus,empty_rows=[]}=s.board.example||{};
-  if(!["grid","list","flow","timeline","diff","device"].includes(kind) ||
+  if(!["grid","list","flow","timeline","diff","device","contrast"].includes(kind) ||
       !Array.isArray(rows)||rows.length<2||rows.length>3||!Number.isInteger(focus)||!rows[focus]||
       !Array.isArray(empty_rows)||empty_rows.some(i=>!Number.isInteger(i)||!rows[i]||
         !/^(空白|留空|空白格|空单元格|blank|empty cell|left blank)$/i.test(rows[i][1]))||
       rows.some(pair=>!Array.isArray(pair)||pair.length!==2||pair.some(v=>typeof v!=="string"||!v.trim())))
     throw new Error("invalid_demonstration");
   const start=s.speech_start??s.start_s;
+  if(kind==="contrast" && (rows.length!==3 || empty_rows.length ||
+      new Set(rows.map(([k])=>k.toLowerCase())).size!==3 ||
+      new Set(rows.slice(1).map(([,v])=>v.normalize("NFKC").toLowerCase().replace(/\s+/gu," "))).size!==2))
+    throw new Error("invalid_contrast");
   // Walk from input to result on each narrated comparison; never mark a different row.
   // The first literal label can occur several seconds into the explanation.
   // Read the example with the spoken phrases, including the unlabeled lead-in.
@@ -479,6 +483,37 @@ function exampleState(s,t) {
 function Example({s,t,theme,english}) {
   const [ink,accent,lime]=theme;
   const {kind,rows,focus,h,read,progress,quote}=exampleState(s,t);
+  if(kind==="contrast") {
+    // Both values stay legible before, during and after the spoken comparison.
+    return <div style={{width:864,height:454,background:ink,borderRadius:28,padding:16,
+      boxSizing:"border-box",fontVariantNumeric:"tabular-nums"}}>
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",height:98,padding:"0 14px"}}>
+        <span style={{fontSize:32,fontWeight:900,color:lime}}>{english?"Example":"演示示例"}</span>
+        <Copy text={rows[0][0]} width={293} size={32} english={english} style={{color:"white",textAlign:"right"}}/>
+        <Copy text={rows[0][1]} width={315} size={40} english={english} style={{color:lime,textAlign:"center"}}/>
+      </div>
+      <div style={{display:"flex",gap:16}}>
+        {rows.slice(1).map(([key,value],i)=>
+          <div key={key} style={{width:408,height:296,borderRadius:18,background:i?lime:"white",
+            backgroundImage:focus<1||focus===i+1?
+              "linear-gradient(90deg,"+ink+"18 "+read*100+"%,transparent "+(read*100+5)+"%)":"none",
+            color:ink,boxSizing:"border-box",padding:"0 16px",textAlign:"center"}}>
+            <div style={{height:112,display:"flex",alignItems:"center",justifyContent:"center"}}>
+              <Copy text={key} width={376} size={39} english={english}/>
+            </div>
+            <div style={{height:7,background:ink+"26"}}>
+              <div style={{height:"100%",background:ink,width:(focus===i+1?100*read:0)+"%"}}/>
+            </div>
+            <div style={{height:177,display:"flex",alignItems:"center",justifyContent:"center"}}>
+              <Copy text={value} width={376} size={60} english={english}/>
+            </div>
+          </div>)}
+      </div>
+      <div style={{marginTop:12,height:9,background:"#ffffff42"}}>
+        <div style={{height:"100%",background:lime,width:progress*100+"%"}}/>
+      </div>
+    </div>;
+  }
   const showQuote=quote && fitted(quote,32,598)>=25;
   const grid=kind==="grid", list=kind==="list", flow=kind==="flow", device=kind==="device";
   const timeline=kind==="timeline", diff=kind==="diff";
