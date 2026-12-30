@@ -177,9 +177,13 @@ class WechatCoverTests(TestCase):
                               dimensions=dict.fromkeys(poster._DIM, 9)) for ok in (False, True)]
             designs = [dict(scene="Desk", headline="整理桌面", deck="从空桌面开始"),
                        dict(scene="Receipt", headline="核对账单", deck="先核对实付金额")]
+            def compose(*args):
+                Image.new("RGB", (900, 383), (args[-1], 100, 32)).save(path)
+                return dict(passed=True, failures=[])
+
             with (patch.object(poster, "_brief", side_effect=designs) as brief,
                   patch.object(poster, "background", return_value={"source": "test"}) as draw,
-                  patch.object(poster, "_compose", return_value=dict(passed=True, failures=[])),
+                  patch.object(poster, "_compose", side_effect=compose),
                   patch.object(poster, "_visual", side_effect=responses) as review):
                 result = poster.create_poster(cfg, "wechat", "核验已付款项", "办公桌", "核验付款", path)
                 self.assertTrue(result["passed"])
@@ -218,10 +222,14 @@ class ZhihuCoverTests(TestCase):
                               dimensions=dict.fromkeys(poster._DIM, value)) for value in (7.5, 7.75, 7.5)]
             quality = [dict(passed=True, ocr=1, thumbnail=1, delivery_ocr=True, failures=[]) for _ in range(2)]
             quality.append(dict(passed=False, ocr=0, thumbnail=1, delivery_ocr=False, failures=["delivery_pixel_or_ocr"]))
+            def compose(*args):
+                Image.new("RGB", (1280, 720), (args[-1], 110, 60)).save(path)
+                return quality[args[-1]]
+
             brief = dict(scene="Ceramic mug", headline="核对新收据", deck="按票号比对原件")
             with (patch.object(poster, "_brief", return_value=brief),
                   patch.object(poster, "background", return_value={"source": "test"}) as draw,
-                  patch.object(poster, "_compose", side_effect=quality),
+                  patch.object(poster, "_compose", side_effect=compose),
                   patch.object(poster, "_visual", side_effect=responses)):
                 with self.assertRaisesRegex(ValueError, "poster_review_rejected"):
                     poster.create_poster(cfg, "zhihu", "标题", "摘要", "示例", path)

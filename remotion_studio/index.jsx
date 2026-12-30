@@ -538,6 +538,12 @@ function evidenceCell(matrix,s,t,cues,fallback) {
   const cells=matrix.slice(1).flatMap((row,r)=>row.flatMap((v,c)=>{
     // Include a labelled value ("Added: Friday") without losing the full phrase.
     const names=[v,...v.split(/[:：·]/u)];
+    if(s.board?.example?.kind==="diff"){
+      // A correction cell contains both the mistaken value and its replacement.
+      // Only the replacement is a cue for this cell. Preserve normal row references.
+      const correction=v.match(/^(?:误|错)(?:为)?[^→]+→(?:正|改为|应为)\s*(.+)$/u);
+      if(correction)names.push(correction[1],clock(correction[1]));
+    }
     if(s.board?.example?.kind==="timeline"){
       const time=v.match(/^\d{1,2}(?:点|时)/u);
       if(time)names.push(time[0]);

@@ -274,7 +274,7 @@ class ScriptAndCoverTests(TestCase):
             last = dict(first, dimensions=dict(first["dimensions"], integrity=8))
 
             def layout(*args):
-                cover.write_bytes(b"offline")
+                cover.write_bytes(f"offline-{args[-1]}".encode())
                 return dict(passed=True, failures=[], ocr=1, thumbnail=1)
 
             with (patch.object(poster, "_brief", return_value=brief),
@@ -535,6 +535,31 @@ class ExampleSurfaceTests(TestCase):
           console.log(JSON.stringify([0,1.3,2.5,5,7.5].map(t=>evidenceFocus(rows,s,t,cues,0))));
         """)
         self.assertEqual(result, [1,1,0,2,2])
+
+    def test_correction_targets_corrected_value_then_baseline_and_notice(self):
+        result = self.run_component("""
+          const s={speech_start:0,speech_end:8,board:{example:{kind:"diff"}}};
+          const rows=[["来源","核验项","值"],["旧版","晨会","仍是9点"],
+                      ["新版","晨会","误9点→正10点"],["通知","晨会","改到10点"]];
+          const cues=[["用","晨会","十","点","替换","读错"],["跟","旧","版","逐行比"],["发","通知","前"]]
+            .map((words,i)=>({tokens:words.map((word,j)=>({start:i*3+j*.3,word}))}));
+          console.log(JSON.stringify([1,2,3.6,6.5].map(t=>evidenceCell(rows,s,t,cues,0).row)));
+        """)
+        self.assertEqual(result, [1, 1, 0, 2])
+
+    def test_io_checks_ordered_result_from_visible_inputs(self):
+        from content_platform.studio.visual_sync import _review_test
+        rows = [{"field": name, "values": [label, value]} for name, label, value in
+                [("附件甲", "旧版晨会", "9点"), ("附件乙", "新版晨会", "10点"), ("输出", "晨会", "9点→10点")]]
+        board = {"kind": "io", "check": "inspect upload UI", "example": {"kind": "grid", "matrix": {
+            "columns": ["来源", "核验项", "值"], "rows": rows}}}
+        test = _review_test(board)
+        for cue in ("附件甲", "附件乙", "输出", "order", "Reject"):
+            self.assertIn(cue, test)
+        for cue in ("upload", "10点", "absent"):
+            self.assertNotIn(cue, test)
+        rows[-1]["values"][-1] = "10−9=1"
+        self.assertIn("Recompute", _review_test(board))
 
     def test_independent_operation_uses_final_matrix_not_old_analogy(self):
         from content_platform.studio.visual_sync import _review_test

@@ -2,6 +2,8 @@
 
 [中文版本](CONTINUOUS_DEVELOPMENT_STUDIO.zh.md) · [Documentation Index](index.md) · [Legacy Dev Log (v1.x)](CONTINUOUS_DEVELOPMENT.md) · [Main README](../README.en.md)
 
+Each workspace reserves the final cover SHA-256 before review. A timeout cannot resubmit the same image. Redraws require a new digest and repeated scores invalidate cached evidence. Input/output checks compare the subject, both values and their order. Correction highlights follow the spoken replacement value.
+
 ## Public release 1.1.0 handover and verification
 
 The package and dashboard identify release `1.1.0`. MCP initialization still identifies

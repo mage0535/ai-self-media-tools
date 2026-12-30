@@ -723,6 +723,12 @@ def _cover(config, platform, path):
     if proof.is_symlink() or not proof.is_file():
         raise ValueError("missing_cover_evidence")
     data = json.loads(proof.read_bytes())
+    from .poster import _reviewed_digests
+    _reviewed_digests(data["attempts"])
+    if data["attempts"]:
+        last = data["attempts"][-1]
+        if last.get("score") != data["score"] or last.get("sha256", data["sha256"]) != data["sha256"]:
+            raise ValueError("cover_review_invalid")
     dims = data["dimensions"]
     scores = [dims[k] for k in ("composition", "lighting", "typography", "integrity")]
     if (data.get("platform") != platform or data.get("passed") is not True or data["model"] != "gpt-6.2-sol"

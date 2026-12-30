@@ -171,7 +171,7 @@ class EvidenceTests(unittest.TestCase):
         output = folder / "cover.png"
 
         def compose(*args):
-            output.write_bytes(self.cover.read_bytes())
+            Image.new("RGB", (64, 64), (audit.call_count, 90, 80)).save(output)
             return dict(passed=True, failures=[])
 
         result = dict(image_observed=True, relevant=True, title_readable=True,

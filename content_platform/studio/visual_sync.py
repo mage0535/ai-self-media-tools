@@ -288,6 +288,13 @@ def _review_test(board):
     if kind in ("grid", "contrast", "diff"):
         matrix = example["matrix"]
         fields = [row["field"] for row in matrix["rows"]]
+        if (board.get("kind") == "io" and kind == "grid" and len(fields) >= 3
+                and fields[-1].strip().casefold() in ("output", "输出")
+                and "→" in matrix["rows"][-1]["values"][-1]):
+            return ("Read the labelled inputs " + " / ".join(fields[:-1]) +
+                    " from the frame. Match the subject across versions and independently derive "
+                    "the before and after values. Check both values and their order against " +
+                    fields[-1] + ". Reject missing inputs, a different subject or a reversed change.")
         operation = ("Recompute the displayed equation from the independent inputs, checking units and sign"
                      if any("=" in v or "＝" in v for row in matrix["rows"] for v in row["values"])
                      else "Compare the labelled values, including unchanged and absent fields")

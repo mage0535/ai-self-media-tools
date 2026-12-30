@@ -137,7 +137,7 @@ def _reported_temperature(raw):
         return None
 
 
-def _visual(config, image, instruction, context, *, audit_trace=None):
+def _visual(config, image, instruction, context, *, audit_trace=None, single_submission=False):
     route = vision_route(config)
     # Trust only the host's authenticated Responses broker. No publisher session or OAuth file access.
     pic = "data:image/png;base64," + base64.b64encode(image.read_bytes()).decode()
@@ -188,7 +188,7 @@ def _visual(config, image, instruction, context, *, audit_trace=None):
             _LIMIT.release()
 
     with measure_phase("vlm_review_s"):
-        attempts = 2 if deadline else 3
+        attempts = 1 if single_submission else (2 if deadline else 3)
         for attempt in range(attempts):
             try:
                 raw = request()
@@ -281,7 +281,7 @@ def _director(config, image, brief):
                     "integrity for absence of AI defects, each a number 0..10), relevant (boolean), "
                     "title_readable (boolean), advice (short actionable string in English). "
                     "Inspect thumbnail readability, cropping, spacing, clutter and physical credibility."
-                    + background_check, brief)
+                    + background_check, brief, single_submission=True)
     values = reply.get("dimensions", {})
     if not isinstance(values, dict) or any(type(values.get(k)) not in (int, float) or not 0 <= values[k] <= 10 for k in _DIM):
         raise ValueError("invalid_director_scores")
@@ -1018,6 +1018,25 @@ def _example_digest(case):
     return hashlib.sha256(json.dumps(case, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
+def _reviewed_digests(attempts):
+    # Background-only pixel rejects have no director score.
+    reviewed = [a.get("sha256") for a in attempts if a.get("score") is not None]
+    if len(reviewed) > 1 and (not all(reviewed) or len(set(reviewed)) != len(reviewed)):
+        raise ValueError("duplicate_cover_review")
+    return set(reviewed)
+
+
+def _reserve_review(config, digest):
+    # Claim before sending. A lost response must not turn into another scoring opportunity.
+    folder = assert_in_workspace(config.workspace_dir / ".cover-reviews", config)
+    folder.mkdir(mode=0o700, exist_ok=True)
+    try:
+        (folder / digest).touch(mode=0o600, exist_ok=False)
+    except FileExistsError:
+        return False
+    return True
+
+
 def create_poster(config, platform, title, subtitle, topic, output: Path, *, previous=None, cover_scenes=None) -> dict:
     output = assert_in_workspace(output, config)
     book = get_playbook(platform)
@@ -1036,6 +1055,7 @@ def create_poster(config, platform, title, subtitle, topic, output: Path, *, pre
         if (data["platform"] != platform or data["sha256"] != _sha(prior) or not 1 <= len(attempts) <= 3
                 or data["model"] != _MODEL or data["image_observed"] is not True):
             raise ValueError("invalid_prior_review")
+        _reviewed_digests(attempts)
         if case and data.get("native_example_sha256") != binding:
             raise ValueError("different_cover_example")
         if data["passed"] is True:
@@ -1055,6 +1075,7 @@ def create_poster(config, platform, title, subtitle, topic, output: Path, *, pre
     extra = {"example": case} if case else {}
     obj = (_brief(config, platform, topic, title, subtitle, unreadable=unreadable, **extra)
            if unreadable else _brief(config, platform, topic, title, subtitle, **extra))
+    reviewed = _reviewed_digests(attempts)
     for attempt in range(len(attempts), 3):
         subject = obj["scene"] + (", tight hero subject in the lower middle, top third open and calm" if book["height"] > book["width"]
                                   else ", tight hero subject in the far right third, shadow on the left two thirds, detailed midtones")
@@ -1121,6 +1142,9 @@ def create_poster(config, platform, title, subtitle, topic, output: Path, *, pre
         headline, deck = obj["headline"], obj["deck"]
         quality = _compose(platform, art, headline, deck, output, attempt)
         digest = _sha(output)
+        if digest in reviewed or not _reserve_review(config, digest):
+            continue
+        reviewed.add(digest)
         try:
             context = [topic, headline, deck, platform]
             if case:

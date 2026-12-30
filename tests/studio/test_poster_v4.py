@@ -94,10 +94,32 @@ class PosterTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     check()
 
+    def test_same_digest_cannot_be_scored_twice_even_after_restart(self):
+        self._photo_fixture()
+        def compose(platform, art, title, subtitle, output, attempt):
+            shutil.copyfile(self.art, output)
+            return dict(passed=True, failures=[])
+        with (mock.patch.object(poster, "_brief", return_value=self.brief),
+              mock.patch.object(poster, "background", return_value={"source": "fixture"}),
+              mock.patch.object(poster, "_compose", side_effect=compose),
+              mock.patch.object(poster, "_visual", side_effect=[self._scores((7,)*4), self._scores()]) as visual):
+            for out in (self.output, self.output.with_name("retry.png")):
+                with self.assertRaisesRegex(ValueError, "poster_review_rejected"):
+                    poster.create_poster(self.cfg, "wechat", "窗边摄影", "杯子", "拍产品", out)
+            self.assertEqual(visual.call_count, 1)
+            self.assertTrue(visual.call_args.kwargs["single_submission"])
+            proof = self.output.with_suffix(".review.json")
+            data = json.loads(proof.read_bytes())
+            data["attempts"].append(dict(data["attempts"][0], score=9))
+            data.update(passed=True, score=9)
+            proof.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "duplicate_cover_review"):
+                poster.create_poster(self.cfg, "wechat", "窗边摄影", "杯子", "拍产品", out, previous=self.output)
+
     def test_retry_uses_director_feedback_and_stops_after_two_redraws(self):
         self._photo_fixture()
         def compose(platform, art, title, subtitle, output, attempt):
-            shutil.copyfile(art["path"], output)
+            Image.new("RGB", (32, 32), (attempt, compositor.call_count, 100)).save(output)
             return dict(passed=True, failures=[])
         with mock.patch.object(poster, "_brief", return_value=self.brief), \
                 mock.patch.object(poster, "background", return_value={"path": str(self.art), "source": "fixture"}) as bg, \
@@ -133,7 +155,7 @@ class PosterTests(unittest.TestCase):
         low = self._scores((8.5, 9, 8.5, 7))
 
         def compose(platform, art, title, subtitle, output, attempt):
-            shutil.copyfile(art["path"], output)
+            Image.new("RGB", (32, 32), (attempt, compositor.call_count, 100)).save(output)
             self.assertEqual((title, subtitle), (first["headline"], (second if attempt else first)["deck"]))
             return dict(passed=attempt != 1, failures=["pixel_gate"] if attempt == 1 else [])
 
