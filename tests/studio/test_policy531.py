@@ -20,11 +20,11 @@ class PolicyTests(TestCase):
             check_lane("douyin_pet", "柯基和办公报表")
 
     def test_observable_harm_does_not_need_a_question_mark(self):
-        for lead in ("箱口别堵住", "脚会挡退路", "发通知漏确认", "走错登机口",
+        for lead in ("箱口别堵住", "脚会挡退路", "纸箱挡前路", "箱角堵了路", "箱角挡了路", "导出漏一笔", "发通知漏确认", "走错登机口",
                      "A name vanished.", "Cold slows phones."):
             with self.subTest(lead=lead):
                 self.assertTrue(PlainLanguageGate.has_hook(lead))
-        for empty in ("现在来看看今天的内容", "This is a simple example.", "你知道吗？"):
+        for empty in ("纸箱在前面", "遮挡了一张图", "挡了路由器", "橘猫转头", "现在来看看今天的内容", "This is a simple example.", "你知道吗？"):
             self.assertFalse(PlainLanguageGate.has_hook(empty))
 
     def setUp(self):
