@@ -80,7 +80,7 @@ def test_video_contains_bounded_single_scene_sync_repair_hook():
     text = src.read_text(encoding="utf-8")
     assert 'result.get("error") == "failed:visual_verbal_sync"' in text
     assert "1 <= len(failed_idx) <= 3" in text
-    assert "exposition.examples(config, platform, approved_story, require_matrix=True)" in text
+    assert "repair_feedback=repair_feedback" in text
 
 
 def test_kuaishou_poster_retries_competing_focal_points_with_compact_layout():
@@ -90,7 +90,15 @@ def test_kuaishou_poster_retries_competing_focal_points_with_compact_layout():
     assert 'elif spaced and platform == "kuaishou":' in text
     assert "font-size: 38px; line-height:1.26" in text
     vtext = Path("content_platform/studio/video.py").read_text(encoding="utf-8")
-    assert "exposition.examples(config, platform, approved_story, require_matrix=True)" in vtext
-    assert 'example=dict(ex, empty_rows=exposition.blank_rows(ex["rows"]))' in vtext
+    assert "repair_feedback=repair_feedback" in vtext
+    assert 'empty_rows=exposition.blank_rows(ex["rows"])' in vtext
     assert "render(root, spec, platform, scenes, visuals, pieces, source, captions," in vtext
     assert 'pack["director_digest"] = director._digest(pack, platform)' in vtext
+
+
+def test_exposition_visual_repair_hint_handles_evidence_and_timing():
+    from content_platform.studio.exposition import _repair_hint
+    h_ev = _repair_hint("visual_review:evidence", None, False)
+    h_tm = _repair_hint("visual_review:timing", None, False)
+    assert "Do NOT repeat the rejected rows" in h_ev
+    assert "timing mismatch" in h_tm

@@ -630,37 +630,53 @@ def _video_stages(
             progress.emit("compose", state="rendered" if remotion_complete(movie) else "preview", platform=platform)
             progress.emit("video_review", state="started", platform=platform)
             result = _finish_pack(pack, len(captions), config=config)
-            if (demo and not result.get("gate_passed")
-                    and result.get("error") == "failed:visual_verbal_sync"
-                    and isinstance(pack.get("visual_sync"), dict)):
+            for _repair_pass in range(2):
+                if not (demo and not result.get("gate_passed")
+                        and result.get("error") == "failed:visual_verbal_sync"
+                        and isinstance(pack.get("visual_sync"), dict)):
+                    break
                 sync_rows = pack["visual_sync"].get("rows") or []
                 failed_idx = [i for i, row in enumerate(sync_rows)
                               if i < len(scenes) and (row.get("passed") is False or row.get("diagnostic"))]
-                if 1 <= len(failed_idx) <= 3:
-                    try:
-                        from . import exposition
-                        rebuilt = exposition.examples(config, platform, approved_story, require_matrix=True)
-                        changed_any = False
-                        for i in failed_idx:
-                            if i < len(rebuilt) and isinstance(scenes[i].get("board"), dict):
-                                ex = rebuilt[i]
-                                scenes[i]["board"] = dict(
-                                    scenes[i]["board"],
-                                    example=dict(ex, empty_rows=exposition.blank_rows(ex["rows"])),
-                                )
+                if not (1 <= len(failed_idx) <= 3):
+                    break
+                try:
+                    from . import exposition
+                    existing_examples = [
+                        (s.get("board") or {}).get("example") for s in scenes
+                    ]
+                    repair_feedback = {
+                        i: (sync_rows[i].get("diagnostic") or "evidence")
+                        for i in failed_idx
+                    }
+                    rebuilt = exposition.examples(
+                        config, platform, approved_story, require_matrix=True,
+                        repair_feedback=repair_feedback,
+                        existing_examples=existing_examples if all(isinstance(x, dict) for x in existing_examples) else None,
+                    )
+                    changed_any = False
+                    for i in failed_idx:
+                        if i < len(rebuilt) and isinstance(scenes[i].get("board"), dict):
+                            ex = rebuilt[i]
+                            old_ex = scenes[i]["board"].get("example")
+                            new_ex = dict(ex, empty_rows=exposition.blank_rows(ex["rows"]))
+                            if old_ex != new_ex:
+                                scenes[i]["board"] = dict(scenes[i]["board"], example=new_ex)
                                 changed_any = True
-                        if changed_any:
-                            story["director_digest"] = director._digest(story, platform)
-                            if "director_digest" in pack:
-                                pack["director_digest"] = director._digest(pack, platform)
-                            progress.emit("video_review", state="retry", platform=platform)
-                            movie = render(root, spec, platform, scenes, visuals, pieces, source, captions,
-                                           recipe=recipe, qr_file=config.wechat_mp_qr_file, presenter_config=config)
-                            pack.update(video=movie, transitions=movie["transitions"], renderer=movie["renderer"])
-                            result = _finish_pack(pack, len(captions), config=config)
-                    except Exception as repair_exc:
-                        _LOG.warning("visual_verbal_sync single-scene repair failed account=%s type=%s err=%s",
-                                     platform, type(repair_exc).__name__, str(repair_exc)[:120])
+                    if not changed_any:
+                        break
+                    story["director_digest"] = director._digest(story, platform)
+                    if "director_digest" in pack:
+                        pack["director_digest"] = director._digest(pack, platform)
+                    progress.emit("video_review", state="retry", platform=platform)
+                    movie = render(root, spec, platform, scenes, visuals, pieces, source, captions,
+                                   recipe=recipe, qr_file=config.wechat_mp_qr_file, presenter_config=config)
+                    pack.update(video=movie, transitions=movie["transitions"], renderer=movie["renderer"])
+                    result = _finish_pack(pack, len(captions), config=config)
+                except Exception as repair_exc:
+                    _LOG.warning("visual_verbal_sync single-scene repair failed account=%s type=%s err=%s",
+                                 platform, type(repair_exc).__name__, str(repair_exc)[:120])
+                    break
         progress.emit("video_review", state="local_passed" if result.get("gate_passed") else "rejected",
                       platform=platform)
         return result

@@ -606,8 +606,31 @@ def _repair_data(item, platform, guard):
     return {"rows": pairs}
 
 
+_VISUAL_REPAIR_HELP = {
+    "visual_review:evidence": (
+        "The rendered panel was rejected by visual review for missing visible evidence. "
+        "Do NOT repeat the rejected rows. Replace abstract labels or bare filenames with concrete "
+        "before/after or input-and-output values (source + field + concrete value) that directly prove every spoken claim."
+    ),
+    "visual_review:timing": (
+        "The rendered panel was rejected by visual review for timing mismatch. "
+        "Do NOT repeat the rejected row order. Reorder rows and set focus strictly to match the spoken progression "
+        "so the highlighted row aligns with the spoken conclusion."
+    ),
+    "visual_review:values": (
+        "The rendered panel had mismatched values in visual review. Show the exact spoken numbers, names, or conditions verbatim."
+    ),
+    "visual_review:direction": (
+        "The rendered panel had reversed comparison/change direction in visual review. Keep original/before first and revised/after second."
+    ),
+    "visual_review:test": (
+        "The rendered panel failed independent checkability in visual review. Show an observable input and testable output rather than restating the claim."
+    ),
+}
+
+
 def _repair_hint(reason, failed, needs_figures, english=False):
-    hint = _EXAMPLE_HELP[reason]
+    hint = _EXAMPLE_HELP.get(reason) or _VISUAL_REPAIR_HELP.get(reason) or _VISUAL_REPAIR_HELP["visual_review:evidence"]
     if reason == "example_shape" and failed:
         hint += (f" Previous exhibit has {len(failed['rows'])} rows. Combine related values into two "
                  "or three pairs including any total. For grid/diff/contrast use {kind,columns,rows,focus}; "
@@ -622,7 +645,8 @@ def _repair_hint(reason, failed, needs_figures, english=False):
     return hint
 
 
-def examples(config, platform, story, *, proposed_rows=None, require_matrix=False):
+def examples(config, platform, story, *, proposed_rows=None, require_matrix=False,
+             repair_feedback=None, existing_examples=None):
     """Independently review every exhibit. Never regenerate a fixed editorial submission."""
     from .playbooks import ENGLISH
     from .visual_sync import route, DEMO
@@ -724,7 +748,9 @@ def examples(config, platform, story, *, proposed_rows=None, require_matrix=Fals
         "identifiers consistently throughout the case. Count characters in BOTH columns and shorten long "
         "phrases to their decisive literal fragments. Include any total in third. In the last panel as in "
         "the first, demonstrate a SPECIFIC value from the case such as the actual changed place and item, "
-        "never a to-do list. For a negative search, the unmatched phrase cannot occur in a searched record. "
+        "never a to-do list. On problem/diagnosis panels (scene 2) and final verification panels (scene 5), "
+        "always display concrete before/after or input-and-output values that visually prove the spoken claim, "
+        "never just a generic status word or filename. For a negative search, the unmatched phrase cannot occur in a searched record. "
         "Each panel is self-contained. Keep source, operation and outcome distinct. "
         "For weekday_change use two explicit rows labelled 旧版 and 新版 with the corresponding dates. "
         "For personal details, use anonymous roles or fictional initials throughout; never add identifiers. "
@@ -751,6 +777,23 @@ def examples(config, platform, story, *, proposed_rows=None, require_matrix=Fals
     )
     order = list(range(len(rows)))
     ready, faults, rejected, conflicts = {}, {}, {}, {}
+    prior_rejected_rows = {}
+    if (proposed_rows is None and isinstance(repair_feedback, dict) and repair_feedback
+            and isinstance(existing_examples, list) and len(existing_examples) == len(rows)):
+        valid_targets = [i for i in range(len(rows)) if i in repair_feedback]
+        if valid_targets:
+            for i in range(len(rows)):
+                if i not in repair_feedback:
+                    ready[i] = existing_examples[i]
+                else:
+                    diag = str(repair_feedback[i] or "evidence").strip() or "evidence"
+                    faults[i] = f"visual_review:{diag}"
+                    prev = existing_examples[i]
+                    if isinstance(prev, dict):
+                        rejected[i] = _repair_data(prev, platform, guard)
+                        if isinstance(prev.get("rows"), list):
+                            prior_rejected_rows[i] = prev["rows"]
+            order = valid_targets
     count_error = None
     max_attempts = 1 if proposed_rows is not None else (3 if len(rows) >= 5 else 2)
     for attempt in range(max_attempts):
@@ -787,6 +830,8 @@ def examples(config, platform, story, *, proposed_rows=None, require_matrix=Fals
                 validate_example(item, platform, rows[index])
                 if require_matrix and item["kind"] in MATRIX_KINDS and "matrix" not in item:
                     raise ValueError("example_shape")
+                if index in prior_rejected_rows and item["rows"] == prior_rejected_rows[index]:
+                    raise ValueError("missing_example")
                 for other, panel in {**ready, **submitted}.items():
                     if panel["rows"] == item["rows"]:
                         raise _RepeatedLabel([dict(source="same_panel", scene=other, offset=other - index)])
