@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import atexit
 import inspect
+import os
 import queue
 import random
 import shutil
@@ -28,7 +29,7 @@ _TTS_ATTEMPT_SECONDS = 18
 # Leave room for a cancelled to_thread(ffprobe) call to finish its 10 s subprocess timeout.
 _TTS_BATCH_SECONDS = 96
 _TTS_RETRY_DELAY = 0.4
-_TTS_SLOTS = threading.BoundedSemaphore(1)
+_TTS_SLOTS = threading.BoundedSemaphore(2)
 _TTS_LOCK = threading.Lock()
 _TTS_WAITERS: deque[Future] = deque()
 
@@ -345,6 +346,17 @@ def synthesize_tts_segments(
                     options["rate"] = rate
                 if "boundary" in supported and keep_segments:
                     options["boundary"] = "WordBoundary"
+                if "proxy" in supported:
+                    proxy = (
+                        os.environ.get("EDGE_TTS_PROXY")
+                        or os.environ.get("HTTPS_PROXY")
+                        or os.environ.get("https_proxy")
+                        or os.environ.get("HTTP_PROXY")
+                        or os.environ.get("http_proxy")
+                        or ""
+                    ).strip()
+                    if proxy:
+                        options["proxy"] = proxy
 
                 async def _stream(idx: int, txt: str, voice: str, default_dur: float) -> float:
                     seg_mp3 = seg_files[idx]

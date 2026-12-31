@@ -129,3 +129,11 @@ def test_operations_has_bounded_post_render_auto_rebuild_for_daily_cpu_videos():
     assert 'platform not in VIDEO_PLATFORMS or platform in overrides or platform in wan' in text
     assert 'not isinstance(new_work.request, production.Film)' in text
     assert 'new_item["post_render_rebuild"] = True' in text
+
+
+def test_media_forwards_env_proxy_to_edge_tts():
+    from pathlib import Path
+    text = Path("content_platform/studio/media.py").read_text(encoding="utf-8")
+    assert 'if "proxy" in supported:' in text
+    assert 'os.environ.get("HTTPS_PROXY")' in text
+    assert 'options["proxy"] = proxy' in text
