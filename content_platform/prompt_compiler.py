@@ -380,3 +380,303 @@ def classify_failure(reason: str) -> str:
         if any(marker in normalized for marker in markers):
             return category
     return "unknown"
+
+
+# --- Stage 3: Director Visual Schema, 9 Lighting Mutexes, 5 Camera Rules, Anti-Drift & Layered Assets ---
+DIRECTOR_VISUAL_DIMENSIONS: tuple[str, ...] = (
+    "subject",
+    "environment",
+    "composition",
+    "camera_movement",
+    "lens_focal",
+    "lighting",
+    "color_palette",
+    "texture_material",
+    "atmosphere_motion",
+    "negative_constraints",
+)
+
+# 9 cinematographic lighting mutual-exclusion pairs: (rule_id, pattern_a, pattern_b, description)
+LIGHTING_MUTUAL_EXCLUSIONS: tuple[tuple[str, re.Pattern[str], re.Pattern[str], str], ...] = (
+    (
+        "noon_vs_golden_hour",
+        re.compile(r"noon|midday|high sun|正午|烈日当空", re.I),
+        re.compile(r"golden hour|sunset|sunrise|黄昏|日落|日出|黄金时刻", re.I),
+        "Harsh midday sun cannot coexist with golden-hour low sun.",
+    ),
+    (
+        "noon_vs_blue_hour_night",
+        re.compile(r"noon|midday|bright daylight|正午|白天强光", re.I),
+        re.compile(r"blue hour|midnight|nighttime|蓝调时刻|深夜|夜景", re.I),
+        "Daylight noon cannot coexist with blue-hour/night lighting.",
+    ),
+    (
+        "high_key_vs_low_key",
+        re.compile(r"high[\s-]?key|bright airy|高调明亮", re.I),
+        re.compile(r"low[\s-]?key|chiaroscuro|noir shadows|低调暗黑|强明暗对比", re.I),
+        "High-key bright lighting conflicts with low-key chiaroscuro.",
+    ),
+    (
+        "soft_overcast_vs_hard_spotlight",
+        re.compile(r"overcast|soft diffused|阴天散射|柔和漫反射", re.I),
+        re.compile(r"hard spotlight|harsh direct shadows|硬聚光|锐利硬阴影", re.I),
+        "Soft overcast diffusion conflicts with hard directional spotlight.",
+    ),
+    (
+        "warm_tungsten_vs_cold_fluorescent",
+        re.compile(r"warm tungsten|amber lamp|暖钨丝|暖黄台灯", re.I),
+        re.compile(r"cold fluorescent|clinical cool white|冷白荧光|医院冷光", re.I),
+        "Warm tungsten conflicts with cold clinical fluorescent unless split intentionally.",
+    ),
+    (
+        "natural_window_vs_cyberpunk_neon",
+        re.compile(r"natural window daylight|morning window|自然窗光|晨间窗光", re.I),
+        re.compile(r"cyberpunk neon|magenta cyan neon|赛博霓虹|霓虹夜市", re.I),
+        "Natural morning window light conflicts with cyberpunk neon night.",
+    ),
+    (
+        "candlelight_vs_stadium_floodlight",
+        re.compile(r"candlelight|flickering candle|烛光|微弱火光", re.I),
+        re.compile(r"stadium floodlight|industrial flood|体育场强泛光|强探照灯", re.I),
+        "Intimate candlelight conflicts with stadium floodlight.",
+    ),
+    (
+        "silhouette_backlight_vs_flat_front_light",
+        re.compile(r"silhouette|strong rim backlight|逆光剪影|纯剪影", re.I),
+        re.compile(r"flat front beauty light|even frontal fill|正面平光|无影平光", re.I),
+        "Silhouette backlight conflicts with flat even front fill.",
+    ),
+    (
+        "moonlight_vs_direct_sun",
+        re.compile(r"moonlight|silver lunar|冷月光|月色", re.I),
+        re.compile(r"direct sunlight|sunbeam|直射阳光|烈日", re.I),
+        "Cool moonlight conflicts with direct sunlight.",
+    ),
+)
+
+_CAMERA_MOVE_PATTERNS: dict[str, re.Pattern[str]] = {
+    "dolly": re.compile(r"dolly|push[\s-]?in|pull[\s-]?out|推镜|拉镜", re.I),
+    "pan": re.compile(r"\bpan\b|摇镜|横摇", re.I),
+    "tilt": re.compile(r"\btilt\b|俯仰", re.I),
+    "orbit": re.compile(r"orbit|arc around|环绕", re.I),
+    "tracking": re.compile(r"tracking|follow shot|跟拍", re.I),
+}
+_UNMOTIVATED_CAMERA_RE = re.compile(r"whip[\s-]?pan|360[\s-]?spin|violent shake|crazy zoom|急速甩镜|360度狂转|剧烈晃动", re.I)
+_TEXT_IN_VIDEO_RE = re.compile(r"render text|burn subtitles|add title text|show chinese text|画面中写出文字|生成字幕|带文字标题", re.I)
+_MULTI_CUT_RE = re.compile(r"\bcut to\b|\bthen switch to\b|\bnext scene\b|切到下一个场景|然后转场到|紧接着切换镜头", re.I)
+_DRIFT_REFERENCE_RE = re.compile(
+    r"same as previous|same as last|continue from previous|as before|from the last shot|同上一镜|同上个镜头|如前所述|保持上个画面|延续上一幕",
+    re.I,
+)
+
+
+def validate_director_schema(shot: dict[str, Any]) -> dict[str, Any]:
+    """Validate that a shot covers the 10-Dim Director Visual Schema."""
+    if not isinstance(shot, dict):
+        return {"passed": False, "missing_dimensions": list(DIRECTOR_VISUAL_DIMENSIONS), "coverage": 0.0}
+    missing = [dim for dim in DIRECTOR_VISUAL_DIMENSIONS if not str(shot.get(dim) or "").strip()]
+    coverage = round((len(DIRECTOR_VISUAL_DIMENSIONS) - len(missing)) / len(DIRECTOR_VISUAL_DIMENSIONS), 3)
+    return {
+        "passed": not missing,
+        "missing_dimensions": missing,
+        "coverage": coverage,
+        "dimension_count": len(DIRECTOR_VISUAL_DIMENSIONS),
+    }
+
+
+def validate_lighting_mutex(lighting_text: str) -> dict[str, Any]:
+    """Run all 9 cinematographic lighting mutual-exclusion validators."""
+    text = str(lighting_text or "")
+    conflicts: list[dict[str, str]] = []
+    for rule_id, pat_a, pat_b, desc in LIGHTING_MUTUAL_EXCLUSIONS:
+        ma = pat_a.search(text)
+        mb = pat_b.search(text)
+        if ma and mb:
+            conflicts.append({
+                "rule_id": rule_id,
+                "term_a": ma.group(0),
+                "term_b": mb.group(0),
+                "reason": desc,
+            })
+    return {
+        "passed": not conflicts,
+        "rules_checked": len(LIGHTING_MUTUAL_EXCLUSIONS),
+        "conflicts": conflicts,
+    }
+
+
+def validate_camera_anti_waste(shot: dict[str, Any]) -> dict[str, Any]:
+    """Enforce 5 AI camera anti-waste rules to prevent morphing, text-baking, and wasted renders."""
+    violations: list[dict[str, str]] = []
+    cam = str(shot.get("camera_movement") or "")
+    full_text = " ".join(str(shot.get(k) or "") for k in DIRECTOR_VISUAL_DIMENSIONS if k != "negative_constraints")
+    full_text = f"{full_text} {shot.get('prompt', '')}".strip()
+
+    # Rule 1: No compound camera moves (at most 1 primary camera move per shot)
+    active_moves = [name for name, pat in _CAMERA_MOVE_PATTERNS.items() if pat.search(cam)]
+    if len(active_moves) > 1:
+        violations.append({
+            "rule": "no_compound_camera_moves",
+            "detail": f"Multiple camera moves stacked: {', '.join(active_moves)}",
+        })
+
+    # Rule 2: No unmotivated whip pan / 360 spin / erratic shake
+    if _UNMOTIVATED_CAMERA_RE.search(f"{cam} {full_text}"):
+        violations.append({
+            "rule": "no_unmotivated_whip_or_360",
+            "detail": "Whip-pan, 360 spin, or violent shake causes severe AI video artifacts.",
+        })
+
+    # Rule 3: No text/subtitles/UI generation inside video prompt
+    if _TEXT_IN_VIDEO_RE.search(full_text):
+        violations.append({
+            "rule": "no_text_or_ui_in_video_prompt",
+            "detail": "Keep text separated from base media; render text in Remotion/DOM instead.",
+        })
+
+    # Rule 4: No multi-cut inside a single shot prompt
+    if _MULTI_CUT_RE.search(full_text):
+        violations.append({
+            "rule": "no_multi_cut_in_single_prompt",
+            "detail": "Split multi-cut instructions into separate independent shot prompts.",
+        })
+
+    # Rule 5: Duration & motion budget (<= 6.0s per AI video shot)
+    dur = shot.get("duration_sec")
+    if isinstance(dur, (int, float)) and not isinstance(dur, bool) and float(dur) > 6.0:
+        violations.append({
+            "rule": "duration_and_motion_budget",
+            "detail": f"duration_sec={dur} exceeds 6.0s AI shot stability budget.",
+        })
+
+    return {"passed": not violations, "rules_checked": 5, "violations": violations}
+
+
+def compile_shot_prompts(
+    shots: list[dict[str, Any]],
+    *,
+    character_anchor: str = "",
+    style_anchor: str = "",
+    default_negative: str = "no baked-in text, no subtitles, no watermarks, no extra fingers, no warped faces",
+) -> dict[str, Any]:
+    """Compile independent per-shot prompts (forbids 'same as previous shot' drift references)."""
+    compiled: list[dict[str, Any]] = []
+    all_failures: list[str] = []
+
+    for idx, raw in enumerate(shots or [], 1):
+        shot = dict(raw) if isinstance(raw, dict) else {"subject": str(raw)}
+        shot.setdefault("negative_constraints", default_negative)
+        raw_blob = " ".join(str(v) for v in shot.values() if isinstance(v, str))
+
+        drift_match = _DRIFT_REFERENCE_RE.search(raw_blob)
+        drift_violations = [f"shot_{idx}_forbids_relative_reference:{drift_match.group(0)}"] if drift_match else []
+
+        schema_res = validate_director_schema(shot)
+        lighting_res = validate_lighting_mutex(f"{shot.get('lighting', '')} {shot.get('environment', '')}")
+        camera_res = validate_camera_anti_waste(shot)
+
+        shot_failures: list[str] = []
+        shot_failures.extend(drift_violations)
+        if not schema_res["passed"]:
+            shot_failures.append(f"shot_{idx}_missing_dims:{','.join(schema_res['missing_dimensions'])}")
+        if not lighting_res["passed"]:
+            shot_failures.extend(f"shot_{idx}_lighting_mutex:{c['rule_id']}" for c in lighting_res["conflicts"])
+        if not camera_res["passed"]:
+            shot_failures.extend(f"shot_{idx}_camera_rule:{v['rule']}" for v in camera_res["violations"])
+        all_failures.extend(shot_failures)
+
+        # Build self-contained independent prompt with explicit anchors
+        segments = [
+            f"Character/Subject anchor: {character_anchor}." if character_anchor else "",
+            f"Visual style anchor: {style_anchor}." if style_anchor else "",
+            f"Subject: {shot.get('subject', '')}." if shot.get("subject") else "",
+            f"Environment: {shot.get('environment', '')}." if shot.get("environment") else "",
+            f"Composition: {shot.get('composition', '')}." if shot.get("composition") else "",
+            f"Camera: {shot.get('camera_movement', '')}." if shot.get("camera_movement") else "",
+            f"Lens: {shot.get('lens_focal', '')}." if shot.get("lens_focal") else "",
+            f"Lighting: {shot.get('lighting', '')}." if shot.get("lighting") else "",
+            f"Palette: {shot.get('color_palette', '')}." if shot.get("color_palette") else "",
+            f"Texture: {shot.get('texture_material', '')}." if shot.get("texture_material") else "",
+            f"Atmosphere: {shot.get('atmosphere_motion', '')}." if shot.get("atmosphere_motion") else "",
+        ]
+        compiled_prompt = " ".join(s for s in segments if s).strip()
+        compiled.append({
+            "shot_index": idx,
+            "independent": not drift_violations,
+            "compiled_prompt": compiled_prompt,
+            "negative_prompt": str(shot.get("negative_constraints") or default_negative),
+            "schema_check": schema_res,
+            "lighting_check": lighting_res,
+            "camera_check": camera_res,
+            "passed": not shot_failures,
+            "failures": shot_failures,
+        })
+
+    return {
+        "passed": bool(compiled) and not all_failures,
+        "shot_count": len(compiled),
+        "shots": compiled,
+        "failures": all_failures,
+    }
+
+
+def plan_layered_assets(
+    beats: list[dict[str, Any]],
+    *,
+    available_footage: list[dict[str, Any]] | None = None,
+    max_ken_burns_ratio: float = 0.25,
+) -> dict[str, Any]:
+    """Plan layered visual assets prioritizing real_footage + remotion_diagram; Ken Burns is low-frequency fallback only."""
+    footage_pool = [dict(f) for f in (available_footage or []) if isinstance(f, dict)]
+    total = len(beats or [])
+    if total == 0:
+        return {"beat_count": 0, "layers": [], "ken_burns_count": 0, "ken_burns_ratio": 0.0, "passed": True}
+
+    max_kb = max(1 if max_ken_burns_ratio > 0 else 0, int(total * max(0.0, min(0.5, max_ken_burns_ratio))))
+    kb_used = 0
+    last_was_kb = False
+    layers: list[dict[str, Any]] = []
+
+    for idx, raw_beat in enumerate(beats, 1):
+        beat = dict(raw_beat) if isinstance(raw_beat, dict) else {"text": str(raw_beat)}
+        needs_diagram = bool(beat.get("has_data") or beat.get("diagram_type") or beat.get("is_step"))
+        footage = footage_pool[idx - 1] if (idx - 1) < len(footage_pool) else None
+
+        if footage and str(footage.get("kind") or "real_footage").casefold() in {"real_footage", "screen_recording", "clip"}:
+            base_layer = str(footage.get("kind") or "real_footage")
+            source = str(footage.get("source") or f"clip_{idx:02d}.mp4")
+            overlay_layer = "remotion_diagram" if needs_diagram else "remotion_caption_overlay"
+            last_was_kb = False
+        elif needs_diagram:
+            base_layer = "remotion_diagram"
+            source = f"programmatic_diagram:beat_{idx:02d}"
+            overlay_layer = "remotion_caption_overlay"
+            last_was_kb = False
+        elif kb_used < max_kb and not last_was_kb and beat.get("allow_still_fallback", True):
+            base_layer = "ken_burns_fallback"
+            source = str((footage or {}).get("source") or f"still_fallback_{idx:02d}.png")
+            overlay_layer = "remotion_caption_overlay"
+            kb_used += 1
+            last_was_kb = True
+        else:
+            base_layer = "remotion_diagram"
+            source = f"programmatic_card:beat_{idx:02d}"
+            overlay_layer = "remotion_caption_overlay"
+            last_was_kb = False
+
+        layers.append({
+            "beat_index": idx,
+            "base_layer": base_layer,
+            "overlay_layer": overlay_layer,
+            "source": source,
+            "text_separated_from_base_media": True,
+        })
+
+    kb_ratio = round(kb_used / total, 3)
+    return {
+        "beat_count": total,
+        "layers": layers,
+        "ken_burns_count": kb_used,
+        "ken_burns_ratio": kb_ratio,
+        "passed": kb_ratio <= max_ken_burns_ratio + 1e-6 or (total < 4 and kb_used <= 1),
+    }

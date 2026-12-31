@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from pathlib import Path
 
 from .performance_manifest import validate_performance_manifest
@@ -106,3 +107,145 @@ def load_and_aggregate_performance(directory: Path, *, target_seconds: float = 1
         except (OSError, json.JSONDecodeError):
             manifests.append({"platform_run_id": str(path), "final_status": "invalid"})
     return aggregate_performance_manifests(manifests, target_seconds=target_seconds)
+
+_COMMENT_THEME_PATTERNS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
+    ("pricing_budget", "价格与性价比拆解", re.compile(r"多少钱|价格|预算|团购|划算|贵不贵|人均|费用|成本", re.I)),
+    ("workflow_steps", "实操步骤与避坑清单", re.compile(r"怎么做|步骤|教程|流程|怎么用|避坑|卡住|翻车|实操", re.I)),
+    ("tools_and_setup", "工具选型与配置对照", re.compile(r"工具|软件|模型|插件|配置|参数|字体|设备|模板", re.I)),
+    ("location_and_hours", "探店地址与排队实测", re.compile(r"在哪|地址|位置|排队|营业时间|预约|停车|门店|分店", re.I)),
+    ("verification_proof", "出处核验与真实效果", re.compile(r"真的吗|靠谱|来源|出处|实测|对比|效果|翻车", re.I)),
+)
+
+
+def summarize_comment_feedback_to_topics(
+    comments: list[dict | str],
+    *,
+    min_mentions: int = 2,
+    max_topics: int = 5,
+) -> dict:
+    """Summarize viewer comments into prioritized next-topic briefs (offline deterministic feedback loop)."""
+    normalized: list[dict] = []
+    for raw in comments or []:
+        if isinstance(raw, dict):
+            txt = str(raw.get("text") or raw.get("comment") or "").strip()
+            likes = int(raw.get("likes") or 0) if isinstance(raw.get("likes"), (int, float)) else 0
+        else:
+            txt, likes = str(raw or "").strip(), 0
+        if txt:
+            normalized.append({"text": txt, "likes": max(0, likes)})
+
+    if not normalized:
+        return {"total_comments": 0, "question_ratio": 0.0, "topic_candidates": []}
+
+    question_count = sum(1 for c in normalized if re.search(r"[？?]|怎么|多少|在哪|求|能不能|请问", c["text"]))
+    buckets: dict[str, dict] = {}
+    for item in normalized:
+        matched_any = False
+        for key, label, pattern in _COMMENT_THEME_PATTERNS:
+            if pattern.search(item["text"]):
+                b = buckets.setdefault(key, {"theme_id": key, "label": label, "mentions": 0, "likes": 0, "sample_comments": []})
+                b["mentions"] += 1
+                b["likes"] += item["likes"]
+                if len(b["sample_comments"]) < 3:
+                    b["sample_comments"].append(item["text"])
+                matched_any = True
+        if not matched_any:
+            b = buckets.setdefault("general_feedback", {"theme_id": "general_feedback", "label": "高频观众反馈延伸", "mentions": 0, "likes": 0, "sample_comments": []})
+            b["mentions"] += 1
+            b["likes"] += item["likes"]
+            if len(b["sample_comments"]) < 3:
+                b["sample_comments"].append(item["text"])
+
+    threshold = max(1, int(min_mentions))
+    candidates = [
+        {
+            **b,
+            "priority_score": round(b["mentions"] * 2.0 + math.log1p(b["likes"]), 3),
+            "suggested_angle": f"回应评论区高频追问：{b['label']}（{b['mentions']}条提及）",
+        }
+        for b in buckets.values()
+        if b["mentions"] >= threshold
+    ]
+    candidates.sort(key=lambda r: (-r["priority_score"], -r["mentions"], r["theme_id"]))
+    return {
+        "total_comments": len(normalized),
+        "question_ratio": round(question_count / len(normalized), 3),
+        "topic_candidates": candidates[: max(1, int(max_topics))],
+    }
+
+
+def _group_ab_stats(items: list[dict]) -> dict:
+    clean = [it for it in (items or []) if isinstance(it, dict)]
+    if not clean:
+        return {
+            "count": 0,
+            "avg_cover_chars": 0.0,
+            "avg_title_chars": 0.0,
+            "number_cue_rate": 0.0,
+            "question_cue_rate": 0.0,
+            "avg_completion_rate": None,
+            "top_templates": [],
+            "top_hooks": [],
+        }
+    cover_lens = [len(str(it.get("cover_main_title") or it.get("cover_title") or it.get("title") or "").strip()) for it in clean]
+    title_lens = [len(str(it.get("publish_title") or it.get("title") or "").strip()) for it in clean]
+    num_hits = sum(1 for it in clean if re.search(r"\d", str(it.get("cover_main_title") or it.get("title") or "")))
+    q_hits = sum(1 for it in clean if re.search(r"[？?]|为什么|怎么|值不值", str(it.get("publish_title") or it.get("title") or "")))
+    comps = [c for c in (_completion_ratio(it) for it in clean) if c is not None]
+    tpl_counts: dict[str, int] = {}
+    hook_counts: dict[str, int] = {}
+    for it in clean:
+        t = str(it.get("template_id") or it.get("adaptive_exemplar") or "").strip()
+        h = str(it.get("hook_type") or "").strip()
+        if t:
+            tpl_counts[t] = tpl_counts.get(t, 0) + 1
+        if h:
+            hook_counts[h] = hook_counts.get(h, 0) + 1
+    return {
+        "count": len(clean),
+        "avg_cover_chars": round(sum(cover_lens) / len(clean), 2),
+        "avg_title_chars": round(sum(title_lens) / len(clean), 2),
+        "number_cue_rate": round(num_hits / len(clean), 3),
+        "question_cue_rate": round(q_hits / len(clean), 3),
+        "avg_completion_rate": round(sum(comps) / len(comps), 4) if comps else None,
+        "top_templates": [k for k, _ in sorted(tpl_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:3]],
+        "top_hooks": [k for k, _ in sorted(hook_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:3]],
+    }
+
+
+def compare_same_account_ab(
+    viral_items: list[dict],
+    nonviral_items: list[dict],
+) -> dict:
+    """Compare same-account viral vs non-viral cover & copy traits to extract actionable A/B deltas."""
+    v = _group_ab_stats(viral_items)
+    n = _group_ab_stats(nonviral_items)
+    deltas = {
+        "cover_chars_delta": round(v["avg_cover_chars"] - n["avg_cover_chars"], 2),
+        "title_chars_delta": round(v["avg_title_chars"] - n["avg_title_chars"], 2),
+        "number_cue_rate_delta": round(v["number_cue_rate"] - n["number_cue_rate"], 3),
+        "question_cue_rate_delta": round(v["question_cue_rate"] - n["question_cue_rate"], 3),
+        "completion_rate_delta": (
+            round(v["avg_completion_rate"] - n["avg_completion_rate"], 4)
+            if v["avg_completion_rate"] is not None and n["avg_completion_rate"] is not None
+            else None
+        ),
+    }
+    recommendations: list[str] = []
+    if v["count"] and n["count"]:
+        if deltas["cover_chars_delta"] <= -2.0:
+            recommendations.append(f"Keep cover titles tighter (~{round(v['avg_cover_chars'])} chars vs {round(n['avg_cover_chars'])} in non-viral).")
+        if deltas["number_cue_rate_delta"] >= 0.15:
+            recommendations.append("Viral covers use concrete numbers more frequently; anchor hooks with verifiable figures.")
+        if deltas["question_cue_rate_delta"] >= 0.15:
+            recommendations.append("Question-led publish titles outperform flat statements on this account.")
+        if v["top_templates"] and v["top_templates"] != n["top_templates"]:
+            recommendations.append(f"Prioritize winning exemplar/template structures ({', '.join(v['top_templates'][:2])}) while respecting 7-day rotation.")
+    if not recommendations:
+        recommendations.append("Collect more paired same-account samples before shifting cover/copy defaults.")
+    return {
+        "viral": v,
+        "nonviral": n,
+        "deltas": deltas,
+        "recommendations": recommendations,
+    }

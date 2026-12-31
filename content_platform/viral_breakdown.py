@@ -7,6 +7,7 @@ module never infers a template or motion recipe from a title.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -159,3 +160,57 @@ def cache_is_fresh(report: dict[str, Any], now: datetime | None = None) -> bool:
     if expiry.tzinfo is None:
         expiry = expiry.replace(tzinfo=UTC)
     return report.get("status") == "ready" and current < expiry
+
+
+_PARALLEL_ATTRIBUTION_RE = re.compile(
+    r"(?:不是因为|并非因为|不是靠|不是)\s*([^，。！？；;\n]{2,40}?)\s*[，,]?\s*(?:而是因为|而是靠|而是)\s*([^，。！？；;\n]{2,60})"
+)
+
+
+def extract_parallel_attribution(text: str) -> dict[str, Any]:
+    """Extract 'not_because_but_because' (不是因为…而是因为…) parallel attribution pairs."""
+    pairs: list[dict[str, str]] = []
+    for match in _PARALLEL_ATTRIBUTION_RE.finditer(str(text or "")):
+        not_part = match.group(1).strip(" ，,、：:")
+        but_part = match.group(2).strip(" ，,、：:。！？")
+        if not_part and but_part:
+            pairs.append({"not_because": not_part, "but_because": but_part})
+    return {
+        "structure_key": "not_because_but_because",
+        "pair_count": len(pairs),
+        "is_four_way_complete": len(pairs) >= 4,
+        "pairs": pairs,
+    }
+
+
+def build_parallel_attribution_template(
+    topic: str,
+    pairs: list[tuple[str, str]] | None = None,
+) -> dict[str, Any]:
+    """Build a 4-way parallel attribution breakdown template ('不是因为…而是因为…')."""
+    clean_topic = str(topic or "核心现象").strip()
+    default_pairs = [
+        ("表面流量或运气", "前3秒钩子直接命中痛点"),
+        ("堆砌花哨特效", "画面与口播节拍保持3秒一主效"),
+        ("盲目套用单一爆款模板", "按题材特征自适应组合结构"),
+        ("靠标题党博点击", "每条结论都有可核验证据闭环"),
+    ]
+    raw_pairs = list(pairs or [])
+    normalized: list[dict[str, str]] = []
+    for idx in range(4):
+        if idx < len(raw_pairs) and len(raw_pairs[idx]) == 2:
+            a, b = str(raw_pairs[idx][0]).strip(), str(raw_pairs[idx][1]).strip()
+        else:
+            a, b = default_pairs[idx]
+        normalized.append({"index": idx + 1, "not_because": a, "but_because": b})
+    lines = [
+        f"{row['index']}. 不是因为{row['not_because']}，而是因为{row['but_because']}。"
+        for row in normalized
+    ]
+    return {
+        "structure_key": "not_because_but_because",
+        "topic": clean_topic,
+        "pair_count": len(normalized),
+        "pairs": normalized,
+        "rendered_text": f"「{clean_topic}」真正起效的4个原因：\n" + "\n".join(lines),
+    }

@@ -41,7 +41,14 @@ This upgrade moves the content pipeline away from rigid template lock-in toward 
 | Studio Render Wiring | `content_platform/studio/cinema_render.py` | Added optional keyword-only `adaptive_blocks=None` to `render(...)` (also falls back to `recipe["adaptive_blocks"]`) to forward blocks and the registry's safe zone into Remotion `props.json`. Accounts without geometry are rejected. |
 | Article / Card Packaging | `content_platform/adaptive_packaging.py` | Implemented `render_xhs_carousel` (4 skins, 4–6 pages, upper-bound text height checked against the safe zone on every page), `render_whiteboard_infographic` (distinct SVG layouts for `flow`, `matrix`, `cycle`, and `before_after`), `build_wechat_prep_article` (PREP Markdown), and `derive_cross_format_bundle` (`claim_ledger`-enforced multi-format derivation). |
 | Feedback Aggregation | `content_platform/performance_aggregate.py` | Added `by_creative_key` aggregating `(template_id, hook_type, asset_mode, platform)` with bounded `feedback_weight` (`0.90..1.30`), neutral below 5 completion samples. `completion_rate` is 0–1 unless `completion_rate_unit` is `percent`. |
-| Offline Test Suite | `tests/test_adaptive_template_plan.py` | Covers routing, rotation, `v1.1.1` fingerprint compatibility, safe zones, carousel overflow, escaping, claim auditing, hooks merge and Studio wiring. Renders the real `Overlay` component to markup when Node and the Remotion packages are installed. Runs in CI. |
+| Editorial v2 (Stage 1) | `content_platform/editorial_v2.py` | Stdlib-only `score_hook`, `verify_closure`, and `salvage_json` helpers. |
+| Viral Attribution (Stage 1) | `content_platform/viral_breakdown.py` | Added 4-way parallel attribution (`not_because_but_because`) extractor & template builder. |
+| Tiered Compliance & Risk (Stage 2) | `content_platform/compliance.py`, `content_platform/risk.py` | Upgraded to `high`/`medium`/`low` risk tiers with automatic compliant rewrite (including medical efficacy hints) and structured `audit_diff` trail while preserving existing `.evaluate()` keys. |
+| Visual & Sample-First QA (Stage 2) | `content_platform/visual_qa.py` | Pre-export Switch-Point Visual QA gate (face occlusion, text overflow, blank frame, first frame), `validate_audio_mix_levels`, BGM chorus 25%-30% ducking planner, and `run_sample_first_gate`. |
+| Prompt Compiler (Stage 3) | `content_platform/prompt_compiler.py` | 10-Dim Director Visual Schema, 9 Lighting Mutual-Exclusion validators, 5 AI Camera Anti-Waste rules, per-shot anti-drift compiler, and layered asset planner (`real_footage + remotion_diagram`, Ken Burns low-frequency fallback only). |
+| Packaging & Publish Kit (Stage 3) | `content_platform/adaptive_packaging.py` | Added `render_wechat_image_post` (小绿书), `build_fact_check_highlights`, `export_publish_kit` (draft-box semi-auto), and loose `autoclip_mcp_command` (`uvx autoclip-mcp`, zero hard dependency). |
+| Feedback & A/B Analysis (Stage 3) | `content_platform/performance_aggregate.py` | Added `summarize_comment_feedback_to_topics` and `compare_same_account_ab` (same-account viral vs non-viral cover/copy comparison). |
+| Offline Test Suites | `tests/test_adaptive_template_plan.py`, `tests/test_adaptive_plan_stage1.py`, `tests/test_adaptive_plan_stage2.py`, `tests/test_adaptive_plan_stage3.py`, `tests/fixtures/routing_prompts.json` | Covers Stage 1–3 routing (including 4 local-store exemplars & RIA-TV++ fields), 4+1 metadata, 3D variants, schema validators, tiered compliance, Remotion `fitted()`/CJK wrap/cue hardening, visual QA, prompt compiler, publish kit, and A/B feedback loops. |
 
 ---
 
@@ -87,6 +94,9 @@ We intentionally kept this iteration small, modular, and zero-regression, leavin
 # Core adaptive packaging, hooks, claim ledger, performance aggregation, and recipe regression tests
 pytest -q \
   tests/test_adaptive_template_plan.py \
+  tests/test_adaptive_plan_stage1.py \
+  tests/test_adaptive_plan_stage2.py \
+  tests/test_adaptive_plan_stage3.py \
   tests/test_hooks_loader.py \
   tests/test_performance_aggregate.py \
   tests/test_claim_ledger.py \

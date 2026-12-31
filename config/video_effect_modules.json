@@ -1,92 +1,279 @@
 {
   "version": "video_effect_modules_v2",
-  "notes": "Registry lists verified ai-self-media-tools capabilities plus adaptive open exemplars (8 short-video + 3 article/card). Used by visual_recipe validation and does not replace quality_gate_rules or duplication_policy.",
+  "notes": "Registry lists verified ai-self-media-tools capabilities plus adaptive open exemplars (8 general short-video + 4 local-store short-video + 3 article/card) with RIA-TV++ stop_conditions/failure_modes and audio_mix_targets. Used by visual_recipe validation and does not replace quality_gate_rules or duplication_policy.",
   "restraint_policy": {
     "max_primary_motion_per_3s": 1,
     "max_colors_per_card": 3,
     "text_separated_from_base_media": true,
-    "micro_sfx_db_range": [-16, -12],
+    "micro_sfx_db_range": [
+      -16,
+      -12
+    ],
     "micro_sfx_min_interval_sec": 3.0,
     "micro_sfx_preserves_speech_clock": true
   },
   "commercial_fonts": [
-    {"id": "noto_sans_cjk_sc", "family": "Noto Sans CJK SC", "license": "SIL OFL 1.1 (Free Commercial)", "fallback": "Source Han Sans SC"},
-    {"id": "noto_serif_cjk_sc", "family": "Noto Serif CJK SC", "license": "SIL OFL 1.1 (Free Commercial)", "fallback": "Source Han Serif SC"},
-    {"id": "smiley_sans", "family": "Smiley Sans", "license": "SIL OFL 1.1 (Free Commercial)", "fallback": "Noto Sans CJK SC"},
-    {"id": "alibaba_puhuiti", "family": "Alibaba PuHuiTi 3.0", "license": "Alibaba Free Commercial License", "fallback": "Noto Sans CJK SC"},
-    {"id": "zcool_qingke_huangyou", "family": "ZCOOL QingKe HuangYou", "license": "Free Commercial License", "fallback": "Noto Sans CJK SC"}
+    {
+      "id": "noto_sans_cjk_sc",
+      "family": "Noto Sans CJK SC",
+      "license": "SIL OFL 1.1 (Free Commercial)",
+      "fallback": "Source Han Sans SC"
+    },
+    {
+      "id": "noto_serif_cjk_sc",
+      "family": "Noto Serif CJK SC",
+      "license": "SIL OFL 1.1 (Free Commercial)",
+      "fallback": "Source Han Serif SC"
+    },
+    {
+      "id": "smiley_sans",
+      "family": "Smiley Sans",
+      "license": "SIL OFL 1.1 (Free Commercial)",
+      "fallback": "Noto Sans CJK SC"
+    },
+    {
+      "id": "alibaba_puhuiti",
+      "family": "Alibaba PuHuiTi 3.0",
+      "license": "Alibaba Free Commercial License",
+      "fallback": "Noto Sans CJK SC"
+    },
+    {
+      "id": "zcool_qingke_huangyou",
+      "family": "ZCOOL QingKe HuangYou",
+      "license": "Free Commercial License",
+      "fallback": "Noto Sans CJK SC"
+    }
   ],
   "platform_safe_zones": {
     "douyin": {
       "right_ui_pct": 0.16,
       "bottom_copy_pct": 0.22,
       "top_pct": 0.08,
-      "ai_badge_box": {"x": 0.0, "y": 0.78, "w": 0.36, "h": 0.10, "label": "bottom_left_official_ai_badge"}
+      "ai_badge_box": {
+        "x": 0.0,
+        "y": 0.78,
+        "w": 0.36,
+        "h": 0.1,
+        "label": "bottom_left_official_ai_badge"
+      }
     },
     "xiaohongshu": {
       "right_ui_pct": 0.14,
       "bottom_copy_pct": 0.33,
       "top_pct": 0.12,
-      "ai_badge_box": {"x": 0.0, "y": 0.0, "w": 1.0, "h": 0.10, "label": "top_official_ai_banner"}
+      "ai_badge_box": {
+        "x": 0.0,
+        "y": 0.0,
+        "w": 1.0,
+        "h": 0.1,
+        "label": "top_official_ai_banner"
+      }
     },
     "shipinhao": {
       "right_ui_pct": 0.16,
       "bottom_copy_pct": 0.24,
-      "top_pct": 0.10,
-      "ai_badge_box": {"x": 0.64, "y": 0.0, "w": 0.36, "h": 0.10, "label": "top_right_official_ai_badge"}
+      "top_pct": 0.1,
+      "ai_badge_box": {
+        "x": 0.64,
+        "y": 0.0,
+        "w": 0.36,
+        "h": 0.1,
+        "label": "top_right_official_ai_badge"
+      }
     }
   },
   "modules": {
-    "template_theme": {"kind": "template", "implementation": "scripts/video_toolchain_runner.py::THEME_BY_TEMPLATE"},
-    "cinema_color_css": {"kind": "visual", "implementation": "scripts/cinema_composition.py::color_narrative"},
-    "cinema_composition_layout": {"kind": "visual", "implementation": "scripts/cinema_composition.py::storyboard"},
-    "shotcraft_motion_css": {"kind": "motion", "implementation": "scripts/shotcraft_moves.py"},
-    "motion_card_layouts": {"kind": "layout", "implementation": "scripts/video_toolchain_runner.py::build_cards"},
-    "lower_third_subtitles": {"kind": "subtitle", "implementation": "scripts/kuaishou_render.py::gen_subtitles"},
-    "licensed_bgm_mix": {"kind": "audio", "implementation": "scripts/mix_bgm_with_gate.py"},
-    "audio_loudness_gate": {"kind": "audio_gate", "implementation": "scripts/kuaishou_render.py / ffmpeg loudnorm probes"},
-    "post_render_anti_template_gate": {"kind": "quality_gate", "implementation": "scripts/visual_gate.py --cinema and duplication_policy"},
-    "source_video_preserved": {"kind": "source_video", "implementation": "scripts/video_toolchain_runner.py::localized_repost_video"},
-    "localized_repost_packaging": {"kind": "packaging", "implementation": "scripts/autoclip_adapter.py"},
-    "visual_asset_assignments": {"kind": "asset", "implementation": "VIDEO_VISUAL_ASSETS_PATH assignments"},
-    "screencast_template": {"kind": "screencast", "implementation": "Hermes skill content/screencast-studio"},
-    "knowledge_card_designer": {"kind": "card", "implementation": "Hermes skill content/knowledge-card-designer"},
-    "image_provider_free_chain": {"kind": "image_provider", "implementation": "scripts/image_gen.py --provider auto"},
-    "three_tier_poster_frame": {"kind": "remotion_block", "implementation": "remotion_studio/index.jsx::ThreeTierPosterFrame"},
-    "comment_bubble_group": {"kind": "remotion_block", "implementation": "remotion_studio/index.jsx::BubbleBarrage"},
-    "numbered_pip_compare": {"kind": "remotion_block", "implementation": "remotion_studio/index.jsx::NumberedPipCompare"},
-    "split_view_card": {"kind": "remotion_block", "implementation": "remotion_studio/index.jsx::SplitViewCard"},
-    "landmark_badge": {"kind": "remotion_block", "implementation": "remotion_studio/index.jsx::LandmarkBadge"},
-    "comment_cta_bar": {"kind": "remotion_block", "implementation": "remotion_studio/index.jsx::CommentCtaBar"},
-    "progress_step_bar": {"kind": "remotion_block", "implementation": "remotion_studio/index.jsx::ProgressStepBar"},
-    "lower_third_callout": {"kind": "remotion_block", "implementation": "remotion_studio/index.jsx::LowerThirdCallout"},
-    "terminal_code_card": {"kind": "remotion_block", "implementation": "remotion_studio/index.jsx::TerminalCodeCard"},
-    "metric_counter_strip": {"kind": "remotion_block", "implementation": "remotion_studio/index.jsx::MetricCounterStrip"},
-    "platform_safe_zone": {"kind": "quality_gate", "implementation": "content_platform/video_recipe.py::validate_safe_zone"},
-    "commercial_font_whitelist": {"kind": "quality_gate", "implementation": "content_platform/video_recipe.py::validate_commercial_font"},
-    "micro_sfx_cue": {"kind": "audio", "implementation": "content_platform/video_recipe.py::plan_micro_sfx"},
-    "carousel_html_cards": {"kind": "article_card", "implementation": "content_platform/adaptive_packaging.py::render_xhs_carousel"},
-    "whiteboard_infographic": {"kind": "article_card", "implementation": "content_platform/adaptive_packaging.py::render_whiteboard_infographic"},
-    "prep_longform_layout": {"kind": "article_longform", "implementation": "content_platform/adaptive_packaging.py::build_wechat_prep_article"}
+    "template_theme": {
+      "kind": "template",
+      "implementation": "scripts/video_toolchain_runner.py::THEME_BY_TEMPLATE"
+    },
+    "cinema_color_css": {
+      "kind": "visual",
+      "implementation": "scripts/cinema_composition.py::color_narrative"
+    },
+    "cinema_composition_layout": {
+      "kind": "visual",
+      "implementation": "scripts/cinema_composition.py::storyboard"
+    },
+    "shotcraft_motion_css": {
+      "kind": "motion",
+      "implementation": "scripts/shotcraft_moves.py"
+    },
+    "motion_card_layouts": {
+      "kind": "layout",
+      "implementation": "scripts/video_toolchain_runner.py::build_cards"
+    },
+    "lower_third_subtitles": {
+      "kind": "subtitle",
+      "implementation": "scripts/kuaishou_render.py::gen_subtitles"
+    },
+    "licensed_bgm_mix": {
+      "kind": "audio",
+      "implementation": "scripts/mix_bgm_with_gate.py"
+    },
+    "audio_loudness_gate": {
+      "kind": "audio_gate",
+      "implementation": "scripts/kuaishou_render.py / ffmpeg loudnorm probes"
+    },
+    "post_render_anti_template_gate": {
+      "kind": "quality_gate",
+      "implementation": "scripts/visual_gate.py --cinema and duplication_policy"
+    },
+    "source_video_preserved": {
+      "kind": "source_video",
+      "implementation": "scripts/video_toolchain_runner.py::localized_repost_video"
+    },
+    "localized_repost_packaging": {
+      "kind": "packaging",
+      "implementation": "scripts/autoclip_adapter.py"
+    },
+    "visual_asset_assignments": {
+      "kind": "asset",
+      "implementation": "VIDEO_VISUAL_ASSETS_PATH assignments"
+    },
+    "screencast_template": {
+      "kind": "screencast",
+      "implementation": "Hermes skill content/screencast-studio"
+    },
+    "knowledge_card_designer": {
+      "kind": "card",
+      "implementation": "Hermes skill content/knowledge-card-designer"
+    },
+    "image_provider_free_chain": {
+      "kind": "image_provider",
+      "implementation": "scripts/image_gen.py --provider auto"
+    },
+    "three_tier_poster_frame": {
+      "kind": "remotion_block",
+      "implementation": "remotion_studio/index.jsx::ThreeTierPosterFrame"
+    },
+    "comment_bubble_group": {
+      "kind": "remotion_block",
+      "implementation": "remotion_studio/index.jsx::BubbleBarrage"
+    },
+    "numbered_pip_compare": {
+      "kind": "remotion_block",
+      "implementation": "remotion_studio/index.jsx::NumberedPipCompare"
+    },
+    "split_view_card": {
+      "kind": "remotion_block",
+      "implementation": "remotion_studio/index.jsx::SplitViewCard"
+    },
+    "landmark_badge": {
+      "kind": "remotion_block",
+      "implementation": "remotion_studio/index.jsx::LandmarkBadge"
+    },
+    "comment_cta_bar": {
+      "kind": "remotion_block",
+      "implementation": "remotion_studio/index.jsx::CommentCtaBar"
+    },
+    "progress_step_bar": {
+      "kind": "remotion_block",
+      "implementation": "remotion_studio/index.jsx::ProgressStepBar"
+    },
+    "lower_third_callout": {
+      "kind": "remotion_block",
+      "implementation": "remotion_studio/index.jsx::LowerThirdCallout"
+    },
+    "terminal_code_card": {
+      "kind": "remotion_block",
+      "implementation": "remotion_studio/index.jsx::TerminalCodeCard"
+    },
+    "metric_counter_strip": {
+      "kind": "remotion_block",
+      "implementation": "remotion_studio/index.jsx::MetricCounterStrip"
+    },
+    "platform_safe_zone": {
+      "kind": "quality_gate",
+      "implementation": "content_platform/video_recipe.py::validate_safe_zone"
+    },
+    "commercial_font_whitelist": {
+      "kind": "quality_gate",
+      "implementation": "content_platform/video_recipe.py::validate_commercial_font"
+    },
+    "micro_sfx_cue": {
+      "kind": "audio",
+      "implementation": "content_platform/video_recipe.py::plan_micro_sfx"
+    },
+    "carousel_html_cards": {
+      "kind": "article_card",
+      "implementation": "content_platform/adaptive_packaging.py::render_xhs_carousel"
+    },
+    "whiteboard_infographic": {
+      "kind": "article_card",
+      "implementation": "content_platform/adaptive_packaging.py::render_whiteboard_infographic"
+    },
+    "prep_longform_layout": {
+      "kind": "article_longform",
+      "implementation": "content_platform/adaptive_packaging.py::build_wechat_prep_article"
+    }
   },
   "template_families": {
     "pet_repost_real_behavior": {
-      "default_modules": ["source_video_preserved", "localized_repost_packaging", "lower_third_subtitles", "licensed_bgm_mix", "post_render_anti_template_gate"]
+      "default_modules": [
+        "source_video_preserved",
+        "localized_repost_packaging",
+        "lower_third_subtitles",
+        "licensed_bgm_mix",
+        "post_render_anti_template_gate"
+      ]
     },
     "wechat_ecosystem_microcase": {
-      "default_modules": ["template_theme", "cinema_color_css", "cinema_composition_layout", "shotcraft_motion_css", "motion_card_layouts", "lower_third_subtitles", "licensed_bgm_mix", "post_render_anti_template_gate"]
+      "default_modules": [
+        "template_theme",
+        "cinema_color_css",
+        "cinema_composition_layout",
+        "shotcraft_motion_css",
+        "motion_card_layouts",
+        "lower_third_subtitles",
+        "licensed_bgm_mix",
+        "post_render_anti_template_gate"
+      ]
     },
     "chaptered_tutorial": {
-      "default_modules": ["screencast_template", "shotcraft_motion_css", "cinema_composition_layout", "lower_third_subtitles", "licensed_bgm_mix", "audio_loudness_gate", "post_render_anti_template_gate"]
+      "default_modules": [
+        "screencast_template",
+        "shotcraft_motion_css",
+        "cinema_composition_layout",
+        "lower_third_subtitles",
+        "licensed_bgm_mix",
+        "audio_loudness_gate",
+        "post_render_anti_template_gate"
+      ]
     },
     "chaptered_explainer": {
-      "default_modules": ["template_theme", "cinema_color_css", "knowledge_card_designer", "visual_asset_assignments", "lower_third_subtitles", "licensed_bgm_mix", "post_render_anti_template_gate"]
+      "default_modules": [
+        "template_theme",
+        "cinema_color_css",
+        "knowledge_card_designer",
+        "visual_asset_assignments",
+        "lower_third_subtitles",
+        "licensed_bgm_mix",
+        "post_render_anti_template_gate"
+      ]
     },
     "social_note_motion_cards": {
-      "default_modules": ["knowledge_card_designer", "image_provider_free_chain", "motion_card_layouts", "shotcraft_motion_css", "lower_third_subtitles", "licensed_bgm_mix", "post_render_anti_template_gate"]
+      "default_modules": [
+        "knowledge_card_designer",
+        "image_provider_free_chain",
+        "motion_card_layouts",
+        "shotcraft_motion_css",
+        "lower_third_subtitles",
+        "licensed_bgm_mix",
+        "post_render_anti_template_gate"
+      ]
     },
     "knowledge_card_motion_case": {
-      "default_modules": ["template_theme", "knowledge_card_designer", "cinema_color_css", "shotcraft_motion_css", "motion_card_layouts", "lower_third_subtitles", "licensed_bgm_mix", "post_render_anti_template_gate"]
+      "default_modules": [
+        "template_theme",
+        "knowledge_card_designer",
+        "cinema_color_css",
+        "shotcraft_motion_css",
+        "motion_card_layouts",
+        "lower_third_subtitles",
+        "licensed_bgm_mix",
+        "post_render_anti_template_gate"
+      ]
     }
   },
   "adaptive_exemplars": {
@@ -94,115 +281,664 @@
       "modality": "short_video",
       "label": "简洁真诚口播（通用保底）",
       "template_family": "knowledge_card_motion_case",
-      "platforms": ["douyin", "shipinhao", "xiaohongshu", "kuaishou", "bilibili"],
+      "platforms": [
+        "douyin",
+        "shipinhao",
+        "xiaohongshu",
+        "kuaishou",
+        "bilibili"
+      ],
       "preferred_asset_mode": "pure_programmatic",
-      "feature_weights": {"narrative": 1.4, "contrast": 0.6, "checklist": 0.7, "qa": 0.7, "cta": 0.7, "multi_scene": 0.4},
-      "default_modules": ["three_tier_poster_frame", "lower_third_subtitles", "licensed_bgm_mix", "platform_safe_zone", "commercial_font_whitelist", "post_render_anti_template_gate"]
+      "feature_weights": {
+        "narrative": 1.4,
+        "contrast": 0.6,
+        "checklist": 0.7,
+        "qa": 0.7,
+        "cta": 0.7,
+        "multi_scene": 0.4
+      },
+      "default_modules": [
+        "three_tier_poster_frame",
+        "lower_third_subtitles",
+        "licensed_bgm_mix",
+        "platform_safe_zone",
+        "commercial_font_whitelist",
+        "post_render_anti_template_gate"
+      ],
+      "stop_conditions": [
+        "voiceover_missing_or_empty",
+        "opening_3s_no_clear_hook",
+        "single_sentence_exceeds_35_cjk_chars"
+      ],
+      "failure_modes": [
+        "talking_head_monotony_without_visual_beat",
+        "subtitle_obscures_face_or_chin",
+        "slow_cold_open_above_0_5s"
+      ]
     },
     "generation_contrast_barrage_cta": {
       "modality": "short_video",
       "label": "代际对比 + 弹幕自证 + 互动引流",
       "template_family": "social_note_motion_cards",
-      "platforms": ["xiaohongshu", "douyin", "shipinhao"],
+      "platforms": [
+        "xiaohongshu",
+        "douyin",
+        "shipinhao"
+      ],
       "preferred_asset_mode": "hybrid_still_to_video",
-      "feature_weights": {"contrast": 2.2, "cta": 2.0, "multi_scene": 1.5, "qa": 0.8, "checklist": 0.6, "narrative": 0.5},
-      "default_modules": ["three_tier_poster_frame", "comment_bubble_group", "numbered_pip_compare", "comment_cta_bar", "micro_sfx_cue", "lower_third_subtitles", "platform_safe_zone", "commercial_font_whitelist", "post_render_anti_template_gate"]
+      "feature_weights": {
+        "contrast": 2.2,
+        "cta": 2.0,
+        "multi_scene": 1.5,
+        "qa": 0.8,
+        "checklist": 0.6,
+        "narrative": 0.5
+      },
+      "default_modules": [
+        "three_tier_poster_frame",
+        "comment_bubble_group",
+        "numbered_pip_compare",
+        "comment_cta_bar",
+        "micro_sfx_cue",
+        "lower_third_subtitles",
+        "platform_safe_zone",
+        "commercial_font_whitelist",
+        "post_render_anti_template_gate"
+      ],
+      "stop_conditions": [
+        "no_verifiable_before_after_contrast",
+        "barrage_density_exceeds_2_concurrent_bubbles",
+        "cta_collides_with_caption_band"
+      ],
+      "failure_modes": [
+        "exaggerated_absolute_claim_without_evidence",
+        "visual_clutter_exceeding_1_motion_per_3s",
+        "text_baked_into_generated_background"
+      ]
     },
     "founder_insider_standards": {
       "modality": "short_video",
       "label": "老板实诚说 / 行业内幕",
       "template_family": "wechat_ecosystem_microcase",
-      "platforms": ["shipinhao", "douyin", "kuaishou"],
+      "platforms": [
+        "shipinhao",
+        "douyin",
+        "kuaishou"
+      ],
       "preferred_asset_mode": "pure_programmatic",
-      "feature_weights": {"narrative": 1.6, "checklist": 1.7, "contrast": 1.0, "cta": 0.9, "qa": 0.6, "multi_scene": 0.5},
-      "default_modules": ["three_tier_poster_frame", "landmark_badge", "lower_third_subtitles", "licensed_bgm_mix", "platform_safe_zone", "commercial_font_whitelist", "post_render_anti_template_gate"]
+      "feature_weights": {
+        "narrative": 1.6,
+        "checklist": 1.7,
+        "contrast": 1.0,
+        "cta": 0.9,
+        "qa": 0.6,
+        "multi_scene": 0.5
+      },
+      "default_modules": [
+        "three_tier_poster_frame",
+        "landmark_badge",
+        "lower_third_subtitles",
+        "licensed_bgm_mix",
+        "platform_safe_zone",
+        "commercial_font_whitelist",
+        "post_render_anti_template_gate"
+      ],
+      "stop_conditions": [
+        "fewer_than_2_concrete_standards",
+        "fabricated_insider_statistics",
+        "brand_landmark_overlaps_top_safe_zone"
+      ],
+      "failure_modes": [
+        "preachy_tone_without_evidence",
+        "generic_standards_indistinguishable_from_template",
+        "landmark_badge_clips_right_ui"
+      ]
     },
     "pitfall_red_black_split": {
       "modality": "short_video",
       "label": "避坑红黑榜 / 对错对照",
       "template_family": "chaptered_tutorial",
-      "platforms": ["douyin", "xiaohongshu", "bilibili", "kuaishou"],
+      "platforms": [
+        "douyin",
+        "xiaohongshu",
+        "bilibili",
+        "kuaishou"
+      ],
       "preferred_asset_mode": "pure_programmatic",
-      "feature_weights": {"contrast": 2.0, "checklist": 2.2, "cta": 0.8, "qa": 0.6, "narrative": 0.5, "multi_scene": 0.6},
-      "default_modules": ["three_tier_poster_frame", "split_view_card", "micro_sfx_cue", "lower_third_subtitles", "licensed_bgm_mix", "platform_safe_zone", "commercial_font_whitelist", "post_render_anti_template_gate"]
+      "feature_weights": {
+        "contrast": 2.0,
+        "checklist": 2.2,
+        "cta": 0.8,
+        "qa": 0.6,
+        "narrative": 0.5,
+        "multi_scene": 0.6
+      },
+      "default_modules": [
+        "three_tier_poster_frame",
+        "split_view_card",
+        "micro_sfx_cue",
+        "lower_third_subtitles",
+        "licensed_bgm_mix",
+        "platform_safe_zone",
+        "commercial_font_whitelist",
+        "post_render_anti_template_gate"
+      ],
+      "stop_conditions": [
+        "missing_paired_wrong_vs_right_items",
+        "split_column_text_overflows_box",
+        "unverified_negative_brand_accusation"
+      ],
+      "failure_modes": [
+        "asymmetric_split_card_height",
+        "color_count_exceeds_3_per_card",
+        "red_black_contrast_unreadable_on_mobile"
+      ]
     },
     "before_after_field_review": {
       "modality": "short_video",
       "label": "实测复盘 / Before-After 反差",
       "template_family": "chaptered_explainer",
-      "platforms": ["bilibili", "douyin", "youtube_shorts", "tiktok"],
+      "platforms": [
+        "bilibili",
+        "douyin",
+        "youtube_shorts",
+        "tiktok"
+      ],
       "preferred_asset_mode": "hybrid_still_to_video",
-      "feature_weights": {"contrast": 1.8, "multi_scene": 1.8, "checklist": 1.4, "narrative": 0.9, "qa": 0.5, "cta": 0.6},
-      "default_modules": ["three_tier_poster_frame", "numbered_pip_compare", "split_view_card", "micro_sfx_cue", "lower_third_subtitles", "platform_safe_zone", "commercial_font_whitelist", "post_render_anti_template_gate"]
+      "feature_weights": {
+        "contrast": 1.8,
+        "multi_scene": 1.8,
+        "checklist": 1.4,
+        "narrative": 0.9,
+        "qa": 0.5,
+        "cta": 0.6
+      },
+      "default_modules": [
+        "three_tier_poster_frame",
+        "numbered_pip_compare",
+        "split_view_card",
+        "micro_sfx_cue",
+        "lower_third_subtitles",
+        "platform_safe_zone",
+        "commercial_font_whitelist",
+        "post_render_anti_template_gate"
+      ],
+      "stop_conditions": [
+        "missing_measurable_before_or_after_state",
+        "unverified_numeric_delta_without_ledger",
+        "scene_cuts_faster_than_1_per_3s"
+      ],
+      "failure_modes": [
+        "mismatched_camera_framing_between_states",
+        "claim_truncated_off_unit",
+        "pip_badge_overlaps_subject_focus"
+      ]
     },
     "fan_qa_debunk": {
       "modality": "short_video",
       "label": "粉丝问答体",
       "template_family": "knowledge_card_motion_case",
-      "platforms": ["douyin", "xiaohongshu", "shipinhao", "bilibili"],
+      "platforms": [
+        "douyin",
+        "xiaohongshu",
+        "shipinhao",
+        "bilibili"
+      ],
       "preferred_asset_mode": "pure_programmatic",
-      "feature_weights": {"qa": 2.6, "contrast": 1.1, "checklist": 1.2, "cta": 1.0, "narrative": 0.7, "multi_scene": 0.4},
-      "default_modules": ["three_tier_poster_frame", "comment_bubble_group", "comment_cta_bar", "lower_third_subtitles", "platform_safe_zone", "commercial_font_whitelist", "post_render_anti_template_gate"]
+      "feature_weights": {
+        "qa": 2.6,
+        "contrast": 1.1,
+        "checklist": 1.2,
+        "cta": 1.0,
+        "narrative": 0.7,
+        "multi_scene": 0.4
+      },
+      "default_modules": [
+        "three_tier_poster_frame",
+        "comment_bubble_group",
+        "comment_cta_bar",
+        "lower_third_subtitles",
+        "platform_safe_zone",
+        "commercial_font_whitelist",
+        "post_render_anti_template_gate"
+      ],
+      "stop_conditions": [
+        "no_explicit_question_in_opening_3s",
+        "answer_fails_to_close_opening_question",
+        "comment_bubble_blocks_speaker_eyes"
+      ],
+      "failure_modes": [
+        "strawman_question_disconnected_from_body",
+        "dangling_promise_without_resolution",
+        "bubble_flicker_across_scene_cut"
+      ]
     },
     "dialogue_value_anchor": {
       "modality": "short_video",
       "label": "轻情景对话 / 价值锚点算账体",
       "template_family": "social_note_motion_cards",
-      "platforms": ["douyin", "kuaishou", "shipinhao"],
+      "platforms": [
+        "douyin",
+        "kuaishou",
+        "shipinhao"
+      ],
       "preferred_asset_mode": "pure_programmatic",
-      "feature_weights": {"qa": 1.6, "contrast": 1.7, "cta": 1.5, "narrative": 1.3, "checklist": 0.7, "multi_scene": 0.8},
-      "default_modules": ["three_tier_poster_frame", "comment_bubble_group", "split_view_card", "micro_sfx_cue", "lower_third_subtitles", "platform_safe_zone", "commercial_font_whitelist", "post_render_anti_template_gate"]
+      "feature_weights": {
+        "qa": 1.6,
+        "contrast": 1.7,
+        "cta": 1.5,
+        "narrative": 1.3,
+        "checklist": 0.7,
+        "multi_scene": 0.8
+      },
+      "default_modules": [
+        "three_tier_poster_frame",
+        "comment_bubble_group",
+        "split_view_card",
+        "micro_sfx_cue",
+        "lower_third_subtitles",
+        "platform_safe_zone",
+        "commercial_font_whitelist",
+        "post_render_anti_template_gate"
+      ],
+      "stop_conditions": [
+        "missing_cost_or_value_anchor_comparison",
+        "unverified_price_or_roi_figure",
+        "dialogue_turns_ambiguous_speaker_color"
+      ],
+      "failure_modes": [
+        "hard_sell_tone_triggering_platform_compliance",
+        "rapid_bubble_overlap_unreadable",
+        "anchor_math_inconsistent_with_narration"
+      ]
     },
     "case_study_quote_ip": {
       "modality": "short_video",
       "label": "真实案例拆解 / 观点金句 IP",
       "template_family": "chaptered_explainer",
-      "platforms": ["bilibili", "shipinhao", "douyin"],
+      "platforms": [
+        "bilibili",
+        "shipinhao",
+        "douyin"
+      ],
       "preferred_asset_mode": "pure_programmatic",
-      "feature_weights": {"narrative": 2.4, "multi_scene": 1.1, "contrast": 0.9, "checklist": 1.0, "qa": 0.5, "cta": 0.7},
-      "default_modules": ["three_tier_poster_frame", "landmark_badge", "lower_third_subtitles", "licensed_bgm_mix", "platform_safe_zone", "commercial_font_whitelist", "post_render_anti_template_gate"]
+      "feature_weights": {
+        "narrative": 2.4,
+        "multi_scene": 1.1,
+        "contrast": 0.9,
+        "checklist": 1.0,
+        "qa": 0.5,
+        "cta": 0.7
+      },
+      "default_modules": [
+        "three_tier_poster_frame",
+        "landmark_badge",
+        "lower_third_subtitles",
+        "licensed_bgm_mix",
+        "platform_safe_zone",
+        "commercial_font_whitelist",
+        "post_render_anti_template_gate"
+      ],
+      "stop_conditions": [
+        "missing_concrete_case_timeline_or_outcome",
+        "unattributed_external_quote",
+        "quote_card_exceeds_3_lines"
+      ],
+      "failure_modes": [
+        "wall_of_text_low_whitespace",
+        "narrative_drift_without_reward_closure",
+        "non_commercial_serif_font_substituted"
+      ]
     },
     "xhs_carousel_3x4": {
       "modality": "article_card",
       "label": "小红书 3:4 HTML/CSS 轮播卡片",
       "template_family": "social_note_motion_cards",
-      "platforms": ["xiaohongshu"],
+      "platforms": [
+        "xiaohongshu"
+      ],
       "preferred_asset_mode": "pure_programmatic",
-      "skins": ["magazine_whitespace", "color_block_impact", "retro_collage", "clean_handwritten"],
-      "feature_weights": {"checklist": 1.8, "contrast": 1.4, "cta": 1.4, "qa": 1.0, "narrative": 1.0, "multi_scene": 0.6},
-      "default_modules": ["carousel_html_cards", "platform_safe_zone", "commercial_font_whitelist", "post_render_anti_template_gate"]
+      "skins": [
+        "magazine_whitespace",
+        "color_block_impact",
+        "retro_collage",
+        "clean_handwritten"
+      ],
+      "feature_weights": {
+        "checklist": 1.8,
+        "contrast": 1.4,
+        "cta": 1.4,
+        "qa": 1.0,
+        "narrative": 1.0,
+        "multi_scene": 0.6
+      },
+      "default_modules": [
+        "carousel_html_cards",
+        "platform_safe_zone",
+        "commercial_font_whitelist",
+        "post_render_anti_template_gate"
+      ],
+      "stop_conditions": [
+        "page_count_outside_4_to_6_range",
+        "any_page_collides_with_xhs_safe_zone",
+        "unverified_claim_in_carousel_copy"
+      ],
+      "failure_modes": [
+        "cover_headline_overflows_3_lines",
+        "ai_diffused_text_baked_into_image",
+        "palette_exceeds_3_colors"
+      ]
     },
     "whiteboard_infographic_card": {
       "modality": "article_card",
       "label": "手绘白板 / 信息图拆解",
       "template_family": "knowledge_card_motion_case",
-      "platforms": ["xiaohongshu", "zhihu", "juejin", "wechat"],
+      "platforms": [
+        "xiaohongshu",
+        "zhihu",
+        "juejin",
+        "wechat"
+      ],
       "preferred_asset_mode": "pure_programmatic",
-      "feature_weights": {"checklist": 2.3, "contrast": 1.6, "multi_scene": 1.2, "narrative": 0.8, "qa": 0.7, "cta": 0.6},
-      "default_modules": ["whiteboard_infographic", "commercial_font_whitelist", "post_render_anti_template_gate"]
+      "feature_weights": {
+        "checklist": 2.3,
+        "contrast": 1.6,
+        "multi_scene": 1.2,
+        "narrative": 0.8,
+        "qa": 0.7,
+        "cta": 0.6
+      },
+      "default_modules": [
+        "whiteboard_infographic",
+        "commercial_font_whitelist",
+        "post_render_anti_template_gate"
+      ],
+      "stop_conditions": [
+        "unsupported_diagram_type",
+        "zero_structured_nodes",
+        "non_commercial_font_selected"
+      ],
+      "failure_modes": [
+        "node_label_clips_svg_rect",
+        "diagram_layout_mismatches_logic_type",
+        "unescaped_xml_characters_break_svg"
+      ]
     },
     "wechat_prep_longform": {
       "modality": "article_longform",
       "label": "公众号 PREP 深度信任长文",
       "template_family": "wechat_ecosystem_microcase",
-      "platforms": ["wechat", "zhihu", "juejin"],
+      "platforms": [
+        "wechat",
+        "zhihu",
+        "juejin"
+      ],
       "preferred_asset_mode": "pure_programmatic",
-      "feature_weights": {"narrative": 2.2, "checklist": 1.7, "contrast": 1.3, "cta": 1.2, "qa": 0.8, "multi_scene": 0.5},
-      "default_modules": ["prep_longform_layout", "whiteboard_infographic", "commercial_font_whitelist", "post_render_anti_template_gate"]
+      "feature_weights": {
+        "narrative": 2.2,
+        "checklist": 1.7,
+        "contrast": 1.3,
+        "cta": 1.2,
+        "qa": 0.8,
+        "multi_scene": 0.5
+      },
+      "default_modules": [
+        "prep_longform_layout",
+        "whiteboard_infographic",
+        "commercial_font_whitelist",
+        "post_render_anti_template_gate"
+      ],
+      "stop_conditions": [
+        "missing_prep_structure_sections",
+        "unverified_numeric_or_source_claim",
+        "missing_closing_summary_point"
+      ],
+      "failure_modes": [
+        "dense_paragraphs_without_h2_breathing_room",
+        "fact_mismatch_with_short_video_ledger",
+        "aggressive_external_redirect_cta"
+      ]
+    },
+    "store_discovery": {
+      "modality": "short_video",
+      "domain": "local_store",
+      "label": "本地探店发现 / 宝藏小店",
+      "template_family": "wechat_ecosystem_microcase",
+      "platforms": [
+        "douyin",
+        "xiaohongshu",
+        "shipinhao",
+        "kuaishou"
+      ],
+      "preferred_asset_mode": "real_broll_first",
+      "feature_weights": {
+        "local_store": 2.6,
+        "narrative": 1.3,
+        "multi_scene": 1.2,
+        "contrast": 0.6,
+        "checklist": 0.5,
+        "qa": 0.5,
+        "cta": 0.7
+      },
+      "default_modules": [
+        "three_tier_poster_frame",
+        "landmark_badge",
+        "lower_third_subtitles",
+        "licensed_bgm_mix",
+        "platform_safe_zone",
+        "commercial_font_whitelist",
+        "post_render_anti_template_gate"
+      ],
+      "stop_conditions": [
+        "missing_storefront_or_landmark_anchor",
+        "unverified_address_or_business_hours",
+        "landmark_badge_collides_with_ai_badge"
+      ],
+      "failure_modes": [
+        "generic_stock_broll_instead_of_real_store",
+        "location_tag_missing_in_first_3s",
+        "ambient_noise_overpowers_voiceover"
+      ]
+    },
+    "store_visit_log": {
+      "modality": "short_video",
+      "domain": "local_store",
+      "label": "探店全流程实录 / 进店实测",
+      "template_family": "chaptered_explainer",
+      "platforms": [
+        "douyin",
+        "xiaohongshu",
+        "bilibili",
+        "shipinhao"
+      ],
+      "preferred_asset_mode": "real_broll_first",
+      "feature_weights": {
+        "local_store": 2.5,
+        "checklist": 1.6,
+        "multi_scene": 1.5,
+        "narrative": 0.9,
+        "contrast": 0.7,
+        "qa": 0.5,
+        "cta": 0.6
+      },
+      "default_modules": [
+        "three_tier_poster_frame",
+        "progress_step_bar",
+        "landmark_badge",
+        "lower_third_subtitles",
+        "licensed_bgm_mix",
+        "platform_safe_zone",
+        "commercial_font_whitelist",
+        "post_render_anti_template_gate"
+      ],
+      "stop_conditions": [
+        "fewer_than_3_visit_checkpoints",
+        "missing_real_arrival_or_experience_shot",
+        "progress_bar_overlaps_top_safe_zone"
+      ],
+      "failure_modes": [
+        "disjointed_timeline_without_step_markers",
+        "excessive_shaky_handheld_without_breathing_frame",
+        "unverified_wait_time_claim"
+      ]
+    },
+    "signature_experience": {
+      "modality": "short_video",
+      "domain": "local_store",
+      "label": "招牌体验特写 / 镇店之宝",
+      "template_family": "social_note_motion_cards",
+      "platforms": [
+        "xiaohongshu",
+        "douyin",
+        "shipinhao"
+      ],
+      "preferred_asset_mode": "hybrid_still_to_video",
+      "feature_weights": {
+        "local_store": 2.5,
+        "contrast": 1.5,
+        "multi_scene": 1.4,
+        "narrative": 1.0,
+        "checklist": 0.6,
+        "qa": 0.5,
+        "cta": 0.8
+      },
+      "default_modules": [
+        "three_tier_poster_frame",
+        "numbered_pip_compare",
+        "landmark_badge",
+        "micro_sfx_cue",
+        "lower_third_subtitles",
+        "platform_safe_zone",
+        "commercial_font_whitelist",
+        "post_render_anti_template_gate"
+      ],
+      "stop_conditions": [
+        "missing_closeup_signature_item_visual",
+        "medical_or_absolute_efficacy_claim_in_copy",
+        "subtitle_occludes_hero_dish_or_product"
+      ],
+      "failure_modes": [
+        "overprocessed_filter_distorts_real_color",
+        "vague_taste_adjectives_without_sensory_detail",
+        "sfx_interval_shorter_than_3s"
+      ]
+    },
+    "local_group_buy": {
+      "modality": "short_video",
+      "domain": "local_store",
+      "label": "本地团购 / 性价比福利拆解",
+      "template_family": "social_note_motion_cards",
+      "platforms": [
+        "douyin",
+        "kuaishou",
+        "xiaohongshu",
+        "shipinhao"
+      ],
+      "preferred_asset_mode": "real_broll_first",
+      "feature_weights": {
+        "local_store": 2.5,
+        "cta": 2.0,
+        "contrast": 1.4,
+        "checklist": 1.1,
+        "multi_scene": 0.8,
+        "qa": 0.6,
+        "narrative": 0.5
+      },
+      "default_modules": [
+        "three_tier_poster_frame",
+        "metric_counter_strip",
+        "comment_cta_bar",
+        "landmark_badge",
+        "lower_third_subtitles",
+        "platform_safe_zone",
+        "commercial_font_whitelist",
+        "post_render_anti_template_gate"
+      ],
+      "stop_conditions": [
+        "missing_verified_package_price_or_item_list",
+        "false_original_price_or_absolute_lowest_claim",
+        "cta_bar_overlaps_bottom_copy_zone"
+      ],
+      "failure_modes": [
+        "hidden_redemption_restrictions_omitted",
+        "price_card_clips_right_ui_buttons",
+        "bgm_too_loud_masking_price_details"
+      ]
     }
   },
   "caption_themes": {
-    "karaoke_underline": {"label": "逐词高亮下划线", "font": "Noto Sans CJK SC", "style": "underline", "platforms": ["douyin", "shipinhao", "bilibili", "kuaishou"]},
-    "pop_bounce": {"label": "弹跳强调词级字幕", "font": "Smiley Sans", "style": "pop", "platforms": ["tiktok", "youtube_shorts", "douyin"]},
-    "frosted_glass": {"label": "毛玻璃渐显条", "font": "Noto Sans CJK SC", "style": "glass", "platforms": ["xiaohongshu", "shipinhao", "bilibili"]},
-    "clean_news": {"label": "极简新闻底条", "font": "Alibaba PuHuiTi 3.0", "style": "news_bar", "platforms": ["douyin", "shipinhao", "bilibili", "kuaishou"]},
-    "code_terminal": {"label": "极客终端高亮", "font": "Noto Sans CJK SC", "style": "terminal", "platforms": ["bilibili", "douyin", "youtube_shorts"]},
-    "high_contrast_beast": {"label": "高反差强节奏大字", "font": "ZCOOL QingKe HuangYou", "style": "beast", "platforms": ["tiktok", "youtube_shorts", "douyin", "kuaishou"]}
+    "karaoke_underline": {
+      "label": "逐词高亮下划线",
+      "font": "Noto Sans CJK SC",
+      "style": "underline",
+      "platforms": [
+        "douyin",
+        "shipinhao",
+        "bilibili",
+        "kuaishou"
+      ]
+    },
+    "pop_bounce": {
+      "label": "弹跳强调词级字幕",
+      "font": "Smiley Sans",
+      "style": "pop",
+      "platforms": [
+        "tiktok",
+        "youtube_shorts",
+        "douyin"
+      ]
+    },
+    "frosted_glass": {
+      "label": "毛玻璃渐显条",
+      "font": "Noto Sans CJK SC",
+      "style": "glass",
+      "platforms": [
+        "xiaohongshu",
+        "shipinhao",
+        "bilibili"
+      ]
+    },
+    "clean_news": {
+      "label": "极简新闻底条",
+      "font": "Alibaba PuHuiTi 3.0",
+      "style": "news_bar",
+      "platforms": [
+        "douyin",
+        "shipinhao",
+        "bilibili",
+        "kuaishou"
+      ]
+    },
+    "code_terminal": {
+      "label": "极客终端高亮",
+      "font": "Noto Sans CJK SC",
+      "style": "terminal",
+      "platforms": [
+        "bilibili",
+        "douyin",
+        "youtube_shorts"
+      ]
+    },
+    "high_contrast_beast": {
+      "label": "高反差强节奏大字",
+      "font": "ZCOOL QingKe HuangYou",
+      "style": "beast",
+      "platforms": [
+        "tiktok",
+        "youtube_shorts",
+        "douyin",
+        "kuaishou"
+      ]
+    }
   },
   "wan_cinematography_presets": {
     "pet_warm_daylight": {
       "category": "pet",
-      "platforms": ["douyin_pet", "douyin", "kuaishou"],
+      "platforms": [
+        "douyin_pet",
+        "douyin",
+        "kuaishou"
+      ],
       "tags": "warm natural daylight, candid pet cinematography, soft 35mm depth of field",
       "camera": "fixed tripod shot at eye level with gentle micro-breathing",
       "lighting": "soft morning window daylight with warm rim highlights",
@@ -211,7 +947,12 @@
     },
     "tech_desk_macro": {
       "category": "tech",
-      "platforms": ["douyin_ai", "bilibili", "youtube_shorts", "tiktok"],
+      "platforms": [
+        "douyin_ai",
+        "bilibili",
+        "youtube_shorts",
+        "tiktok"
+      ],
       "tags": "crisp modern workspace, clean editorial minimalism, 50mm macro focus",
       "camera": "slow smooth dolly-in on locked gimbal rail",
       "lighting": "soft diffused key light with cool slate desk bounce",
@@ -220,7 +961,11 @@
     },
     "urban_golden_hour": {
       "category": "lifestyle",
-      "platforms": ["shipinhao", "douyin", "xiaohongshu"],
+      "platforms": [
+        "shipinhao",
+        "douyin",
+        "xiaohongshu"
+      ],
       "tags": "cinematic golden hour, warm atmospheric haze, 35mm film grain",
       "camera": "gentle pan right following natural sightline",
       "lighting": "low golden hour side lighting with soft amber rim",
@@ -229,7 +974,11 @@
     },
     "editorial_rim_portrait": {
       "category": "portrait",
-      "platforms": ["douyin_ai", "shipinhao", "bilibili"],
+      "platforms": [
+        "douyin_ai",
+        "shipinhao",
+        "bilibili"
+      ],
       "tags": "editorial studio portrait, soft volumetric backdrop, shallow depth of field",
       "camera": "fixed eye-level medium shot with zero shake",
       "lighting": "soft front key light paired with clean diffused rim lighting",
@@ -238,7 +987,11 @@
     },
     "minimal_studio_product": {
       "category": "product",
-      "platforms": ["xiaohongshu", "tiktok", "youtube_shorts"],
+      "platforms": [
+        "xiaohongshu",
+        "tiktok",
+        "youtube_shorts"
+      ],
       "tags": "clean tabletop showcase, commercial product lighting, soft matte tones",
       "camera": "slow 15-degree orbital arc around center subject",
       "lighting": "top softbox fill with crisp side edge highlight",
@@ -247,7 +1000,11 @@
     },
     "calm_kitchen_natural": {
       "category": "daily",
-      "platforms": ["kuaishou", "shipinhao", "douyin"],
+      "platforms": [
+        "kuaishou",
+        "shipinhao",
+        "douyin"
+      ],
       "tags": "bright sunlit home kitchen, authentic documentary look, natural tones",
       "camera": "fixed tripod eye-level framing",
       "lighting": "bright diffused daylight from side window",
@@ -256,7 +1013,11 @@
     },
     "cozy_window_ambient": {
       "category": "story",
-      "platforms": ["shipinhao", "bilibili", "xiaohongshu"],
+      "platforms": [
+        "shipinhao",
+        "bilibili",
+        "xiaohongshu"
+      ],
       "tags": "quiet indoor reflection, warm tungsten and window contrast, 35mm film look",
       "camera": "very slow dolly-out revealing calm room depth",
       "lighting": "soft overcast window light balanced with warm desk lamp",
@@ -265,12 +1026,34 @@
     },
     "clean_corridor_tracking": {
       "category": "explainer",
-      "platforms": ["bilibili", "youtube_shorts", "tiktok"],
+      "platforms": [
+        "bilibili",
+        "youtube_shorts",
+        "tiktok"
+      ],
       "tags": "architectural symmetry, clean modern lines, balanced neutral palette",
       "camera": "smooth forward tracking shot along center axis",
       "lighting": "even architectural overhead light with soft floor reflections",
       "micro_motion": "smooth perspective parallax along clean wall panels",
       "i2v_motion_only": "Smooth steady forward tracking glide along center line, clean architectural parallax, consistent neutral exposure and sharp geometry."
     }
+  },
+  "audio_mix_targets": {
+    "voice": [
+      -6,
+      -3
+    ],
+    "bgm": [
+      -18,
+      -12
+    ],
+    "sfx": [
+      -15,
+      -8
+    ],
+    "ambient": [
+      -22,
+      -16
+    ]
   }
 }

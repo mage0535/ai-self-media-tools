@@ -11,18 +11,83 @@ const stroke = {WebkitTextStroke:"9px #131320", paintOrder:"stroke fill", textSh
 const rates = {fast:1.25, steady:1, gentle:0.78};
 
 let context;
-function fitted(text, max, width, font=sans, weight=900) {
+const ORPHAN_LEADING_PUNCT = /^[，。、！？；：）》」』.,!?;:)\]]/u;
+
+function fitted(text, max, width, font=sans, weight=900, options={}) {
   context ??= document.createElement("canvas").getContext("2d");
   context.font = weight + " 100px " + font;
-  const extent = Math.max(1, ...text.split("\n").map(line => context.measureText(line).width));
-  return Math.min(max, Math.floor(100 * width / extent));
+  const {highlightScale=1, letterSpacing=0, paddingX=0} = options || {};
+  const scale = Number.isFinite(highlightScale) && highlightScale > 1 ? highlightScale : 1;
+  const tracking = Number.isFinite(letterSpacing) && letterSpacing > 0 ? letterSpacing : 0;
+  const usableWidth = Math.max(1, width - Math.max(0, paddingX) * 2);
+  let bestSize = max;
+  for (const line of String(text || "").split("\n")) {
+    const rawExtent = Math.max(1, context.measureText(line).width);
+    const glyphCount = Array.from(line).length;
+    const trackingPx = Math.max(0, glyphCount - 1) * tracking;
+    const avail = Math.max(1, usableWidth - trackingPx);
+    const candidate = Math.floor((100 * avail) / (rawExtent * scale));
+    if (candidate < bestSize) bestSize = candidate;
+  }
+  return Math.max(1, Math.min(max, bestSize));
 }
 
-function Subtitle({cue, y=72, size=78, font=sans, width=814, style, children}) {
+function wrapCjkCaption(text, minChars=12, maxChars=16) {
+  const raw = String(text || "").trim();
+  if (!raw) return "";
+  const cap = Math.max(minChars, maxChars);
+  const charUnits = ch => /[\u0000-\u00ff]/.test(ch) ? 0.5 : 1.0;
+  const outLines = [];
+  for (const para of raw.split("\n")) {
+    const chars = Array.from(para.trim());
+    if (!chars.length) continue;
+    let cur = "", units = 0;
+    for (let i = 0; i < chars.length; i++) {
+      const ch = chars[i];
+      const u = charUnits(ch);
+      const isOrphan = ORPHAN_LEADING_PUNCT.test(ch);
+      const midLatinNum = cur.length > 0 && /[A-Za-z0-9%.]/.test(cur.at(-1)) && /[A-Za-z0-9%.]/.test(ch);
+      if (units + u > cap && units >= minChars * 0.7 && !isOrphan && !midLatinNum) {
+        outLines.push(cur.trimEnd());
+        cur = ch === " " ? "" : ch;
+        units = ch === " " ? 0 : u;
+      } else {
+        cur += ch;
+        units += u;
+      }
+    }
+    if (cur.trim()) outLines.push(cur.trim());
+  }
+  // Final guard: pull any accidental orphan leading punctuation back onto the previous line.
+  for (let i = 1; i < outLines.length; i++) {
+    while (outLines[i].length > 1 && ORPHAN_LEADING_PUNCT.test(outLines[i][0])) {
+      outLines[i - 1] += outLines[i][0];
+      outLines[i] = outLines[i].slice(1);
+    }
+  }
+  return outLines.filter(Boolean).join("\n");
+}
+
+function resolveActiveCue(cues, t, scene, fps=12) {
+  if (!Array.isArray(cues) || !cues.length) return undefined;
+  const sStart = Number.isFinite(scene?.start_s) ? scene.start_s : -Infinity;
+  const sEnd = Number.isFinite(scene?.end_s) ? scene.end_s : Infinity;
+  // Prevent cross-cut drift: a cue belonging strictly outside the current scene window never bleeds in.
+  const inScene = cue => cue && Number.isFinite(cue.start) && Number.isFinite(cue.end) && cue.end > sStart + 1e-4 && cue.start < sEnd - 1e-4;
+  const exact = cues.find(x => inScene(x) && t >= x.start && t < x.end);
+  if (exact) return exact;
+  // Prevent 1-frame subtitle flicker across tiny sub-frame gaps between adjacent cues inside the same scene.
+  const gapGuard = 0.5 / Math.max(1, fps);
+  return cues.find(x => inScene(x) && t >= x.start - gapGuard && t <= x.end + gapGuard && t >= sStart && t < sEnd);
+}
+
+function Subtitle({cue, y=72, size=78, font=sans, width=814, style, fitOptions, children}) {
   if (!cue) return null;
+  const letterSpacing = typeof style?.letterSpacing === "number" ? style.letterSpacing : 0;
+  const opts = {letterSpacing, ...(fitOptions || {})};
   return <div style={{position:"absolute", top:y+"%", left:"50%", transform:"translate(-50%, -50%)",
     textAlign:"center", whiteSpace:"pre", fontFamily:font, fontWeight:900, lineHeight:1.28,
-    fontSize:fitted(cue.text,size,width,font), ...style}}>{children || cue.text}</div>;
+    fontSize:fitted(cue.text,size,width,font,900,opts), ...style}}>{children || cue.text}</div>;
 }
 
 // Prefer measured word starts. Unsupported punctuation and spaces stay on the original line.
@@ -41,7 +106,7 @@ function Karaoke({cue,t,recipe,accent,english,pop,band=false,wide=false,caption_
     ? {background:"rgba(2,6,23,0.90)", padding:"10px 24px", borderRadius:12, border:`2px solid ${accent}`}
     : {};
   return <Subtitle cue={cue} y={band?50:isPop?70:72} size={wide?68:themeKey==="high_contrast_beast"?92:isPop?88:82} font={english?latin:sans}
-    width={wide?1460:800} style={{...stroke, lineHeight:1.34, ...boxStyle}}>
+    width={wide?1460:800} fitOptions={{highlightScale:isPop?1.15:1.07}} style={{...stroke, lineHeight:1.34, ...boxStyle}}>
     {tokens.map(({word,leading,tail},i) => {
       const on = i === active;
       const numeric = recipe.highlight === "number" && /[0-9一二三四五六七八九十]/u.test(word);
@@ -839,7 +904,7 @@ function Overlay(props) {
   if (props.plates) return <Plate {...props} s={scenes[frame]}/>;
   const t=frame/fps;
   const s=scenes.find(x=>t>=x.start_s && t<x.end_s) || scenes.at(-1);
-  const cue=cues.find(x=>t>=x.start && t<x.end);
+  const cue=resolveActiveCue(cues, t, s, fps);
   const age=(t-s.start_s)*rates[recipe.pacing];
   const enter=1-Math.pow(1-clamp(age/.37),3);
   const phase=clamp((t-s.start_s)/s.duration_s);

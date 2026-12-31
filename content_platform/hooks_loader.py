@@ -87,6 +87,8 @@ _ADAPTIVE_HOOK_KEYS = (
     "psychological_hooks",
     "fortune_cookie_endings",
     "comment_starters",
+    "local_store_hooks",
+    "parallel_attribution_structures",
 )
 
 

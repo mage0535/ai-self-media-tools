@@ -409,11 +409,12 @@ _FEATURE_PATTERNS = {
     "cta": re.compile(r"评论区|留言|扣\s*[1-9]|领取|私信|免费|低门槛|福利|引流|置顶|收藏|关注|带走", re.I),
     "narrative": re.compile(r"故事|经历|老板|实诚说|复盘|创业|内心|感受|情绪|那年|那天|真话|金句|观点|思考|朋友", re.I),
     "multi_scene": re.compile(r"多场景|镜头|分屏|画中画|实拍|户外|对比画面|切换|前后效果|展示|演示|视觉|盲测|场景", re.I),
+    "local_store": re.compile(r"探店|门店|店铺|小店|老店|招牌|团购|套餐|到店|排队|打卡|同城|本地|门头|堂食|人均|商圈|美食店|咖啡馆|火锅|小吃|进店", re.I),
 }
 
 
 # "这个工具不是用来对比的" is not a comparison. "是不是" is a question, and "不是A而是B" affirms B.
-_NEGATED = re.compile(r"(?:(?<!是)不是|并非|无需|不需要|不用)(?:(?!而是)[^，。！？；,.!?;\n]){0,6}$")
+_NEGATED = re.compile(r"(?:(?<!是)不是|并非|无需|不需要|不用|不涉及|不含|并非做)(?:(?!而是)[^，。！？；,.!?;\n]){0,8}$")
 
 
 def _extract_content_features(title: str, script_body: str, prompt: str = "") -> dict[str, float]:
@@ -668,3 +669,334 @@ def select_wan_cinematography_preset(
         ]
         fragment = " ".join(p for p in parts if p)
     return {"preset_id": pid, "i2v": bool(i2v), "prompt_fragment": fragment, **spec}
+
+
+def _clean_cover_title(title: str, max_chars: int = 14) -> str:
+    raw = re.sub(r"[\r\n\t]+", " ", str(title or "")).strip()
+    if not raw:
+        return "核心拆解"
+    # Split on common Chinese/ASCII punctuation to keep a punchy cover phrase without cutting words mid-number.
+    head = re.split(r"[：:|｜—\-，,。！？!?]", raw, maxsplit=1)[0].strip() or raw
+    if len(head) <= max_chars:
+        return head
+    return raw[:max_chars].rstrip("，,、：: ")
+
+
+def _extract_hashtags(title: str, script_body: str, topic: str, platform: str) -> list[str]:
+    tags: list[str] = []
+    seen: set[str] = set()
+    for raw in re.findall(r"#([\w\u4e00-\u9fff]{2,20})", f"{title} {script_body} {topic}"):
+        key = raw.casefold()
+        if key not in seen:
+            seen.add(key)
+            tags.append(f"#{raw}")
+    candidates = [
+        topic.strip(),
+        _clean_cover_title(title, 10),
+        {"douyin": "抖音干货", "xiaohongshu": "小红书笔记", "shipinhao": "视频号精选", "bilibili": "B站拆解"}.get(_normalize_platform(platform), "实用拆解"),
+        "实战复盘",
+    ]
+    for item in candidates:
+        cleaned = re.sub(r"[^\w\u4e00-\u9fff]+", "", str(item or ""))[:14]
+        if len(cleaned) >= 2 and cleaned.casefold() not in seen:
+            seen.add(cleaned.casefold())
+            tags.append(f"#{cleaned}")
+        if len(tags) >= 5:
+            break
+    return tags[:5]
+
+
+def build_four_plus_one_metadata(
+    *,
+    title: str,
+    script_body: str = "",
+    platform: str = "douyin",
+    topic: str = "",
+    hashtags: list[str] | None = None,
+    comment_starter: str = "",
+    overrides: dict[str, Any] | None = None,
+    cover_main_title: str | None = None,
+    cover_subtitle: str | None = None,
+    publish_title: str | None = None,
+    search_hashtags: list[str] | None = None,
+) -> dict[str, Any]:
+    """Build 4+1 publishing metadata (cover main/sub, publish title, search hashtags, comment starter).
+
+    Supports per-field override via ``overrides`` dict or explicit keyword arguments.
+    """
+    norm_plat = _normalize_platform(platform) or "douyin"
+    beats = _beats(script_body)
+    first_beat = beats[0] if beats else str(title or "").strip()
+    clean_title = str(title or topic or "实用内容拆解").strip()
+
+    default_cover_main = _clean_cover_title(clean_title, max_chars=14)
+    default_cover_sub = _clean_cover_title(first_beat if first_beat != clean_title else (topic or "关键步骤一屏看懂"), max_chars=18)
+    default_publish_title = clean_title if len(clean_title) <= 30 else clean_title[:30].rstrip("，,、：: ")
+    default_hashtags = [
+        tag if str(tag).startswith("#") else f"#{str(tag).strip()}"
+        for tag in (hashtags if hashtags is not None else _extract_hashtags(clean_title, script_body, topic, norm_plat))
+        if str(tag).strip()
+    ]
+    default_comment = str(comment_starter or "").strip() or (
+        f"关于「{default_cover_main}」，你目前最容易卡在哪一步？评论区留言我按高频问题补一条实操清单。"
+    )
+
+    result: dict[str, Any] = {
+        "platform": norm_plat,
+        "cover_main_title": default_cover_main,
+        "cover_subtitle": default_cover_sub,
+        "publish_title": default_publish_title,
+        "search_hashtags": default_hashtags,
+        "comment_starter": default_comment,
+        "overridden_fields": [],
+    }
+
+    merged_overrides: dict[str, Any] = {}
+    if isinstance(overrides, dict):
+        merged_overrides.update(overrides)
+    explicit_kw = {
+        "cover_main_title": cover_main_title,
+        "cover_subtitle": cover_subtitle,
+        "publish_title": publish_title,
+        "search_hashtags": search_hashtags,
+    }
+    for k, v in explicit_kw.items():
+        if v is not None:
+            merged_overrides[k] = v
+
+    allowed_fields = ("cover_main_title", "cover_subtitle", "publish_title", "search_hashtags", "comment_starter")
+    overridden: list[str] = []
+    for field in allowed_fields:
+        if field in merged_overrides and merged_overrides[field] is not None:
+            val = merged_overrides[field]
+            if field == "search_hashtags":
+                if isinstance(val, str):
+                    val = [tok.strip() for tok in re.split(r"[\s,，]+", val) if tok.strip()]
+                result[field] = [t if str(t).startswith("#") else f"#{str(t).strip()}" for t in val if str(t).strip()]
+            else:
+                result[field] = str(val).strip()
+            overridden.append(field)
+    result["overridden_fields"] = overridden
+    return result
+
+
+_MATERIAL_PROCESS_MAP = {
+    "real": "real_footage",
+    "camera": "real_footage",
+    "broll": "real_footage",
+    "real_footage": "real_footage",
+    "screencast": "screen_recording",
+    "screen": "screen_recording",
+    "screen_recording": "screen_recording",
+    "remotion": "programmatic_diagram",
+    "diagram": "programmatic_diagram",
+    "svg": "programmatic_diagram",
+    "html": "programmatic_diagram",
+    "programmatic_diagram": "programmatic_diagram",
+    "i2v": "still_to_video",
+    "still_to_video": "still_to_video",
+    "ai_image": "ai_image_still",
+    "generated_image": "ai_image_still",
+    "ai_image_still": "ai_image_still",
+    "stock": "licensed_stock",
+    "licensed_stock": "licensed_stock",
+    "voice": "voiceover_track",
+    "tts": "voiceover_track",
+    "voiceover_track": "voiceover_track",
+    "bgm": "bgm_track",
+    "bgm_track": "bgm_track",
+    "sfx": "micro_sfx",
+    "micro_sfx": "micro_sfx",
+}
+
+_AI_DISCLOSURE_PROCESSES = frozenset({"still_to_video", "ai_image_still"})
+
+
+def tag_material_processes(materials: list[dict[str, Any]] | None) -> dict[str, Any]:
+    """Tag each material asset with its normalized production process and AI-disclosure requirement."""
+    tagged: list[dict[str, Any]] = []
+    counts: dict[str, int] = {}
+    any_ai = False
+    for idx, raw in enumerate(materials or [], 1):
+        item = dict(raw) if isinstance(raw, dict) else {"source": str(raw)}
+        hint = str(item.get("process") or item.get("kind") or item.get("type") or item.get("source_type") or "").strip().casefold()
+        src = str(item.get("source") or item.get("path") or "").strip().casefold()
+        process_tag = _MATERIAL_PROCESS_MAP.get(hint)
+        if not process_tag:
+            if any(ext in src for ext in (".svg", ".html", "remotion")):
+                process_tag = "programmatic_diagram"
+            elif any(tok in src for tok in ("screen", "capture", "record")):
+                process_tag = "screen_recording"
+            elif any(tok in src for tok in ("i2v", "wan", "kling", "generated_video")):
+                process_tag = "still_to_video"
+            elif any(tok in src for tok in ("tts", "voice")):
+                process_tag = "voiceover_track"
+            elif "bgm" in src:
+                process_tag = "bgm_track"
+            elif "sfx" in src:
+                process_tag = "micro_sfx"
+            elif any(ext in src for ext in (".mp4", ".mov")):
+                process_tag = "real_footage"
+            else:
+                process_tag = "licensed_stock"
+        requires_ai = bool(item.get("ai_generated")) or process_tag in _AI_DISCLOSURE_PROCESSES
+        if requires_ai:
+            any_ai = True
+        counts[process_tag] = counts.get(process_tag, 0) + 1
+        tagged.append({
+            **item,
+            "material_index": idx,
+            "process_tag": process_tag,
+            "requires_ai_disclosure": requires_ai,
+            "text_baked_forbidden": True,
+        })
+    return {
+        "items": tagged,
+        "counts": counts,
+        "total": len(tagged),
+        "requires_ai_disclosure": any_ai,
+    }
+
+
+def derive_3d_variants(
+    base_recipe: dict[str, Any],
+    *,
+    hooks: list[str],
+    voices: list[str],
+    camera_skins: list[str] | None = None,
+    visual_skins: list[str] | None = None,
+    max_variants: int = 8,
+) -> list[dict[str, Any]]:
+    """Derive orthogonal 3D variants (hook x voice x camera/skin) with distinct fingerprints."""
+    skins = list(camera_skins if camera_skins is not None else (visual_skins or ["default_skin"]))
+    hook_list = [str(h).strip() for h in (hooks or ["default_hook"]) if str(h).strip()] or ["default_hook"]
+    voice_list = [str(v).strip() for v in (voices or ["default_voice"]) if str(v).strip()] or ["default_voice"]
+    skin_list = [str(s).strip() for s in skins if str(s).strip()] or ["default_skin"]
+    limit = max(1, int(max_variants))
+
+    combos: list[tuple[str, str, str]] = []
+    for h in hook_list:
+        for v in voice_list:
+            for s in skin_list:
+                combos.append((h, v, s))
+                if len(combos) >= limit:
+                    break
+            if len(combos) >= limit:
+                break
+        if len(combos) >= limit:
+            break
+
+    base_core = base_recipe.get("core_fingerprint") or recipe_core_fingerprint(base_recipe)
+    variants: list[dict[str, Any]] = []
+    for idx, (hook, voice, skin) in enumerate(combos, 1):
+        style_copy = dict(base_recipe.get("style_variants") or {})
+        style_copy["camera_skin"] = skin
+        style_copy["voice_profile"] = voice
+        style_copy["hook_variant"] = hook
+        recipe_copy = {**base_recipe, "style_variants": style_copy}
+        sig_payload = {
+            "base_core_fingerprint": base_core,
+            "hook": hook,
+            "voice": voice,
+            "camera_skin": skin,
+        }
+        v_fp = "sha256:" + hashlib.sha256(
+            json.dumps(sig_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        recipe_copy["variant_fingerprint"] = v_fp
+        variants.append({
+            "variant_id": f"v3d_{idx:02d}",
+            "hook": hook,
+            "voice": voice,
+            "camera_skin": skin,
+            "base_core_fingerprint": base_core,
+            "variant_fingerprint": v_fp,
+            "recipe": recipe_copy,
+        })
+    return variants
+
+
+def validate_style_document(
+    style_doc: dict[str, Any] | None,
+    *,
+    registry: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Validate a portable style_document schema (restraint-first palette, commercial fonts, typography)."""
+    failures: list[str] = []
+    if not isinstance(style_doc, dict) or not style_doc:
+        return {"passed": False, "failures": ["style_document_missing"]}
+    if not style_doc.get("schema_version"):
+        failures.append("missing_schema_version")
+    palette = style_doc.get("palette")
+    if not isinstance(palette, list) or not palette:
+        failures.append("palette_missing")
+    elif len({str(c).strip().casefold() for c in palette if str(c).strip()}) > 3:
+        failures.append("palette_exceeds_3_colors")
+    fonts = style_doc.get("fonts")
+    if not isinstance(fonts, list) or not fonts:
+        failures.append("fonts_missing")
+    else:
+        for f in fonts:
+            if not validate_commercial_font(str(f), registry=registry)["passed"]:
+                failures.append(f"non_commercial_font:{f}")
+    typo = style_doc.get("typography")
+    if not isinstance(typo, dict):
+        failures.append("typography_missing")
+    else:
+        body_px = _finite(typo.get("body_px"))
+        headline_px = _finite(typo.get("headline_px"))
+        if body_px is None or body_px < 18:
+            failures.append("body_px_below_18")
+        if headline_px is None or (body_px is not None and headline_px < body_px):
+            failures.append("headline_px_below_body_px")
+    if style_doc.get("text_separated_from_base_media") is False:
+        failures.append("text_baked_into_base_media_forbidden")
+    return {"passed": not failures, "failures": failures}
+
+
+_ORPHAN_LEADING_PUNCT = re.compile(r"^[，。、！？；：）》」』.,!?;:\)\]]")
+
+
+def validate_caption_spec(
+    caption_spec: dict[str, Any] | None,
+    *,
+    registry: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Validate a portable caption_spec schema (commercial font, CJK wrap bounds, highlight scale, monotonic cues)."""
+    failures: list[str] = []
+    if not isinstance(caption_spec, dict) or not caption_spec:
+        return {"passed": False, "failures": ["caption_spec_missing"]}
+    if not caption_spec.get("schema_version"):
+        failures.append("missing_schema_version")
+    font = str(caption_spec.get("font") or "").strip()
+    if not font or not validate_commercial_font(font, registry=registry)["passed"]:
+        failures.append(f"non_commercial_font:{font or 'empty'}")
+    max_cpl = _finite(caption_spec.get("max_chars_per_line"))
+    if max_cpl is None or not (8 <= max_cpl <= 20):
+        failures.append("max_chars_per_line_out_of_range_8_20")
+    hl_scale = _finite(caption_spec.get("highlight_scale", 1.0))
+    if hl_scale is None or not (1.0 <= hl_scale <= 1.35):
+        failures.append("highlight_scale_out_of_range_1_0_to_1_35")
+    cues = caption_spec.get("cues")
+    if not isinstance(cues, list):
+        failures.append("cues_must_be_list")
+    else:
+        prev_end = -1.0
+        for idx, cue in enumerate(cues, 1):
+            if not isinstance(cue, dict):
+                failures.append(f"cue_{idx}_invalid")
+                continue
+            start = _finite(cue.get("start"))
+            end = _finite(cue.get("end"))
+            txt = str(cue.get("text") or "")
+            if start is None or end is None or start < 0 or end <= start:
+                failures.append(f"cue_{idx}_invalid_timing")
+            elif start < prev_end - 1e-6:
+                failures.append(f"cue_{idx}_overlapping_previous")
+            if end is not None:
+                prev_end = max(prev_end, end)
+            for line in txt.splitlines():
+                if _ORPHAN_LEADING_PUNCT.match(line.strip()):
+                    failures.append(f"cue_{idx}_orphan_leading_punctuation")
+                    break
+    return {"passed": not failures, "failures": failures}

@@ -2,12 +2,21 @@
 from __future__ import annotations
 
 import html
+import json
+from pathlib import Path
 import re
 import unicodedata
 from typing import Any
 
 from .claim_ledger import has_valid_evidence, validate_claims
-from .video_recipe import build_visual_recipe, plan_micro_sfx, validate_commercial_font, validate_safe_zone
+from .video_recipe import (
+    build_four_plus_one_metadata,
+    build_visual_recipe,
+    plan_micro_sfx,
+    tag_material_processes,
+    validate_commercial_font,
+    validate_safe_zone,
+)
 
 CAROUSEL_SKINS: dict[str, dict[str, str]] = {
     "magazine_whitespace": {"label": "杂志留白", "bg": "#FAFAF9", "ink": "#1C1917", "accent": "#B45309", "font": "Noto Serif CJK SC"},
@@ -216,3 +225,187 @@ def derive_cross_format_bundle(
     if not article_audit["passed"]:
         raise ValueError("derived_article_claim_mismatch:" + ",".join(article_audit["failures"]))
     return {"claim_audit": claim_audit, "shared_claim_count": len(verified), "short_video": {"recipe": video_recipe, "micro_sfx": plan_micro_sfx([0.5, 4.0, 8.2, 12.5, 16.0])}, "xhs_carousel": carousel, "wechat_article": article}
+
+
+def render_wechat_image_post(
+    *,
+    title: str,
+    slides: list[dict[str, str]],
+    summary_caption: str = "",
+    skin: str = "magazine_whitespace",
+    width: int = 1080,
+    height: int = 1440,
+) -> dict[str, Any]:
+    """Generate a WeChat Official Account image post (公众号贴图 / 小绿书) 3:4 card bundle."""
+    if skin not in CAROUSEL_SKINS:
+        raise ValueError(f"unknown_carousel_skin:{skin}")
+    if width <= 0 or height <= 0:
+        raise ValueError("invalid_canvas_dimensions")
+    theme = CAROUSEL_SKINS[skin]
+    if not validate_commercial_font(theme["font"])["passed"]:
+        raise ValueError(f"non_commercial_font:{theme['font']}")
+
+    pad_t, pad_r, pad_b, pad_l = round(height * 0.12), round(width * 0.10), round(height * 0.14), round(width * 0.10)
+    font_esc = html.escape(theme["font"], quote=True)
+    css = (
+        f"body{{margin:0;width:{width}px;height:{height}px;background:{theme['bg']};color:{theme['ink']};"
+        f"font-family:'{font_esc}','Noto Sans CJK SC',sans-serif;box-sizing:border-box;"
+        f"padding:{pad_t}px {pad_r}px {pad_b}px {pad_l}px;display:flex;flex-direction:column;justify-content:center;}}"
+        f".tag{{display:inline-block;padding:6px 16px;border-radius:999px;background:{theme['accent']};"
+        f"color:{theme['bg']};font-size:26px;font-weight:700;width:fit-content;margin-bottom:20px;}}"
+        f"h1{{font-size:60px;line-height:1.28;margin:0 0 24px 0;}}p{{font-size:34px;line-height:1.6;margin:0;overflow-wrap:anywhere;}}"
+    )
+    items = list(slides[:6]) or [{"title": title, "body": summary_caption or "一图看懂核心要点"}]
+    cards: list[dict[str, Any]] = []
+    for idx, slide in enumerate(items, 1):
+        heading = str(slide.get("title") or (title if idx == 1 else f"要点 {idx}"))
+        body = str(slide.get("body") or "")
+        badge = f"{idx:02d}/{len(items):02d} · 小绿书"
+        cards.append({
+            "card": idx,
+            "title": heading,
+            "body": body,
+            "html": (
+                f"<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'/><style>{css}</style></head>"
+                f"<body><div class='tag'>{html.escape(badge)}</div><h1>{html.escape(heading)}</h1>"
+                f"<p>{html.escape(body)}</p></body></html>"
+            ),
+        })
+    palette = [theme["bg"], theme["ink"], theme["accent"]]
+    caption = str(summary_caption or "").strip() or f"{title}｜左右滑动看完整 {len(cards)} 张要点卡片，欢迎留言讨论。"
+    return {
+        "format": "wechat_image_post",
+        "skin": skin,
+        "canvas": {"width": width, "height": height, "aspect": "3:4"},
+        "palette": palette,
+        "color_count": len(set(palette)),
+        "font": theme["font"],
+        "card_count": len(cards),
+        "cards": cards,
+        "caption": caption,
+        "text_separated_from_base_media": True,
+    }
+
+
+_FACT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("date_or_year", re.compile(r"(?:\b20\d{2}(?:[-/.年]\d{1,2}(?:[-/.月]\d{1,2}日?)?)?|\d{1,2}月\d{1,2}日)")),
+    ("percentage_or_ratio", re.compile(r"\d+(?:\.\d+)?%|\d+(?:\.\d+)?倍")),
+    ("currency_or_price", re.compile(r"(?:[$¥￥]\s*\d+(?:\.\d+)?|\d+(?:\.\d+)?\s*(?:元|块|万元|美元))")),
+    ("numeric_metric", re.compile(r"\b\d+(?:\.\d+)?\s*(?:分钟|小时|秒|天|步|个|次|万|千|人|家)\b|\d+(?:\.\d+)?(?:分钟|小时|秒|天|步|万|千|人|家)")),
+    ("source_or_claim_cue", re.compile(r"研究表明|数据显示|官方统计|实测证明|同比|环比|according to", re.I)),
+)
+
+
+def build_fact_check_highlights(
+    text: str,
+    *,
+    claim_ledger: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Extract numbers, dates, prices, and factual claims for human pre-publish verification."""
+    raw = str(text or "")
+    verified_corpus = "\n".join(
+        str(row.get("claim") or "")
+        for row in (claim_ledger or [])
+        if isinstance(row, dict) and row.get("verified") is True and has_valid_evidence(row)
+    )
+    highlights: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for kind, pattern in _FACT_PATTERNS:
+        for match in pattern.finditer(raw):
+            token = match.group(0).strip()
+            key = (kind, token)
+            if not token or key in seen:
+                continue
+            seen.add(key)
+            start = max(0, match.start() - 16)
+            end = min(len(raw), match.end() + 16)
+            snippet = raw[start:end].replace("\n", " ").strip()
+            in_ledger = bool(verified_corpus and token in verified_corpus)
+            highlights.append({
+                "kind": kind,
+                "token": token,
+                "context": snippet,
+                "verified_in_ledger": in_ledger,
+                "needs_human_check": not in_ledger,
+            })
+    unverified_count = sum(1 for h in highlights if h["needs_human_check"])
+    return {
+        "total_highlights": len(highlights),
+        "unverified_count": unverified_count,
+        "all_verified": unverified_count == 0,
+        "highlights": highlights,
+    }
+
+
+def export_publish_kit(
+    *,
+    title: str,
+    script_body: str,
+    platform: str = "douyin",
+    recipe: dict[str, Any] | None = None,
+    metadata_4p1: dict[str, Any] | None = None,
+    assets: list[dict[str, Any]] | None = None,
+    claim_ledger: list[dict[str, Any]] | None = None,
+    output_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Export a draft-box semi-auto publish kit (4+1 metadata, tagged assets, fact-check highlights, checklist).
+
+    Never auto-posts or drives a browser; strictly prepares human-reviewable draft-box payloads.
+    """
+    meta = metadata_4p1 or build_four_plus_one_metadata(title=title, script_body=script_body, platform=platform)
+    tagged_assets = tag_material_processes(assets or [])
+    fact_check = build_fact_check_highlights(f"{title}\n{script_body}", claim_ledger=claim_ledger)
+    checklist = [
+        {"item": "platform_safe_zone_checked", "required": True, "done": bool((recipe or {}).get("modules") and "platform_safe_zone" in (recipe or {}).get("modules", []))},
+        {"item": "commercial_font_verified", "required": True, "done": validate_commercial_font(str((recipe or {}).get("commercial_font") or "Noto Sans CJK SC"))["passed"]},
+        {"item": "fact_check_highlights_reviewed", "required": True, "done": fact_check["all_verified"]},
+        {"item": "ai_disclosure_flag_confirmed", "required": tagged_assets["requires_ai_disclosure"], "done": not tagged_assets["requires_ai_disclosure"]},
+        {"item": "human_draft_box_final_review", "required": True, "done": False},
+    ]
+    kit: dict[str, Any] = {
+        "version": "publish_kit_v1",
+        "publish_mode": "draft_box_semi_auto",
+        "auto_post_enabled": False,
+        "platform": meta["platform"],
+        "metadata_4p1": meta,
+        "assets": tagged_assets,
+        "fact_check": fact_check,
+        "checklist": checklist,
+        "recipe_summary": {
+            "template_family": (recipe or {}).get("template_family", ""),
+            "adaptive_exemplar": (recipe or {}).get("adaptive_exemplar", ""),
+            "core_fingerprint": (recipe or {}).get("core_fingerprint", ""),
+        },
+    }
+    if output_dir is not None:
+        out_path = Path(output_dir)
+        out_path.mkdir(parents=True, exist_ok=True)
+        kit_file = out_path / "publish_kit.json"
+        kit_file.write_text(json.dumps(kit, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        kit["exported_path"] = str(kit_file)
+    return kit
+
+
+def autoclip_mcp_command(
+    video_path: str,
+    *,
+    output_dir: str = "",
+    preset: str = "highlights",
+    extra_args: list[str] | None = None,
+) -> dict[str, Any]:
+    """Build a decoupled optional ``uvx autoclip-mcp`` CLI/MCP command stub (zero hard dependency, offline-safe)."""
+    src = str(video_path or "").strip()
+    if not src:
+        raise ValueError("video_path_required")
+    argv = ["uvx", "autoclip-mcp", "--input", src, "--preset", str(preset or "highlights")]
+    if output_dir:
+        argv.extend(["--output-dir", str(output_dir)])
+    if extra_args:
+        argv.extend(str(a) for a in extra_args if str(a).strip())
+    return {
+        "tool": "autoclip-mcp",
+        "integration_mode": "loose_cli_mcp_stub",
+        "hard_dependency": False,
+        "argv": argv,
+        "shell_preview": " ".join(argv),
+    }

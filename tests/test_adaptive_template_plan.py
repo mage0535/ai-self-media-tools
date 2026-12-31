@@ -374,11 +374,15 @@ def test_adaptive_routing_is_opt_in_and_never_overrides_an_explicit_family():
 
 
 def test_rotation_uses_every_exemplar_then_the_least_recent():
+    short_video_count = sum(
+        1 for spec in load_effect_module_registry()["adaptive_exemplars"].values()
+        if spec.get("modality") == "short_video"
+    )
     history = []
-    for _ in range(20):
+    for _ in range(short_video_count * 2 + 2):
         history.append(select_adaptive_exemplar(title="避坑红黑榜：对错清单步骤", platform="douyin", recent_templates=history)["exemplar_id"])
-    assert len(set(history[:8])) == 8
-    assert history[8:16] == history[:8]
+    assert len(set(history[:short_video_count])) == short_video_count
+    assert history[short_video_count : short_video_count * 2] == history[:short_video_count]
 
 
 def test_routing_handles_negation_substrings_and_missing_signals():

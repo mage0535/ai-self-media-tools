@@ -1,0 +1,114 @@
+{
+  "version": "routing_prompts_v1",
+  "description": "Positive (should_trigger) and negative (should_not_trigger) adaptive exemplar routing dataset covering >=5 diverse topics without template lock-in.",
+  "should_trigger": [
+    {
+      "id": "pos_contrast_cta",
+      "topic_category": "contrast_cta",
+      "title": "数字人 3.0 对比旧方案：为什么别再花冤枉钱",
+      "script_body": "旧方案口型僵硬，新版代际升级多场景切换对比画面，低门槛福利评论区扣1领取清单。",
+      "prompt": "多场景前后对比展示，结尾评论区互动引流",
+      "platform": "xiaohongshu",
+      "expected_exemplar": "generation_contrast_barrage_cta"
+    },
+    {
+      "id": "pos_tutorial_pitfall",
+      "topic_category": "tutorial_pitfall",
+      "title": "AI 整理周报避坑红黑榜：3步对错对照清单",
+      "script_body": "第一步先检查原始表格，第二步用对错清单逐项核对步骤，第三步按流程避坑教程输出。",
+      "prompt": "对错分屏对照卡片",
+      "platform": "douyin",
+      "expected_exemplar": "pitfall_red_black_split"
+    },
+    {
+      "id": "pos_fan_qa",
+      "topic_category": "fan_qa",
+      "title": "粉丝私信提问：AI 写的报告出处到底是不是真的？",
+      "script_body": "很多同学在评论区问这个问题，有人质疑是不是真的？今天用问答体一步步拆解。",
+      "prompt": "首帧弹出粉丝提问气泡",
+      "platform": "douyin",
+      "expected_exemplar": "fan_qa_debunk"
+    },
+    {
+      "id": "pos_story_ip",
+      "topic_category": "story_ip",
+      "title": "做内容这两年，一个创业老板的真实复盘与思考",
+      "script_body": "那年我也踩过不少坑，今天和朋友聊几句心里真话，分享我复盘总结的核心观点与金句。",
+      "prompt": "留白金句卡",
+      "platform": "shipinhao",
+      "expected_exemplar": "case_study_quote_ip"
+    },
+    {
+      "id": "pos_before_after_review",
+      "topic_category": "before_after_review",
+      "title": "实测复盘：前后效果多场景盲测展示",
+      "script_body": "把旧版和新版放在多场景镜头里实拍分屏对比画面，展示前后反差与关键发现。",
+      "prompt": "多场景实拍对比",
+      "platform": "bilibili",
+      "expected_exemplar": "before_after_field_review"
+    },
+    {
+      "id": "pos_local_store_discovery",
+      "topic_category": "local_store_discovery",
+      "title": "藏在老商圈巷子里的宝藏小店，老客带路才找得到",
+      "script_body": "今天带朋友探店这家开在居民楼下的老店，门头不大但烟火气十足，聊聊老板坚持手工现做的故事。",
+      "prompt": "实拍门头地标与店内氛围",
+      "platform": "douyin",
+      "expected_exemplar": "store_discovery"
+    },
+    {
+      "id": "pos_local_store_visit_log",
+      "topic_category": "local_store_visit_log",
+      "title": "实拍探店全流程：到店排队取号到堂食打卡3步实录",
+      "script_body": "第一步看门头排队时长，第二步按流程扫码点单看上菜步骤，第三步多场景镜头实拍堂食环境与出餐指南。",
+      "prompt": "进店流程多镜头实录",
+      "platform": "bilibili",
+      "expected_exemplar": "store_visit_log"
+    },
+    {
+      "id": "pos_local_group_buy",
+      "topic_category": "local_group_buy",
+      "title": "同城门店团购套餐值不值？人均预算对比算账",
+      "script_body": "这家本地火锅门店团购套餐对比单点省多少？评论区留言领福利清单，收藏关注下期继续探店。",
+      "prompt": "套餐价格对比与结尾团购福利提示",
+      "platform": "douyin",
+      "expected_exemplar": "local_group_buy"
+    }
+  ],
+  "should_not_trigger": [
+    {
+      "id": "neg_neutral_weather",
+      "title": "今天天气很好",
+      "script_body": "出门散步吹吹风，顺便记录一段日常随感。",
+      "prompt": "",
+      "platform": "douyin",
+      "forbidden_exemplars": ["generation_contrast_barrage_cta", "pitfall_red_black_split", "store_discovery", "local_group_buy"],
+      "expected_fallback": "clean_talking_head"
+    },
+    {
+      "id": "neg_negated_contrast",
+      "title": "这个工具不是用来对比的",
+      "script_body": "它并非旧版替代方案，也不用做红黑榜，只是日常记录文字。",
+      "prompt": "",
+      "platform": "douyin",
+      "forbidden_exemplars": ["generation_contrast_barrage_cta", "pitfall_red_black_split", "before_after_field_review"],
+      "expected_fallback": "clean_talking_head"
+    },
+    {
+      "id": "neg_frontend_backend_substring",
+      "title": "开发环境前后端分离架构笔记",
+      "script_body": "记录一次普通的开发环境配置，不涉及任何探店或团购。",
+      "prompt": "",
+      "platform": "bilibili",
+      "forbidden_exemplars": ["before_after_field_review", "store_discovery", "store_visit_log", "local_group_buy"]
+    },
+    {
+      "id": "neg_non_store_qa",
+      "title": "粉丝私信提问：写代码怎么选显示器？",
+      "script_body": "很多同学问分辨率和护眼，今天只聊桌面设备选购，不是探店也不是团购。",
+      "prompt": "",
+      "platform": "douyin",
+      "forbidden_exemplars": ["store_discovery", "store_visit_log", "signature_experience", "local_group_buy"]
+    }
+  ]
+}
