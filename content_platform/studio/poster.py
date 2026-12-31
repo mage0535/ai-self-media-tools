@@ -925,13 +925,13 @@ def _layout(platform, art, headline, deck, output, attempt, *, spaced=False):
                 }""", platform == "shipinhao")
             if platform in ENGLISH:
                 if spaced and art.get("worked_example"):
-                    # Keep worked-example body rows visually subordinate to the headline on portrait covers.
-                    page.add_style_tag(content="section {font-size: 32px; line-height: 1.25; padding: 12px 24px 14px} small {font-size: 24px}")
+                    # Keep worked-example body rows visually subordinate (<42px OCR) yet above min readable floor (>=34.6px).
+                    page.add_style_tag(content="section {font-size: 35px; line-height: 1.24; padding: 12px 24px 14px} small {font-size: 24px}")
                 _fit_short_text(page)
             elif art.get("worked_example"):
                 if spaced:
-                    # Keep worked-example rows visually subordinate (<42px glyph height) so only headline+deck act as focal anchors.
-                    page.add_style_tag(content="section {font-size: 32px; line-height:1.32; padding:0.9vw 1.5vw} main p {margin-top:0.6vw}")
+                    # Keep worked-example rows above 3.2vw floor (34.6px) yet below 42px competing-focal threshold.
+                    page.add_style_tag(content="section {font-size: 35px; line-height:1.28; padding:0.9vw 1.5vw} main p {margin-top:0.6vw}")
                 if not page.evaluate("""() => {
                     for (const el of document.querySelectorAll('main > *,section div')) {
                         const px = Math.floor(parseFloat(getComputedStyle(el).fontSize) *

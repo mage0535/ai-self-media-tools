@@ -639,21 +639,7 @@ def _video_stages(
             if 1 <= len(failed_idx) <= 3:
                 try:
                     from . import exposition
-                    repair_story = {
-                        "topic": topic,
-                        "title": title,
-                        "subtitle": story.get("subtitle", ""),
-                        "retention": pack["retention"],
-                        "scenes": [
-                            {
-                                "narration": s["narration"],
-                                "headline": s.get("headline", ""),
-                                "component": s.get("component") or s.get("board") or {},
-                            }
-                            for s in scenes
-                        ],
-                    }
-                    rebuilt = exposition.examples(config, platform, repair_story)
+                    rebuilt = exposition.examples(config, platform, approved_story)
                     changed_any = False
                     for i in failed_idx:
                         if i < len(rebuilt) and isinstance(scenes[i].get("board"), dict):
