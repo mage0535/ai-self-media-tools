@@ -163,3 +163,24 @@
 1. **阶段 1（目录、自适应路由、正负样本单测与 4+1 元数据契约）**：更新 `config/video_effect_modules.json`、`data/hooks_library.json` 与 `content_platform/video_recipe.py`；为范例补齐判停/失败模式并新增 `should_trigger / should_not_trigger` 路由回归集；离线单测覆盖 5 组不同题材，验证软评分路由自然分流、7 天不撞车、`4+1` 元数据完整透传及三维差异化派生指纹互异。
 2. **阶段 2（合规自动改写 + Remotion 积木 + 切换点截图 QA + 音字/安全区硬校验）**：升级 `compliance.py`/`risk.py` 分级改写与 audit diff；扩展 `remotion_studio/index.jsx` 积木、三平台 AI 角标安全区校验、BGM 高潮段与人声 `-6~-3dB`/BGM `-18~-12dB` 混音基准、单行 12–16 字及 `fitted()` 重点词放大防超框护栏，以及导出前切换点抽帧视觉 QA 门禁（挡脸/溢出/空帧）；跑通单样本先验门禁验收。
 3. **阶段 3（图文轮播 + 信息图 + 10 维/5 规矩 Prompt 编译器 + 评论/数据反哺闭环）**：补齐 3:4 HTML/CSS 轮播 4 皮肤 + 手绘信息图范例 + 10 维视觉/光影互斥/5 条运镜防废片 Prompt 编译器 + 事实核验清单与草稿箱模式 + `claim_ledger` 同源派生 + `performance_aggregate.py` 维度记账；跑通全量离线回归与代码复核（`ocr`）。
+
+---
+
+## 七、本轮实施、深度复核与部署记录（2026-12-31）
+
+- **提交记录（`main`，已通过旧机同步至 GitHub `main`）**：
+  - `02030bf`：`feat(video_recipe): add opt-in prebaked white-clay motion remake contract and tests`
+  - `f3601e6`：`fix(video_recipe): enforce clay_motion_remake in validate_visual_recipe and harden asset/bool checks`
+- **实际改动文件**：
+  - `content_platform/video_recipe.py`：新增 `validate_clay_motion_remake_contract` 与 `_is_safe_asset_ref`；在 `build_visual_recipe` 中仅对显式传入 `plan["clay_motion_remake"]` 生效（含显式 `plan["visual_recipe"]` 路径），且在 `validate_visual_recipe` 中强制联动复检（禁止非法/篡改契约绕过门禁）；版权禁抄字段采用 fail-closed `bool(...)` 检查；常规配方与 `core_fingerprint` 零变化。
+  - `tests/test_adaptive_plan_stage3.py`：补充正反例、路径穿越、非布尔真值、`validate_visual_recipe` 联动拦截及 `core_fingerprint` 不变性单测。
+  - `docs/ADAPTIVE_TEMPLATE_CONTENT_PLAN.md`：合并 `C:\1\优化` 10 视频、16 篇实战技术资料、`zhouxiaoka/autoclip`（MIT）与白模动作库可选产线方案。
+- **离线验证与安全审计**：
+  - 离线测试：`/tmp/dh_offline_venv/bin/pytest -q tests/test_adaptive_template_plan.py tests/test_adaptive_plan_stage1.py tests/test_adaptive_plan_stage2.py tests/test_adaptive_plan_stage3.py tests/test_hooks_loader.py tests/test_performance_aggregate.py tests/test_claim_ledger.py tests/studio/test_self_healing_recovery.py` → **90 passed, 4 skipped**（4 项 JSX 需 Node/Remotion，0 失败）。
+  - `ocr delegate preview`：覆盖 `1/1` 源码文件，深度复核修复 4 项缺陷后残余 `0 Critical / 0 High / 0 Medium`。
+  - `SEC1` 密钥扫描：`SEC1_CLEAN_0_HITS`。
+- **新机部署与远端核验（`heros` `/srv/media-studio/app`）**：
+  - 隔离验证：在 `/tmp/stage-video-recipe-20261231` 用 `/srv/media-runtime/venv/bin/python3` 通过全部校验后清空临时目录；
+  - 备份路径：`/srv/media-studio/backups/video-recipe-clay-20261231/`；
+  - 线上验证：`ASM_HARDENED_SMOKE_OK`，已平滑重启 `media-studio.service` 并确认 `active`，`hermes-pin-drift` 保持 `{"edges": 519, "stale": 2, "missing": 0}`（OLD `312/2/0`）；GitHub `main` 已推至 `f3601e6`。
+  - 未触碰项：新机既有 8 个无关失败单元保持原状；未触发任何付费模型或真实社媒外发。
