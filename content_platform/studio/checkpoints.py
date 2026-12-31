@@ -119,9 +119,10 @@ def plan(slots, *, strategy, topic, sources, version, use_llm, mode, resume_from
                         if (not config or _pending(db, platform)
                                 or _duplicate(db, config, platform, slot["topic"])):
                             raise ValueError("checkpoint_stale")
-                    # Do not replay a daily checkpoint whose prepared script/exhibits already failed visual_verbal_sync;
-                    # releasing cached[platform] allows a clean regeneration or backup-topic fallback on repair.
-                    if not (mode == "daily" and parent_errors.get(platform) == "failed:visual_verbal_sync"):
+                    # Do not replay a daily checkpoint whose prepared script/exhibits already failed visual_verbal_sync
+                    # or poster review; releasing cached[platform] allows a clean regeneration or backup-topic fallback.
+                    err = parent_errors.get(platform, "")
+                    if not (mode == "daily" and (err == "failed:visual_verbal_sync" or err.startswith("poster:"))):
                         cached[platform] = record["payload"]
                 elif requested and platform not in requested:
                     raise ValueError("checkpoint_missing")

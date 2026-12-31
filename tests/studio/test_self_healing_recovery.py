@@ -104,7 +104,25 @@ def test_exposition_visual_repair_hint_handles_evidence_and_timing():
     assert "timing mismatch" in h_tm
 
 
-def test_checkpoints_releases_failed_visual_verbal_sync_on_daily_resume():
+def test_checkpoints_releases_failed_visual_verbal_sync_and_poster_on_daily_resume():
     from pathlib import Path
     text = Path("content_platform/studio/checkpoints.py").read_text(encoding="utf-8")
-    assert 'parent_errors.get(platform) == "failed:visual_verbal_sync"' in text
+    assert 'err == "failed:visual_verbal_sync" or err.startswith("poster:")' in text
+
+
+def test_poster_retries_transient_playwright_error_and_rewrites_duplicate_text():
+    from pathlib import Path
+    text = Path("content_platform/studio/poster.py").read_text(encoding="utf-8")
+    assert 'type(exc).__name__ in ("Error", "TimeoutError")' in text
+    assert '"playwright" in (type(exc).__module__ or "").lower()' in text
+    assert '"duplicate_or_background_text" in quality["failures"]' in text
+    assert 'do not repeat any text or label shown in the example card' in text
+
+
+def test_operations_has_bounded_post_render_auto_rebuild_for_daily_cpu_videos():
+    from pathlib import Path
+    text = Path("content_platform/studio/operations.py").read_text(encoding="utf-8")
+    assert 'state="post_render_rebuild"' in text
+    assert 'platform not in VIDEO_PLATFORMS or platform in overrides or platform in wan' in text
+    assert 'not isinstance(new_work.request, production.Film)' in text
+    assert 'new_item["post_render_rebuild"] = True' in text

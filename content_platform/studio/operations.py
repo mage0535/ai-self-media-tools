@@ -521,6 +521,8 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
     for slot in slots:
         control.account(slot["platform"], ok=False)
 
+    slot_backups = {}
+
     def prepare_slot(slot):
         name = slot["platform"]
         subject, proof, version = overrides.get(name, (topic, sources, topic_version))
@@ -528,7 +530,8 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
             return (dict(platform=name, time=slot["time"], ok=False, status="blocked", error=isolated[name]),
                     slot, subject or slot["topic"], None)
         fixed = external or name in overrides
-        backups = slot.get("fallbacks", ())[:2] if deferred and not fixed and name not in cached else ()
+        raw_backups = slot.get("fallbacks", ())[:2] if deferred and not fixed else ()
+        backups = raw_backups if name not in cached else ()
         index = slot.get("fallback_index", 0)
         if slot.get("replaced") and not fixed and name not in cached:
             progress.emit("topic_fallback", platform=name, state="planned", attempt=0, error=slot["replaced"])
@@ -562,6 +565,8 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
                 state = "ready" if accepted else "failed" if work is None else "blocked"
                 if index:
                     item["topic_fallbacks"] = index
+                if raw_backups:
+                    slot_backups[name] = (raw_backups, index)
                 progress.emit("prepare", state=state, platform=name, **details)
                 return entry
             work.close()
@@ -639,6 +644,49 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
             ordered = sorted(jobs, key=lambda entry: priority.get(
                 entry[1]["platform"], 3 if entry[1]["platform"] in VIDEO_PLATFORMS else 4))
         production.run_batch(config, list(dict.fromkeys(job[-1] for job in ordered)))
+        # Bounded 1-pass post-render/post-poster auto-rebuild for daily zero-GPU videos:
+        # if poster/render/video_review blocked on a local editorial/visual gate, automatically
+        # rebuild once using the next unused CPU-compatible backup topic without lowering gates.
+        if mode == "daily" and not strict_batch and not external:
+            for idx, (item, slot, subject, work) in enumerate(jobs):
+                platform = slot["platform"]
+                if (platform not in VIDEO_PLATFORMS or platform in overrides or platform in wan
+                        or (schedule_policy and platform in schedule_gpu)):
+                    continue
+                if work.error is not None or not isinstance(work.result, dict) or work.result.get("ok") is True:
+                    continue
+                reason = fallback_reason(work.result)
+                if not reason:
+                    continue
+                raw_backups, used_idx = slot_backups.get(platform, ((), 0))
+                candidate = next(
+                    (i for i in range(used_idx, len(raw_backups))
+                     if topic_selection.compute(config, platform, raw_backups[i]["topic"]) != "gpu"),
+                    None,
+                )
+                if candidate is None or not authorization_current(platform):
+                    continue
+                control.check()
+                work.close()
+                backup_slot = dict(raw_backups[candidate], fallback_index=candidate + 1)
+                progress.emit("topic_fallback", platform=platform, state="post_render_rebuild",
+                              attempt=candidate + 1, error=reason)
+                with (checkpoints.bind(platform, {}, fallback=candidate + 1) if scope == "all" else nullcontext()):
+                    rebuilt_entry, accepted, _ = _prepare_account(
+                        config, ledger, backup_slot, strategy, deferred=True, use_llm=use_llm,
+                        external=False, topic=None, sources=sources, topic_version=topic_version, mode=mode)
+                new_item, new_slot, new_subject, new_work = rebuilt_entry
+                if (accepted and new_work is not None
+                        and not isinstance(new_work.request, production.Film)):
+                    production.run_batch(config, [new_work])
+                    new_item["topic_fallbacks"] = candidate + 1
+                    new_item["post_render_rebuild"] = True
+                    item.clear()
+                    item.update(new_item)
+                    jobs[idx] = (item, new_slot, new_subject, new_work)
+                else:
+                    if new_work is not None:
+                        new_work.close()
     approvals = {}
     if strict_batch:
         # Stage the real local gates once. No external write is reachable during preparation.

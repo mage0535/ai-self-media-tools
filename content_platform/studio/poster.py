@@ -1155,7 +1155,19 @@ def create_poster(config, platform, title, subtitle, topic, output: Path, *, pre
                 continue
             art["worked_example"] = case
         headline, deck = obj["headline"], obj["deck"]
-        quality = _compose(platform, art, headline, deck, output, attempt)
+        try:
+            quality = _compose(platform, art, headline, deck, output, attempt)
+        except Exception as exc:
+            if attempt == 2 or not (
+                type(exc).__name__ in ("Error", "TimeoutError")
+                and "playwright" in (type(exc).__module__ or "").lower()
+            ):
+                raise
+            _LOG.warning("poster compose transient error account=%s attempt=%d type=%s",
+                         platform, attempt + 1, type(exc).__name__)
+            attempts.append(dict(score=None, failures=[f"compose_{type(exc).__name__.lower()}"],
+                                 advice="", sha256=_sha(Path(art["path"]))))
+            continue
         digest = _sha(output)
         if digest in reviewed or not _reserve_review(config, digest):
             continue
@@ -1213,6 +1225,14 @@ def create_poster(config, platform, title, subtitle, topic, output: Path, *, pre
                 advice = ""  # Do not carry feedback for a different subject into the replacement.
             else:
                 obj = _brief(config, platform, topic, title, f"Replace {headline!r} with a shorter, distinct everyday phrase. " + subtitle, **extra)
+        elif attempt < 2 and "duplicate_or_background_text" in quality["failures"]:
+            obj = _brief(
+                config, platform, topic, title,
+                f"Replace {headline!r} with completely different short words that do not repeat any text or label shown in the example card. "
+                + subtitle,
+                prior_brief=obj, **extra,
+            )
+            advice = ""
         elif (attempt < 2 and platform == "xiaohongshu" and not critique["passed"]
               and critique["dimensions"]["integrity"] < 8.5):
             obj = _brief(config, platform, topic, title, subtitle, prior_brief=obj)
