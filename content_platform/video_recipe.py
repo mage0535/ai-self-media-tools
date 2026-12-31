@@ -175,6 +175,15 @@ def build_visual_recipe(
                 selection_reason=adaptive["selection_reason"],
                 requires_external_media=not has_visual_assets and adaptive["asset_mode"] != "pure_programmatic",
             )
+        clay_spec = plan.get("clay_motion_remake")
+        if isinstance(clay_spec, dict) and clay_spec:
+            clay_check = validate_clay_motion_remake_contract(clay_spec)
+            recipe["clay_motion_remake"] = {
+                "enabled": True,
+                "valid": clay_check["passed"],
+                "failures": clay_check["failures"],
+                "contract": clay_check["normalized"],
+            }
     recipe.setdefault("version", "visual_recipe_v1")
     recipe.setdefault("selected_pipeline", str(plan.get("selected_pipeline") or ""))
     recipe.setdefault("content_form", str(plan.get("content_form") or plan.get("selected_pipeline") or ""))
@@ -1000,3 +1009,83 @@ def validate_caption_spec(
                     failures.append(f"cue_{idx}_orphan_leading_punctuation")
                     break
     return {"passed": not failures, "failures": failures}
+
+
+_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def validate_clay_motion_remake_contract(spec: dict[str, Any] | None) -> dict[str, Any]:
+    """Validate optional P1/P2 high-tier B-path contract for pre-baked green-screen
+    white-clay motion library + virtual IP turnaround sheet + first-frame remake.
+
+    Enforces cost control (pre-baked reusable motion master), identity lock (3-view
+    turnaround sheet), first-frame & frame-QA gates, copyright hygiene, AI disclosure,
+    and re-entry into Remotion caption/safe-zone/switch-point QA.
+    """
+    failures: list[str] = []
+    if not isinstance(spec, dict) or not spec:
+        return {"passed": False, "failures": ["clay_motion_remake_missing"], "normalized": {}}
+
+    motion_library_id = str(spec.get("motion_library_id") or "").strip()
+    if not motion_library_id:
+        failures.append("motion_library_id_required")
+
+    reuse_prebaked = spec.get("reuse_prebaked_motion", False) is True
+    if not reuse_prebaked:
+        failures.append("must_reuse_prebaked_motion_library")
+
+    green_hex = str(spec.get("green_screen_hex") or "#00B140").strip()
+    if not _HEX_COLOR_RE.fullmatch(green_hex):
+        failures.append("invalid_green_screen_hex")
+
+    turnaround = spec.get("turnaround_sheet")
+    norm_turnaround: dict[str, str] = {}
+    if not isinstance(turnaround, dict):
+        failures.append("turnaround_sheet_required")
+    else:
+        for view in ("front", "side", "back"):
+            val = str(turnaround.get(view) or "").strip()
+            if not val:
+                failures.append(f"turnaround_missing_{view}")
+            else:
+                norm_turnaround[view] = val
+
+    first_frame_ref = str(spec.get("first_frame_ref") or "").strip()
+    if not first_frame_ref:
+        failures.append("first_frame_ref_required")
+    first_frame_confirmed = spec.get("first_frame_confirmed", False) is True
+    if not first_frame_confirmed:
+        failures.append("first_frame_confirmation_required")
+
+    frame_qa_required = spec.get("frame_qa_required", True) is True
+    if not frame_qa_required:
+        failures.append("frame_qa_gate_required")
+
+    if spec.get("original_audio_copied", False) is True:
+        failures.append("original_audio_copy_forbidden")
+    if spec.get("copyrighted_bgm_copied", False) is True:
+        failures.append("copyrighted_bgm_copy_forbidden")
+    if spec.get("protected_choreography_copied", False) is True:
+        failures.append("protected_choreography_copy_forbidden")
+
+    ai_disclosure = spec.get("ai_disclosure_required", True) is True
+    if not ai_disclosure:
+        failures.append("ai_disclosure_required")
+
+    reentry_remotion = spec.get("reentry_remotion_qa", True) is True
+    if not reentry_remotion:
+        failures.append("reentry_remotion_qa_required")
+
+    normalized = {
+        "motion_library_id": motion_library_id,
+        "reuse_prebaked_motion": reuse_prebaked,
+        "green_screen_hex": green_hex,
+        "turnaround_sheet": norm_turnaround,
+        "first_frame_ref": first_frame_ref,
+        "first_frame_confirmed": first_frame_confirmed,
+        "frame_qa_required": frame_qa_required,
+        "scene_json_bound": bool(spec.get("scene_json_bound", False)),
+        "ai_disclosure_required": ai_disclosure,
+        "reentry_remotion_qa": reentry_remotion,
+    }
+    return {"passed": not failures, "failures": failures, "normalized": normalized}

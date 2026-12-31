@@ -181,3 +181,70 @@ def test_performance_aggregate_comment_feedback_and_same_account_ab():
     assert ab["deltas"]["number_cue_rate_delta"] > 0.5
     assert ab["deltas"]["completion_rate_delta"] > 0.3
     assert len(ab["recommendations"]) >= 2
+
+
+def test_clay_motion_remake_contract_and_opt_in_recipe():
+    from content_platform.video_recipe import (
+        build_visual_recipe,
+        validate_clay_motion_remake_contract,
+    )
+
+    valid_spec = {
+        "motion_library_id": "clay_intro_handwave_01",
+        "reuse_prebaked_motion": True,
+        "green_screen_hex": "#00B140",
+        "turnaround_sheet": {
+            "front": "ip_front.png",
+            "side": "ip_side.png",
+            "back": "ip_back.png",
+        },
+        "first_frame_ref": "ip_first_frame_01.png",
+        "first_frame_confirmed": True,
+        "frame_qa_required": True,
+        "scene_json_bound": True,
+        "original_audio_copied": False,
+        "copyrighted_bgm_copied": False,
+        "protected_choreography_copied": False,
+        "ai_disclosure_required": True,
+        "reentry_remotion_qa": True,
+    }
+    ok = validate_clay_motion_remake_contract(valid_spec)
+    assert ok["passed"] is True
+    assert ok["failures"] == []
+
+    # Reject non-reusable white-clay generation, missing back view, unconfirmed first frame, and copyright violations
+    bad = validate_clay_motion_remake_contract(
+        {
+            "motion_library_id": "clay_intro_02",
+            "reuse_prebaked_motion": False,
+            "turnaround_sheet": {"front": "a.png", "side": "b.png"},
+            "first_frame_ref": "ff.png",
+            "first_frame_confirmed": False,
+            "original_audio_copied": True,
+            "copyrighted_bgm_copied": True,
+            "protected_choreography_copied": True,
+            "ai_disclosure_required": False,
+        }
+    )
+    assert bad["passed"] is False
+    for expected in (
+        "must_reuse_prebaked_motion_library",
+        "turnaround_missing_back",
+        "first_frame_confirmation_required",
+        "original_audio_copy_forbidden",
+        "copyrighted_bgm_copy_forbidden",
+        "protected_choreography_copy_forbidden",
+        "ai_disclosure_required",
+    ):
+        assert expected in bad["failures"]
+
+    # Normal recipe without clay_motion_remake stays untouched; opt-in attaches validated contract without breaking core_fingerprint
+    base = build_visual_recipe({"selected_pipeline": "knowledge_card_video"}, title="测试选题")
+    assert "clay_motion_remake" not in base
+    with_clay = build_visual_recipe(
+        {"selected_pipeline": "knowledge_card_video", "clay_motion_remake": valid_spec},
+        title="测试选题",
+    )
+    assert with_clay["clay_motion_remake"]["enabled"] is True
+    assert with_clay["clay_motion_remake"]["valid"] is True
+    assert with_clay["core_fingerprint"] == base["core_fingerprint"]

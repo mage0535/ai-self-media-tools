@@ -146,6 +146,10 @@
 8. **开源参考与松耦合上游（`zhouxiaoka/autoclip`，MIT）**：
    - **按需借鉴其 MIT 工程模式（不整仓合并）**：参考 `template-cloner`（`style_document.py` / `caption_spec.py` 可移植风格包 Schema 与安全/降级测试）、`caption_layout.py` / `subtitle_highlights.py`（重点词高亮防截断、防闪烁、防跨切错位、防孤立标点）、`qa/face.py`（人脸遮挡视觉 QA）、`editorial_v2`（`hook_scorer.py` / `closure_verifier.py` / `valleys.py` / `json_salvage.py`）与 `publish_kit.py`；
    - **可选松耦合长视频切片上游**：后续若扩展「长视频/播客/访谈/直播切片 → 二创工厂」产线，仅以 CLI/MCP（`uvx autoclip-mcp`）松耦合调用，严禁把 3,800+ 文件整仓塞入本项目，且合规与发布仍以本仓 `compliance.py` / `delivery_health.py` 为准。
+9. **可选高端视频产线：「预制绿幕白模动作库 + 虚拟 IP 三视图/首帧翻拍」（P1/P2 扩展，不拖慢日常低成本产线）**：
+   - **定位**：用于爆款动作复刻与矩阵号合规去重（通过「FFmpeg 拆镜 → 标准绿幕白模去除原主肖像/衣物/背景 → 绑定自有 IP 三视图与首帧 → 多参考 V2V/R2V 重绘 → 接回 Remotion 字幕/安全区/切换点 QA」实现 100% 身份与背景解耦）；
+   - **降本架构**：严禁每条视频都重跑完整白模生成，必须将高转化开场/手势/展示动作**预先沉淀为平台共享的「标准绿幕白模动作库」**反复复用（可借鉴 `alchaincyf/seedance-skill` MIT 的 `scene.json` 几何校验防漂移思路与 `wangcanyu/daihuo-fanpai` MIT 的爆款反推编排，以及离线本地 3D 白模思路）；
+   - **质量与合规底线**：保留首帧确认与抽帧 QA 防手指/快动作畸变；严禁照搬原视频配音、版权 BGM、原文案或受保护编舞，成片强制保留 AI 标识。
 
 ### 补充避坑项（严禁引入生产主线）
 - **不绑定闭源 SaaS 或非官方易失效工具**：不依赖 `ChatCut`（闭源按积分）、`gflow-cli`（非官方社区 CLI）、商业收费数据源 `红狐数据`（仅可作可选外接调研）。
