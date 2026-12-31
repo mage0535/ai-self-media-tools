@@ -109,6 +109,7 @@ def test_checkpoints_releases_failed_visual_verbal_sync_and_poster_on_daily_resu
     text = Path("content_platform/studio/checkpoints.py").read_text(encoding="utf-8")
     assert 'err in ("failed:visual_verbal_sync", "speech_failed", "content_gate_failed")' in text
     assert 'err.startswith(("poster:", "storyboard:", "narration:", "demonstrations:"))' in text
+    assert 'err not in ("poster:vision_transport_rejected", "poster:Error")' in text
     assert "slot = proposed" in text
     assert 'fallbacks=slot.get("fallbacks", ())' in text
 

@@ -126,7 +126,8 @@ def plan(slots, *, strategy, topic, sources, version, use_llm, mode, resume_from
                     err = parent_errors.get(platform, "")
                     retryable_daily = mode == "daily" and (
                         err in ("failed:visual_verbal_sync", "speech_failed", "content_gate_failed")
-                        or err.startswith(("poster:", "storyboard:", "narration:", "demonstrations:"))
+                        or (err.startswith(("poster:", "storyboard:", "narration:", "demonstrations:"))
+                            and err not in ("poster:vision_transport_rejected", "poster:Error"))
                     )
                     if retryable_daily:
                         if not topic and not original.get("override_digest") and index >= min(2, len(original.get("fallbacks", ()))):
