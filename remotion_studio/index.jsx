@@ -414,15 +414,23 @@ function Plate({s,account,width,height,recipe,visual_skin:explicitSkin}) {
     </AbsoluteFill>;
   }
   if (skinKey === "dark_terminal") {
-    return <AbsoluteFill data-visual-skin={skinKey} style={{fontFamily:sans,background:"linear-gradient(180deg,#0B1120 0%,#060B16 74%,#020617 100%)",color:sk.ink,overflow:"hidden"}}>
+    return <AbsoluteFill data-visual-skin={skinKey} style={{fontFamily:sans,background:"linear-gradient(180deg,#0F172A 0%,#0B1120 72%,#020617 100%)",color:sk.ink,overflow:"hidden"}}>
       <svg width={width} height={height}>
-        <defs><pattern id="term-dots" width="32" height="32" patternUnits="userSpaceOnUse">
-          <circle cx="4" cy="4" r="1.4" fill="#38BDF8" opacity=".16"/></pattern></defs>
+        <defs>
+          <pattern id="term-dots" width="32" height="32" patternUnits="userSpaceOnUse">
+            <circle cx="4" cy="4" r="1.8" fill="#38BDF8" opacity=".28"/></pattern>
+          <radialGradient id="term-glow" cx="78%" cy="18%" r="48%">
+            <stop offset="0%" stopColor="#22D3EE" stopOpacity=".32"/>
+            <stop offset="100%" stopColor="#0B1120" stopOpacity="0"/>
+          </radialGradient>
+        </defs>
         <rect width="100%" height="100%" fill="url(#term-dots)"/>
-        <rect x="44" y="32" width={width-88} height={wide?780:1290} rx="22" fill="#0F172A" fillOpacity=".72" stroke="#1E293B" strokeWidth="3"/>
+        <rect width="100%" height="100%" fill="url(#term-glow)"/>
+        <rect x="44" y="32" width={width-88} height={wide?780:1290} rx="22" fill="#111C33" fillOpacity=".78" stroke="#38BDF8" strokeOpacity=".55" strokeWidth="3"/>
         <rect x="0" y={wide?844:1368} width={width} height={height} fill="#020617"/>
+        <rect x="0" y={wide?840:1364} width={width} height="8" fill="#22D3EE" opacity=".88"/>
       </svg>
-      <div style={{position:"absolute",right:"8%",bottom:wide?"26%":"35%",color:"#22D3EE",fontFamily:latin,fontWeight:900,fontSize:wide?240:280,opacity:.11}}>
+      <div style={{position:"absolute",right:"7%",bottom:wide?"26%":"34%",color:"#38BDF8",fontFamily:latin,fontWeight:900,fontSize:wide?250:300,opacity:.26}}>
         #{number(n)}</div>
     </AbsoluteFill>;
   }
@@ -443,18 +451,25 @@ function Plate({s,account,width,height,recipe,visual_skin:explicitSkin}) {
       <svg width={width} height={height}>
         <defs>
           <pattern id="bp-minor" width="30" height="30" patternUnits="userSpaceOnUse">
-            <path d="M 30 0 L 0 0 0 30" fill="none" stroke="#38BDF8" strokeOpacity=".12" strokeWidth="1"/>
+            <path d="M 30 0 L 0 0 0 30" fill="none" stroke="#38BDF8" strokeOpacity=".16" strokeWidth="1"/>
           </pattern>
           <pattern id="bp-major" width="150" height="150" patternUnits="userSpaceOnUse">
             <rect width="150" height="150" fill="url(#bp-minor)"/>
-            <path d="M 150 0 L 0 0 0 150" fill="none" stroke="#38BDF8" strokeOpacity=".26" strokeWidth="2"/>
+            <path d="M 150 0 L 0 0 0 150" fill="none" stroke="#38BDF8" strokeOpacity=".34" strokeWidth="2"/>
           </pattern>
+          <radialGradient id="bp-glow" cx="22%" cy="20%" r="50%">
+            <stop offset="0%" stopColor="#38BDF8" stopOpacity=".28"/>
+            <stop offset="100%" stopColor="#0A1E3C" stopOpacity="0"/>
+          </radialGradient>
         </defs>
         <rect width="100%" height="100%" fill="url(#bp-major)"/>
-        <rect x="44" y="36" width={width-88} height={wide?760:1270} fill="none" stroke="#38BDF8" strokeOpacity=".45" strokeWidth="2"/>
-        {Array.from({length:12},(_,i)=><line key={i} x1={80+i*140} y1="36" x2={80+i*140} y2="52" stroke="#67E8F9" strokeWidth="2"/>)}
+        <rect width="100%" height="100%" fill="url(#bp-glow)"/>
+        <rect x="44" y="36" width={width-88} height={wide?760:1270} fill="none" stroke="#67E8F9" strokeOpacity=".6" strokeWidth="2.5"/>
+        {Array.from({length:12},(_,i)=><line key={i} x1={80+i*140} y1="36" x2={80+i*140} y2="54" stroke="#67E8F9" strokeWidth="2.5"/>)}
+        <rect x="0" y={wide?844:1368} width={width} height={height} fill="#040D1F"/>
+        <rect x="0" y={wide?840:1364} width={width} height="6" fill="#67E8F9" opacity=".9"/>
       </svg>
-      <div style={{position:"absolute",right:"7%",bottom:wide?"26%":"34%",color:"#38BDF8",fontFamily:latin,fontWeight:900,fontSize:wide?250:300,opacity:.16}}>
+      <div style={{position:"absolute",right:"7%",bottom:wide?"26%":"34%",color:"#67E8F9",fontFamily:latin,fontWeight:900,fontSize:wide?250:300,opacity:.26}}>
         SEC-{number(n)}</div>
     </AbsoluteFill>;
   }
