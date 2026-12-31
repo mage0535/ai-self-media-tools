@@ -79,3 +79,53 @@ def test_select_title_accent_only_applies_to_cover_cards():
     assert select_title_accent("forest_journal", "cover") == "tape"
     assert select_title_accent("tech_blueprint", "cover") == "none"
     assert select_title_accent("butter_notebook", "steps") == "none"
+
+
+def test_crt_phosphor_skin_renders_clean_scanlines_and_matches_cli_signals():
+    from content_platform.studio.cards import CARD_THEMES, select_card_theme
+
+    assert "crt_phosphor" in CARD_THEMES
+    chosen = select_card_theme("SSH 与 Vim 终端命令行逆向排查技巧", "Shell CLI 极客调试实测")
+    assert chosen == "crt_phosphor"
+    card = {"index": 1, "kind": "cover", "kicker": "CLI 实战", "headline": "三条命令查清进程阻塞", "highlights": ["查端口"]}
+    rendered = _card_html(card, 3, theme_name="crt_phosphor")
+    assert '<body class="crt-mode">' in rendered
+    assert "三条命令查清进程阻塞" in rendered
+
+
+def test_halftone_dot_matrix_preset_passes_director_schema_and_text_free_constraints():
+    from content_platform.prompt_compiler import (
+        HALFTONE_DOT_MATRIX_PRESET,
+        compile_halftone_dot_matrix_background,
+    )
+
+    res = compile_halftone_dot_matrix_background(
+        "开源工具架构拆解", platform="juejin", subject_object="precision drafting compass",
+        series_anchor="Print Tech Series S1",
+    )
+    assert res["preset_id"] == HALFTONE_DOT_MATRIX_PRESET["preset_id"]
+    assert res["passed"] is True
+    assert res["schema_check"]["passed"] is True
+    assert res["lighting_check"]["passed"] is True
+    assert res["text_separated_from_base_media"] is True
+    assert "left 50%" in res["shot"]["composition"]
+    assert "Never print words, letters, signs, or typography" in res["prompt"]
+
+
+def test_diptych_editorial_cover_separates_visual_pane_and_summary_pane():
+    from content_platform.adaptive_packaging import render_diptych_editorial_cover
+
+    res = render_diptych_editorial_cover(
+        title="AI 效率工具防踩坑指南",
+        subtitle="上实景无字，下抽色摘要面板",
+        kicker="双联杂志风",
+        skin="magazine_whitespace",
+    )
+    assert res["format"] == "diptych_editorial_cover"
+    assert res["text_separated_from_base_media"] is True
+    assert res["color_count"] <= 3
+    assert res["canvas"]["top_visual_height"] == 778
+    assert res["canvas"]["bottom_summary_height"] == 662
+    assert "class='visual-pane'" in res["html"]
+    assert "class='summary-pane'" in res["html"]
+    assert "AI 效率工具防踩坑指南" in res["html"]

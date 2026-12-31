@@ -45,7 +45,7 @@ def test_render_wechat_html_applies_selected_theme_palette():
 
 
 def test_xhs_card_theme_adapts_across_all_skins_with_lru():
-    assert len(CARD_THEMES) == 16
+    assert len(CARD_THEMES) == 17
     t_code = select_card_theme("开源插件部署脚本", "终端 Git API 工具自动化")
     t_alert = select_card_theme("避坑红黑榜", "警惕翻车误区别再踩雷")
     assert t_code in CARD_THEMES and t_alert in CARD_THEMES

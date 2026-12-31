@@ -36,6 +36,7 @@ CARD_THEMES: dict[str, dict[str, str]] = {
     "slate_terminal": {"cover_bg": "#020617", "cover_fg": "#F8FAFC", "cover_card": "#0F172A", "body_bg": "#F8FAFC", "body_fg": "#0F172A", "body_card": "#FFFFFF", "accent": "#0284C7", "secondary": "#334155", "muted": "#475569", "border": "rgba(15,23,42,0.18)"},
     "rose_editorial": {"cover_bg": "#4C0519", "cover_fg": "#FFF1F2", "cover_card": "#881337", "body_bg": "#FFF9FA", "body_fg": "#1F2937", "body_card": "#FFFFFF", "accent": "#E11D48", "secondary": "#BE123C", "muted": "#6B7280", "border": "rgba(225,29,72,0.20)"},
     "indigo_roadmap": {"cover_bg": "#1E1B4B", "cover_fg": "#EEF2FF", "cover_card": "#312E81", "body_bg": "#F8FAFF", "body_fg": "#1E1B4B", "body_card": "#FFFFFF", "accent": "#4338CA", "secondary": "#0284C7", "muted": "#4F46E5", "border": "rgba(67,56,202,0.20)"},
+    "crt_phosphor": {"cover_bg": "#06110B", "cover_fg": "#ECFDF5", "cover_card": "#0B1F14", "body_bg": "#08140E", "body_fg": "#E2F8EC", "body_card": "#0F2419", "accent": "#22C55E", "secondary": "#F59E0B", "muted": "#86EFAC", "border": "rgba(34,197,94,0.28)"},
 }
 
 _CARD_THEME_SIGNALS: dict[str, re.Pattern[str]] = {
@@ -55,6 +56,7 @@ _CARD_THEME_SIGNALS: dict[str, re.Pattern[str]] = {
     "slate_terminal": re.compile(r"命令|日志|调试|Linux|Docker|Python|报错|修复", re.I),
     "rose_editorial": re.compile(r"爆款|封面|排版|审美|观点|金句|运营|涨粉", re.I),
     "indigo_roadmap": re.compile(r"路线图|规划|体系|进阶|框架|学习路径|阶段|蓝图", re.I),
+    "crt_phosphor": re.compile(r"CLI|终端|Shell|SSH|Vim|Git|内核|反编译|逆向|命令行|极客|复古", re.I),
 }
 
 
@@ -101,6 +103,9 @@ display:flex;flex-direction:column;justify-content:space-between}
 .num{font-size:28px;color:var(--acc);font-weight:800}.hl{margin:0 0 34px 0;font-weight:800;line-height:1.28}
 .hl-highlighter{background-image:linear-gradient(transparent 66%,color-mix(in srgb,var(--acc) 26%,transparent) 66%,color-mix(in srgb,var(--acc) 26%,transparent) 94%,transparent 94%);box-decoration-break:clone;-webkit-box-decoration-break:clone;padding:0 6px}
 .card-tape{position:relative}.card-tape::before{content:"";position:absolute;top:-12px;right:42px;width:118px;height:26px;background:color-mix(in srgb,var(--acc) 20%,rgba(255,255,255,.55));border:1px solid var(--bdr);transform:rotate(2.2deg);border-radius:3px;pointer-events:none}
+body.crt-mode{background-image:repeating-linear-gradient(0deg,rgba(34,197,94,.06) 0px,rgba(34,197,94,.06) 1px,transparent 1px,transparent 4px);background-size:100% 4px}
+body.crt-mode .meta{border-bottom:2px solid var(--bdr);padding-bottom:18px}
+body.crt-mode .pill{border-radius:6px;background:transparent;color:var(--acc);border:2px solid var(--acc);font-family:monospace,'Noto Sans CJK SC',sans-serif}
 .body{flex:1;display:flex;flex-direction:column;justify-content:space-evenly}.sub{font-size:32px;line-height:1.48;opacity:.86;margin-bottom:26px}
 .box{background:var(--card);border-left:9px solid var(--acc);border-radius:18px;border:1px solid var(--bdr);border-left-width:9px;border-left-color:var(--acc);box-shadow:0 8px 24px rgba(15,23,42,.06)}
 .cov{background:var(--ccard);border-left:10px solid var(--acc);border-radius:20px;padding:24px 30px;margin-bottom:20px;box-shadow:0 12px 28px rgba(0,0,0,.22)}
@@ -219,8 +224,9 @@ def _card_html(
         ribbon = (f'<div style="height:{height}px;border-radius:20px;margin-bottom:22px;background-image:url({art_data_uri});'
                   f'background-size:cover;background-position:50% {pos}%"></div>')
     css_vars = f":root{{--bg:{bg};--fg:{fg};--card:{pal['body_card']};--ccard:{pal['cover_card']};--acc:{acc};--sec:{pal['secondary']};--bdr:{pal['border']};}}"
+    body_tag = '<body class="crt-mode">' if theme_name == "crt_phosphor" else "<body>"
     return (
-        f'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/><style>{css_vars}{_CARD_CSS}</style></head><body>'
+        f'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/><style>{css_vars}{_CARD_CSS}</style></head>{body_tag}'
         f'<div class="top"><div class="meta"><span class="{pill_cls}">{html.escape(str(card.get("kicker") or f"Card {idx}"))}</span>'
         f'<span class="num">{idx:02d} / {total_cards:02d}</span></div><h1 class="hl" style="font-size:{hsz};">{hl_inner}</h1>'
         f'{ribbon}<div class="{body_cls}">{_body_html(card, diagram_data_uri)}</div></div>'

@@ -801,3 +801,67 @@ def compile_surreal_metaphor_background(
         "lighting_check": lighting_check,
         "passed": bool(schema_check["passed"] and lighting_check["passed"]),
     }
+
+
+HALFTONE_DOT_MATRIX_PRESET: dict[str, Any] = {
+    "preset_id": "halftone_dot_matrix",
+    "label": "Editorial Fine Halftone & Dot-Matrix Print Study",
+    "text_separated_from_base_media": True,
+    "default_lighting": "even diffused archival print studio lighting with subtle paper-grain relief and zero harsh glare",
+    "default_lens": "50mm flat-lay reproduction lens, edge-to-edge sharpness, crisp dot-matrix geometry",
+    "default_negative": (
+        "no text, no letters, no numbers, no glyphs, no captions, no labels, no logos, "
+        "no video game pixel sprites, no neon clutter, no watermarks"
+    ),
+}
+
+
+def compile_halftone_dot_matrix_background(
+    topic: str,
+    *,
+    platform: str = "wechat",
+    subject_object: str = "clean geometric botanical or precision tool silhouette",
+    ink_color: str = "deep cobalt blue and charcoal ink",
+    paper_tone: str = "warm ivory archival cotton paper",
+    series_anchor: str = "",
+) -> dict[str, Any]:
+    """Compile an opt-in text-free editorial halftone dot-matrix print background prompt."""
+    plat = str(platform or "wechat").strip().casefold()
+    safe_comp = _PLATFORM_NEGATIVE_SPACE.get(plat, _PLATFORM_NEGATIVE_SPACE["wechat"])
+    anchor_prefix = f"Series visual anchor: {_text(series_anchor)}. " if _text(series_anchor) else ""
+
+    shot: dict[str, Any] = {
+        "subject": (
+            f"{anchor_prefix}fine editorial halftone dot-matrix study of {_text(subject_object) or 'precision object'} "
+            f"representing '{_text(topic) or 'structured workflow'}', rendered via disciplined square-dot density gradients"
+        ),
+        "environment": f"flat archival print surface on {_text(paper_tone) or 'warm ivory archival cotton paper'}",
+        "composition": f"minimalist printmaker grid balance; {safe_comp}",
+        "camera_movement": "static overhead editorial print frame",
+        "lens_focal": HALFTONE_DOT_MATRIX_PRESET["default_lens"],
+        "lighting": HALFTONE_DOT_MATRIX_PRESET["default_lighting"],
+        "color_palette": f"restrained 2-tone risograph print palette of {_text(ink_color) or 'deep cobalt blue and charcoal ink'} on {_text(paper_tone) or 'warm ivory paper'}",
+        "texture_material": "tactile cotton rag paper fibers, crisp matte halftone ink dots, subtle letterpress edge",
+        "atmosphere_motion": "quiet graphic precision with museum-grade editorial restraint",
+        "negative_constraints": HALFTONE_DOT_MATRIX_PRESET["default_negative"],
+    }
+    schema_check = validate_director_schema(shot)
+    lighting_check = validate_lighting_mutex(f"{shot['lighting']} {shot['environment']}")
+    prompt = (
+        f"{shot['subject']}. {shot['composition']}. {shot['environment']}. "
+        f"{shot['lens_focal']}. {shot['lighting']}. {shot['color_palette']}. "
+        f"{shot['texture_material']}. {shot['atmosphere_motion']}. "
+        "Never print words, letters, signs, or typography anywhere in the image."
+    )
+    return {
+        "preset_id": HALFTONE_DOT_MATRIX_PRESET["preset_id"],
+        "platform": plat,
+        "series_anchor": _text(series_anchor),
+        "text_separated_from_base_media": True,
+        "shot": shot,
+        "prompt": prompt,
+        "negative_prompt": shot["negative_constraints"],
+        "schema_check": schema_check,
+        "lighting_check": lighting_check,
+        "passed": bool(schema_check["passed"] and lighting_check["passed"]),
+    }

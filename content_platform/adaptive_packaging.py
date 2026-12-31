@@ -288,6 +288,79 @@ def render_wechat_image_post(
     }
 
 
+def render_diptych_editorial_cover(
+    *,
+    title: str,
+    subtitle: str = "",
+    kicker: str = "深度拆解",
+    image_data_uri: str = "",
+    skin: str = "magazine_whitespace",
+    width: int = 1080,
+    height: int = 1440,
+) -> dict[str, Any]:
+    """Generate a minimalist diptych editorial cover (top pure visual panel + bottom abstract summary panel).
+
+    Enforces strict text/image separation: the upper visual zone carries zero text overlay, while
+    the lower panel renders crisp commercial-font typography with <=3 restrained colors.
+    """
+    if skin not in CAROUSEL_SKINS:
+        raise ValueError(f"unknown_carousel_skin:{skin}")
+    if width <= 0 or height <= 0:
+        raise ValueError("invalid_canvas_dimensions")
+    theme = CAROUSEL_SKINS[skin]
+    if not validate_commercial_font(theme["font"])["passed"]:
+        raise ValueError(f"non_commercial_font:{theme['font']}")
+
+    top_h = round(height * 0.54)
+    bot_h = height - top_h
+    pad_x = round(width * 0.08)
+    font_esc = html.escape(theme["font"], quote=True)
+    bg_style = (
+        f"background-image:url('{html.escape(image_data_uri, quote=True)}');background-size:cover;background-position:center;"
+        if image_data_uri
+        else f"background:linear-gradient(135deg,{theme['ink']} 0%,{theme['accent']} 100%);"
+    )
+    css = (
+        f"*{{box-sizing:border-box}}body{{margin:0;width:{width}px;height:{height}px;overflow:hidden;"
+        f"background:{theme['bg']};color:{theme['ink']};font-family:'{font_esc}','Noto Sans CJK SC',sans-serif;"
+        f"display:flex;flex-direction:column;}}"
+        f".visual-pane{{width:100%;height:{top_h}px;flex:none;{bg_style}}}"
+        f".summary-pane{{width:100%;height:{bot_h}px;padding:48px {pad_x}px 56px;display:flex;flex-direction:column;"
+        f"justify-content:space-between;border-top:6px solid {theme['accent']};background:{theme['bg']};}}"
+        f".kicker{{font-size:26px;font-weight:700;letter-spacing:2px;color:{theme['accent']};text-transform:uppercase;}}"
+        f"h1{{font-size:64px;line-height:1.25;margin:18px 0 20px;font-weight:800;overflow-wrap:anywhere;}}"
+        f".sub{{font-size:32px;line-height:1.5;opacity:.82;margin:0;overflow-wrap:anywhere;}}"
+        f".tone-bar{{display:flex;gap:12px;align-items:center;margin-top:24px;}}"
+        f".swatch{{width:44px;height:10px;border-radius:999px;}}"
+    )
+    doc = (
+        f"<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'/><style>{css}</style></head><body>"
+        f"<div class='visual-pane' aria-label='pure-visual-zone'></div>"
+        f"<div class='summary-pane'><div>"
+        f"<div class='kicker'>{html.escape(kicker or '深度拆解')}</div>"
+        f"<h1>{html.escape(title)}</h1>"
+        f"<p class='sub'>{html.escape(subtitle or '图文绝对分离 · 视觉主体与摘要双联版式')}</p>"
+        f"</div><div class='tone-bar'>"
+        f"<span class='swatch' style='background:{theme['ink']}'></span>"
+        f"<span class='swatch' style='background:{theme['accent']}'></span>"
+        f"<span class='swatch' style='background:{theme['bg']};border:1px solid {theme['ink']}'></span>"
+        f"</div></div></body></html>"
+    )
+    palette = [theme["bg"], theme["ink"], theme["accent"]]
+    return {
+        "format": "diptych_editorial_cover",
+        "skin": skin,
+        "canvas": {"width": width, "height": height, "top_visual_height": top_h, "bottom_summary_height": bot_h},
+        "palette": palette,
+        "color_count": len(set(palette)),
+        "font": theme["font"],
+        "title": title,
+        "subtitle": subtitle,
+        "html": doc,
+        "text_separated_from_base_media": True,
+    }
+
+
 _FACT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("date_or_year", re.compile(r"(?:\b20\d{2}(?:[-/.年]\d{1,2}(?:[-/.月]\d{1,2}日?)?)?|\d{1,2}月\d{1,2}日)")),
     ("percentage_or_ratio", re.compile(r"\d+(?:\.\d+)?%|\d+(?:\.\d+)?倍")),
