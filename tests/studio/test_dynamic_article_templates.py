@@ -18,13 +18,14 @@ def test_wechat_theme_adapts_by_content_not_hardcoded():
 
 
 def test_wechat_theme_lru_rotation_avoids_repeats_and_cycles_all():
+    assert len(gzh_design.VALID_THEMES) == 12
     seen = []
     for _ in range(len(gzh_design.VALID_THEMES)):
         chosen = select_wechat_theme("报销核对清单步骤", title="核对清单", recent_themes=seen)
         assert chosen not in seen
         seen.append(chosen)
     assert set(seen) == set(gzh_design.VALID_THEMES)
-    # Once all 6 are used, LRU picks the oldest one (seen[0])
+    # Once all 12 are used, LRU picks the oldest one (seen[0])
     assert select_wechat_theme("报销核对清单步骤", title="核对清单", recent_themes=seen) == seen[0]
 
 
@@ -37,10 +38,11 @@ def test_render_wechat_html_applies_selected_theme_palette():
 
 
 def test_xhs_card_theme_adapts_across_all_4_themes_with_lru():
+    assert len(CARD_THEMES) == 10
     t_code = select_card_theme("开源插件部署脚本", "终端 Git API 工具自动化")
-    t_story = select_card_theme("职场复盘日常故事", "给新手的沟通提醒与经验思考")
-    assert t_code in CARD_THEMES and t_story in CARD_THEMES
-    assert t_code != t_story
+    t_alert = select_card_theme("避坑红黑榜", "警惕翻车误区别再踩雷")
+    assert t_code in CARD_THEMES and t_alert in CARD_THEMES
+    assert t_code != t_alert
 
     seen = []
     for _ in range(len(CARD_THEMES)):

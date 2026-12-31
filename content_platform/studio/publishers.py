@@ -1086,7 +1086,7 @@ def push_platform_draft(
         from .cards import select_card_theme
         recent_xhs = []
         try:
-            for prev in store.list_deliveries(platform="xiaohongshu", limit=6):
+            for prev in store.list_deliveries(platform="xiaohongshu", limit=12):
                 tname = (prev.get("metadata") or {}).get("theme") or (prev.get("evidence") or {}).get("theme")
                 if tname:
                     recent_xhs.append(str(tname))

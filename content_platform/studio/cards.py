@@ -24,13 +24,25 @@ CARD_THEMES: dict[str, dict[str, str]] = {
     "tech_blueprint": {"cover_bg": "#0F172A", "cover_fg": "#F1F5F9", "cover_card": "#1E293B", "body_bg": "#F8FAFC", "body_fg": "#0F172A", "body_card": "#FFFFFF", "accent": "#2563EB", "secondary": "#0284C7", "muted": "#475569", "border": "rgba(37,99,235,0.20)"},
     "morandi_sage": {"cover_bg": "#1F332D", "cover_fg": "#F5F7F4", "cover_card": "#2C473F", "body_bg": "#F5F7F4", "body_fg": "#1E2B26", "body_card": "#FFFFFF", "accent": "#0F766E", "secondary": "#B45309", "muted": "#52635D", "border": "rgba(15,118,110,0.22)"},
     "minimal_ink": {"cover_bg": "#18181B", "cover_fg": "#FAFAFA", "cover_card": "#27272A", "body_bg": "#FFFFFF", "body_fg": "#18181B", "body_card": "#F4F4F5", "accent": "#EA580C", "secondary": "#3F3F46", "muted": "#71717A", "border": "rgba(24,24,27,0.14)"},
+    "cream_magazine": {"cover_bg": "#292524", "cover_fg": "#FAFAF9", "cover_card": "#44403C", "body_bg": "#FFFDF7", "body_fg": "#292524", "body_card": "#FFFFFF", "accent": "#B45309", "secondary": "#78716C", "muted": "#57534E", "border": "rgba(180,83,9,0.22)"},
+    "cobalt_brief": {"cover_bg": "#172554", "cover_fg": "#EFF6FF", "cover_card": "#1E3A8A", "body_bg": "#F8FAFF", "body_fg": "#0F172A", "body_card": "#FFFFFF", "accent": "#1D4ED8", "secondary": "#0369A1", "muted": "#475569", "border": "rgba(29,78,216,0.20)"},
+    "crimson_alert": {"cover_bg": "#1C1917", "cover_fg": "#FEF2F2", "cover_card": "#292524", "body_bg": "#FFFFFF", "body_fg": "#1C1917", "body_card": "#FEF2F2", "accent": "#DC2626", "secondary": "#991B1B", "muted": "#57534E", "border": "rgba(220,38,38,0.22)"},
+    "forest_journal": {"cover_bg": "#14532D", "cover_fg": "#F0FDF4", "cover_card": "#166534", "body_bg": "#F0FDF4", "body_fg": "#14532D", "body_card": "#FFFFFF", "accent": "#15803D", "secondary": "#0F766E", "muted": "#3F6212", "border": "rgba(21,128,61,0.22)"},
+    "violet_studio": {"cover_bg": "#2E1065", "cover_fg": "#F5F3FF", "cover_card": "#4C1D95", "body_bg": "#FAF5FF", "body_fg": "#1E1B4B", "body_card": "#FFFFFF", "accent": "#6D28D9", "secondary": "#4338CA", "muted": "#5B21B6", "border": "rgba(109,40,217,0.20)"},
+    "amber_receipt": {"cover_bg": "#451A03", "cover_fg": "#FFFBEB", "cover_card": "#78350F", "body_bg": "#FEFCE8", "body_fg": "#1C1917", "body_card": "#FFFFFF", "accent": "#D97706", "secondary": "#0F766E", "muted": "#78350F", "border": "rgba(217,119,6,0.24)"},
 }
 
 _CARD_THEME_SIGNALS: dict[str, re.Pattern[str]] = {
-    "tech_blueprint": re.compile(r"代码|开源|插件|脚本|工具|自动化|快捷键|架构|Git|API|终端|部署", re.I),
-    "minimal_ink": re.compile(r"避坑|对比|红黑榜|清单|核对|步骤|排查|误区|翻车|实测|检查", re.I),
-    "morandi_sage": re.compile(r"方法|流程|笔记|习惯|效率|整理|工作流|阅读|模板|长期", re.I),
-    "editorial_warm": re.compile(r"职场|故事|复盘|经验|日常|思考|建议|新手|提醒|沟通", re.I),
+    "tech_blueprint": re.compile(r"代码|开源|插件|脚本|架构|Git|API|终端|部署|CLI", re.I),
+    "minimal_ink": re.compile(r"实测|排查|对比|步骤|检查|干货|极简|效率", re.I),
+    "morandi_sage": re.compile(r"方法|流程|笔记|习惯|整理|工作流|阅读|模板", re.I),
+    "editorial_warm": re.compile(r"职场|故事|复盘|经验|日常|思考|建议|新手|沟通", re.I),
+    "cream_magazine": re.compile(r"杂志|深度|专栏|案例|原则|长期|写作|品味", re.I),
+    "cobalt_brief": re.compile(r"AI|报告|数据|行业|政策|简报|评测|指标|模型", re.I),
+    "crimson_alert": re.compile(r"避坑|红黑榜|翻车|误区|警惕|别再|坑|雷|错误", re.I),
+    "forest_journal": re.compile(r"手账|生活|技巧|收纳|养宠|放松|健康|清爽", re.I),
+    "violet_studio": re.compile(r"趋势|创意|设计|提示词|灵感|工具箱|前沿|升级", re.I),
+    "amber_receipt": re.compile(r"清单|表格|报销|账单|核对|明细|预算|公式", re.I),
 }
 
 
