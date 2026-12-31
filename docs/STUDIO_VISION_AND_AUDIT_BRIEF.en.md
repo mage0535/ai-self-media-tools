@@ -45,6 +45,23 @@ Specifically, all **9 creative dimensions** should work together as a cohesive *
 - **7-Day Same-Platform Anti-Repetition (LRU):** Within the same account, consecutive deliverables over a 7-day rolling window must rotate across **spatial layout / visual skin**, **narrative arc**, **camera/transition pack**, and **BGM track ID**.
 - **Article / Card Accounts:** WeChat articles and Xiaohongshu carousels already use multi-theme pools with content-based routing and 7-day rotation. Zero-GPU videos must reach the same level of genuine visual variety.
 
+### Upstream Content Strategy, Same-Niche Intelligence & Copy/Keyword/Prompt Rules
+The creative pipeline does not start at rendering—it must operate as a closed loop from **same-niche intelligence → topic selection → copy/keywords/prompts → rendering → performance feedback**:
+
+1. **Same-Niche Viral Breakdown (Strict Niche Focus):**
+   - Analyze viral / high-performing works **strictly within each account's own niche/track**—do **NOT** pull generic cross-niche trending noise or unrelated viral categories.
+   - Extract reusable hook formulas, narrative arcs, audience pain points, visual pacing patterns, and comment-section questions (`viral_breakdown.py`, `hooks_library.json`, `trends.py`).
+2. **Niche Heat & Automated Account Data (Zero Manual CSV Drag-and-Drop):**
+   - Track same-niche heat trends and own-account performance metrics (completion rate, views, likes, saves, comments) through **hands-off automation** rather than forcing the creator to manually export and drag-and-drop CSV/Excel spreadsheets from creator portals.
+   - Feed performance outcomes back into strategy and preset weights (`performance_aggregate.py`, `weekly_strategy.json`) to continuously prioritize what actually works per account.
+3. **Topic Selection Rules (`topic_selection.py`, `trends.py`, `account_lane_gate.py`):**
+   - Combine same-niche heat signals, viral pain points, evergreen pillars, and account lane compliance gates to generate primary + backup topics with 7-day topic/angle deduplication.
+   - Topic selection must never hardcode an account to GPU-only or zero-GPU-only; compute mode is decided downstream from `Platform + Niche + Topic + Script Copy`.
+4. **Copy, Keywords/Tags & Prompt Compilation Rules:**
+   - **Copy (`gates.py`, `compliance.py`, `claim_ledger.py`):** Enforce Anti-Slop (no generic AI filler), plain language, factual provenance (no fabricated stats or unverified claims), tiered compliance rewriting with audit diffs, and dynamic communication tone matched to platform + topic.
+   - **Keywords & 4+1 Distribution Metadata (`video_recipe.py`, `adaptive_packaging.py`):** Cohesively generate cover headline/subtitle, platform-optimized publish title, searchable/high-relevance keywords & hashtags, and a pinned first-comment engagement prompt—all safe-zone and compliance verified.
+   - **Visual & Video Prompts (`prompt_compiler.py`, `director.py`, `poster.py`):** Enforce strict text-vs-background separation (text-free generated backgrounds), 10-dimension director visual schema, 9 lighting mutual-exclusion checks, 5 anti-waste camera motion rules, per-shot anti-drift constraints, and foreground subject grounding (no secondary context words hijacking the subject).
+
 ---
 
 ## 3. Current Verified State (`main` @ `7708168`)
@@ -103,6 +120,9 @@ Despite passing unit tests and live QC gates, code inspection and real visual re
 
 ### P5 (Batch Completion & Recovery UX)
 - **Evidence:** Transient upstream errors (e.g., Cloudflare image errors, occasional HTTP 502s, cover rejections, or `demonstrations` failures) still require manual inspection or ad-hoc re-runs rather than structured, bounded self-recovery with clear per-account failure cards.
+
+### P6 (Upstream Strategy & Rule Alignment Audit)
+- **Audit Target:** Verify whether the existing implementations of same-niche viral breakdown (`viral_breakdown.py`), niche heat & strategy (`trends.py`, `topic_selection.py`, `performance_aggregate.py`), copy/keyword/4+1 metadata (`gates.py`, `compliance.py`, `claim_ledger.py`), and prompt compilation (`prompt_compiler.py`, `director.py`, `poster.py`) actually fulfill the rules above end-to-end in production—or if parts of them are disconnected, overly rigid, or still relying on manual/stubbed flows.
 
 ---
 
