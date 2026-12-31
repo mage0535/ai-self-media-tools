@@ -26,7 +26,7 @@ from .runtime import get_logger
 _LOG = get_logger("studio.media")
 _TTS_ATTEMPT_SECONDS = 18
 # Leave room for a cancelled to_thread(ffprobe) call to finish its 10 s subprocess timeout.
-_TTS_BATCH_SECONDS = 64
+_TTS_BATCH_SECONDS = 96
 _TTS_RETRY_DELAY = 0.4
 _TTS_SLOTS = threading.BoundedSemaphore(2)
 _TTS_LOCK = threading.Lock()

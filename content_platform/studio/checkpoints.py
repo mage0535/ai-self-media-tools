@@ -119,10 +119,21 @@ def plan(slots, *, strategy, topic, sources, version, use_llm, mode, resume_from
                         if (not config or _pending(db, platform)
                                 or _duplicate(db, config, platform, slot["topic"])):
                             raise ValueError("checkpoint_stale")
-                    # Do not replay a daily checkpoint whose prepared script/exhibits already failed visual_verbal_sync
-                    # or poster review; releasing cached[platform] allows a clean regeneration or backup-topic fallback.
+                    # Do not replay a daily checkpoint whose prepared script/exhibits already failed on a local
+                    # editorial/visual/TTS gate; releasing cached[platform] allows clean regeneration. If the
+                    # parent also exhausted its fallback slots, switch to today's fresh proposed slot & reserves.
                     err = parent_errors.get(platform, "")
-                    if not (mode == "daily" and (err == "failed:visual_verbal_sync" or err.startswith("poster:"))):
+                    retryable_daily = mode == "daily" and (
+                        err in ("failed:visual_verbal_sync", "speech_failed", "content_gate_failed")
+                        or err.startswith(("poster:", "storyboard:", "narration:"))
+                    )
+                    if retryable_daily:
+                        if not topic and not original.get("override_digest") and index >= min(2, len(original.get("fallbacks", ()))):
+                            context = _encode(dict(policy=_POLICY, slot=proposed, strategy=strategy["version"],
+                                                   plan_hash=_sha(_encode(strategy).encode()), topic=topic,
+                                                   source_hash=_sha(_encode([sources, version]).encode()), use_llm=use_llm))
+                            slot = proposed
+                    else:
                         cached[platform] = record["payload"]
                 elif requested and platform not in requested:
                     raise ValueError("checkpoint_missing")

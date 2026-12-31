@@ -107,7 +107,9 @@ def test_exposition_visual_repair_hint_handles_evidence_and_timing():
 def test_checkpoints_releases_failed_visual_verbal_sync_and_poster_on_daily_resume():
     from pathlib import Path
     text = Path("content_platform/studio/checkpoints.py").read_text(encoding="utf-8")
-    assert 'err == "failed:visual_verbal_sync" or err.startswith("poster:")' in text
+    assert 'err in ("failed:visual_verbal_sync", "speech_failed", "content_gate_failed")' in text
+    assert 'err.startswith(("poster:", "storyboard:", "narration:"))' in text
+    assert "slot = proposed" in text
 
 
 def test_poster_retries_transient_playwright_error_and_rewrites_duplicate_text():
