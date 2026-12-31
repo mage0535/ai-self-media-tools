@@ -28,7 +28,7 @@ _TTS_ATTEMPT_SECONDS = 18
 # Leave room for a cancelled to_thread(ffprobe) call to finish its 10 s subprocess timeout.
 _TTS_BATCH_SECONDS = 96
 _TTS_RETRY_DELAY = 0.4
-_TTS_SLOTS = threading.BoundedSemaphore(2)
+_TTS_SLOTS = threading.BoundedSemaphore(1)
 _TTS_LOCK = threading.Lock()
 _TTS_WAITERS: deque[Future] = deque()
 
