@@ -110,6 +110,7 @@ def test_checkpoints_releases_failed_visual_verbal_sync_and_poster_on_daily_resu
     assert 'err in ("failed:visual_verbal_sync", "speech_failed", "content_gate_failed")' in text
     assert 'err.startswith(("poster:", "storyboard:", "narration:"))' in text
     assert "slot = proposed" in text
+    assert 'fallbacks=slot.get("fallbacks", ())' in text
 
 
 def test_poster_retries_transient_playwright_error_and_rewrites_duplicate_text():

@@ -113,7 +113,8 @@ def plan(slots, *, strategy, topic, sources, version, use_llm, mode, resume_from
                     if type(index) is not int or not 0 <= index <= min(2, len(slot.get("fallbacks", ()))):
                         raise ValueError("checkpoint_corrupt")
                     if index:
-                        slot = dict(slot["fallbacks"][index - 1], fallback_index=index)
+                        slot = dict(slot["fallbacks"][index - 1], fallback_index=index,
+                                    fallbacks=slot.get("fallbacks", ()))
                     if not topic and not slot.get("override_digest") and slot != proposed:
                         from .topic_selection import _duplicate, _pending
                         if (not config or _pending(db, platform)
