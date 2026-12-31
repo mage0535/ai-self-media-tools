@@ -92,7 +92,9 @@ class CliTests(unittest.TestCase):
             cfg = root / "config.json"
             cfg.write_text(json.dumps({"trends": {"fallback_enabled": True, "fallback_keywords": ["AI workflow"]}, "feature_flags": {"channel_auto_workflow_gate": "enforce"}, "generator": {"allow_fallback": True, "api_key_env": "__TEST_MISSING_KEY__"}}), encoding="utf-8")
             output = io.StringIO()
-            with redirect_stdout(output):
+            # Offline: every live trend source fails at once instead of waiting for real websites.
+            with patch("socket.create_connection", side_effect=OSError("offline test")), \
+                    patch("subprocess.run", side_effect=OSError("offline test")), redirect_stdout(output):
                 code = main(["--db", str(root / "state.db"), "--config", str(cfg), "auto", "--limit", "1", "--platform", "devto", "--refresh"])
             result = json.loads(output.getvalue())
             self.assertEqual(code, 0)

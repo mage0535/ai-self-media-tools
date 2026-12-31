@@ -50,8 +50,10 @@ def describe_failure(platform: str, result: dict) -> dict:
                  "storyboard_invalid", "storyboard_failed", "no_valid_storyboard"):
         return {"error": error}
     if isinstance(error, str) and _STAGE_CODE.fullmatch(error):
-        # The progress protocol bounds an error code to 80 characters. The card keeps every scene.
-        return {"error": error if len(error) <= 80 else error[:80].rpartition(",")[0] or error[:80]}
+        # The progress protocol bounds an error code to 80 characters. The full code is kept for the card.
+        if len(error) <= 80:
+            return {"error": error}
+        return {"error": error[:80].rpartition(",")[0] or error[:80], "failure_code": error}
     return {"error": "content_gate_failed"}
 
 
@@ -89,7 +91,7 @@ _ADVICE = (
 
 def failure_card(item: dict) -> dict:
     """A short, safe explanation for one account. Fixed text and codes only."""
-    error = str(item.get("prepare_error") or item.get("error") or item.get("status") or "unknown")
+    error = str(item.get("failure_code") or item.get("prepare_error") or item.get("error") or item.get("status") or "unknown")
     stage = error.partition(":")[0] if _STAGE_CODE.fullmatch(error) else ""
     title, action, retryable = next(
         ((title, action, retry) for prefixes, title, action, retry in _ADVICE if error.startswith(prefixes)),

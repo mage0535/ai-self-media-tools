@@ -173,16 +173,18 @@ _ON_SCREEN = tuple(re.compile(p, re.I) for p in (
     r"怎么选|怎么挑|区别|对比|哪种更|对照|\b(?:versus|vs|compare|comparison|difference|which one)\b",
 ))
 _ON_CAMERA = tuple(re.compile(p, re.I) for p in (
-    r"(?<!白)跑(?!一趟|腿|题|偏|冤枉|分|流程)|扑(?!克)|蹦|蹭|拽|躲|打滚|摇尾|伸懒腰|蹲|爬(?!虫)|翻身|(?<!倾)摔|"
-    r"奔|跳(?!过|转|出|槽|闸)|靠近|玩耍|陪它玩|"
-    r"\b(?:jump(?:s|ing)?|chas(?:e|es|ing)|leap\w*|climb\w*|hid(?:es|ing)|cuddl\w*|zoomies|sprint\w*)\b",
+    r"(?<![白少多])跑(?!一趟|[两几]趟|腿|题|偏|冤枉|分|流程|通)|扑(?!克)|蹦|蹭|拽|躲|打滚|摇尾|伸懒腰|蹲|爬(?!虫)|翻身|(?<!倾)摔|"
+    r"奔|跳(?!过|转|出|槽|闸|蚤)|靠近|玩耍|陪它玩|"
+    r"\b(?:jump(?:s|ing)?(?! start)|chas(?:e|es|ing)|leap\w*|climb\w*|cuddl\w*|zoomies|sprint\w*)\b",
     r"雨天|雨夜|下雪|雪地|海边|露营|山路|街头|夜路|日出|日落|森林|草地|窗边|阳台外|"
     r"\b(?:rain(?:y|storm)?|snow(?:y|storm)?|beach|camping|trail|sunrise|sunset|forest|street at night)\b",
     r"害怕|受惊|吓[一到跑坏]|紧张|惊喜|安心|陪伴|温暖|孤单|治愈|"
     r"\b(?:scared|startled|nervous|surprised|comfort(?:ed|ing)?|lonely|heartwarming)\b",
+    # Hands or a body at work. Together with the first pattern, this is what only a camera can show.
     r"揉面|颠勺|翻炒|骑(?:车|行)|拉伸|深蹲|跳绳|搬[家箱]|擦洗|手冲|撒网|徒步|"
     r"\b(?:knead\w*|stretch(?:es|ing)?|squats?|cycl(?:e|ing)|hik(?:e|ing)|scrub\w*|stir[- ]fr\w+)\b",
 ))
+_MOVEMENT = (_ON_CAMERA[0], _ON_CAMERA[-1])
 
 
 class Decision(NamedTuple):
@@ -209,7 +211,10 @@ def decide(platform, topic, copy="", *, gpu_available=True) -> Decision:
     shown = sum(bool(p.search(text)) for p in _ON_SCREEN)
     filmed = sum(bool(p.search(text)) for p in _ON_CAMERA)
     score = account.gpu_lean + filmed - 2 * shown
-    if score < _GPU_AT:
+    # One stray word must never buy a render: "剩菜别紧张" names a mood, not a scene. Outside a niche that
+    # has to be filmed, the topic needs a visible movement and a second, independent reason.
+    moving = filmed >= 2 and any(p.search(text) for p in _MOVEMENT)
+    if score < _GPU_AT or not (account.gpu_required or moving):
         return Decision("cpu", score, "structured_evidence" if shown else "no_physical_story")
     if not gpu_available and not account.gpu_required:
         return Decision("cpu", score, "gpu_off")

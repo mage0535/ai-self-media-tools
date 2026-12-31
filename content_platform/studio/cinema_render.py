@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 
 from .accounts import VIDEO
@@ -379,6 +380,15 @@ def render_plates(root, scenes, platform, spec, recipe):
     return outputs
 
 
+# Only one render at a time takes the higher tab count, so parallel requests cannot multiply it.
+_WIDE = threading.Lock()
+
+
+def overlay_workers():
+    """Half the usable cores, from 4 to 8 browser tabs. Frames are identical; more than 8 is no faster."""
+    return max(4, min(8, len(os.sched_getaffinity(0)) // 2 if hasattr(os, "sched_getaffinity") else 4))
+
+
 def _overlay(scratch, data):
     package = Path(os.getenv("STUDIO_REMOTION_DIR") or Path(__file__).resolve().parents[2] / "remotion_studio")
     cli = package / "node_modules/.bin/remotion"
@@ -387,10 +397,11 @@ def _overlay(scratch, data):
         return None, "remotion_unavailable"
     props = atomic_write_text(scratch / "props.json", json.dumps(data, ensure_ascii=False))
     dest = scratch / "motion"
+    wide = _WIDE.acquire(blocking=False)
     try:
         proc = subprocess.run(
             [str(cli), "render", "index.jsx", "Studio", str(dest), "--sequence", "--image-format=png",
-             "--concurrency=4", "--log=error", f"--browser-executable={browser}", f"--props={props}"],
+             f"--concurrency={overlay_workers() if wide else 4}", "--log=error", f"--browser-executable={browser}", f"--props={props}"],
             cwd=package, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=max(210, math.ceil(data["frames"] * .45)), check=False,
         )
         if proc.returncode or len(list(dest.glob("*.png"))) != data["frames"]:
@@ -408,6 +419,9 @@ def _overlay(scratch, data):
         return dest / "*.png", ""
     except (OSError, subprocess.SubprocessError):
         return None, "remotion_failed"
+    finally:
+        if wide:
+            _WIDE.release()
 
 
 def master_mix(path):

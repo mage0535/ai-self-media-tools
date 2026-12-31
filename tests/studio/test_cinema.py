@@ -98,7 +98,8 @@ class CinemaTests(unittest.TestCase):
         folder.mkdir(parents=True)
         (folder/"remotion").touch()
         def run(cmd, **kwargs):
-            self.assertIn("--concurrency=4", cmd)
+            self.assertIn(f"--concurrency={render.overlay_workers()}", cmd)
+            self.assertIn(render.overlay_workers(), range(4, 9))
             self.assertIn("--sequence", cmd)
             dest = Path(cmd[4])
             dest.mkdir()
@@ -110,6 +111,7 @@ class CinemaTests(unittest.TestCase):
                 mock.patch.object(subprocess, "run", side_effect=run):
             pattern, reason = render._overlay(self.root, {"frames": 1, "width": 80, "height": 100})
         self.assertTrue(pattern)
+        self.assertFalse(render._WIDE.locked())
         self.assertFalse(reason)
 
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "requires FFmpeg")

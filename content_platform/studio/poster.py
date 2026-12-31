@@ -333,13 +333,19 @@ def _grounded_scene(obj):
         return scene
     subject = subject.strip()
     opening = " ".join(scene.casefold().split()[:6])
-    if re.search(rf"\b{re.escape(subject.casefold().split()[-1])}", opening):
+    noun = re.escape(subject.casefold().split()[-1].rstrip("s"))
+    if scene.casefold().startswith(subject.casefold()) or re.search(rf"\b{noun}(?:e?s)*\b", opening):
         return scene
     return f"{subject[0].upper()}{subject[1:]} in the foreground as the only sharp subject. {scene}"
 
 
 # A missing or negative value is usually the point of the example, and must survive a phone thumbnail.
-_NEGATIVE = re.compile(r"^(?:无|没|未|不|缺|漏)|\b(?:no|not|none|never|without|missing|absent|empty)\b", re.I)
+# Names that merely start with such a character (不锈钢杯, 无人机, 未来计划, No. 3) are ordinary values.
+_NEGATIVE = re.compile(
+    r"^(?:无|无(?:记录|标注|答复|回复|数据|备注|签字|负责人|日期|人认领|人负责)|没(?:有|写|填|说|提|带|标|录|找到|收到).*|"
+    r"未(?:填|写|提|注|标|定|知|确认|说|回|交|付|签|完成|找到|收到|录|读|带|列).*|不(?:详|明|含|在|够|符|一致|匹配|确定).*|"
+    r"缺(?!口).*|漏(?:了|掉|写|填|记|录|带|买|标).*)$|"
+    r"\b(?:no(?![.\-]|\s*\d)|not|none|never|without|missing|absent|empty)\b", re.I)
 
 
 def _value_html(value):

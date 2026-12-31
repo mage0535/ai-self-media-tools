@@ -10,12 +10,19 @@ Each workspace reserves the final cover SHA-256 before review. A timeout cannot 
 - `studio/accounts.py` is the only source of account attributes: niche, language, frame, skins, layouts,
   music, persona, speaking rate and compute lean. Add or change an account there first.
 - `accounts.decide(platform, topic, angle and hook)` picks zero-GPU or GPU. Lists, tables, software and
-  comparisons become diagrams. Physical action, outdoor settings and emotion can earn a GPU.
+  comparisons become diagrams. A GPU film needs a visible physical movement
+  plus a second reason such as a setting or an emotion; one stray word is never enough. Pets are exempt.
 - A batch films at most 2 accounts on the GPU, pets first. A topic a person approved for one account is
   exempt and limited only by the lease. When `gpu_mode` is not `auto`, every account except pets falls
   back to zero-GPU. A pet story stays blocked.
 - The decision is sealed as `retention.compute`. Older checkpoints without it replay the old rule.
 - The full narration does not exist when a plan is confirmed, so "copy" means the angle and hook.
+
+**Render speed and removed code**
+- The panel render uses half the usable cores, 4 to 8 browser tabs, for one film at a time. Overlapping
+  renders keep 4. On a 16-core machine a 45-second overlay went from 22.1 s to 12.5 s with identical frames.
+- Eight unreferenced private helpers were removed from the legacy package. Unreferenced recovery entry
+  points stay: people may call them by hand, and recovery proofs pin some files by hash.
 
 **Layouts**
 - `<Panel>` has five compositions: `editorial_sheet`, `chat_thread`, `evidence_hero`, `split_compare` and

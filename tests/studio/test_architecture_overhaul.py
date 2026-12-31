@@ -243,6 +243,41 @@ class CoverTests(Workspace):
         self.assertNotIn("Lift the shadows.", sent["system_prompt"])
 
 
+class ReviewLoopholeTests(unittest.TestCase):
+    """Cases reproduced against the first version of this branch."""
+
+    def test_everyday_idioms_never_buy_a_gpu_film(self):
+        for topic in ("冰箱剩菜太多别紧张", "买菜更安心的小办法", "少跑两趟超市", "脚本终于跑通了", "窗边绿植怎么摆",
+                      "厨房擦洗小窍门", "搬家前先拍照", "跳蚤市场淘旧物", "停车别害怕倒库",
+                      "Cozy comfort food on a rainy night", "Hiding cables in a rainy camping bag",
+                      "Jump start your morning on the trail"):
+            for platform, account in accounts.VIDEO.items():
+                if not account.gpu_required:
+                    with self.subTest(topic=topic, platform=platform):
+                        self.assertEqual(accounts.decide(platform, topic).compute, "cpu")
+
+    def test_ordinary_names_are_not_marked_as_missing(self):
+        for value in ("不锈钢杯", "无线耳机", "无人机", "未来计划", "漏勺", "不同颜色", "No. 3", "缺口杯", "不变"):
+            with self.subTest(value=value):
+                self.assertNotIn("gap", poster._value_html(value))
+        for value in ("无", "未填写", "没写日期", "缺负责人签字", "漏了豆腐", "不详", "Not stated", "No power bank"):
+            with self.subTest(value=value):
+                self.assertIn('class="gap"', poster._value_html(value))
+
+    def test_grounding_is_stable_and_matches_whole_words(self):
+        brief = dict(subject="one very long but valid phrase about chargers", scene="A car")
+        once = poster._grounded_scene(brief)
+        self.assertEqual(poster._grounded_scene(dict(brief, scene=once)), once)
+        self.assertTrue(poster._grounded_scene(dict(subject="toy car", scene="Cardboard box on a desk")).startswith("Toy car"))
+
+    def test_the_card_keeps_every_scene_when_the_progress_code_is_cut(self):
+        error = "demonstrations:example_rejected:" + ",".join(f"{i}:unverified_fact" for i in range(5))
+        details = preparation.describe_failure("tiktok", dict(error=error))
+        self.assertLessEqual(len(details["error"]), 80)
+        card = preparation.failure_card(dict(platform="tiktok", ok=False, prepare_error=details["error"], **details))
+        self.assertEqual([scene["scene"] for scene in card["scenes"]], [1, 2, 3, 4, 5])
+
+
 class ContrastTests(unittest.TestCase):
     def test_every_layout_always_shows_the_example_label(self):
         source = JSX.read_text(encoding="utf-8")
