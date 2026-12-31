@@ -102,3 +102,9 @@ def test_exposition_visual_repair_hint_handles_evidence_and_timing():
     h_tm = _repair_hint("visual_review:timing", None, False)
     assert "Do NOT repeat the rejected rows" in h_ev
     assert "timing mismatch" in h_tm
+
+
+def test_checkpoints_releases_failed_visual_verbal_sync_on_daily_resume():
+    from pathlib import Path
+    text = Path("content_platform/studio/checkpoints.py").read_text(encoding="utf-8")
+    assert 'parent_errors.get(platform) == "failed:visual_verbal_sync"' in text

@@ -40,6 +40,7 @@ def plan(slots, *, strategy, topic, sources, version, use_llm, mode, resume_from
         _table(db)
         requested = set(accounts or ())
         parent = {}
+        parent_errors = {}
         done = set()
         if resume_from:
             row = db.execute("SELECT * FROM studio_workflow_jobs WHERE job_id=?", (resume_from,)).fetchone()
@@ -48,6 +49,11 @@ def plan(slots, *, strategy, topic, sources, version, use_llm, mode, resume_from
                 raise ValueError("checkpoint_parent_invalid")
             parent = {r["platform"]: r for r in db.execute(
                 "SELECT * FROM studio_preparation WHERE workflow_id=?", (resume_from,))}
+            parent_errors = {
+                i["platform"]: str(i.get("error") or "")
+                for i in json.loads(row["result"] or "{}").get("items", [])
+                if isinstance(i, dict) and i.get("platform") and not i.get("ok")
+            }
             expected = {s["platform"] for s in slots}
             if (mode != "daily" and set(parent) != expected) or (
                     mode == "daily" and (not parent or not set(parent).issubset(expected))):
@@ -113,7 +119,10 @@ def plan(slots, *, strategy, topic, sources, version, use_llm, mode, resume_from
                         if (not config or _pending(db, platform)
                                 or _duplicate(db, config, platform, slot["topic"])):
                             raise ValueError("checkpoint_stale")
-                    cached[platform] = record["payload"]
+                    # Do not replay a daily checkpoint whose prepared script/exhibits already failed visual_verbal_sync;
+                    # releasing cached[platform] allows a clean regeneration or backup-topic fallback on repair.
+                    if not (mode == "daily" and parent_errors.get(platform) == "failed:visual_verbal_sync"):
+                        cached[platform] = record["payload"]
                 elif requested and platform not in requested:
                     raise ValueError("checkpoint_missing")
             db.execute("INSERT INTO studio_preparation(workflow_id,platform,context) VALUES (?,?,?)",
