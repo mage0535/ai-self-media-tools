@@ -71,3 +71,13 @@ def test_exposition_matrix_projected_key_allows_two_valid_cells_joined_by_space(
     }
     # Every matrix cell is <= 16 chars; projected key "Phone App Last Seen" is 19 chars and must pass.
     exposition.validate_example(ex, "youtube_shorts", scene)
+
+
+def test_video_contains_bounded_single_scene_sync_repair_hook():
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parents[2] / "content_platform" / "studio" / "video.py"
+    text = src.read_text(encoding="utf-8")
+    assert 'result.get("error") == "failed:visual_verbal_sync"' in text
+    assert "1 <= len(failed_idx) <= 3" in text
+    assert "exposition.examples(config, platform, repair_story)" in text
