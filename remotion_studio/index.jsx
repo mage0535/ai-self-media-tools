@@ -336,19 +336,19 @@ const VISUAL_SKIN_PALETTES = {
     ink:"#18181B", accent:"#9A3412", lime:"#FDE68A", paper:"#FAF7F0",
     cardBg:"#FFFFFF", cardInk:"#18181B", cardBorder:"2px solid #18181B", cardLeft:"12px solid #9A3412",
     cardShadow:"0 10px 24px #18181B14", radius:8, badgeRadius:4, dark:false,
-    exShell:"#18181B", exTitle:"#FFFFFF", exCell:"#F5F2EB", exDone:"#FDE68A", exLit:"#FED7AA", exInk:"#18181B",
+    exShell:"#FAF7F0", exTitle:"#18181B", exCell:"#EDE6D8", exDone:"#FBBF24", exLit:"#FDBA74", exInk:"#18181B",
   },
   dark_terminal: {
     ink:"#E2E8F0", accent:"#22D3EE", lime:"#4ADE80", paper:"#0B1120",
     cardBg:"#111827", cardInk:"#F8FAFC", cardBorder:"2px solid #334155", cardLeft:"6px solid #22D3EE",
     cardShadow:"0 14px 32px #020617AA", radius:14, badgeRadius:10, dark:true,
-    exShell:"#020617", exTitle:"#E2E8F0", exCell:"#1E293B", exDone:"#064E3B", exLit:"#164E63", exInk:"#F8FAFC",
+    exShell:"#020617", exTitle:"#E2E8F0", exCell:"#1E293B", exDone:"#047857", exLit:"#0E7490", exInk:"#F8FAFC",
   },
   minimal_glass: {
     ink:"#0F172A", accent:"#0369A1", lime:"#BAE6FD", paper:"#F1F5F9",
     cardBg:"#FFFFFF", cardInk:"#0F172A", cardBorder:"1.5px solid #CBD5E1", cardLeft:null,
     cardShadow:"0 16px 36px #0F172A14", radius:28, badgeRadius:18, dark:false,
-    exShell:"#0F172A", exTitle:"#F8FAFC", exCell:"#F8FAFC", exDone:"#BAE6FD", exLit:"#E0F2FE", exInk:"#0F172A",
+    exShell:"#FFFFFF", exTitle:"#0F172A", exCell:"#EEF3F8", exDone:"#0EA5E9", exLit:"#38BDF8", exInk:"#0F172A",
   },
   blueprint_grid: {
     ink:"#F8FAFC", accent:"#38BDF8", lime:"#67E8F9", paper:"#0A1E3C",
@@ -366,7 +366,7 @@ const VISUAL_SKIN_PALETTES = {
     ink:"#432818", accent:"#9C4221", lime:"#FBD38D", paper:"#FCF5E8",
     cardBg:"#FFFDF9", cardInk:"#432818", cardBorder:"2px solid #D6BC9B", cardLeft:"8px solid #C05621",
     cardShadow:"0 12px 24px #7B341E17", radius:20, badgeRadius:14, dark:false,
-    exShell:"#432818", exTitle:"#FFFDF9", exCell:"#FDF6EC", exDone:"#FBD38D", exLit:"#FEEBC8", exInk:"#432818",
+    exShell:"#F1DBB8", exTitle:"#432818", exCell:"#FFFBF3", exDone:"#F6AD55", exLit:"#FBC57A", exInk:"#432818",
   },
 };
 
@@ -375,7 +375,25 @@ function resolveVisualSkin(recipe, explicitSkin) {
   return VISUAL_SKIN_PALETTES[key] ? key : "";
 }
 
-function Plate({s,account,width,height,recipe,visual_skin:explicitSkin}) {
+// Light and lens for a drawn stage. Both stay behind the board and never touch its text.
+const STAGE_LIGHT={
+  crisp_workbench:"linear-gradient(100deg,#FFFFFF1F 0%,#FFFFFF00 38%)",
+  cyan_rim_studio:"radial-gradient(ellipse at 50% 108%,#22D3EE4D 0%,#22D3EE00 46%)",
+  warm_morning_window:"repeating-linear-gradient(112deg,#FFFFFF00 0 210px,#FFFFFF80 210px 330px)",
+  ivory_editorial_daylight:"linear-gradient(200deg,#FFFFFFB3 0%,#FFFFFF00 42%)",
+  golden_afternoon:"radial-gradient(circle at 96% 2%,#FDE047A6 0%,#FDE04700 44%)",
+  airy_mint_daylight:"linear-gradient(180deg,#ECFEFFB3 0%,#ECFEFF00 40%)",
+};
+const STAGE_LENS={dynamic_wide_candid:1,steady_eye_level:1.03,clean_desk_demo:1.06,crisp_50mm_focus:1.1,gentle_intimate_35mm:1.14};
+function Plate(props) {
+  const {recipe}=props, light=STAGE_LIGHT[recipe?.lighting_mood], lens=STAGE_LENS[recipe?.camera_style]||1;
+  if(!resolveVisualSkin(recipe,props.visual_skin)) return <StageArt {...props}/>;
+  return <AbsoluteFill style={{overflow:"hidden"}}>
+    <AbsoluteFill style={{transform:`scale(${lens})`,transformOrigin:"50% 62%"}}><StageArt {...props}/></AbsoluteFill>
+    {light&&<AbsoluteFill style={{background:light}}/>}
+  </AbsoluteFill>;
+}
+function StageArt({s,account,width,height,recipe,visual_skin:explicitSkin}) {
   const skinKey = resolveVisualSkin(recipe, explicitSkin);
   const wide=width>height;
   const n=s.scene;
@@ -405,11 +423,10 @@ function Plate({s,account,width,height,recipe,visual_skin:explicitSkin}) {
         <defs><pattern id="mag-columns" width="120" height="120" patternUnits="userSpaceOnUse">
           <line x1="0" y1="0" x2="0" y2="120" stroke="#18181B" strokeOpacity=".06" strokeWidth="1"/></pattern></defs>
         <rect width="100%" height="100%" fill="url(#mag-columns)"/>
-        <line x1="80" y1={wide?104:152} x2={width-80} y2={wide?104:152} stroke="#18181B" strokeWidth="3"/>
-        <line x1="80" y1={wide?112:160} x2={width-80} y2={wide?112:160} stroke="#18181B" strokeWidth="1"/>
-        <rect x="0" y={wide?840:1360} width={width} height={height} fill="#18181B"/>
+        <rect x="0" y="0" width={wide?92:72} height={height} fill="#9A3412"/>
+        <rect x={wide?1330:560} y={wide?760:1500} width={width} height={height} fill="#FBBF24"/>
       </svg>
-      <div style={{position:"absolute",right:"6%",top:wide?"52%":"62%",color:sk.accent,fontWeight:900,fontSize:wide?380:440,opacity:.14}}>
+      <div style={{position:"absolute",right:"14%",bottom:wide?"5%":"8%",color:"#18181B",fontWeight:900,fontSize:wide?200:320,lineHeight:1,opacity:.9}}>
         {number(n)}</div>
     </AbsoluteFill>;
   }
@@ -426,11 +443,11 @@ function Plate({s,account,width,height,recipe,visual_skin:explicitSkin}) {
         </defs>
         <rect width="100%" height="100%" fill="url(#term-dots)"/>
         <rect width="100%" height="100%" fill="url(#term-glow)"/>
-        <rect x="44" y="32" width={width-88} height={wide?780:1290} rx="22" fill="#111C33" fillOpacity=".78" stroke="#38BDF8" strokeOpacity=".55" strokeWidth="3"/>
-        <rect x="0" y={wide?844:1368} width={width} height={height} fill="#020617"/>
-        <rect x="0" y={wide?840:1364} width={width} height="8" fill="#22D3EE" opacity=".88"/>
+        <rect x="44" y="32" width={width-88} height={height-64} rx="22" fill="#0B1428" fillOpacity=".82" stroke="#38BDF8" strokeOpacity=".55" strokeWidth="3"/>
+        {Array.from({length:wide?44:24},(_,i)=>{ const h=40+((i*67+n*41)%(wide?120:230));
+          return <rect key={i} x={84+i*(wide?40:39)} y={height-70-h} width="24" height={h} fill={i%5===n%5?"#4ADE80":"#22D3EE"} opacity={i%5===n%5?.8:.34}/>;})}
       </svg>
-      <div style={{position:"absolute",right:"7%",bottom:wide?"26%":"34%",color:"#38BDF8",fontFamily:latin,fontWeight:900,fontSize:wide?250:300,opacity:.26}}>
+      <div style={{position:"absolute",right:"7%",bottom:wide?"4%":"14%",color:"#38BDF8",fontFamily:latin,fontWeight:900,fontSize:wide?120:190,lineHeight:1,opacity:.5}}>
         #{number(n)}</div>
     </AbsoluteFill>;
   }
@@ -439,10 +456,10 @@ function Plate({s,account,width,height,recipe,visual_skin:explicitSkin}) {
       <svg width={width} height={height}>
         <circle cx={width*0.82} cy={height*0.18} r={wide?340:300} fill="#38BDF8" opacity=".14"/>
         <circle cx={width*0.16} cy={height*0.56} r={wide?290:260} fill="#0284C7" opacity=".10"/>
-        <rect x="64" y={wide?780:1320} width={width-128} height="3" fill="#94A3B8" opacity=".45"/>
-        <rect x="0" y={wide?848:1376} width={width} height={height} fill="#0F172A"/>
+        <circle cx={width*(n%2?.86:.2)} cy={height*(wide?1.04:.95)} r={wide?330:400} fill="#38BDF8" opacity=".62"/>
+        <circle cx={width*(n%2?.34:.72)} cy={height*(wide?1.08:1.01)} r={wide?250:300} fill="#0369A1" opacity=".5"/>
       </svg>
-      <div style={{position:"absolute",right:"7%",top:wide?"50%":"60%",color:"#0369A1",fontWeight:900,fontSize:wide?360:420,opacity:.12}}>
+      <div style={{position:"absolute",right:"15%",bottom:wide?"8%":"9%",color:"#FFFFFF",fontWeight:900,fontSize:wide?130:210,lineHeight:1,opacity:.9}}>
         {number(n)}</div>
     </AbsoluteFill>;
   }
@@ -464,12 +481,13 @@ function Plate({s,account,width,height,recipe,visual_skin:explicitSkin}) {
         </defs>
         <rect width="100%" height="100%" fill="url(#bp-major)"/>
         <rect width="100%" height="100%" fill="url(#bp-glow)"/>
-        <rect x="44" y="36" width={width-88} height={wide?760:1270} fill="none" stroke="#67E8F9" strokeOpacity=".6" strokeWidth="2.5"/>
+        <rect x="44" y="36" width={width-88} height={height-72} fill="none" stroke="#67E8F9" strokeOpacity=".6" strokeWidth="2.5"/>
         {Array.from({length:12},(_,i)=><line key={i} x1={80+i*140} y1="36" x2={80+i*140} y2="54" stroke="#67E8F9" strokeWidth="2.5"/>)}
-        <rect x="0" y={wide?844:1368} width={width} height={height} fill="#040D1F"/>
-        <rect x="0" y={wide?840:1364} width={width} height="6" fill="#67E8F9" opacity=".9"/>
+        {[90,160,230].map(r=><circle key={r} cx={wide?330:290} cy={height-(wide?150:290)} r={wide?r*.62:r} fill="none" stroke="#67E8F9" strokeWidth="3" strokeDasharray={r===160?"18 12":null} opacity=".6"/>)}
+        <path d={`M ${wide?160:30} ${height-(wide?150:290)} H ${wide?500:550} M ${wide?330:290} ${height-(wide?310:550)} V ${height-40}`} stroke="#67E8F9" strokeWidth="2" opacity=".6"/>
+        <path d={`M ${width-(wide?620:560)} ${height-(wide?90:150)} V ${height-(wide?200:330)} H ${width-(wide?150:110)} V ${height-(wide?90:150)} Z`} fill="none" stroke="#67E8F9" strokeWidth="3" opacity=".75"/>
       </svg>
-      <div style={{position:"absolute",right:"7%",bottom:wide?"26%":"34%",color:"#67E8F9",fontFamily:latin,fontWeight:900,fontSize:wide?250:300,opacity:.26}}>
+      <div style={{position:"absolute",right:"14%",bottom:wide?100:170,color:"#67E8F9",fontFamily:latin,fontWeight:900,fontSize:wide?66:92,lineHeight:1.1,opacity:.85}}>
         SEC-{number(n)}</div>
     </AbsoluteFill>;
   }
@@ -494,9 +512,10 @@ function Plate({s,account,width,height,recipe,visual_skin:explicitSkin}) {
       <rect width="100%" height="100%" fill="url(#journal-ruled)"/>
       <line x1={wide?104:78} y1="0" x2={wide?104:78} y2={height} stroke="#E53E3E" strokeOpacity=".22" strokeWidth="2"/>
       <rect x={width/2-130} y={wide?22:48} width="260" height="44" rx="8" fill="#FBD38D" opacity=".85" transform={`rotate(-3 ${width/2} 60)`}/>
-      <rect x="0" y={wide?848:1372} width={width} height={height} fill="#432818"/>
+      <path d={"M0 "+(height-(wide?130:250))+Array.from({length:19},(_,i)=>" L"+Math.round((i+1)*width/19)+" "+(height-(wide?130:250)+(i%2?0:26))).join("")+" V"+height+" H0Z"} fill="#9C5B34"/>
+      {Array.from({length:wide?9:15},(_,i)=><circle key={i} cx={wide?50:38} cy={90+i*118} r="17" fill="#9C5B34"/>)}
     </svg>
-    <div style={{position:"absolute",right:"7%",top:wide?"54%":"63%",color:"#9C4221",fontWeight:900,fontSize:wide?360:430,opacity:.15}}>
+    <div style={{position:"absolute",right:"15%",bottom:wide?80:180,transform:`rotate(${tilt/2}deg)`,background:"#FBD38D",color:"#432818",padding:"10px 40px",fontWeight:900,fontSize:wide?80:130,lineHeight:1.15}}>
       {number(n)}</div>
   </AbsoluteFill>;
 }
@@ -878,7 +897,7 @@ function Example({s,t,theme,english,cues=[],skinKey=""}) {
   const sk=skinKey?VISUAL_SKIN_PALETTES[skinKey]:null;
   const [ink,accent,lime]=sk?[sk.ink,sk.accent,sk.lime]:theme;
   const shellBg=sk?sk.exShell:ink;
-  const cellInk=sk?sk.exInk:ink;
+  const cellInk=sk?sk.exInk:ink, onShell=sk?sk.exTitle:"#ffffff";
   const {kind,rows,focus,h,read,progress,quote}=exampleState(s,t);
   const showQuote=quote && fitted(quote,32,598)>=25;
   if(["contrast","grid","diff","flow","timeline"].includes(kind)) {
@@ -888,10 +907,10 @@ function Example({s,t,theme,english,cues=[],skinKey=""}) {
     const height=304/(last+1);
     return <div data-evidence={kind} data-active-row={active} data-active-column={column} data-stage={result?"result":"basis"}
       style={{width:864,height:454,boxSizing:"border-box",padding:"0 16px",borderRadius:sk?sk.radius:24,
-        background:shellBg,border:sk?.dark?sk.cardBorder:skinKey==="pop_sticker"?"6px solid #111111":null,
+        background:shellBg,border:sk?.dark?sk.cardBorder:skinKey==="pop_sticker"?"6px solid #111111":sk?"3px solid "+sk.accent:null,
         boxShadow:skinKey==="pop_sticker"?"10px 10px 0 #111111":null,fontVariantNumeric:"tabular-nums"}}>
-      <div style={{height:78,display:"flex",gap:16,alignItems:"center",color:"white"}}>
-        <div style={{background:result?lime:"#ffffff22",color:result?"#0B1120":"white",padding:"9px 13px",borderRadius:12}}>
+      <div style={{height:78,display:"flex",gap:16,alignItems:"center",color:onShell}}>
+        <div style={{background:result?lime:onShell+"1F",color:result?"#0B1120":onShell,padding:"9px 13px",borderRadius:12}}>
           <Line text={badge} width={218} size={29}/></div>
         <Line text={title} size={35} width={564}/>
       </div>
@@ -909,7 +928,7 @@ function Example({s,t,theme,english,cues=[],skinKey=""}) {
           const bg="linear-gradient(90deg,"+done+" "+fill+"%,"+base+" "+(fill+2)+"%)";
           return <div key={c} data-cell={r+"-"+c} style={{width:widths[c],height:r?height-6:56,borderRadius:10,
             display:"flex",alignItems:"center",justifyContent:"center",textAlign:"center",
-            color:heading?"white":cellInk,background:heading?(result?"#ffffff35":"#ffffff18"):bg,
+            color:heading?onShell:cellInk,background:heading?onShell+(result?"2E":"18"):bg,
             boxShadow:lit?(column===c?"inset 0 0 0 6px ":"inset 0 -7px ")+(sk?.dark?lime:accent):"none"}}>
             <Copy cell text={text} width={widths[c]-18} size={heading?29:matrix.length===3?42:36} english={english}/>
           </div>;
@@ -931,11 +950,11 @@ function Example({s,t,theme,english,cues=[],skinKey=""}) {
   return <div style={{background:shellBg,width:864,height:454,boxSizing:"border-box",padding:"0 12px 12px",
     borderRadius:device?54:(sk?sk.radius:28),boxShadow:skinKey==="pop_sticker"?"10px 10px 0 #111111":"0 13px 0 "+shellBg+"36",fontVariantNumeric:"tabular-nums"}}>
     <div style={{height:76,display:"flex",alignItems:"center",padding:"0 24px",gap:21}}>
-      <div style={{color:lime,fontSize:37,fontWeight:900}}>{english?"Example":"演示示例"}</div>
-      {showQuote?<Line text={quote} width={598} size={32} style={{color:"white"}}/>:
-        device?<><div style={{marginLeft:"auto",height:18,width:105,borderRadius:30,background:"white"}}/>
+      <div style={{color:sk?onShell:lime,fontSize:37,fontWeight:900}}>{english?"Example":"演示示例"}</div>
+      {showQuote?<Line text={quote} width={598} size={32} style={{color:onShell}}/>:
+        device?<><div style={{marginLeft:"auto",height:18,width:105,borderRadius:30,background:onShell}}/>
         <div style={{height:20,width:20,borderRadius:30,background:lime}}/></>:
-        <div style={{background:"#ffffff42",height:6,flexGrow:1}}>
+        <div style={{background:onShell+"42",height:6,flexGrow:1}}>
           <div style={{width:"20%",marginLeft:read*80+"%",height:"100%",background:lime}}/>
         </div>}
     </div>
@@ -1088,11 +1107,29 @@ function PanelHeader({skinKey,brand,s,scenes,phase,wide,english,headline,anchor,
 // Five arrangements of the same reviewed board. They share one evidence model, one spoken clock and
 // one skin palette, and add only the fixed relation tags below. No composition may invent copy.
 const SPATIAL_LAYOUTS=["editorial_sheet","chat_thread","evidence_hero","split_compare","vertical_timeline"];
-const resolveSpatialLayout=recipe=>SPATIAL_LAYOUTS.includes(recipe?.spatial_layout)?recipe.spatial_layout:"editorial_sheet";
+const resolveSpatialLayout=(recipe,scene=1)=>{
+  const wanted=scene%2===0&&recipe?.partner_layout||recipe?.spatial_layout;
+  return SPATIAL_LAYOUTS.includes(wanted)?wanted:"editorial_sheet";
+};
+// How far a board travels as it arrives. Energetic tones land harder, calm ones barely move.
+const TONE_TRAVEL={punchy_direct:36,sharp_pitfall:28,peer_pragmatic:16,calm_analyst:8,warm_companion:6};
 
+// What makes a skin a different object and not a recoloured one: ruled print, terminal pane, floating glass,
+// drawing sheet, sticker, notebook. Text sizes and safe areas stay with the layout.
+const SURFACE={
+  editorial_magazine:{shell:{borderRadius:0,borderTop:"10px solid #18181B",borderBottom:"3px solid #18181B",boxShadow:"none"},
+    title:{background:"#18181B",color:"#FAF7F0",padding:"0 20px"}, card:{border:"none",borderLeft:"12px solid #9A3412",borderRadius:0,boxShadow:"none"}},
+  dark_terminal:{shell:{borderTop:"30px solid #334155"}, title:{color:"#4ADE80",borderLeft:"16px solid #4ADE80",paddingLeft:20},
+    card:{border:"none",borderBottom:"4px solid #22D3EE",borderRadius:4}},
+  minimal_glass:{shell:{border:"2px solid #CBD5E1"}, title:{}, card:{borderRadius:999}},
+  blueprint_grid:{shell:{border:"3px dashed #67E8F9",borderRadius:0}, title:{border:"3px solid #67E8F9",padding:"0 18px"},
+    card:{border:"2px dashed #38BDF8",borderRadius:0}},
+  pop_sticker:{shell:{border:"6px solid #111111"}, title:{background:"#FACC15",border:"5px solid #111111",padding:"0 18px",transform:"rotate(-1.2deg)"}, card:{}},
+  warm_journal:{shell:{border:"3px dashed #C05621"}, title:{background:"linear-gradient(transparent 60%,#FBD38D 60%,#FBD38D 95%,transparent 95%)",padding:"0 10px"},
+    card:{borderRadius:4,borderTop:"none",borderBottom:"5px solid #D6BC9B"}},
+};
 function shellStyle(sk,skinKey) {
-  return {boxSizing:"border-box",borderRadius:sk.radius,background:sk.exShell,overflow:"hidden",
-    border:skinKey==="pop_sticker"?"6px solid #111111":sk.dark?sk.cardBorder:"none",boxShadow:sk.cardShadow};
+  return {boxSizing:"border-box",borderRadius:sk.radius,background:sk.exShell,overflow:"hidden",boxShadow:sk.cardShadow,...SURFACE[skinKey].shell};
 }
 
 // One line when it fits legibly, otherwise two balanced lines inside the same height.
@@ -1146,11 +1183,11 @@ function BoardItem({d,sk,skinKey,i,w,h,english,style,badge=true,stacked=false}) 
   const tagWidth=english?118:96, tagHeight=stacked?46:Math.min(58,h-22);
   const on=i===d.active, fill=100*d.progress;
   const bg=!on?sk.cardBg:sk.dark?`linear-gradient(90deg,${sk.exDone} ${fill}%,${sk.cardBg} ${fill+8}%)`
-    :`linear-gradient(90deg,${sk.lime} ${fill}%,${sk.cardBg} ${fill+8}%)`;
+    :`linear-gradient(90deg,${sk.exDone} ${fill}%,${sk.cardBg} ${fill+8}%)`;
   return <div data-item={i} style={{boxSizing:"border-box",width:w,height:h,display:"flex",alignItems:"center",gap:stacked?6:18,
     flexDirection:stacked?"column":"row",justifyContent:stacked?"center":"flex-start",textAlign:stacked?"center":"left",
     padding:"0 20px",borderRadius:sk.radius,background:bg,color:sk.cardInk,border:sk.cardBorder,
-    boxShadow:skinKey==="pop_sticker"?"7px 7px 0 #111111":sk.cardShadow,...style}}>
+    boxShadow:skinKey==="pop_sticker"?"7px 7px 0 #111111":sk.cardShadow,...SURFACE[skinKey].card,...style}}>
     {badge&&<div style={{width:tagWidth,flexShrink:0,height:tagHeight,display:"grid",placeItems:"center",
       borderRadius:sk.badgeRadius,background:sk.dark?(on?sk.lime:sk.accent):(on?sk.ink:sk.accent),
       color:sk.dark?"#08101D":"white"}}><Line text={d.tags[i]} width={tagWidth-18} size={34}/></div>}
@@ -1159,19 +1196,32 @@ function BoardItem({d,sk,skinKey,i,w,h,english,style,badge=true,stacked=false}) 
 }
 
 function ChapterBar({sk,skinKey,brand,s,scenes,phase,x,y,w}) {
-  return <div style={{position:"absolute",left:x,top:y,width:w,height:50,display:"flex",alignItems:"center",gap:20}}>
-    <div style={{background:sk.lime,color:"#111111",padding:"5px 18px",borderRadius:sk.badgeRadius,flexShrink:0,
-      border:skinKey==="pop_sticker"?"4px solid #111111":"none"}}><Line text={brand} width={270} size={30}/></div>
-    <Line text={number(s.scene)+" / "+number(scenes.length)} width={130} size={28} style={{color:sk.accent}}/>
-    <div style={{flex:1,height:9,borderRadius:9,background:sk.ink+"2E"}}>
-      <div style={{height:"100%",borderRadius:9,width:100*phase+"%",background:sk.accent}}/></div>
+  const step=number(s.scene)+" / "+number(scenes.length), pct=100*phase+"%";
+  const chip={editorial_magazine:{background:"#18181B",color:"#FAF7F0",borderRadius:0},
+    dark_terminal:{background:"transparent",color:"#67E8F9",padding:0},
+    minimal_glass:{background:"transparent",color:"#0369A1",padding:0},
+    blueprint_grid:{background:"transparent",color:"#67E8F9",border:"2px solid #67E8F9",borderRadius:0},
+    pop_sticker:{background:sk.lime,color:"#111111",border:"4px solid #111111",transform:"rotate(-2deg)"},
+    warm_journal:{background:sk.lime,color:"#432818",borderRadius:2,transform:"rotate(-2deg)"}}[skinKey];
+  const pill=skinKey==="minimal_glass", term=skinKey==="dark_terminal", parts=skinKey==="editorial_magazine"||skinKey==="blueprint_grid";
+  return <div style={{position:"absolute",boxSizing:"border-box",left:x,top:y,width:w,height:50,display:"flex",alignItems:"center",gap:20,
+    ...(pill||term?{padding:"0 24px",borderRadius:pill?99:10,background:pill?"#FFFFFF":"#1E293B",border:"2px solid "+(pill?"#CBD5E1":"#334155")}:{})}}>
+    {term&&["#EF4444","#F59E0B","#22C55E"].map(c=><span key={c} style={{width:15,height:15,borderRadius:99,background:c,marginRight:-8,flexShrink:0}}/>)}
+    <div style={{padding:"5px 18px",borderRadius:sk.badgeRadius,flexShrink:0,...chip}}><Line text={brand} width={250} size={30}/></div>
+    <Line text={step} width={130} size={28} style={{color:sk.accent}}/>
+    {parts?scenes.map((_,i)=><div key={i} style={{flex:1,height:14,background:sk.ink+"2E"}}>
+        <div style={{height:"100%",width:i<s.scene-1?"100%":i===s.scene-1?pct:0,background:sk.accent}}/></div>)
+      :<div style={{flex:1,height:9,borderRadius:9,background:sk.ink+"2E"}}>
+        <div style={{height:"100%",borderRadius:9,width:pct,background:sk.accent}}/></div>}
   </div>;
 }
 
-function Heading({text,anchor,sk,x,y,w,size,h,english,row=false,align="left"}) {
+function Heading({text,anchor,sk,skinKey,x,y,w,size,h,english,row=false,align="left"}) {
+  const inner=(row?w*.56:w)-54;
   return <div style={{position:"absolute",left:x,top:y,width:w,height:h,color:sk.ink,textAlign:align,display:"flex",
-    flexDirection:row?"row":"column",justifyContent:row?"space-between":"flex-start",alignItems:row?"center":align==="center"?"center":"flex-start",gap:row?36:6}}>
-    <BoxText text={text} width={row?w*.56:w} height={h-(row?0:english?46:52)} max={size} english={english}/>
+    flexDirection:row?"row":"column",justifyContent:row?"space-between":"flex-start",alignItems:row?"center":align==="center"?"center":"flex-start",gap:row?36:10}}>
+    <div style={{boxSizing:"border-box",width:"fit-content",...SURFACE[skinKey].title}}>
+      <BoxText text={text} width={inner} height={h-(row?12:english?64:70)} max={size} english={english}/></div>
     <Line text={anchor} width={row?w*.4:w} size={38} style={{color:sk.accent}}/>
   </div>;
 }
@@ -1189,7 +1239,7 @@ function ChatThread({m,d,sk,skinKey,wide,english,s,scenes,phase,brand,headline,s
       <div style={{width:64,height:64,borderRadius:99,background:sk.accent,color:sk.dark?"#08101D":"white",display:"grid",
         placeItems:"center",fontSize:42,fontWeight:900,flexShrink:0}}>?</div>
       <div style={{boxSizing:"border-box",width:w-80,height:wide?100:126,padding:"0 26px",display:"flex",alignItems:"center",
-        background:sk.exShell,color:sk.exTitle,borderRadius:`${r}px ${r}px ${r}px 6px`}}>
+        background:sk.exShell,color:sk.exTitle,border:"3px solid "+sk.accent,borderRadius:`${r}px ${r}px ${r}px 6px`}}>
         <BoxText text={headline} width={w-140} height={wide?88:108} max={66} english={english}/></div>
     </div>
     {d.items.map((_,i)=>{ const right=i%2===0;
@@ -1215,7 +1265,7 @@ function EvidenceHero({m,d,sk,skinKey,wide,english,s,scenes,headline,anchor,slid
           color:i<s.scene-1?(sk.dark?"#08101D":"white"):sk.cardInk}}>{number(i+1)}</div>
       </div>)}
     </div>
-    <Heading {...{text:headline,anchor,sk,x,w,english}} y={y0+64} h={wide?76:ey-y0-80} size={wide?60:78} row={wide}/>
+    <Heading {...{text:headline,anchor,sk,skinKey,x,w,english}} y={y0+64} h={wide?76:ey-y0-80} size={wide?60:78} row={wide}/>
     <div style={{position:"absolute",left:x,top:ey+slide}}>
       <EvidenceTable {...{m,sk,skinKey,english}} w={ew} h={eh} max={84}/></div>
     {d.items.map((_,i)=><div key={i} style={{position:"absolute",left:left+(i%columns)*(iw+16),
@@ -1239,7 +1289,7 @@ function SplitCompare({m,d,sk,skinKey,wide,english,s,scenes,phase,brand,headline
   const iw=(w-gap*(cols-1))/cols, rowsN=Math.ceil(n/cols), h=stack(rowsN,ih,14,190);
   return <>
     <ChapterBar {...{sk,skinKey,brand,s,scenes,phase,x,y:y0,w}}/>
-    <Heading {...{text:headline,anchor,sk,x,w,english}} y={y0+64} h={wide?74:top-y0-80} size={wide?58:78} row={wide} align={wide?"left":"center"}/>
+    <Heading {...{text:headline,anchor,sk,skinKey,x,w,english}} y={y0+64} h={wide?74:top-y0-80} size={wide?58:78} row={wide} align={wide?"left":"center"}/>
     <div data-evidence={m.kind} data-active-row={m.row} data-active-column={m.column} data-stage={m.result?"result":"basis"}
       style={{position:"absolute",left:x,top:top+slide,width:w}}>
       <div style={{background:sk.exShell,borderRadius:Math.min(sk.radius,18),padding:"0 18px",height:strip-10,marginBottom:10}}>
@@ -1278,7 +1328,7 @@ function VerticalTimeline({m,d,sk,skinKey,wide,english,s,scenes,phase,brand,head
   const cellW=m.paired?card:(card-10)/2;
   return <>
     <ChapterBar {...{sk,skinKey,brand,s,scenes,phase,x,y:y0,w}}/>
-    <Heading {...{text:headline,anchor,sk,x,w,english}} y={y0+64} h={wide?76:top-y0-80} size={wide?60:78} row={wide}/>
+    <Heading {...{text:headline,anchor,sk,skinKey,x,w,english}} y={y0+64} h={wide?76:top-y0-80} size={wide?60:78} row={wide}/>
     {wide?<>{line(x,top,end-top,phase*2)}{line(ex,top,end-top,phase*2-1)}</>:line(x,top,end-top,phase)}
     {d.items.map((_,i)=><div key={i} style={{position:"absolute",left:x,top:top+i*(itemH+gap)+slide,display:"flex",alignItems:"center"}}>
       <Line text={d.tags[i]} width={label-14} size={46} style={{width:label,textAlign:"right",color:i===d.active?sk.ink:sk.accent}}/>
@@ -1314,11 +1364,11 @@ function Panel({s,scenes,cues,account,phase,t,enter,english,presenter,width,heig
   const host=presenter?.some(x=>t+1/12>x.start && t<x.end);
   if(!s.board.example) throw new Error("missing_demonstration");
   // A digital host needs the reserved corner of the sheet. Keep one composition for the whole film.
-  const composition=sk && !presenter?.length?resolveSpatialLayout(recipe):"editorial_sheet";
+  const composition=sk && !presenter?.length?resolveSpatialLayout(recipe,s.scene):"editorial_sheet";
   const Composed=SPATIAL_COMPONENTS[composition];
   if(Composed) return <div data-panel-skin={skinKey} data-spatial-layout={composition} style={{position:"absolute",inset:0,color:sk.ink}}>
     <Composed {...{sk,skinKey,wide,english,s,scenes,phase,brand}} headline={s.board.headline} anchor={s.board.anchor}
-      slide={10*(1-enter)} m={evidenceModel(s,t,cues,english)}
+      slide={(TONE_TRAVEL[recipe?.tone_style]??10)*(1-enter)} m={evidenceModel(s,t,cues,english)}
       d={{...boardFocus(s,t),tags:boardTags(s.board.kind,s.board.items.length,english)}}/>
   </div>;
   const {diagram:[dx,dy,w,scale],example:[ex,ey,zoom]}=exampleLayout(wide,host,english);

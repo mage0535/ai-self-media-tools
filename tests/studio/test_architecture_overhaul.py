@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -150,6 +151,50 @@ class RecipeTests(Workspace):
                 self.assertEqual(len({r["visual_skin"] for r in seen}), min(4, len(accounts.VIDEO[name].skins)))
                 self.assertEqual(len({r["narrative_arc"] for r in seen}), 4)
 
+    def test_seven_daily_films_never_repeat_a_dimension_two_days_running(self):
+        for name in accounts.VIDEO:
+            for archetype in retention.ARCHETYPES:
+                root = Path(tempfile.mkdtemp(dir=self.root)).resolve()
+                cfg, films = load_studio_config(workspace_dir=root), []
+                for day in range(7):
+                    recipe = recipes.resolve_recipe(cfg, name, "One topic every day", archetype=archetype)
+                    films.append((recipe["visual_skin"], recipe["spatial_layout"], recipe["narrative_arc"],
+                                  tuple(recipe["camera_moves"] + recipe["transitions"])))
+                    folder = root / "deliveries" / name / f"film-{day}"
+                    folder.mkdir(parents=True)
+                    stamp = (datetime.now(timezone.utc) - timedelta(days=6.5 - day)).isoformat()
+                    (folder / "receipt.json").write_text(json.dumps(dict(created_at=stamp, visual_recipe=recipe)))
+                with self.subTest(account=name, archetype=archetype):
+                    self.assertEqual(len(set(films)), 7)
+                    for today, tomorrow in zip(films, films[1:]):
+                        self.assertTrue(all(a != b for a, b in zip(today, tomorrow)), (today, tomorrow))
+
+    def test_the_story_shape_stages_layout_and_camera_as_one_set(self):
+        for arc, (layouts, move) in recipes._ARC_STAGING.items():
+            self.assertIn(arc, recipes.NARRATIVE_ARCS)
+            self.assertLessEqual(set(layouts), set(recipes.SPATIAL_LAYOUTS))
+        for name in accounts.VIDEO:
+            for archetype in retention.ARCHETYPES:
+                recipe = recipes.make_recipe(name, "topic", {}, archetype=archetype)
+                layouts, move = recipes._ARC_STAGING[recipe["narrative_arc"]]
+                available = [x for x in layouts if x in accounts.VIDEO[name].layouts]
+                with self.subTest(account=name, archetype=archetype):
+                    self.assertIn(recipe["spatial_layout"], available)
+                    self.assertNotEqual(recipe["partner_layout"], recipe["spatial_layout"])
+                    cinema_render.validate_recipe(recipe, dict(get_playbook(name), platform=name))
+        recipe["partner_layout"] = "unknown"
+        with self.assertRaises(ValueError):
+            cinema_render.validate_recipe(recipe, dict(get_playbook(name), platform=name))
+
+    def test_light_lens_and_tone_reach_the_drawn_picture(self):
+        source = JSX.read_text(encoding="utf-8")
+        for table, names in (("STAGE_LIGHT", recipes.LIGHTING_MOODS), ("STAGE_LENS", recipes.CAMERA_STYLES),
+                             ("TONE_TRAVEL", recipes.TONE_STYLES), ("SURFACE", recipes.VISUAL_SKINS)):
+            body = source.split(f"const {table}=", 1)[1].split("};", 1)[0]
+            for name in names:
+                with self.subTest(table=table, name=name):
+                    self.assertRegex(body, rf"\b{name}:")
+
     def test_motion_uses_all_twenty_pairs_before_repeating(self):
         history, seen = [], set()
         for _ in range(20):
@@ -165,7 +210,8 @@ class RecipeTests(Workspace):
                 arc = recipes.make_recipe(name, "topic", {}, archetype=archetype)["narrative_arc"]
                 allowed = set(recipes._ARCHETYPE_ARCS[archetype])
                 pet = {"scene_story", "pain_question", "step_checklist", "myth_bust"}
-                self.assertIn(arc, allowed & pet or pet if name == "douyin_pet" else allowed)
+                # A pet story with one fitting arc may alternate with a plain observation.
+                self.assertIn(arc, (allowed & pet or pet) | {"scene_story"} if name == "douyin_pet" else allowed)
 
     def test_source_urls_and_wrapper_text_do_not_steer_the_look(self):
         plain = recipes.make_recipe("tiktok", "Pack a bag", {}, script_copy="")

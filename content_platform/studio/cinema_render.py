@@ -69,8 +69,9 @@ def validate_recipe(recipe, spec):
         skin = recipe["visual_skin"]
         if not isinstance(skin, str) or skin not in VISUAL_SKINS or skin not in PLATFORM_SKIN_POOLS.get(platform, ()):
             raise ValueError("invalid_visual_recipe")
-    if "spatial_layout" in recipe and recipe["spatial_layout"] not in VIDEO[platform].layouts:
-        raise ValueError("invalid_visual_recipe")
+    for field in ("spatial_layout", "partner_layout"):
+        if field in recipe and recipe[field] not in VIDEO[platform].layouts:
+            raise ValueError("invalid_visual_recipe")
     for field, allowed in (
         ("caption_theme", CAPTION_THEMES),
         ("narrative_arc", NARRATIVE_ARCS),

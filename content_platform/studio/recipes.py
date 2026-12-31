@@ -199,7 +199,7 @@ CAMERA_STYLES: dict[str, dict[str, str]] = {
     },
 }
 
-# Spatial compositions of the reviewed board. Skins only recolour these, so the two rotate separately.
+# Spatial compositions of the reviewed board. Every skin can carry every composition, so both can rotate.
 SPATIAL_LAYOUTS: dict[str, str] = {
     "editorial_sheet": "社论版面",
     "chat_thread": "对话气泡",
@@ -225,6 +225,16 @@ _ARCHETYPE_ARCS: dict[str, tuple[str, ...]] = {
     "comparison": ("contrast_fix", "deep_breakdown"),
     "mystery": ("pain_question", "deep_breakdown"),
     "reversal": ("myth_bust", "scene_story", "pain_question"),
+}
+
+# How each story shape is staged: preferred compositions, then the camera move it opens on.
+_ARC_STAGING: dict[str, tuple[tuple[str, ...], str]] = {
+    "pain_question": (("chat_thread", "evidence_hero"), "push_in"),
+    "contrast_fix": (("split_compare", "evidence_hero"), "pan_right"),
+    "step_checklist": (("vertical_timeline", "editorial_sheet"), "drift_up"),
+    "myth_bust": (("evidence_hero", "split_compare"), "pull_out"),
+    "deep_breakdown": (("evidence_hero", "vertical_timeline"), "push_in"),
+    "scene_story": (("editorial_sheet", "vertical_timeline"), "pan_left"),
 }
 
 # (visual_skin, narrative_arc, tone_style, lighting_mood, camera_style)
@@ -424,16 +434,14 @@ def _select_director_bundle(
     recent_skins = [str(r.get("visual_skin") or "").strip() for r in recent if r.get("visual_skin") in skin_pool]
     chosen_skin = _pick_lru_scored(skin_pool, skin_scores, recent_skins, default_skin, seed)
 
-    layout_pool = VIDEO[platform].layouts
-    recent_layouts = [str(r.get("spatial_layout") or "") for r in recent if r.get("spatial_layout") in layout_pool]
-    chosen_layout = _pick_lru_scored(layout_pool, _signal_scores(layout_pool, _SPATIAL_SIGNALS, combined),
-                                     recent_layouts, layout_pool[0], seed ^ 0x33CC)
-
     if is_pet(platform):
         arc_pool: tuple[str, ...] = ("scene_story", "pain_question", "step_checklist", "myth_bust")
     else:
         arc_pool = tuple(NARRATIVE_ARCS)
-    arc_pool = tuple(a for a in _ARCHETYPE_ARCS.get(archetype, ()) if a in arc_pool) or arc_pool
+    fitting = tuple(a for a in _ARCHETYPE_ARCS.get(archetype, ()) if a in arc_pool)
+    if len(fitting) == 1 and fitting[0] != "scene_story":
+        fitting += ("scene_story",)  # A plain observation suits any story, so two films in a row never share an arc.
+    arc_pool = fitting or arc_pool
     arc_scores = _signal_scores(arc_pool, _ARC_SIGNALS, combined)
     if signal.get("formula") == "steps":
         arc_scores["step_checklist"] = arc_scores.get("step_checklist", 0.0) + 0.3
@@ -442,6 +450,18 @@ def _select_director_bundle(
 
     recent_arcs = [str(r.get("narrative_arc") or "").strip() for r in recent if r.get("narrative_arc") in arc_pool]
     chosen_arc = _pick_lru_scored(arc_pool, arc_scores, recent_arcs, default_arc, seed ^ 0x5A5A)
+
+    layout_pool = VIDEO[platform].layouts
+    recent_layouts = [str(r.get("spatial_layout") or "") for r in recent if r.get("spatial_layout") in layout_pool]
+    # The story shape leads and the topic's own words refine it, so layout and script move as one set.
+    layout_scores = _signal_scores(layout_pool, _SPATIAL_SIGNALS, combined)
+    for rank, name in enumerate(_ARC_STAGING[chosen_arc][0]):
+        if name in layout_scores:
+            layout_scores[name] += 0.5 - 0.2 * rank
+    chosen_layout = _pick_lru_scored(layout_pool, layout_scores, recent_layouts, layout_pool[0], seed ^ 0x33CC)
+    # A second composition carries scenes 2 and 4, so one film is not five copies of the same screen.
+    others = [name for name in layout_pool if name != chosen_layout]
+    partner = max(others, key=lambda name: (layout_scores[name], -others.index(name)))
 
     if is_pet(platform):
         chosen_tone = "warm_companion"
@@ -491,6 +511,7 @@ def _select_director_bundle(
     return {
         "visual_skin": chosen_skin,
         "spatial_layout": chosen_layout,
+        "partner_layout": partner,
         "caption_theme": caption_theme,
         "narrative_arc": chosen_arc,
         "tone_style": chosen_tone,
@@ -556,6 +577,8 @@ def make_recipe(platform, topic, accounts, *, script_copy: str = "", archetype: 
     offset = int(VIDEO[platform].skins[0] == "pop_sticker") + int(energy > 1) + int(signal.get("formula") == "contrast")
 
     recent = list(recent_history or [])
+    director_bundle = _select_director_bundle(platform, str(topic or ""), script_copy, signal, energy, recent, archetype)
+    offset += base_moves.index(_ARC_STAGING[director_bundle["narrative_arc"]][1])
     recent_motion_sigs = [str(r["motion_signature"]) for r in recent if r.get("motion_signature")]
 
     def _build_motion_pair(rot: int) -> tuple[list[str], list[str], str]:
@@ -586,8 +609,6 @@ def make_recipe(platform, topic, accounts, *, script_copy: str = "", archetype: 
         pairs = [_build_motion_pair(offset + step) for step in range(len(base_moves) * len(base_transitions))]
         last_seen = {sig: index for index, sig in enumerate(recent_motion_sigs)}
         camera_moves, transitions, _ = min(pairs, key=lambda pair: last_seen.get(pair[2], -1))
-
-    director_bundle = _select_director_bundle(platform, str(topic or ""), script_copy, signal, energy, recent, archetype)
 
     mood = book["bgm"]
     posts = own.get("posts", 0)

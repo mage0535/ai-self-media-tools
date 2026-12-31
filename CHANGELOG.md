@@ -12,6 +12,9 @@
 - Add a first comment to the paste card and fixed same-niche audience notes to the writing brief.
 - Require a visible movement and a second reason before an ordinary topic can use the GPU, and stop marking
   names such as `不锈钢杯` or `No. 3` as missing values.
+- Give all six skins their own background, title, table and card shapes, and add a partner layout for scenes
+  2 and 4. Narrative, layout, camera, tone, light and captions now move as one linked set.
+- Strengthen the read-through fill. Films in `minimal_glass` and `warm_journal` failed the stillness check.
 - Render panels with up to 8 browser tabs, make the slow CLI test fully offline and remove 8 unused helpers.
 
 ## Unreleased — `7305cfc` audit fixes

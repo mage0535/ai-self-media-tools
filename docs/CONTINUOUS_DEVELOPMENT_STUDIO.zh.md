@@ -18,7 +18,12 @@
 - 从旧包删除了 8 个无人引用的私有函数。无人引用的恢复入口保留：可能有人手动调用，且恢复凭证会按哈希锁定部分文件。
 
 **版式**
-- `<Panel>` 有五种版式：`editorial_sheet`、`chat_thread`、`evidence_hero`、`split_compare`、`vertical_timeline`。皮肤只管颜色，版式只管位置。7 天内分别轮换。
+- `<Panel>` 有五种版式：`editorial_sheet`、`chat_thread`、`evidence_hero`、`split_compare`、`vertical_timeline`。7 天内按账号轮换。
+- **每种皮肤是一套独立的舞台**，在 `StageArt`、`SURFACE`、`ChapterBar` 中定义：底图、标题样式、表格外形和卡片形态都不同，不只是换色。新增皮肤时四处都要补齐。
+- **导演成套联动**：`narrative_arc` 通过 `_ARC_STAGING` 决定优先版式和开场运镜，并带出语气与镜头；皮肤带出光影和字幕样式。选题用词再做微调，同账号 7 天避重优先级最高。
+- `partner_layout` 是副版式，用于第 2、4 场，同一条影片不再五场一个样。旧配方没有该字段时全片用主版式。
+- 零 GPU 画面同样体现光影（`STAGE_LIGHT`）、镜头（`STAGE_LENS`）和语气（`TONE_TRAVEL`，控制入场幅度）。它们只作用于底图和入场，不影响文字对比度。
+- 表格的朗读填充色必须与底色有明显差别。`prescreen` 要求静止比例低于 0.45，浅色填充曾让 `minimal_glass` 和 `warm_journal` 被拒。改配色后必须用整条影片复测，单帧检查发现不了。
 - 有数字主播的影片固定用 `editorial_sheet`。Wan 影片不计入版式历史。
 - `narrative_arc` 只在已选 `archetype` 允许的范围内轮换，分镜提示不再收到两套互相矛盾的结构。
 - 配方存入检查点，续跑时沿用，已过审封面可以复用。
@@ -37,6 +42,7 @@
 - `viral_breakdown.py`、`performance_aggregate.py`、`prompt_compiler.py`、`compliance.py`、`claim_ledger.py`、`adaptive_packaging.py` 未接入 Studio。
 - 视频平台没有自动数据采集，仍靠手工导入或工作区快照。
 - 旧宿主若只读取 `kuaishou_compute`，遇到其他账号需要 GPU 时会得到 `plan_changed`。升级宿主后改读 `compute`。
+- BGM 避重依赖已授权曲库的曲目数量。同一情绪只有一首时必然重复。
 - 上线前须用真实模型、真实 GPU 和完整成片复验，本分支只做过离线测试与本地 Chromium 画面检查。
 
 ## 未发布：v1.2.0 审计修复交接（2026-12-30，分支 `fix/v1.2.0-audit`）

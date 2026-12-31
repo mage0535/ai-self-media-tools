@@ -26,7 +26,19 @@ Each workspace reserves the final cover SHA-256 before review. A timeout cannot 
 
 **Layouts**
 - `<Panel>` has five compositions: `editorial_sheet`, `chat_thread`, `evidence_hero`, `split_compare` and
-  `vertical_timeline`. A skin sets colour and a layout sets position. Each rotates separately over 7 days.
+  `vertical_timeline`. They rotate per account over 7 days.
+- **Each skin is its own stage**, defined in `StageArt`, `SURFACE` and `ChapterBar`: background, title, table
+  and card shapes all differ, not only colour. A new skin needs all of them.
+- **The director package moves as one set.** `narrative_arc` picks the preferred layouts and opening camera
+  move through `_ARC_STAGING`, and brings its tone and lens. The skin brings light and caption style. The
+  topic's words refine the choice, and the 7-day rotation of the same account always wins.
+- `partner_layout` carries scenes 2 and 4, so one film is not five copies of the same screen. Recipes
+  without it use the lead layout throughout.
+- Zero-GPU pictures also show light (`STAGE_LIGHT`), lens (`STAGE_LENS`) and tone (`TONE_TRAVEL`, the
+  entrance distance). They affect the background and entrances only, never text contrast.
+- The read-through fill must differ clearly from the cell colour. `prescreen` needs a frozen ratio below
+  0.45, and pale fills once got `minimal_glass` and `warm_journal` rejected. After a colour change, retest
+  a whole film. Single frames cannot show this.
 - Films with a digital host always use `editorial_sheet`. Wan films do not count towards layout history.
 - `narrative_arc` rotates only within the arcs its `archetype` allows, so the storyboard brief no longer
   receives two conflicting structures.
@@ -52,6 +64,7 @@ Each workspace reserves the final cover SHA-256 before review. A timeout cannot 
 - Video platforms have no automatic metrics collector. They rely on manual import or a workspace snapshot.
 - A host that only reads `kuaishou_compute` gets `plan_changed` when another account needs the GPU. Update
   it to read `compute`.
+- Music rotation depends on how many licensed tracks are installed. One track per mood must repeat.
 - Verify with real models, a real GPU and complete films before release. This branch has only had offline
   tests and local Chromium frame checks.
 
