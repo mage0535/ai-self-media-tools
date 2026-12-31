@@ -639,11 +639,15 @@ def _video_stages(
             if 1 <= len(failed_idx) <= 3:
                 try:
                     from . import exposition
-                    rebuilt = exposition.examples(config, platform, approved_story)
+                    rebuilt = exposition.examples(config, platform, approved_story, require_matrix=True)
                     changed_any = False
                     for i in failed_idx:
                         if i < len(rebuilt) and isinstance(scenes[i].get("board"), dict):
-                            scenes[i]["board"] = dict(scenes[i]["board"], example=rebuilt[i]["example"])
+                            ex = rebuilt[i]
+                            scenes[i]["board"] = dict(
+                                scenes[i]["board"],
+                                example=dict(ex, empty_rows=exposition.blank_rows(ex["rows"])),
+                            )
                             changed_any = True
                     if changed_any:
                         progress.emit("video_review", state="retry", platform=platform)
@@ -654,8 +658,8 @@ def _video_stages(
                         pack.update(video=movie, transitions=movie["transitions"], renderer=movie["renderer"])
                         result = _finish_pack(pack, len(captions), config=config)
                 except Exception as repair_exc:
-                    _LOG.warning("visual_verbal_sync single-scene repair failed account=%s type=%s",
-                                 platform, type(repair_exc).__name__)
+                    _LOG.warning("visual_verbal_sync single-scene repair failed account=%s type=%s err=%s",
+                                 platform, type(repair_exc).__name__, str(repair_exc)[:120])
         progress.emit("video_review", state="local_passed" if result.get("gate_passed") else "rejected",
                       platform=platform)
         return result
