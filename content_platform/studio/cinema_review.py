@@ -574,11 +574,12 @@ def final_video_check(config, pack):
             validate_recipe(recipe, spec)
         except ValueError:
             failures.append("invalid_visual_recipe")
-        cuts, moves = recipe["transitions"], recipe["camera_moves"]
-        if (recipe != pack["video"]["visual_recipe"] or recipe["bgm_mood"] != record["bgm"]["category"]
-                or record["transitions"] != [cuts[i % len(cuts)] for i in range(len(shots) - 1)]
-                or [s["motion"]["background"] for s in shots] != [moves[i % len(moves)] for i in range(len(shots))]):
-            failures.append("visual_recipe_mismatch")
+        else:
+            cuts, moves = recipe["transitions"], recipe["camera_moves"]
+            if (recipe != pack["video"]["visual_recipe"] or recipe["bgm_mood"] != record["bgm"]["category"]
+                    or record["transitions"] != [cuts[i % len(cuts)] for i in range(len(shots) - 1)]
+                    or [s["motion"]["background"] for s in shots] != [moves[i % len(moves)] for i in range(len(shots))]):
+                failures.append("visual_recipe_mismatch")
         lines = [s["narration"] for s in shots]
         if (not validate_match(record["bgm"], pack["topic"], "\n".join(lines))
                 or record["bgm"]["bgm_match_reason"] != pack.get("bgm_match_reason")):

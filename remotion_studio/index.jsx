@@ -419,9 +419,8 @@ function Plate({s,account,width,height,recipe,visual_skin:explicitSkin}) {
         <defs><pattern id="term-dots" width="32" height="32" patternUnits="userSpaceOnUse">
           <circle cx="4" cy="4" r="1.4" fill="#38BDF8" opacity=".16"/></pattern></defs>
         <rect width="100%" height="100%" fill="url(#term-dots)"/>
-        <rect x="56" y="42" width={width-112} height={wide?740:1240} rx="22" fill="#0F172A" stroke="#1E293B" strokeWidth="3"/>
-        <rect x="56" y="42" width={width-112} height="52" rx="20" fill="#1E293B"/>
-        <circle cx="92" cy="68" r="9" fill="#EF4444"/><circle cx="120" cy="68" r="9" fill="#F59E0B"/><circle cx="148" cy="68" r="9" fill="#22C55E"/>
+        <rect x="44" y="32" width={width-88} height={wide?780:1290} rx="22" fill="#0F172A" fillOpacity=".72" stroke="#1E293B" strokeWidth="3"/>
+        <rect x="0" y={wide?844:1368} width={width} height={height} fill="#020617"/>
       </svg>
       <div style={{position:"absolute",right:"8%",bottom:wide?"26%":"35%",color:"#22D3EE",fontFamily:latin,fontWeight:900,fontSize:wide?240:280,opacity:.11}}>
         #{number(n)}</div>
@@ -466,7 +465,7 @@ function Plate({s,account,width,height,recipe,visual_skin:explicitSkin}) {
           <circle cx="14" cy="14" r="3.2" fill="#F59E0B" opacity=".25"/></pattern></defs>
         <rect width="100%" height="100%" fill="url(#pop-halftone)"/>
         <polygon points={wide?"0,830 1920,710 1920,1080 0,1080":"0,1340 1080,1250 1080,1920 0,1920"} fill="#111111"/>
-        <rect x={wide?1420:680} y={wide?70:110} width="320" height="96" rx="22" fill="#FACC15" stroke="#111111" strokeWidth="6" transform={`rotate(${tilt} ${wide?1580:840} 140)`}/>
+        <rect x={wide?1540:760} y={wide?740:1290} width="260" height="58" rx="16" fill="#FACC15" stroke="#111111" strokeWidth="5" opacity=".88" transform={`rotate(${tilt} ${wide?1670:890} ${wide?769:1319})`}/>
       </svg>
       <div style={{position:"absolute",left:"-2%",top:wide?"54%":"64%",color:"#F59E0B",fontWeight:900,fontSize:wide?440:500,opacity:.26,transform:`rotate(${tilt}deg)`}}>
         {number(n)}</div>
