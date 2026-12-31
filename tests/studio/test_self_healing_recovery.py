@@ -93,3 +93,4 @@ def test_kuaishou_poster_retries_competing_focal_points_with_compact_layout():
     assert "exposition.examples(config, platform, approved_story, require_matrix=True)" in vtext
     assert 'example=dict(ex, empty_rows=exposition.blank_rows(ex["rows"]))' in vtext
     assert "render(root, spec, platform, scenes, visuals, pieces, source, captions," in vtext
+    assert 'pack["director_digest"] = director._digest(pack, platform)' in vtext

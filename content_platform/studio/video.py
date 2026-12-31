@@ -650,6 +650,9 @@ def _video_stages(
                                 )
                                 changed_any = True
                         if changed_any:
+                            story["director_digest"] = director._digest(story, platform)
+                            if "director_digest" in pack:
+                                pack["director_digest"] = director._digest(pack, platform)
                             progress.emit("video_review", state="retry", platform=platform)
                             movie = render(root, spec, platform, scenes, visuals, pieces, source, captions,
                                            recipe=recipe, qr_file=config.wechat_mp_qr_file, presenter_config=config)
