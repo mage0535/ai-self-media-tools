@@ -869,7 +869,7 @@ def _compose(platform, art, headline, deck, output, attempt):
     quality = _layout(platform, art, headline, deck, output, attempt)
     if platform not in ENGLISH and any(
             "ocr" in f or "unreadable" in f or
-            (art.get("worked_example") and f in ("competing_focal_points", "text_block_count_too_high"))
+            f in ("competing_focal_points", "text_block_count_too_high")
             for f in quality["failures"]):
         # Reuse the same photo and words. Recheck the actual replacement pixels
         # at native resolution, delivery size and thumbnail size before review.
@@ -923,7 +923,8 @@ def _layout(platform, art, headline, deck, output, attempt, *, spaced=False):
                 _fit_short_text(page)
             elif art.get("worked_example"):
                 if spaced:
-                    page.add_style_tag(content="section {font-size: min(3.55vw, 3.6vh); line-height:1.75}")
+                    # Group rows tightly inside the example card so OCR reads one cohesive block instead of split focal points.
+                    page.add_style_tag(content="section {font-size: min(3.8vw, 3.8vh); line-height:1.26; padding:0.9vw 1.5vw} main p {margin-top:0.6vw}")
                 if not page.evaluate("""() => {
                     for (const el of document.querySelectorAll('main > *,section div')) {
                         const px = Math.floor(parseFloat(getComputedStyle(el).fontSize) *
@@ -946,6 +947,9 @@ def _layout(platform, art, headline, deck, output, attempt, *, spaced=False):
                             el.style.fontSize = Math.floor(size * el.clientWidth / el.scrollWidth) + 'px'
                     }
                 }""")
+            elif spaced and platform == "kuaishou":
+                # Drop decorative eyebrow label on competing_focal_points retry so only headline + deck anchor the top region.
+                page.add_style_tag(content="main header {display:none} main h1 {margin-top:0} main p {margin-top:0.5em}")
             rect = page.locator("h1").evaluate("""el => {
                 const range = document.createRange()
                 range.selectNodeContents(el)

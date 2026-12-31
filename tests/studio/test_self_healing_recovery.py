@@ -81,3 +81,11 @@ def test_video_contains_bounded_single_scene_sync_repair_hook():
     assert 'result.get("error") == "failed:visual_verbal_sync"' in text
     assert "1 <= len(failed_idx) <= 3" in text
     assert "exposition.examples(config, platform, repair_story)" in text
+
+
+def test_kuaishou_poster_retries_competing_focal_points_with_compact_layout():
+    from pathlib import Path
+    text = Path("content_platform/studio/poster.py").read_text(encoding="utf-8")
+    assert 'f in ("competing_focal_points", "text_block_count_too_high")' in text
+    assert 'elif spaced and platform == "kuaishou":' in text
+    assert "line-height:1.26" in text
