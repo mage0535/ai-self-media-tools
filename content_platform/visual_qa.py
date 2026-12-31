@@ -56,16 +56,18 @@ def run_switch_point_visual_qa(
         "blank_frame": 0,
         "first_frame": 0,
     }
-    if not switch_points:
+    valid_points = [p for p in (switch_points or []) if isinstance(p, dict)]
+    if not valid_points:
         failures.append({"check": "first_frame", "at_sec": 0.0, "detail": "no_switch_points_provided"})
         by_check["first_frame"] += 1
         return {"passed": False, "checked_points": 0, "failures": failures, "by_check": by_check}
 
-    ordered = sorted(switch_points, key=lambda p: float(p.get("at_sec", 0.0)))
+    ordered = sorted(valid_points, key=lambda p: _finite(p.get("at_sec")) if _finite(p.get("at_sec")) is not None else 0.0)
 
     # 1. First-frame check (must have non-blank opening visual <= 0.5s with active hook/headline/subject)
     first = ordered[0]
-    first_t = float(first.get("at_sec", 0.0))
+    first_t = _finite(first.get("at_sec"))
+    first_t = first_t if first_t is not None else 0.0
     if first_t > 0.5:
         failures.append({"check": "first_frame", "at_sec": first_t, "detail": "opening_frame_after_0_5s"})
         by_check["first_frame"] += 1
@@ -74,7 +76,8 @@ def run_switch_point_visual_qa(
         by_check["first_frame"] += 1
 
     for idx, pt in enumerate(ordered):
-        t = float(pt.get("at_sec", idx))
+        raw_t = _finite(pt.get("at_sec"))
+        t = raw_t if raw_t is not None else float(idx)
 
         # 2. Blank-frame check
         mean_luma = _finite(pt.get("mean_luma"))

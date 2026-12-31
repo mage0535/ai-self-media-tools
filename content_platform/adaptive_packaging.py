@@ -5,6 +5,7 @@ import html
 import json
 from pathlib import Path
 import re
+import shlex
 import unicodedata
 from typing import Any
 
@@ -407,5 +408,5 @@ def autoclip_mcp_command(
         "integration_mode": "loose_cli_mcp_stub",
         "hard_dependency": False,
         "argv": argv,
-        "shell_preview": " ".join(argv),
+        "shell_preview": shlex.join(argv),
     }
