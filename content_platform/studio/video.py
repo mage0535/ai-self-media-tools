@@ -651,10 +651,8 @@ def _video_stages(
                             changed_any = True
                     if changed_any:
                         progress.emit("video_review", state="retry", platform=platform)
-                        with tempfile.TemporaryDirectory(dir=root) as repair_tmp:
-                            source = _mix_source(track_path, bgm, Path(repair_tmp))
-                            movie = render(root, spec, platform, scenes, visuals, pieces, source, captions,
-                                           recipe=recipe, qr_file=config.wechat_mp_qr_file, presenter_config=config)
+                        movie = render(root, spec, platform, scenes, visuals, pieces, mix, captions,
+                                       recipe=recipe, qr_file=config.wechat_mp_qr_file, presenter_config=config)
                         pack.update(video=movie, transitions=movie["transitions"], renderer=movie["renderer"])
                         result = _finish_pack(pack, len(captions), config=config)
                 except Exception as repair_exc:
