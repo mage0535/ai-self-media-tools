@@ -640,6 +640,9 @@ def _video_stages(
                 try:
                     from . import exposition
                     repair_story = {
+                        "topic": topic,
+                        "title": title,
+                        "subtitle": story.get("subtitle", ""),
                         "retention": pack["retention"],
                         "scenes": [
                             {

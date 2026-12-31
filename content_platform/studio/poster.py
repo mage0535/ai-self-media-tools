@@ -867,10 +867,14 @@ def _html(platform, bg, headline, deck, attempt, label_override="", example=None
 
 def _compose(platform, art, headline, deck, output, attempt):
     quality = _layout(platform, art, headline, deck, output, attempt)
-    if platform not in ENGLISH and any(
+    retry_non_en = platform not in ENGLISH and any(
             "ocr" in f or "unreadable" in f or
             f in ("competing_focal_points", "text_block_count_too_high")
-            for f in quality["failures"]):
+            for f in quality["failures"])
+    retry_en = platform in ENGLISH and bool(art.get("worked_example")) and any(
+            f in ("competing_focal_points", "text_block_count_too_high")
+            for f in quality["failures"])
+    if retry_non_en or retry_en:
         # Reuse the same photo and words. Recheck the actual replacement pixels
         # at native resolution, delivery size and thumbnail size before review.
         quality = _layout(platform, art, headline, deck, output, attempt, spaced=True)
@@ -920,11 +924,14 @@ def _layout(platform, art, headline, deck, output, attempt, *, spaced=False):
                     el.style.fontWeight = magazine ? '400' : '600'
                 }""", platform == "shipinhao")
             if platform in ENGLISH:
+                if spaced and art.get("worked_example"):
+                    # Keep worked-example body rows visually subordinate to the headline on portrait covers.
+                    page.add_style_tag(content="section {font-size: 32px; line-height: 1.25; padding: 12px 24px 14px} small {font-size: 24px}")
                 _fit_short_text(page)
             elif art.get("worked_example"):
                 if spaced:
-                    # Group rows tightly inside the example card so OCR reads one cohesive block instead of split focal points.
-                    page.add_style_tag(content="section {font-size: min(3.8vw, 3.8vh); line-height:1.26; padding:0.9vw 1.5vw} main p {margin-top:0.6vw}")
+                    # Keep worked-example rows visually subordinate (<42px glyph height) so only headline+deck act as focal anchors.
+                    page.add_style_tag(content="section {font-size: 32px; line-height:1.32; padding:0.9vw 1.5vw} main p {margin-top:0.6vw}")
                 if not page.evaluate("""() => {
                     for (const el of document.querySelectorAll('main > *,section div')) {
                         const px = Math.floor(parseFloat(getComputedStyle(el).fontSize) *

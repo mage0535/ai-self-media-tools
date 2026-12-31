@@ -88,4 +88,6 @@ def test_kuaishou_poster_retries_competing_focal_points_with_compact_layout():
     text = Path("content_platform/studio/poster.py").read_text(encoding="utf-8")
     assert 'f in ("competing_focal_points", "text_block_count_too_high")' in text
     assert 'elif spaced and platform == "kuaishou":' in text
-    assert "line-height:1.26" in text
+    assert "font-size: 32px; line-height:1.32" in text
+    vtext = Path("content_platform/studio/video.py").read_text(encoding="utf-8")
+    assert '"topic": topic,' in vtext and '"title": title,' in vtext and '"subtitle": story.get("subtitle", ""),' in vtext
