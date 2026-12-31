@@ -188,13 +188,15 @@ def _visual(config, image, instruction, context, *, audit_trace=None, single_sub
             _LIMIT.release()
 
     with measure_phase("vlm_review_s"):
-        attempts = 1 if single_submission else (2 if deadline else 3)
+        attempts = 2 if deadline else 3
         for attempt in range(attempts):
             try:
                 raw = request()
                 if not raw.lstrip().startswith(("data:", "event:")) or "response.completed" in raw:
                     break
                 reason = "incomplete"
+                if single_submission:
+                    raise TransientVisionError(reason)
             except urllib.error.HTTPError as exc:
                 _LOG.warning("vision transport status=%d attempt=%d", exc.code, attempt+1)
                 if exc.code not in (408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524):
@@ -202,8 +204,12 @@ def _visual(config, image, instruction, context, *, audit_trace=None, single_sub
                 reason = "http_" + str(exc.code)
             except TimeoutError:
                 reason = "timeout"
+                if single_submission:
+                    raise TransientVisionError(reason) from None
             except (OSError, http.client.HTTPException):
                 reason = "connection"
+                if single_submission:
+                    raise TransientVisionError(reason) from None
             if attempt + 1 == attempts:
                 raise TransientVisionError(reason)
             delay = 3 * (attempt + 1)

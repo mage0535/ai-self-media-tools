@@ -137,3 +137,10 @@ def test_media_forwards_env_proxy_to_edge_tts():
     assert 'if "proxy" in supported:' in text
     assert 'os.environ.get("HTTPS_PROXY")' in text
     assert 'options["proxy"] = proxy' in text
+
+
+def test_poster_retries_http_502_even_under_single_submission():
+    from pathlib import Path
+    text = Path("content_platform/studio/poster.py").read_text(encoding="utf-8")
+    assert "if single_submission:\n                    raise TransientVisionError(reason) from None" in text
+    assert "attempts = 2 if deadline else 3" in text
