@@ -9,6 +9,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from .accounts import VIDEO, is_pet
 from .gates import AIComplianceGate, DISCLOSURE_STANDARD, EnterprisePIIGate, PetSafetyGate, PlatformComplianceGate
 from .playbooks import CJK, ENGLISH
 from .runtime import atomic_write_bytes
@@ -17,6 +18,23 @@ from .runtime import atomic_write_bytes
 def disclosure_text(platform):
     mark = "AI-assisted visuals and narration" if platform in ENGLISH else "AI 辅助画面与配音"
     return f"{mark} ({DISCLOSURE_STANDARD})"
+
+
+def comment_starter(platform, title):
+    """A neutral first comment that asks about the viewer's own case. No reward, no off-platform call."""
+    if platform in ENGLISH:
+        return f'Which part of "{title}" would you check first?'
+    if is_pet(platform):
+        return "你家的小家伙也有过类似表现吗？欢迎说说当时周围的环境。"
+    return f"关于「{title}」，你遇到过哪种情况？欢迎说说当时是怎么核对的。"
+
+
+def paste_card(platform, paste):
+    """The exact handoff text. Packs made before the first comment existed keep their old card."""
+    card = f"# {paste['title']}\n\n{paste['body']}\n\n{' '.join(paste['tags'])}\n"
+    if paste.get("comment"):
+        card += f"\n## {'First comment' if platform in ENGLISH else '首评'}\n\n{paste['comment']}\n"
+    return card
 
 
 def _metadata_ok(report):
@@ -33,13 +51,13 @@ def _copy_ok(config, pack, script, card):
     disclosure = disclosure_text(platform)
     if (pack.get("disclosure") != disclosure or disclosure not in body.splitlines()
             or script != f"# {title}\n\n{pack['script']}\n\n{disclosure}\n"
-            or card != f"# {title}\n\n{body}\n\n{' '.join(paste['tags'])}\n"):
+            or card != paste_card(platform, paste)):
         return False
     text = script + "\n" + card
     if (not EnterprisePIIGate(config.pii_blocklist_file).audit(text).passed
             or not PlatformComplianceGate().audit(text, platform=platform).passed):
         return False
-    if platform == "douyin_pet":
+    if is_pet(platform):
         return ("持续异常请咨询执业兽医" in body and PetSafetyGate().audit(text).passed)
     return platform not in ENGLISH or not CJK.search(text)
 
@@ -303,7 +321,7 @@ def _verify_action_clips(root, pack, record, draft):
                 or keyframe.resolve() != keyframe or not keyframe.is_file()
                 or digest(keyframe) != scene.get("start_frame_sha256")):
             return False
-        sources = approved_clips(root, scene, platform == "bilibili")
+        sources = approved_clips(root, scene, VIDEO[platform].landscape)
         duration = motion_seconds(scenes, record["visual_recipe"], i)
         if (len(sources) != 1 or shot["narration"] != scene["narration"]
                 or scene["motion_window"] != motion_window(scene, record["visual_recipe"], i)
@@ -349,7 +367,7 @@ def review(platform, spec, scenes, visuals, movie, bgm, title):
         row["asset"].update(sha256=digest(path), provider=shot["source"])
         if shot.get("motion_edit"):
             from .motion_review import approved_clips
-            source, = approved_clips(Path(movie["path"]).parent, shot, platform == "bilibili")
+            source, = approved_clips(Path(movie["path"]).parent, shot, VIDEO[platform].landscape)
             tail = _visible_tail(movie["path"], source, shot, platform)
             row["motion"].update(subject="wan22_action", clips=_action_evidence(shot, i),
                                  window=shot["motion_window"], tail=tail)
@@ -526,7 +544,7 @@ def final_video_check(config, pack):
         root = assert_in_workspace(pack["pack_dir"], config)
         if root.is_symlink() or root.parent != (config.video_dir / platform).resolve():
             raise ValueError("invalid_pack_directory")
-        target = root / ("feature_16x9.mp4" if platform == "bilibili" else "short_9x16.mp4")
+        target = root / ("feature_16x9.mp4" if VIDEO[platform].landscape else "short_9x16.mp4")
         evidence_path = root/"cinema_evidence.json"
         if evidence_path.is_symlink() or digest(evidence_path) != pack["evidence_sha256"]:
             raise ValueError("invalid_evidence")

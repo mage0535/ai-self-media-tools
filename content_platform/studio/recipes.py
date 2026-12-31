@@ -12,14 +12,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from .accounts import VIDEO, is_pet
 from .playbooks import get_playbook
 from .runtime import assert_in_workspace
 
-TEMPLATES = {
-    "bilibili": "bili_explainer", "douyin_ai": "ai_chat_demo", "douyin_pet": "warm_journal",
-    "shipinhao": "light_magazine_split", "kuaishou": "street_bold_sticker",
-    "youtube_shorts": "yt_clean_tech", "tiktok": "tiktok_kinetic_pop",
-}
+TEMPLATES = {name: account.template for name, account in VIDEO.items()}
 _LAYOUTS = {
     "bili_explainer": ("横屏大纲逐章点亮，右侧同步实操", "#66E7FF", ["fade", "wipeleft", "smoothleft", "dissolve"]),
     "ai_chat_demo": ("暗色对话气泡逐条演示改写", "#6FFFE0", ["slideleft", "wipeup", "zoomin", "slideright"]),
@@ -63,15 +60,7 @@ VISUAL_SKINS: dict[str, dict[str, str]] = {
     },
 }
 
-PLATFORM_SKIN_POOLS: dict[str, tuple[str, ...]] = {
-    "bilibili": ("blueprint_grid", "dark_terminal", "editorial_magazine", "minimal_glass"),
-    "douyin_ai": ("dark_terminal", "minimal_glass", "blueprint_grid", "pop_sticker"),
-    "douyin_pet": ("warm_journal", "minimal_glass", "editorial_magazine"),
-    "shipinhao": ("editorial_magazine", "warm_journal", "minimal_glass", "blueprint_grid"),
-    "kuaishou": ("pop_sticker", "warm_journal", "editorial_magazine", "minimal_glass"),
-    "youtube_shorts": ("minimal_glass", "blueprint_grid", "dark_terminal", "editorial_magazine"),
-    "tiktok": ("pop_sticker", "dark_terminal", "minimal_glass", "blueprint_grid"),
-}
+PLATFORM_SKIN_POOLS: dict[str, tuple[str, ...]] = {name: account.skins for name, account in VIDEO.items()}
 
 CAPTION_THEMES: dict[str, dict[str, str]] = {
     "clean_news": {"label": "极简新闻底条", "style": "news_bar"},
@@ -210,16 +199,36 @@ CAMERA_STYLES: dict[str, dict[str, str]] = {
     },
 }
 
-_PLATFORM_DEFAULTS: dict[str, tuple[str, str, str, str, str]] = {
-    # (visual_skin, narrative_arc, tone_style, lighting_mood, camera_style)
-    "bilibili": ("blueprint_grid", "deep_breakdown", "calm_analyst", "crisp_workbench", "clean_desk_demo"),
-    "douyin_ai": ("dark_terminal", "contrast_fix", "sharp_pitfall", "cyan_rim_studio", "crisp_50mm_focus"),
-    "douyin_pet": ("warm_journal", "scene_story", "warm_companion", "warm_morning_window", "gentle_intimate_35mm"),
-    "shipinhao": ("editorial_magazine", "myth_bust", "calm_analyst", "ivory_editorial_daylight", "steady_eye_level"),
-    "kuaishou": ("pop_sticker", "step_checklist", "punchy_direct", "golden_afternoon", "dynamic_wide_candid"),
-    "youtube_shorts": ("minimal_glass", "step_checklist", "peer_pragmatic", "airy_mint_daylight", "crisp_50mm_focus"),
-    "tiktok": ("pop_sticker", "pain_question", "punchy_direct", "cyan_rim_studio", "dynamic_wide_candid"),
+# Spatial compositions of the reviewed board. Skins only recolour these, so the two rotate separately.
+SPATIAL_LAYOUTS: dict[str, str] = {
+    "editorial_sheet": "社论版面",
+    "chat_thread": "对话气泡",
+    "evidence_hero": "证据主视觉",
+    "split_compare": "左右对照",
+    "vertical_timeline": "纵向时间轴",
 }
+
+_SPATIAL_SIGNALS: dict[str, re.Pattern[str]] = {
+    "editorial_sheet": re.compile(r"规则|条款|通知|长文|合同|\b(?:rules?|terms|policy|article)\b", re.I),
+    "chat_thread": re.compile(r"群聊|群消息|消息|对话|回复|答复|提问|追问|\b(?:chat|messages?|reply|replies|ask|prompts?)\b", re.I),
+    "evidence_hero": re.compile(r"数字|金额|证据|核对|查到|找到|清单|\b(?:numbers?|proof|evidence|check|find|lists?)\b", re.I),
+    "split_compare": re.compile(r"对比|对照|错误|翻车|改前|改后|区别|\b(?:vs|versus|compare|mistake|wrong|instead|difference)\b", re.I),
+    "vertical_timeline": re.compile(r"步骤|顺序|时间|先.{1,12}再|几点|流程|\b(?:steps?|order|timeline|schedule|first|then|before)\b", re.I),
+}
+
+# The approved archetype decides the story. These arcs phrase that same story, so the storyboard
+# brief never receives two unrelated structures.
+_ARCHETYPE_ARCS: dict[str, tuple[str, ...]] = {
+    "contrarian": ("myth_bust", "contrast_fix"),
+    "postmortem": ("contrast_fix", "deep_breakdown", "pain_question"),
+    "walkthrough": ("step_checklist", "scene_story"),
+    "comparison": ("contrast_fix", "deep_breakdown"),
+    "mystery": ("pain_question", "deep_breakdown"),
+    "reversal": ("myth_bust", "scene_story", "pain_question"),
+}
+
+# (visual_skin, narrative_arc, tone_style, lighting_mood, camera_style)
+_PLATFORM_DEFAULTS = {name: account.defaults for name, account in VIDEO.items()}
 
 _SKIN_SIGNALS: dict[str, re.Pattern[str]] = {
     "dark_terminal": re.compile(r"代码|命令|终端|报错|日志|表格|公式|API|JSON|PDF|Excel|脚本|\b(?:code|cli|json|api|spreadsheet|script|log)\b", re.I),
@@ -258,6 +267,28 @@ def _energy(signal):
             - int(bool(views and saves and saves / views >= 0.02)))
 
 
+def _editorial_copy(text: str) -> str:
+    """Signals come from the story, never from source URLs or the instructions wrapped around them."""
+    text = re.sub(r"https?://\S+", " ", str(text or ""))
+    return re.sub(r"Approved references, do not invent claims or display URLs:", " ", text).strip()
+
+
+def _signal_scores(pool, signals, text) -> dict[str, float]:
+    hits = {name: len(signals[name].findall(text)) if text else 0 for name in pool}
+    return {name: 1.0 - 0.55 ** count if count else 0.0 for name, count in hits.items()}
+
+
+def _shown_layout(payload: dict[str, Any], recipe: dict[str, Any]) -> str:
+    """The composition the audience really saw. A filmed story has no panel at all."""
+    qc = payload.get("qc") if isinstance(payload.get("qc"), dict) else {}
+    if "digital_24g_wan22" in (payload.get("render_backend"), qc.get("render_backend")):
+        return ""
+    host = payload.get("presenter") if isinstance(payload.get("presenter"), dict) else {}
+    if "verified" in (host.get("state"), qc.get("presenter_state")) or not recipe.get("spatial_layout"):
+        return "editorial_sheet" if recipe.get("visual_skin") else ""
+    return str(recipe["spatial_layout"]).strip()
+
+
 def _parse_record_timestamp(folder_name: str, payload: dict[str, Any], fallback_mtime: float) -> datetime:
     created = payload.get("created_at")
     if isinstance(created, str) and created.strip():
@@ -286,7 +317,8 @@ def load_recent_platform_history(config, platform: str, days: int = 7) -> list[d
     except Exception:
         return []
 
-    cutoff = datetime.now(timezone.utc) - timedelta(days=max(1, int(days)))
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=max(1, int(days)))
     records: list[tuple[datetime, str, dict[str, Any]]] = []
     try:
         subdirs = sorted(p for p in base.iterdir() if p.is_dir() and not p.is_symlink())
@@ -312,8 +344,12 @@ def load_recent_platform_history(config, platform: str, days: int = 7) -> list[d
                 continue
         if not payload:
             continue
-        ts = _parse_record_timestamp(folder.name, payload, mtime)
-        if ts.astimezone(timezone.utc) < cutoff:
+        try:
+            ts = _parse_record_timestamp(folder.name, payload, mtime).astimezone(timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            continue
+        # A clock error in the future would otherwise stay the most recent film forever.
+        if not cutoff <= ts <= now + timedelta(days=1):
             continue
         vr = payload.get("visual_recipe") if isinstance(payload.get("visual_recipe"), dict) else {}
         bgm = payload.get("bgm") if isinstance(payload.get("bgm"), dict) else {}
@@ -327,6 +363,7 @@ def load_recent_platform_history(config, platform: str, days: int = 7) -> list[d
         entry = {
             "recorded_at": ts.isoformat(),
             "visual_skin": str(vr.get("visual_skin") or "").strip(),
+            "spatial_layout": _shown_layout(payload, vr),
             "narrative_arc": str(vr.get("narrative_arc") or "").strip(),
             "tone_style": str(vr.get("tone_style") or "").strip(),
             "lighting_mood": str(vr.get("lighting_mood") or "").strip(),
@@ -336,7 +373,7 @@ def load_recent_platform_history(config, platform: str, days: int = 7) -> list[d
             "motion_signature": motion_sig,
         }
         if any(entry[k] for k in ("visual_skin", "narrative_arc", "bgm_id", "bgm_sha256", "motion_signature")):
-            records.append((ts.astimezone(timezone.utc), folder.name, entry))
+            records.append((ts, folder.name, entry))
 
     records.sort(key=lambda item: (item[0], item[1]))
     return [item[2] for item in records]
@@ -371,17 +408,14 @@ def _select_director_bundle(
     signal: dict[str, Any],
     energy: int,
     recent: list[dict[str, Any]],
+    archetype: str = "",
 ) -> dict[str, Any]:
     default_skin, default_arc, default_tone, default_light, default_cam = _PLATFORM_DEFAULTS[platform]
     combined = "\n".join(part for part in (str(topic or "").strip(), str(script_copy or "").strip()) if part)
     seed = int(hashlib.sha256(f"{platform}|{topic}|{script_copy[:160]}".encode("utf-8")).hexdigest()[:8], 16)
 
     skin_pool = PLATFORM_SKIN_POOLS[platform]
-    skin_scores: dict[str, float] = {}
-    for sid in skin_pool:
-        pat = _SKIN_SIGNALS.get(sid)
-        hits = len(pat.findall(combined)) if (pat and combined) else 0
-        skin_scores[sid] = (1.0 - (0.55 ** hits)) if hits else 0.0
+    skin_scores = _signal_scores(skin_pool, _SKIN_SIGNALS, combined)
     if signal.get("formula") == "contrast" and "dark_terminal" in skin_scores:
         skin_scores["dark_terminal"] += 0.25
     if signal.get("formula") == "steps" and "blueprint_grid" in skin_scores:
@@ -390,15 +424,17 @@ def _select_director_bundle(
     recent_skins = [str(r.get("visual_skin") or "").strip() for r in recent if r.get("visual_skin") in skin_pool]
     chosen_skin = _pick_lru_scored(skin_pool, skin_scores, recent_skins, default_skin, seed)
 
-    if platform == "douyin_pet":
+    layout_pool = VIDEO[platform].layouts
+    recent_layouts = [str(r.get("spatial_layout") or "") for r in recent if r.get("spatial_layout") in layout_pool]
+    chosen_layout = _pick_lru_scored(layout_pool, _signal_scores(layout_pool, _SPATIAL_SIGNALS, combined),
+                                     recent_layouts, layout_pool[0], seed ^ 0x33CC)
+
+    if is_pet(platform):
         arc_pool: tuple[str, ...] = ("scene_story", "pain_question", "step_checklist", "myth_bust")
     else:
         arc_pool = tuple(NARRATIVE_ARCS)
-    arc_scores: dict[str, float] = {}
-    for aid in arc_pool:
-        pat = _ARC_SIGNALS.get(aid)
-        hits = len(pat.findall(combined)) if (pat and combined) else 0
-        arc_scores[aid] = (1.0 - (0.55 ** hits)) if hits else 0.0
+    arc_pool = tuple(a for a in _ARCHETYPE_ARCS.get(archetype, ()) if a in arc_pool) or arc_pool
+    arc_scores = _signal_scores(arc_pool, _ARC_SIGNALS, combined)
     if signal.get("formula") == "steps":
         arc_scores["step_checklist"] = arc_scores.get("step_checklist", 0.0) + 0.3
     elif signal.get("formula") == "contrast":
@@ -407,15 +443,15 @@ def _select_director_bundle(
     recent_arcs = [str(r.get("narrative_arc") or "").strip() for r in recent if r.get("narrative_arc") in arc_pool]
     chosen_arc = _pick_lru_scored(arc_pool, arc_scores, recent_arcs, default_arc, seed ^ 0x5A5A)
 
-    if platform == "douyin_pet":
+    if is_pet(platform):
         chosen_tone = "warm_companion"
-    elif energy >= 2 and platform in ("tiktok", "kuaishou", "douyin_ai"):
+    elif energy >= 2 and VIDEO[platform].fast_cuts:
         chosen_tone = "punchy_direct" if chosen_arc in ("pain_question", "step_checklist") else NARRATIVE_ARCS[chosen_arc]["tone"]
     else:
         chosen_tone = NARRATIVE_ARCS[chosen_arc]["tone"] if combined else default_tone
 
     caption_theme = VISUAL_SKINS[chosen_skin]["caption_theme"]
-    if platform in ("tiktok", "kuaishou") and energy >= 2 and chosen_skin == "pop_sticker":
+    if skin_pool[0] == "pop_sticker" == chosen_skin and energy >= 2:
         caption_theme = "high_contrast_beast"
 
     skin_to_light = {
@@ -437,7 +473,7 @@ def _select_director_bundle(
     lighting_mood = default_light if not combined and not recent else skin_to_light.get(chosen_skin, default_light)
     camera_style = (
         "gentle_intimate_35mm"
-        if platform == "douyin_pet"
+        if is_pet(platform)
         else (default_cam if not combined and not recent else arc_to_cam.get(chosen_arc, default_cam))
     )
 
@@ -454,6 +490,7 @@ def _select_director_bundle(
     preset_id = f"{platform}:{chosen_skin}:{chosen_arc}"
     return {
         "visual_skin": chosen_skin,
+        "spatial_layout": chosen_layout,
         "caption_theme": caption_theme,
         "narrative_arc": chosen_arc,
         "tone_style": chosen_tone,
@@ -493,8 +530,10 @@ def director_guidance_note(recipe: dict[str, Any], *, english: bool = False) -> 
     return "。".join(parts) + ("。" if parts else "")
 
 
-def make_recipe(platform, topic, accounts, *, script_copy: str = "", recent_history: list[dict[str, Any]] | None = None):
+def make_recipe(platform, topic, accounts, *, script_copy: str = "", archetype: str = "",
+                recent_history: list[dict[str, Any]] | None = None):
     """Recompute from measured features so edited JSON cannot inject filter expressions."""
+    script_copy = _editorial_copy(script_copy)
     signal = accounts.get(platform, {})
     book = get_playbook(platform)
     if book["kind"] != "video":
@@ -504,20 +543,20 @@ def make_recipe(platform, topic, accounts, *, script_copy: str = "", recent_hist
     layout = TEMPLATES[platform]
     if layout == "warm_journal":
         pace = "gentle"
-    elif platform in ("douyin_ai", "kuaishou", "tiktok") or (energy >= 2 and platform != "bilibili"):
+    elif VIDEO[platform].fast_cuts or (energy >= 2 and platform != "bilibili"):
         pace = "fast"
     else:
         pace = "steady"
     highlight = "word" if book["language"] == "en" else "phrase"
-    numbered = re.search(r"\d|[一二三四五]个|[一二三四五]步|\b(?:two|three|four|five)\b", f"{topic} {script_copy}", re.I)
+    numbered = re.search(r"\d|[一二三四五]个|[一二三四五]步|\b(?:two|three|four|five)\b", str(topic or ""), re.I)
     if book["language"] != "en" and layout != "warm_journal" and (numbered or signal.get("formula") == "steps"):
         highlight = "number"
     style, accent, base_transitions = _LAYOUTS[layout]
     base_moves = ["push_in", "pan_right", "pull_out", "pan_left", "drift_up"]
-    offset = int(platform in ("kuaishou", "tiktok")) + int(energy > 1) + int(signal.get("formula") == "contrast")
+    offset = int(VIDEO[platform].skins[0] == "pop_sticker") + int(energy > 1) + int(signal.get("formula") == "contrast")
 
     recent = list(recent_history or [])
-    recent_motion_sigs = {str(r.get("motion_signature") or "") for r in recent if r.get("motion_signature")}
+    recent_motion_sigs = [str(r["motion_signature"]) for r in recent if r.get("motion_signature")]
 
     def _build_motion_pair(rot: int) -> tuple[list[str], list[str], str]:
         m_off = rot % len(base_moves)
@@ -542,13 +581,13 @@ def make_recipe(platform, topic, accounts, *, script_copy: str = "", recent_hist
 
     camera_moves, transitions, _ = _build_motion_pair(offset)
     if recent_motion_sigs:
-        for step in range(len(base_moves)):
-            cand_moves, cand_cuts, cand_sig = _build_motion_pair(offset + step)
-            if cand_sig not in recent_motion_sigs:
-                camera_moves, transitions = cand_moves, cand_cuts
-                break
+        # Five moves and four cut orders are coprime, so one walk visits all 20 pairs. Once a busy
+        # account has shown every pair, take the one shown longest ago.
+        pairs = [_build_motion_pair(offset + step) for step in range(len(base_moves) * len(base_transitions))]
+        last_seen = {sig: index for index, sig in enumerate(recent_motion_sigs)}
+        camera_moves, transitions, _ = min(pairs, key=lambda pair: last_seen.get(pair[2], -1))
 
-    director_bundle = _select_director_bundle(platform, str(topic or ""), str(script_copy or ""), signal, energy, recent)
+    director_bundle = _select_director_bundle(platform, str(topic or ""), script_copy, signal, energy, recent, archetype)
 
     mood = book["bgm"]
     posts = own.get("posts", 0)
@@ -559,6 +598,7 @@ def make_recipe(platform, topic, accounts, *, script_copy: str = "", recent_hist
     strength = signal.get("heat") or 0
     sample = {"fast": "短节奏样本", "steady": "中长讲解样本"}.get(signal.get("pacing"), "无实测时长")
     skin_label = VISUAL_SKINS[director_bundle["visual_skin"]]["label"]
+    layout_label = SPATIAL_LAYOUTS[director_bundle["spatial_layout"]]
     arc_label = NARRATIVE_ARCS[director_bundle["narrative_arc"]]["label"]
     light_label = LIGHTING_MOODS[director_bundle["lighting_mood"]]["label"]
     avoid_note = (
@@ -570,7 +610,7 @@ def make_recipe(platform, topic, accounts, *, script_copy: str = "", recent_hist
         avoid_note += f"，BGM避重{len(director_bundle['bgm_avoid_ids'])}首"
     reason = (
         f"{history}，匹配热度{strength:g}，{sample}。{style}。"
-        f"导演风格包：{skin_label}（{director_bundle['visual_skin']}）/{arc_label}/{light_label}，{avoid_note}。"
+        f"导演风格包：{skin_label}（{director_bundle['visual_skin']}）/{layout_label}/{arc_label}/{light_label}，{avoid_note}。"
         f"按选题和旁白匹配配乐情绪。"
     )
     return {
@@ -593,6 +633,7 @@ def resolve_recipe(
     *,
     _strategy_snapshot=None,
     script_copy: str = "",
+    archetype: str = "",
     recent_history: list[dict[str, Any]] | None = None,
 ):
     """Recompute from the batch's frozen signals, or the current analysis for a single work."""
@@ -603,4 +644,5 @@ def resolve_recipe(
             data = json.loads(path.read_bytes())
     accounts = (data or {}).get("pre_analysis_report", {}).get("accounts", {})
     history = load_recent_platform_history(config, platform, days=7) if recent_history is None else list(recent_history)
-    return make_recipe(platform, topic, accounts, script_copy=script_copy, recent_history=history)
+    return make_recipe(platform, topic, accounts, script_copy=script_copy, archetype=archetype,
+                       recent_history=history)

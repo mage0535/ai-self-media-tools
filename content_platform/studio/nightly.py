@@ -7,6 +7,7 @@ import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import topic_selection as topics
+from .accounts import VIDEO
 from .delivery import CST
 
 
@@ -79,7 +80,7 @@ def normalize(request, params, mode):
     if split.intersection(params):
         gpu, policy = params.get("schedule_gpu"), params.get("schedule_policy")
         if (policy not in ("split", "night") or not timing <= params.keys() or not isinstance(gpu, list)
-                or any(p not in ("douyin_pet", "kuaishou") for p in gpu)
+                or any(p not in VIDEO for p in gpu)
                 or len(set(gpu)) != len(gpu) or (params["production_part"] == "videos" and not gpu)):
             raise topics.SelectionError("invalid_schedule")
         request.update(schedule_policy=policy, schedule_gpu=sorted(gpu))

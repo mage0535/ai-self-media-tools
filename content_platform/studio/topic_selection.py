@@ -10,7 +10,8 @@ from contextlib import closing
 from datetime import datetime, time, timedelta
 from pathlib import Path
 
-from . import articles, delivery, recommendations, strategy
+from . import accounts, articles, delivery, recommendations, strategy
+from .accounts import is_pet
 from .delivery import CST, DRAFTS, XHS
 from .gates import EnterprisePIIGate
 from .video import VIDEO_PLATFORMS
@@ -39,7 +40,7 @@ def slots_for(plan, scope, day):
             slots.append(by_platform[platform])
             continue
         # Preserve the existing full-batch fallback for a manually omitted account.
-        pillar = "douyin_pet" if platform == "douyin_pet" else "opensource_automation"
+        pillar = accounts.pillar(platform) if platform in VIDEO_PLATFORMS else "opensource_automation"
         idea = next(item for item in plan["topic_pool"] if item["pillar"] == pillar)
         slots.append({**idea, **plan["styles"][pillar], "platform": platform, "time": ""})
     return slots
@@ -58,7 +59,7 @@ def normalize(plan_digest, overrides, *, single=False):
     if not isinstance(plan_digest, str) or not re.fullmatch("[0-9a-f]{64}", plan_digest):
         raise SelectionError("plan_changed")
     if single or not isinstance(overrides, dict) or any(
-            name not in _TARGETS or name == "douyin_pet" or not isinstance(version, str)
+            name not in _TARGETS or is_pet(name) or not isinstance(version, str)
             or not re.fullmatch(_VERSION, version) for name, version in overrides.items()):
         raise SelectionError("invalid_account_overrides")
     return dict(sorted(overrides.items()))
@@ -192,17 +193,44 @@ def scheduled_accounts(config, slots, overrides):
     return [s for s in slots if s["platform"] not in skipped]
 
 
-def compute(config, platform, topic):
+def _decide(config, platform, topic, copy=""):
+    return accounts.decide(platform, topic, copy, gpu_available=getattr(config, "gpu_mode", "off") == "auto")
+
+
+def _copy(slot):
+    return "\n".join(str(slot.get(key) or "") for key in ("angle", "hook"))
+
+
+def compute(config, platform, topic, copy=""):
     """Resolve resource needs before confirmation. A different fallback cannot escalate."""
-    if platform not in VIDEO_PLATFORMS:
-        return "article"
-    from . import retention, visual_sync
-    if platform in visual_sync.KNOWLEDGE:
-        return "cpu"
-    if platform == "douyin_pet":
-        return "gpu"
-    return ("cpu" if visual_sync.route(platform, retention.choose(config, platform, topic))
-            == visual_sync.DEMO else "gpu")
+    return _decide(config, platform, topic, copy).compute if platform in VIDEO_PLATFORMS else "article"
+
+
+def slot_compute(config, slot):
+    """The confirmed decision, or a fresh one for a calendar that was never previewed."""
+    return slot.get("compute") or compute(config, slot["platform"], slot.get("topic", ""), _copy(slot))
+
+
+def routes(config, slots, overrides=None, topic=""):
+    """Compute per video account. Shared by the scheduler check, preflight and production.
+
+    One brief sent to every account shares the batch limit. A topic that a person approved for one
+    account is a deliberate choice, so only the lease window limits it.
+    """
+    overrides, shared, result = overrides or {}, {}, {}
+    for slot in slots:
+        name = slot["platform"]
+        if name not in VIDEO_PLATFORMS:
+            continue
+        if name in overrides:
+            result[name] = compute(config, name, overrides[name][0])
+        elif topic and not is_pet(name):
+            shared[name] = _decide(config, name, topic)
+        else:
+            result[name] = slot_compute(config, slot)
+    room = max(0, accounts.MAX_GPU_FILMS - sum(value == "gpu" for value in result.values()))
+    result.update((name, d.compute) for name, d in accounts.within_budget(shared, room).items())
+    return result
 
 
 def _choices(config, plan, scope, day):
@@ -221,7 +249,7 @@ def _choices(config, plan, scope, day):
         pool = report["items"] + reserves
     except (OSError, ValueError, sqlite3.Error):
         pool = []
-    chosen, shown = [], []
+    chosen, shown, decisions = [], [], {}
     used = {recommendations._normal(s["topic"]) for s in slots}
 
     def pick(db, slot):
@@ -245,12 +273,12 @@ def _choices(config, plan, scope, day):
                 continue
             if _duplicate(db, config, name, topic):
                 continue
-            if "compute" in slot and compute(config, name, topic) != slot["compute"]:
+            angle = row["hooks_en" if english else "hooks"][0]
+            if "compute" in slot and compute(config, name, topic, angle) != slot["compute"]:
                 continue
             used.update(keys)
-            angle = row["hooks_en" if english else "hooks"][0]
-            return dict(platform=name, time=slot["time"], pillar=lane, topic=topic,
-                        angle=angle, **plan["styles"][lane]), row
+            return dict(platform=name, time=slot["time"], pillar=lane, topic=topic, angle=angle,
+                        **({"compute": slot["compute"]} if "compute" in slot else {}), **plan["styles"][lane]), row
         return None, None
 
     with closing(_read_db(config.db_path)) as db:
@@ -275,10 +303,21 @@ def _choices(config, plan, scope, day):
                     slot["replaced"] = reason
                 else:
                     slot.update(blocked=True, reason=reason)
-            slot["compute"] = compute(config, name, slot["topic"])
+            if name in VIDEO_PLATFORMS:
+                decision = _decide(config, name, slot["topic"], _copy(slot))
+                if not slot.get("blocked"):
+                    decisions[name] = decision
+                slot["compute"], why = decision.compute, {"compute_reason": decision.reason}
+            else:
+                slot["compute"], why = "article", {}
             chosen.append(slot)
-            shown.append(dict(platform=name, compute=slot["compute"], topic=slot["topic"], tier=row["tier"], source=row["source"],
+            shown.append(dict(platform=name, compute=slot["compute"], **why, topic=slot["topic"], tier=row["tier"], source=row["source"],
                               alternative="", **({"blocked": True, "reason": reason} if slot.get("blocked") else {})))
+        for slot, row in zip(chosen, shown, strict=True):
+            kept = accounts.within_budget(decisions).get(slot["platform"])
+            if kept:
+                slot["compute"] = row["compute"] = kept.compute
+                row["compute_reason"] = kept.reason
         # Allocate primary choices before reserving backups. Protect scarce verifiable sources.
         order = sorted(range(len(chosen)), key=lambda i: chosen[i]["platform"] != "zhihu")
         for _ in range(2):
@@ -301,6 +340,12 @@ def selection(config, plan, scope, day):
         raise SelectionError("prior_draft_unverifiable") from exc
 
 
+def _card_routes(config, card):
+    """What each video account would need for this card. ``kuaishou_compute`` serves older hosts."""
+    table = {name: compute(config, name, card["title"]) for name in VIDEO_PLATFORMS if not is_pet(name)}
+    return dict(card, compute=table, kuaishou_compute=table["kuaishou"])
+
+
 def preview(config, scope, mode):
     if scope not in ("all", "today") or mode not in ("daily", "acceptance") or scope == "today" and mode != "daily":
         raise ValueError("invalid workflow mode")
@@ -317,8 +362,7 @@ def preview(config, scope, mode):
         return {"ok": False, "error": "no_scheduled_work"}
     return dict(ok=True, scope=scope, mode=mode, business_date=now.date().isoformat(),
                 strategy_version=plan["version"], plan_digest=_binding(plan, scope, mode, now.date(), slots),
-                slots=shown, options=[dict(card, kuaishou_compute=compute(config, "kuaishou", card["title"]))
-                                      for card, _ in _cards(config, now)])
+                slots=shown, options=[_card_routes(config, card) for card, _ in _cards(config, now)])
 
 
 def resolve(config, plan, slots, scope, mode, plan_digest, overrides, *, started_on=None, repair=None):

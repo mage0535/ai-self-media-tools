@@ -1,6 +1,7 @@
 """Reduce blocked preparation results to stable reason codes and measured lengths."""
 
 import re
+from functools import wraps
 
 from .playbooks import get_playbook
 
@@ -44,10 +45,73 @@ def describe_failure(platform: str, result: dict) -> dict:
             r"tts_(?:http_[45][0-9]{2}|no_audio|stream_timeout|connect_timeout|stream_failed|probe_failed|"
             r"probe_timeout|batch_timeout|concat_failed|unavailable|incomplete)", code):
         return {"error": code}
-    if result.get("error") in ("speech_failed", "narration:speech_duration_out_of_range",
-                               "storyboard_invalid", "storyboard_failed", "no_valid_storyboard"):
-        return {"error": result["error"]}
+    error = result.get("error")
+    if error in ("speech_failed", "narration:speech_duration_out_of_range",
+                 "storyboard_invalid", "storyboard_failed", "no_valid_storyboard"):
+        return {"error": error}
+    if isinstance(error, str) and _STAGE_CODE.fullmatch(error):
+        # The progress protocol bounds an error code to 80 characters. The card keeps every scene.
+        return {"error": error if len(error) <= 80 else error[:80].rpartition(",")[0] or error[:80]}
     return {"error": "content_gate_failed"}
+
+
+_STAGES = ("visual_recipe", "storyboard", "demonstrations", "script", "narration", "music", "preflight",
+           "workspace", "backgrounds", "keyframes", "motion", "poster", "render", "video_review")
+# A stage plus a fixed code. A space, a slash, a URL or free model text can never match.
+_STAGE_CODE = re.compile(rf"(?:{'|'.join(_STAGES)}):[A-Za-z0-9_:,;=+]{{3,260}}")
+
+# Code prefix -> (what happened, what to do next, whether a retry of this account alone can fix it).
+_ADVICE = (
+    (("demonstrations", "example_"), "示例核验未通过 / A worked example failed its check",
+     "只重做列出的场景，或换用备用选题 / Redo only the listed scenes, or use a backup topic", True),
+    (("poster",), "封面未过审 / The cover was rejected",
+     "从检查点续跑，只重画封面 / Resume from the checkpoint to redraw the cover only", True),
+    (("narration", "speech_failed", "tts_"), "配音失败或时长不符 / Narration failed or ran too long or short",
+     "重试该账号的配音 / Retry the narration for this account", True),
+    (("storyboard", "no_valid_storyboard", "script"), "分镜或脚本未过审 / The storyboard or script was rejected",
+     "换用备用选题 / Use a backup topic", True),
+    (("render", "video_review", "failed:visual_verbal_sync", "remotion"), "成片或终审未通过 / The render or its final review failed",
+     "从检查点续跑 / Resume from the checkpoint", True),
+    (("keyframes", "motion", "gpu", "wan_motion_required"), "动态镜头不可用 / Motion footage is unavailable",
+     "确认 GPU 窗口后重试，或改用零 GPU 选题 / Check the GPU window and retry, or pick a zero-GPU topic", False),
+    (("duplicate_",), "近期已有相同选题 / This topic was already used recently",
+     "换一个选题 / Choose another topic", False),
+    (("zhihu_evidence_required",), "缺少可信来源 / A verifiable source is missing",
+     "补充授权来源 / Add an approved source", False),
+    (("plan_changed", "confirmation_invalid", "approved_topic_required"), "确认后的计划已变化 / The plan changed after approval",
+     "重新预览并确认 / Preview and approve again", False),
+    (("reconcile_required", "prior_draft_unverifiable"), "平台结果未知 / The platform result is unknown",
+     "先人工对账，勿重复提交 / Reconcile by hand first; do not submit again", False),
+    (("archive_", "delivery"), "归档或交付未完成 / Archiving or delivery did not finish",
+     "检查云盘后重试 / Check the archive storage and retry", False),
+)
+
+
+def failure_card(item: dict) -> dict:
+    """A short, safe explanation for one account. Fixed text and codes only."""
+    error = str(item.get("prepare_error") or item.get("error") or item.get("status") or "unknown")
+    stage = error.partition(":")[0] if _STAGE_CODE.fullmatch(error) else ""
+    title, action, retryable = next(
+        ((title, action, retry) for prefixes, title, action, retry in _ADVICE if error.startswith(prefixes)),
+        ("内容或系统检查未通过 / A content or system check failed", "查看该账号的检查明细 / Open this account's check details", False))
+    card = dict(platform=item.get("platform", ""), code=error[:80], what=title, next=action, retryable=retryable)
+    if stage:
+        card["stage"] = stage
+    scenes = re.findall(r"(?:rejected:|,)(\d+):([a-z_]+)", error)
+    if scenes:
+        card["scenes"] = [dict(scene=int(i) + 1, reason=reason) for i, reason in scenes]
+    return card
+
+
+def with_failure_cards(run):
+    """Give every finished batch one card per failed account, whichever way it ended."""
+    @wraps(run)
+    def wrapped(*args, **kwargs):
+        result = run(*args, **kwargs)
+        failed = [failure_card(item) for item in result.get("items") or () if item.get("ok") is not True]
+        return dict(result, failures=failed) if failed else result
+
+    return wrapped
 
 
 def fallback_reason(result):

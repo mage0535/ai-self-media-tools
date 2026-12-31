@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased — Studio architecture
+
+- Keep every account attribute in one registry, `studio/accounts.py`. Choose zero-GPU or GPU from the
+  topic and its angle instead of the account name, with a limit of 2 GPU films per batch.
+- Add four spatial layouts to the demonstration panel, five in total, and rotate layout, skin, narrative
+  arc, motion and music separately over 7 days.
+- Ground covers on the topic's own subject, pass photo notes into redraws and highlight missing values.
+- Report the failing scenes and reasons for each account, and give nearly finished example sets one extra
+  targeted repair. No quality gate changed.
+- Add a first comment to the paste card and fixed same-niche audience notes to the writing brief.
+
 ## Unreleased — `7305cfc` audit fixes
 
 - Restore the `1.1.1` positional order of `RiskFilter`. `Pipeline` was passing its timeout as the

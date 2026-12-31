@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from .accounts import VIDEO
 from .cinema_script import ACCOUNTS
 from .comfy_client import WAN_FPS, WAN_FRAMES
 from .gates import AIComplianceGate, PlatformComplianceGate, WECHAT_ECOSYSTEM_CTA, WECHAT_ECOSYSTEM_TEXT
@@ -53,6 +54,8 @@ def validate_recipe(recipe, spec):
         cuts, moves = recipe["transitions"], recipe["camera_moves"]
     except KeyError:
         raise ValueError("invalid_visual_recipe") from None
+    if any(not isinstance(seq, list) or len(seq) > 12 or any(not isinstance(v, str) for v in seq) for seq in (cuts, moves)):
+        raise ValueError("invalid_visual_recipe")
     platform = spec["platform"]
     if (recipe.get("template_id") != TEMPLATES.get(platform) or recipe.get("pacing") not in _PACE
             or recipe.get("highlight") not in {"word", "phrase", "number"}
@@ -65,6 +68,8 @@ def validate_recipe(recipe, spec):
         skin = recipe["visual_skin"]
         if not isinstance(skin, str) or skin not in VISUAL_SKINS or skin not in PLATFORM_SKIN_POOLS.get(platform, ()):
             raise ValueError("invalid_visual_recipe")
+    if "spatial_layout" in recipe and recipe["spatial_layout"] not in VIDEO[platform].layouts:
+        raise ValueError("invalid_visual_recipe")
     for field, allowed in (
         ("caption_theme", CAPTION_THEMES),
         ("narrative_arc", NARRATIVE_ARCS),
@@ -79,8 +84,12 @@ def validate_recipe(recipe, spec):
     for list_field in ("bgm_avoid_ids", "avoided_recent_skins"):
         if list_field in recipe:
             items = recipe[list_field]
-            if not isinstance(items, list) or any(not isinstance(x, str) for x in items):
+            if not isinstance(items, list) or len(items) > 400 or any(
+                    not isinstance(x, str) or not re.fullmatch(r"[\w.:\-]{1,128}", x) for x in items):
                 raise ValueError("invalid_visual_recipe")
+    if "director_preset_id" in recipe and recipe["director_preset_id"] != ":".join(
+            (platform, str(recipe.get("visual_skin")), str(recipe.get("narrative_arc")))):
+        raise ValueError("invalid_visual_recipe")
 
 
 def _karaoke(phrase, start, end, offsets, offset, speech_start, english):

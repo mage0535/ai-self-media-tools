@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from content_platform.studio import cinema_render, cinema_review, delivery, operations, video
+from content_platform.studio import cinema_render, cinema_review, delivery, operations, retention, video
 from content_platform.studio.config import PolicyViolationError, load_studio_config
 from content_platform.studio.ledger import StudioLedger
 from content_platform.studio.playbooks import ACCOUNT_SEEDS, get_playbook
@@ -156,5 +156,7 @@ class TemplateTests(unittest.TestCase):
             job = operations.run_workflow(self.config, None)
         recipes = [item["visual_recipe"] for item in job["items"]]
         self.assertEqual([r["template_id"] for r in recipes], ["ai_chat_demo", "street_bold_sticker"])
-        self.assertEqual(recipes[1], make_recipe("kuaishou", slots[1]["topic"], accounts))
+        story = retention.choose(self.config, "kuaishou", slots[1]["topic"], "cpu")
+        self.assertEqual(recipes[1], make_recipe("kuaishou", slots[1]["topic"], accounts,
+                                                 archetype=story["archetype"]))
         self.assertNotEqual(resolve_recipe(self.config, "kuaishou")["camera_moves"], recipes[1]["camera_moves"])

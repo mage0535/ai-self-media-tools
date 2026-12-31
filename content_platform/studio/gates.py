@@ -13,6 +13,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .accounts import is_pet
+
 
 # Patterns avoid hardcoding sensitive user terms in public source; host-local blocklist extends this set.
 _PII_PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
@@ -549,7 +551,7 @@ def run_all_gates(
         working = pii_gate.redact(working)
     if auto_fix_disclosures:
         working = compliance_gate.ensure_disclosure(working, platform)
-        if pillar == "douyin_pet" or platform == "douyin_pet":
+        if pillar == "douyin_pet" or is_pet(platform):
             working = pet_gate.ensure_disclaimer(working)
 
     prose = _without_disclosure(working) if platform in {"juejin", "zhihu", "wechat", "xiaohongshu"} else working
@@ -570,7 +572,7 @@ def run_all_gates(
                 "authenticity", False, 0, [{"kind": "unsupported_personal_claim"}],
                 ["删除无凭证的个人经历、亲测结果和耗时。请明确标为模拟案例并用第三人称说明。"],
             )
-    if pillar == "douyin_pet" or platform == "douyin_pet":
+    if pillar == "douyin_pet" or is_pet(platform):
         results["pet_safety"] = pet_gate.audit(working)
 
     passed = all(res.passed for res in results.values())

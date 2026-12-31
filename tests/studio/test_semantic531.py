@@ -290,8 +290,11 @@ class WorkedExampleTests(TestCase):
                 exposition.validate_example(dict(self.sample, **change), "douyin_ai", self.scene)
         with self.assertRaises(ValueError):
             exposition.validate_example(self.sample, "youtube_shorts", self.scene)
+        # A pet checklist may use the same worksheet. Medical content on it is still refused.
+        exposition.validate_example(self.sample, "douyin_pet", self.scene)
         with self.assertRaises(ValueError):
-            exposition.validate_example(self.sample, "douyin_pet", self.scene)
+            exposition.validate_example(dict(self.sample, rows=[["便血", "先喂消炎药"], ["次日", "再看看"]]),
+                                        "douyin_pet", self.scene)
 
     def test_contrast_requires_named_sources_and_explicit_distinct_values(self):
         rows = [["Task", "Send the draft"], ["Notes deadline", "Not stated"], ["AI deadline", "Added: Friday"]]
@@ -404,7 +407,7 @@ class WorkedExampleTests(TestCase):
             with self.assertRaisesRegex(ValueError, "example_rejected:1:fake_interface"):
                 exposition.examples(None, "douyin_ai", self.story)
             self.assertEqual(calls.call_count, 4)
-            calls.side_effect = [first, audit(0, 0)]
+            calls.side_effect = [first, audit(0, 0), audit(0, 0)]
             with self.assertRaisesRegex(ValueError, "invalid_example_review"):
                 exposition.examples(None, "douyin_ai", self.story)
 
@@ -429,7 +432,8 @@ class WorkedExampleTests(TestCase):
             self.assertIn("Keep the exact search phrase", work[2]["corrections"][0]["fix"])
             self.assertEqual(work[0]["script"][0]["quoted_labels"], ["空行未标红"])
             self.assertEqual([w["index"] for w in work[3]["exhibits"]], [0])
-            calls.side_effect = [short, audit(0, 1, samples=["合计: 30元", "车费: 周三"])]
+            phantom = audit(0, 1, samples=["合计: 30元", "车费: 周三"])
+            calls.side_effect = [short, phantom, phantom]
             with self.assertRaisesRegex(ValueError, "invalid_example_review"):
                 exposition.examples(None, "douyin_ai", self.story)
             one = dict(self.story, scenes=[self.scene])

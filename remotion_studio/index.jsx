@@ -535,20 +535,31 @@ const labels={
 // "If" and "Then" carry the direction. A detached arrowhead reads as a glyph in small mobile layouts.
 const branchConnector=english=>english?"M400 0V66":"M400 0V48M377 28L400 53L423 28";
 
-// Only reviewed values enter the graphics. The display clock is shared with speech.
-function Diagram({s,t,english,account,w,theme,skinKey=""}) {
-  const {kind,items}=s.board;
-  const sk=skinKey?VISUAL_SKIN_PALETTES[skinKey]:null;
-  const [ink,accent,lime]=sk?[sk.ink,sk.accent,sk.lime]:theme;
-  const times=s.item_times;
+// The spoken item and the read-through inside the current phrase, shared by every composition.
+function boardFocus(s,t) {
+  const {kind,items}=s.board, times=s.item_times;
   if (!Array.isArray(items)||!Array.isArray(times)||times.length!==items.length ||
       !["source","steps","metric",...Object.keys(labels)].includes(kind))
     throw new Error("unverified_board");
   const named=spokenRow(items.map(x=>[x]),s,t,true);
-  const k=named>=0 && t>=times[named]?named:-1;
-  const current=s.beats.findLastIndex(b=>b.at<=t);
-  const beat=s.beats[Math.max(0,current)];
-  const p=clamp((t-beat.at)/Math.max(.05,beat.end-beat.at));
+  const active=named>=0 && t>=times[named]?named:-1;
+  const beat=s.beats[Math.max(0,s.beats.findLastIndex(b=>b.at<=t))];
+  return {kind,items,active,beat,progress:clamp((t-beat.at)/Math.max(.05,beat.end-beat.at))};
+}
+
+// Fixed relation words only. Steps and sources keep their order.
+function boardTags(kind,count,english) {
+  if(labels[kind]) return labels[kind][Number(english)];
+  if(kind==="metric") return english?["Key","Note"]:["重点","说明"];
+  return Array.from({length:count},(_,i)=>kind==="source"&&i===count-1?(english?"Result":"结果"):String(i+1).padStart(2,"0"));
+}
+
+// Only reviewed values enter the graphics. The display clock is shared with speech.
+function Diagram({s,t,english,account,w,theme,skinKey=""}) {
+  const sk=skinKey?VISUAL_SKIN_PALETTES[skinKey]:null;
+  const [ink,accent,lime]=sk?[sk.ink,sk.accent,sk.lime]:theme;
+  const times=s.item_times;
+  const {kind,items,active:k,beat,progress:p}=boardFocus(s,t);
   const tween=1-Math.pow(1-clamp((t-beat.at)/.25),3);
   // Move the highlighter through the current takeaway in step with its spoken explanation.
   const fill=100*p;
@@ -850,6 +861,19 @@ function evidenceSummary(s,english) {
   return board.items.at(-1);
 }
 
+// One reading of the approved example: which row is spoken, and whether the result stage has begun.
+function evidenceModel(s,t,cues,english) {
+  const {kind,rows}=exampleState(s,t);
+  const paired=!["contrast","grid","diff"].includes(kind);
+  const matrix=paired?[english?["Record","Value"]:["核验记录","数值或状态"],...rows]:displayMatrix(s.board.example.matrix);
+  const {result,progress}=readingPhase(s,t,cues);
+  const target=["contrast","flow","timeline"].includes(kind)?matrix.length-2:s.board.example.focus;
+  const {row,column}=evidenceCell(matrix,s,t,cues,result?target:0);
+  const title=result&&kind==="timeline"&&row>=0?matrix[row+1].join(" · "):result?evidenceSummary(s,english):s.board.anchor;
+  const badge=english?(result?"Example · Result":"Example · Check"):(result?"示例 · 核对结果":"示例 · 核验依据");
+  return {kind,paired,matrix,result,progress,row,column,title,badge};
+}
+
 function Example({s,t,theme,english,cues=[],skinKey=""}) {
   const sk=skinKey?VISUAL_SKIN_PALETTES[skinKey]:null;
   const [ink,accent,lime]=sk?[sk.ink,sk.accent,sk.lime]:theme;
@@ -858,19 +882,10 @@ function Example({s,t,theme,english,cues=[],skinKey=""}) {
   const {kind,rows,focus,h,read,progress,quote}=exampleState(s,t);
   const showQuote=quote && fitted(quote,32,598)>=25;
   if(["contrast","grid","diff","flow","timeline"].includes(kind)) {
-    const paired=kind==="flow"||kind==="timeline";
-    const matrix=paired?[english?["Record","Value"]:["核验记录","数值或状态"],...rows]:
-      displayMatrix(s.board.example.matrix);
-    const {result,progress:step}=readingPhase(s,t,cues);
+    const {paired,matrix,result,progress:step,row:active,column,title,badge}=evidenceModel(s,t,cues,english);
     const last=matrix.length-2;
-    const target=kind==="contrast"||paired?last:s.board.example.focus;
-    const {row:active,column}=evidenceCell(matrix,s,t,cues,result?target:0);
     const widths=paired?[408,418]:kind==="contrast"?[210,305,305]:[256,260,304];
     const height=304/(last+1);
-    const summary=evidenceSummary(s,english);
-    const title=result&&kind==="timeline"&&active>=0?matrix[active+1].join(" · "):
-      result?summary:s.board.anchor;
-    const badge=english?(result?"Example · Result":"Example · Check"):(result?"示例 · 核对结果":"示例 · 核验依据");
     return <div data-evidence={kind} data-active-row={active} data-active-column={column} data-stage={result?"result":"basis"}
       style={{width:864,height:454,boxSizing:"border-box",padding:"0 16px",borderRadius:sk?sk.radius:24,
         background:shellBg,border:sk?.dark?sk.cardBorder:skinKey==="pop_sticker"?"6px solid #111111":null,
@@ -1069,6 +1084,226 @@ function PanelHeader({skinKey,brand,s,scenes,phase,wide,english,headline,anchor,
   </>;
 }
 
+// --- Spatial compositions -------------------------------------------------------------------
+// Five arrangements of the same reviewed board. They share one evidence model, one spoken clock and
+// one skin palette, and add only the fixed relation tags below. No composition may invent copy.
+const SPATIAL_LAYOUTS=["editorial_sheet","chat_thread","evidence_hero","split_compare","vertical_timeline"];
+const resolveSpatialLayout=recipe=>SPATIAL_LAYOUTS.includes(recipe?.spatial_layout)?recipe.spatial_layout:"editorial_sheet";
+
+function shellStyle(sk,skinKey) {
+  return {boxSizing:"border-box",borderRadius:sk.radius,background:sk.exShell,overflow:"hidden",
+    border:skinKey==="pop_sticker"?"6px solid #111111":sk.dark?sk.cardBorder:"none",boxShadow:sk.cardShadow};
+}
+
+// One line when it fits legibly, otherwise two balanced lines inside the same height.
+function BoxText({text,width,height,max=60,english,style}) {
+  const single=Math.min(max,height/1.35), double=Math.min(max,(height-8)/2.36);
+  return fitted(text,single,width,english?latin:sans)>=Math.min(double,single)
+    ? <div style={{fontFamily:english?latin:sans,fontWeight:900,lineHeight:1.2,whiteSpace:"pre",
+        fontSize:fitted(text,single,width,english?latin:sans),...style}}>{text}</div>
+    : <Copy cell text={text} width={width} size={double} english={english} style={style}/>;
+}
+
+function EvidenceBox({m,sk,r,c,w,h,max=58,english,heading=false,style}) {
+  const text=m.matrix[r][c], lit=!heading && r===m.row+1, strong=m.result&&lit, fill=m.progress*100;
+  const base=strong?sk.exLit:sk.exCell, done=strong?sk.exDone:lit?sk.exLit:sk.exDone;
+  return <div data-cell={r+"-"+c} style={{boxSizing:"border-box",width:w,height:h,flexShrink:0,display:"flex",
+    alignItems:"center",justifyContent:"center",textAlign:"center",borderRadius:Math.min(sk.radius,18),
+    color:heading?sk.exTitle:sk.exInk,
+    background:heading?sk.exShell:"linear-gradient(90deg,"+done+" "+fill+"%,"+base+" "+(fill+2)+"%)",
+    boxShadow:lit?(m.column===c?"inset 0 0 0 7px ":"inset 0 -8px ")+(sk.dark?sk.lime:sk.accent):"none",...style}}>
+    {text?<BoxText text={text} width={w-26} height={h-(heading?2:18)} max={max} english={english}/>:
+      <div style={{width:"62%",height:"44%",border:"4px dashed "+sk.exInk,borderRadius:8,opacity:.7}}/>}
+  </div>;
+}
+
+// The permanent Example label. Every composition shows it, so sample data never reads as a real record.
+function EvidenceTitle({m,sk,w,h=74,english}) {
+  return <div style={{height:h,display:"flex",alignItems:"center",gap:18,color:sk.exTitle}}>
+    <div style={{background:m.result?sk.lime:"transparent",color:m.result?"#0B1120":sk.exTitle,flexShrink:0,
+      border:"2px solid "+(m.result?sk.lime:sk.exTitle),padding:"6px 14px",borderRadius:Math.min(sk.radius,14)}}>
+      <Line text={m.badge} width={Math.min(250,w*.32)} size={29}/></div>
+    <BoxText text={m.title} max={38} height={h-4} width={w-Math.min(250,w*.32)-54} english={english}/>
+  </div>;
+}
+
+// Records as rows. Used inside a message bubble and as the hero exhibit.
+function EvidenceTable({m,sk,skinKey,w,h,english,max}) {
+  const inner=w-40, gap=8, head=m.paired?0:58, top=78;
+  const widths=m.paired?[.47,.53]:m.kind==="contrast"?[.25,.375,.375]:[.3,.32,.38];
+  const span=inner-gap*(widths.length-1), rows=m.matrix.length-1;
+  const rowH=(h-top-head-22-gap*rows)/rows;
+  return <div data-evidence={m.kind} data-active-row={m.row} data-active-column={m.column}
+    data-stage={m.result?"result":"basis"} style={{...shellStyle(sk,skinKey),width:w,height:h,padding:"0 20px"}}>
+    <EvidenceTitle {...{m,sk,english}} w={inner} h={top}/>
+    {m.matrix.map((row,r)=>(!r&&m.paired)?null:<div key={r} style={{display:"flex",gap,marginBottom:gap}}>
+      {row.map((_,c)=><EvidenceBox key={c} {...{m,sk,r,c,english,max}} heading={!r} w={span*widths[c]} h={r?rowH:head-gap}/>)}
+    </div>)}
+  </div>;
+}
+
+function BoardItem({d,sk,skinKey,i,w,h,english,style,badge=true,stacked=false}) {
+  const tagWidth=english?118:96, tagHeight=stacked?46:Math.min(58,h-22);
+  const on=i===d.active, fill=100*d.progress;
+  const bg=!on?sk.cardBg:sk.dark?`linear-gradient(90deg,${sk.exDone} ${fill}%,${sk.cardBg} ${fill+8}%)`
+    :`linear-gradient(90deg,${sk.lime} ${fill}%,${sk.cardBg} ${fill+8}%)`;
+  return <div data-item={i} style={{boxSizing:"border-box",width:w,height:h,display:"flex",alignItems:"center",gap:stacked?6:18,
+    flexDirection:stacked?"column":"row",justifyContent:stacked?"center":"flex-start",textAlign:stacked?"center":"left",
+    padding:"0 20px",borderRadius:sk.radius,background:bg,color:sk.cardInk,border:sk.cardBorder,
+    boxShadow:skinKey==="pop_sticker"?"7px 7px 0 #111111":sk.cardShadow,...style}}>
+    {badge&&<div style={{width:tagWidth,flexShrink:0,height:tagHeight,display:"grid",placeItems:"center",
+      borderRadius:sk.badgeRadius,background:sk.dark?(on?sk.lime:sk.accent):(on?sk.ink:sk.accent),
+      color:sk.dark?"#08101D":"white"}}><Line text={d.tags[i]} width={tagWidth-18} size={34}/></div>}
+    <BoxText text={d.items[i]} width={w-44-(badge&&!stacked?tagWidth+18:0)-(skinKey==="pop_sticker"?10:0)} height={h-12-(badge&&stacked?tagHeight+6:0)} max={54} english={english}/>
+  </div>;
+}
+
+function ChapterBar({sk,skinKey,brand,s,scenes,phase,x,y,w}) {
+  return <div style={{position:"absolute",left:x,top:y,width:w,height:50,display:"flex",alignItems:"center",gap:20}}>
+    <div style={{background:sk.lime,color:"#111111",padding:"5px 18px",borderRadius:sk.badgeRadius,flexShrink:0,
+      border:skinKey==="pop_sticker"?"4px solid #111111":"none"}}><Line text={brand} width={270} size={30}/></div>
+    <Line text={number(s.scene)+" / "+number(scenes.length)} width={130} size={28} style={{color:sk.accent}}/>
+    <div style={{flex:1,height:9,borderRadius:9,background:sk.ink+"2E"}}>
+      <div style={{height:"100%",borderRadius:9,width:100*phase+"%",background:sk.accent}}/></div>
+  </div>;
+}
+
+function Heading({text,anchor,sk,x,y,w,size,h,english,row=false,align="left"}) {
+  return <div style={{position:"absolute",left:x,top:y,width:w,height:h,color:sk.ink,textAlign:align,display:"flex",
+    flexDirection:row?"row":"column",justifyContent:row?"space-between":"flex-start",alignItems:row?"center":align==="center"?"center":"flex-start",gap:row?36:6}}>
+    <BoxText text={text} width={row?w*.56:w} height={h-(row?0:english?46:52)} max={size} english={english}/>
+    <Line text={anchor} width={row?w*.4:w} size={38} style={{color:sk.accent}}/>
+  </div>;
+}
+
+const stack=(count,total,gap,most)=>Math.min(most,(total-gap*(count-1))/count);
+
+function ChatThread({m,d,sk,skinKey,wide,english,s,scenes,phase,brand,headline,slide}) {
+  const n=d.items.length, x=wide?110:91, w=wide?800:864, y0=wide?52:96;
+  const itemsTop=y0+(wide?186:212), itemsEnd=wide?712:n===2?680:n===3?732:772;
+  const h=stack(n,itemsEnd-itemsTop,16,wide?170:150), bubble=w*.84, r=Math.max(sk.radius,26);
+  const ex=wide?946:91, ey=wide?52:itemsEnd+20, eh=(wide?712:1250)-ey;
+  return <>
+    <ChapterBar {...{sk,skinKey,brand,s,scenes,phase,x,y:y0,w}}/>
+    <div style={{position:"absolute",left:x,top:y0+68,display:"flex",gap:16,alignItems:"flex-end"}}>
+      <div style={{width:64,height:64,borderRadius:99,background:sk.accent,color:sk.dark?"#08101D":"white",display:"grid",
+        placeItems:"center",fontSize:42,fontWeight:900,flexShrink:0}}>?</div>
+      <div style={{boxSizing:"border-box",width:w-80,height:wide?100:126,padding:"0 26px",display:"flex",alignItems:"center",
+        background:sk.exShell,color:sk.exTitle,borderRadius:`${r}px ${r}px ${r}px 6px`}}>
+        <BoxText text={headline} width={w-140} height={wide?88:108} max={66} english={english}/></div>
+    </div>
+    {d.items.map((_,i)=>{ const right=i%2===0;
+      return <div key={i} style={{position:"absolute",left:x+(right?w-bubble:0),top:itemsTop+i*(h+16)+slide}}>
+        <BoardItem {...{d,sk,skinKey,i,h,english}} w={bubble}
+          style={{borderRadius:right?`${r}px ${r}px 6px ${r}px`:`${r}px ${r}px ${r}px 6px`}}/></div>;})}
+    <div style={{position:"absolute",left:ex,top:ey+slide}}>
+      <EvidenceTable {...{m,sk,skinKey,english}} w={864} h={eh}/></div>
+  </>;
+}
+
+function EvidenceHero({m,d,sk,skinKey,wide,english,s,scenes,headline,anchor,slide,phase}) {
+  const n=d.items.length, x=wide?110:91, w=wide?1700:864, y0=wide?52:96;
+  const ey=wide?200:english?342:322, ew=wide?1190:864, eh=(wide?712:944)-ey, columns=!wide&&n===4?2:1;
+  const left=wide?1326:91, top=wide?200:968, total=(wide?712:1250)-top, iw=wide?484:columns===2?424:864;
+  const h=stack(Math.ceil(n/columns),total,14,wide?250:134);
+  return <>
+    <div style={{position:"absolute",left:x,top:y0,width:w,display:"flex",gap:12}}>
+      {scenes.map((_,i)=><div key={i} style={{flex:1,height:46,borderRadius:99,overflow:"hidden",position:"relative",
+        border:"3px solid "+sk.accent,boxSizing:"border-box",background:i<s.scene-1?sk.accent:sk.cardBg}}>
+        {i===s.scene-1&&<div style={{position:"absolute",left:0,bottom:0,height:8,width:100*phase+"%",background:sk.accent}}/>}
+        <div style={{position:"relative",textAlign:"center",fontWeight:900,fontSize:27,lineHeight:"39px",
+          color:i<s.scene-1?(sk.dark?"#08101D":"white"):sk.cardInk}}>{number(i+1)}</div>
+      </div>)}
+    </div>
+    <Heading {...{text:headline,anchor,sk,x,w,english}} y={y0+64} h={wide?76:ey-y0-80} size={wide?60:78} row={wide}/>
+    <div style={{position:"absolute",left:x,top:ey+slide}}>
+      <EvidenceTable {...{m,sk,skinKey,english}} w={ew} h={eh} max={84}/></div>
+    {d.items.map((_,i)=><div key={i} style={{position:"absolute",left:left+(i%columns)*(iw+16),
+      top:top+Math.floor(i/columns)*(h+14)+slide}}><BoardItem {...{d,sk,skinKey,i,h,english}} w={iw}/></div>)}
+  </>;
+}
+
+// Records stand next to each other, so a difference is read across, never down a table.
+function SplitCompare({m,d,sk,skinKey,wide,english,s,scenes,phase,brand,headline,anchor,slide}) {
+  const n=d.items.length, x=wide?110:91, w=wide?1700:864, y0=wide?52:96, gap=18;
+  const top=wide?196:english?342:322, bottom=wide?532:900;
+  const rows=m.matrix.slice(1).map((_,i)=>i+1);
+  const sides=m.kind==="contrast"
+    ? [1,2].map(c=>({head:[0,c],cells:rows.map(r=>[r,c])}))
+    : rows.map(r=>({head:[r,0],cells:(m.paired?[1]:[1,2]).map(c=>[r,c])}));
+  const cw=(w-gap*(sides.length-1))/sides.length, H=bottom-top, strip=wide?62:74, headH=wide?70:92;
+  const caption=m.kind==="contrast"?40:0;
+  const count=sides[0].cells.length, side=wide&&count===2;
+  const cellH=side?H-strip-headH-caption-34:(H-strip-headH-24-(caption+10)*count)/count;
+  const it=wide?552:924, ih=(wide?712:1250)-it, cols=wide?n:n===3?1:2;
+  const iw=(w-gap*(cols-1))/cols, rowsN=Math.ceil(n/cols), h=stack(rowsN,ih,14,190);
+  return <>
+    <ChapterBar {...{sk,skinKey,brand,s,scenes,phase,x,y:y0,w}}/>
+    <Heading {...{text:headline,anchor,sk,x,w,english}} y={y0+64} h={wide?74:top-y0-80} size={wide?58:78} row={wide} align={wide?"left":"center"}/>
+    <div data-evidence={m.kind} data-active-row={m.row} data-active-column={m.column} data-stage={m.result?"result":"basis"}
+      style={{position:"absolute",left:x,top:top+slide,width:w}}>
+      <div style={{background:sk.exShell,borderRadius:Math.min(sk.radius,18),padding:"0 18px",height:strip-10,marginBottom:10}}>
+        <EvidenceTitle {...{m,sk,english}} w={w-36} h={strip-10}/></div>
+      <div style={{display:"flex",gap}}>
+        {sides.map(({head:[hr,hc],cells},i)=><div key={i} style={{...shellStyle(sk,skinKey),width:cw,height:H-strip,padding:"0 12px"}}>
+          <EvidenceBox {...{m,sk,english}} heading r={hr} c={hc} w={cw-24-(skinKey==="pop_sticker"?12:0)} h={headH} max={50}/>
+          <div style={{display:side?"flex":"block",gap:10}}>
+          {cells.map(([r,c])=>{ const bw=cw-24-(skinKey==="pop_sticker"?12:0), ww=side?(bw-10)/2:bw;
+            return <div key={r+"-"+c} style={{marginBottom:10}}>
+              {caption>0&&<Line text={m.matrix[r][0]} width={ww} size={28} style={{color:sk.exTitle,height:caption,textAlign:"center"}}/>}
+              <EvidenceBox {...{m,sk,r,c,english}} w={ww} h={cellH} max={82}/></div>;})}
+          </div>
+        </div>)}
+      </div>
+    </div>
+    {d.items.map((_,i)=><div key={i} style={{position:"absolute",left:x+(i%cols)*(iw+gap),top:it+Math.floor(i/cols)*(h+14)+slide}}>
+      <BoardItem {...{d,sk,skinKey,i,h,english}} w={iw} stacked={cols>1}/></div>)}
+  </>;
+}
+
+function VerticalTimeline({m,d,sk,skinKey,wide,english,s,scenes,phase,brand,headline,anchor,slide}) {
+  const n=d.items.length, x=wide?110:91, w=wide?1700:864, y0=wide?52:96;
+  const top=wide?200:english?342:322, end=wide?712:1250, gap=14, label=wide?220:206, rail=54;
+  const rows=m.matrix.length-1, head=m.paired?0:50;
+  const lane=wide?832:864, ex=wide?978:x, card=lane-label-rail;
+  // Evidence stops are taller. On a phone the two groups share one continuous rail.
+  const unit=(end-top-(wide?0:gap*(n+rows-1))-(wide?0:head+74))/(n+rows*1.35);
+  const itemH=wide?stack(n,end-top,gap,180):unit, rowH=wide?(end-top-head-74-gap*(rows-1))/rows:unit*1.35;
+  const et=wide?top:top+n*(itemH+gap);
+  const node=(on,h)=><div style={{width:rail,height:h,flexShrink:0,display:"grid",placeItems:"center"}}>
+    <div style={{boxSizing:"border-box",width:on?38:26,height:on?38:26,borderRadius:99,background:on?sk.lime:sk.paper,
+      border:"6px solid "+sk.accent}}/></div>;
+  const line=(lx,ly,lh,part)=><div style={{position:"absolute",left:lx+label+rail/2-4,top:ly,width:8,height:lh,borderRadius:8,background:sk.accent+"55"}}>
+    <div style={{width:"100%",height:100*clamp(part)+"%",borderRadius:8,background:sk.accent}}/></div>;
+  const cellW=m.paired?card:(card-10)/2;
+  return <>
+    <ChapterBar {...{sk,skinKey,brand,s,scenes,phase,x,y:y0,w}}/>
+    <Heading {...{text:headline,anchor,sk,x,w,english}} y={y0+64} h={wide?76:top-y0-80} size={wide?60:78} row={wide}/>
+    {wide?<>{line(x,top,end-top,phase*2)}{line(ex,top,end-top,phase*2-1)}</>:line(x,top,end-top,phase)}
+    {d.items.map((_,i)=><div key={i} style={{position:"absolute",left:x,top:top+i*(itemH+gap)+slide,display:"flex",alignItems:"center"}}>
+      <Line text={d.tags[i]} width={label-14} size={46} style={{width:label,textAlign:"right",color:i===d.active?sk.ink:sk.accent}}/>
+      {node(i===d.active,itemH)}
+      <BoardItem {...{d,sk,skinKey,i,english}} w={card} h={itemH} badge={false}/></div>)}
+    <div data-evidence={m.kind} data-active-row={m.row} data-active-column={m.column} data-stage={m.result?"result":"basis"}
+      style={{position:"absolute",left:ex,top:et+slide,width:lane}}>
+      <div style={{background:sk.exShell,borderRadius:Math.min(sk.radius,18),padding:"0 18px",height:64,marginBottom:10}}>
+        <EvidenceTitle {...{m,sk,english}} w={lane-36} h={64}/></div>
+      {!m.paired&&<div style={{display:"flex",gap:10,marginLeft:label+rail,height:head-8,marginBottom:8}}>
+        {[1,2].map(c=><EvidenceBox key={c} {...{m,sk,c,english}} r={0} heading w={cellW} h={head-8} max={30}/>)}</div>}
+      {m.matrix.slice(1).map((row,i)=><div key={i} style={{display:"flex",alignItems:"center",marginBottom:gap}}>
+        <div style={{width:label,display:"flex",justifyContent:"flex-end"}}>
+          <BoxText text={row[0]} width={label-14} height={rowH-10} max={44} english={english}
+            style={{textAlign:"right",color:i===m.row?sk.ink:sk.accent}}/></div>
+        {node(i===m.row,rowH)}
+        <div style={{display:"flex",gap:10}}>{row.slice(1).map((_,c)=>
+          <EvidenceBox key={c} {...{m,sk,english}} r={i+1} c={c+1} w={cellW} h={rowH} max={64}/>)}</div>
+      </div>)}
+    </div>
+  </>;
+}
+
+const SPATIAL_COMPONENTS={chat_thread:ChatThread, evidence_hero:EvidenceHero, split_compare:SplitCompare, vertical_timeline:VerticalTimeline};
+
 function Panel({s,scenes,cues,account,phase,t,enter,english,presenter,width,height,recipe,visual_skin:explicitSkin,brand:propBrand}) {
   const theme=themes[account], [ink,accent,lime,,themeBrand]=theme;
   const skinKey=resolveVisualSkin(recipe, explicitSkin);
@@ -1078,11 +1313,19 @@ function Panel({s,scenes,cues,account,phase,t,enter,english,presenter,width,heig
   // Each 12 fps graphic spans two output frames. Reserve the safe area on both.
   const host=presenter?.some(x=>t+1/12>x.start && t<x.end);
   if(!s.board.example) throw new Error("missing_demonstration");
+  // A digital host needs the reserved corner of the sheet. Keep one composition for the whole film.
+  const composition=sk && !presenter?.length?resolveSpatialLayout(recipe):"editorial_sheet";
+  const Composed=SPATIAL_COMPONENTS[composition];
+  if(Composed) return <div data-panel-skin={skinKey} data-spatial-layout={composition} style={{position:"absolute",inset:0,color:sk.ink}}>
+    <Composed {...{sk,skinKey,wide,english,s,scenes,phase,brand}} headline={s.board.headline} anchor={s.board.anchor}
+      slide={10*(1-enter)} m={evidenceModel(s,t,cues,english)}
+      d={{...boardFocus(s,t),tags:boardTags(s.board.kind,s.board.items.length,english)}}/>
+  </div>;
   const {diagram:[dx,dy,w,scale],example:[ex,ey,zoom]}=exampleLayout(wide,host,english);
   const pop=account==="tiktok", memo=account==="shipinhao", sticker=account==="kuaishou";
   const {headline,anchor}=s.board;
   const slide=10*(1-enter);
-  return <div data-panel-skin={skinKey||"legacy_default"} style={{position:"absolute",inset:0,color:sk?sk.ink:ink}}>
+  return <div data-panel-skin={skinKey||"legacy_default"} data-spatial-layout="editorial_sheet" style={{position:"absolute",inset:0,color:sk?sk.ink:ink}}>
     {skinKey ? (
       <PanelHeader {...{skinKey,brand,s,scenes,phase,wide,english,headline,anchor,theme}}/>
     ) : (

@@ -463,6 +463,34 @@ def _rank(slot, idea, radar, weights):
             "pain_point": signal.get("pain_point", ""), "template_tag": signal.get("template_tag", "")}
 
 
+# Editorial inferences are a closed vocabulary. A source title or a free-form field has no entry here.
+_PAIN_EN = {
+    "不确定 AI 结果是否可靠": "not sure whether an AI answer can be trusted",
+    "重复整理容易遗漏": "repeated sorting makes it easy to miss something",
+    "日常琐事耗时又容易出错": "small chores take time and go wrong easily",
+    "看不懂宠物的行为信号": "hard to read what a pet is signalling",
+    "长文太长，担心摘要漏掉关键信息": "worried that a summary drops the key detail",
+    "清单杂乱，容易漏带或重复购买": "messy lists lead to forgotten or duplicate items",
+    "分不清谁该做什么以及何时完成": "unclear who does what and by when",
+    "表格核对费时，容易漏行": "checking tables is slow and rows get skipped",
+}
+_EMOTION_EN = {"温暖观察": "warm observation", "避坑提醒": "a pitfall to avoid", "惊喜反差": "a surprising contrast",
+               "好奇求证": "curiosity to check for oneself"}
+_PACE = {"fast": ("前 3 秒给出具体结果", "show the concrete result within 3 seconds"),
+         "steady": ("按步骤讲清再收尾", "explain step by step, then close")}
+
+
+def _audience_note(rank, english):
+    """What same-niche samples suggest about the viewer, as fixed phrases the writer can use."""
+    pain, emotion, pace = rank["pain_point"], rank["emotion"], _PACE.get(rank["pacing"])
+    if pain not in _PAIN_EN or emotion not in _EMOTION_EN:
+        return ""
+    if english:
+        note = f"Viewer problem: {_PAIN_EN[pain]}. Mood: {_EMOTION_EN[emotion]}"
+        return note + (f". Pacing: {pace[1]}" if pace else "")
+    return f"观众困扰：{pain}。情绪：{emotion}" + (f"。节奏：{pace[0]}" if pace else "")
+
+
 def _guide(slot, rank):
     platform, lane = slot["platform"], slot["pillar"]
     focus, hook, cta = _ANGLES[platform]
@@ -486,7 +514,9 @@ def _guide(slot, rank):
     question = re.match(r"^.{2,28}?[?？]", slot["topic"])
     if not pattern and question and question[0].isascii() == (platform in ENGLISH):
         hook = question[0]
-    return {"hook": hook, "keywords": keywords, "tags": list(dict.fromkeys(tags)), "cta": cta}
+    note = _audience_note(rank, platform in ENGLISH)
+    return {"hook": hook, "keywords": keywords, "tags": list(dict.fromkeys(tags)), "cta": cta,
+            **({"audience_note": note} if note else {})}
 
 
 def apply(plan, radar, *, performance=None, preserve_topics=False, advisory=None):
@@ -521,6 +551,7 @@ def apply(plan, radar, *, performance=None, preserve_topics=False, advisory=None
             used.add(slot["topic"])
             rank = _rank(slot, slot, radar, plan["pillar_weights"])
             guide = _guide(slot, rank)
+            slot.pop("audience_note", None)
             slot.update(guide)
             source = rank["source"] or "暂无同赛道视频"
             heat = rank["heat"]

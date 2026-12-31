@@ -1,4 +1,8 @@
-"""Visual recipe planning and validation for generated videos."""
+"""Visual recipe planning and validation for the legacy pipeline and its command-line scripts.
+
+Studio films do not use these recipes. ``studio/recipes.py`` is the only source of a Studio film's
+look. Studio imports one function from here, ``platform_safe_zone``, for optional overlay blocks.
+"""
 
 from __future__ import annotations
 

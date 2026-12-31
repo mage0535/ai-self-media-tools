@@ -12,6 +12,8 @@ import random
 import re
 import sqlite3
 
+from .accounts import VIDEO, needs_interface
+
 
 ARCHETYPES = {
     "contrarian": "Start with a tempting assumption and expose its exception.",
@@ -137,30 +139,31 @@ def report(config):
 
 
 def _needs_diagram(platform, topic):
-    # An instruction that depends on an exact interface cannot be filmed as a
-    # generic reaction. Keep its illustrative route consistent from preview on.
-    return platform == "kuaishou" and bool(re.search(
-        r"软件|表格|屏幕|录屏|备忘录|备注|日历|设置提醒|[改设加写]提醒|手机.{0,8}(?:设置|清单|提醒|操作|应用)|"
-        r"操作界面|快捷键|小程序|截屏|截图|[Aa][Pp][Pp]|电子账单|生成清单|[Aa][Ii].{0,12}(?:整理|核对|清单|分类)", topic))
+    """Only for choices without a compute decision, where the archetype still selects the route."""
+    legacy = VIDEO[platform].legacy_story if platform in VIDEO else ()
+    return bool(legacy) and set(legacy) != set(ARCHETYPES) and needs_interface(topic)
 
 
-def choose(config, platform, topic):
+def choose(config, platform, topic, compute=None):
+    """Rotate the narrative. A confirmed compute decision is sealed with it, never derived from it."""
     stats = report(config)[platform]
     recent = stats["recent_archetypes"]
     counts = Counter(recent)
     eligible = [k for k in ARCHETYPES if not recent or k != recent[0]]
-    if _needs_diagram(platform, topic):
-        eligible = [k for k in eligible if k not in ("postmortem", "reversal")]
+    if compute is None and _needs_diagram(platform, topic):
+        eligible = [k for k in eligible if k not in VIDEO[platform].legacy_story]
     least = min(counts[k] for k in eligible)
     rng = random.Random(json.dumps([platform, topic, recent]))
     archetype = rng.choice([k for k in eligible if counts[k] == least])
     hook = rng.choices(list(HOOKS), weights=list(stats["hook_weights"].values()))[0]
-    return {"archetype": archetype, "hook": hook}
+    choice = {"archetype": archetype, "hook": hook}
+    return choice if compute is None else {**choice, "compute": compute}
 
 
 def validate_choice(config, platform, choice):
     """A metrics refresh must not silently reassign the spoken hook of an approved checkpoint."""
-    if (not isinstance(choice, dict) or set(choice) != {"archetype", "hook"}
+    if (not isinstance(choice, dict) or set(choice) - {"compute"} != {"archetype", "hook"}
+            or choice.get("compute", "cpu") not in ("cpu", "gpu")
             or choice["archetype"] not in ARCHETYPES or choice["hook"] not in HOOKS
             or choice["archetype"] in report(config)[platform]["recent_archetypes"][:1]):
         raise ValueError("invalid_creative_choice")

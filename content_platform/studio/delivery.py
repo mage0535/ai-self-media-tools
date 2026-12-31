@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from . import control, progress
+from .accounts import VIDEO
 from .config import PolicyViolationError, StudioConfig
 from .draft_media import MARKDOWN_IMAGE
 from .ledger import QR_CHECKS, StudioLedger
@@ -93,7 +94,7 @@ def _verify_video_copy(folder, platform, checks, receipt):
         if hashlib.sha256(raw).hexdigest() != checks["evidence_sha256"]:
             raise PolicyViolationError("video evidence changed")
         evidence = json.loads(raw)
-        movie = "feature_16x9.mp4" if platform == "bilibili" else "short_9x16.mp4"
+        movie = "feature_16x9.mp4" if VIDEO[platform].landscape else "short_9x16.mp4"
         required = {movie, "cover.png", "cover.review.json", "captions.srt", "script.md",
                     "发布粘贴卡.md", "jianying_draft/draft_content.json"}
         if "retention" in evidence or checks.get("retention"):
@@ -262,7 +263,8 @@ def archive(config: StudioConfig, ledger: StudioLedger, *, job_id: str, platform
         detail = {**receipt, "archive_status": "verified" if result.get("synced") else ("pending" if sync else "local"),
                   "archive_path": result.get("remote_path", "").partition(":")[2] or relative,
                   "cover_path": str(folder / cover) if cover else "",
-                  "paste_card": "\n\n".join([paste.get("title", ""), paste.get("body", ""), " ".join(paste.get("tags", []))]).strip(),
+                  "paste_card": "\n\n".join([paste.get("title", ""), paste.get("body", ""), " ".join(paste.get("tags", [])),
+                                               *([paste["comment"]] if paste.get("comment") else [])]).strip(),
                   "jianying_ready": (folder / "jianying_draft/draft_content.json").is_file()}
         remember(ledger, detail)
         return {"onedrive_sync": result, "archive_dir": str(folder), "draft_url": detail["draft_url"],

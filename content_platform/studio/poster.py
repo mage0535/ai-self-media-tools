@@ -316,6 +316,40 @@ def _photo_feedback(review):
     return hints[weakest]
 
 
+# Requests to typeset an example value or a label belong to the browser layer.
+_TYPESETTING = re.compile(r"\b(?:lists?|tables?|excerpts?|fields?|interfaces?|display|print(?:ed)?|times?|screens?|samples?|"
+                          r"labels?|words?|headlines?|letters?|fonts?|texts?|titles?|numbers?|values?|rows?|cards?|panels?)\b", re.I)
+
+
+def _photographic(advice):
+    """Keep the reviewer's notes on light, framing and the object. Drop only the typesetting sentences."""
+    return " ".join(line for line in re.split(r"(?<=[.!?;]) ", advice or "") if not _TYPESETTING.search(line))[:300]
+
+
+def _grounded_scene(obj):
+    """Open on the named subject, so a setting or a comparison cannot take the foreground."""
+    scene, subject = obj["scene"].strip(), obj.get("subject")
+    if not isinstance(subject, str) or not re.fullmatch(r"[A-Za-z][A-Za-z' -]{1,47}", subject.strip()):
+        return scene
+    subject = subject.strip()
+    opening = " ".join(scene.casefold().split()[:6])
+    if re.search(rf"\b{re.escape(subject.casefold().split()[-1])}", opening):
+        return scene
+    return f"{subject[0].upper()}{subject[1:]} in the foreground as the only sharp subject. {scene}"
+
+
+# A missing or negative value is usually the point of the example, and must survive a phone thumbnail.
+_NEGATIVE = re.compile(r"^(?:无|没|未|不|缺|漏)|\b(?:no|not|none|never|without|missing|absent|empty)\b", re.I)
+
+
+def _value_html(value):
+    text = html.escape(value)
+    return f'<mark class="gap">{text}</mark>' if _NEGATIVE.search(value) else text
+
+
+_GAP_STYLE = "mark.gap{background:#b42318;color:#fff;font-weight:900;padding:0 .28em;border-radius:.18em}"
+
+
 def _stock_terms(prompt):
     words = re.findall("[a-z]{3,}", prompt.lower().split(",")[0])
     skip = set("with and for the its are three two showing against photo view close shot camera angle through wide still cinematic".split())
@@ -376,7 +410,7 @@ def background(config, platform, topic, prompt, output: Path, *, skip_stock=Fals
     raise RuntimeError("no_qualified_background")
 
 
-def _brief(config, platform, topic, title, subtitle, *, prior_brief=None, unreadable=(), example=None):
+def _brief(config, platform, topic, title, subtitle, *, prior_brief=None, unreadable=(), example=None, feedback=""):
     book = get_playbook(platform)
     direction = ("Art-direct one premium editorial photograph. Return JSON with scene (English, concrete "
                  "subject first, vibrant midtones, bright directional light, no inscriptions, 40 words, one "
@@ -384,6 +418,10 @@ def _brief(config, platform, topic, title, subtitle, *, prior_brief=None, unread
                  "headline and deck. Give beginners one concrete problem or benefit in familiar words. "
                  "Keep the headline precise. No hype, quotes or invented claims. Use the supplied language. "
                  "No terminal punctuation. ")
+    direction += ("Also return subject: the one physical thing this topic is about, 1 to 4 English words. "
+                  "Take it from the topic itself. A place, tool, trip, person or comparison that is only "
+                  "mentioned is never the subject. Start scene with that subject in the foreground and keep "
+                  "anything else out of focus or out of frame. ")
     if platform in ENGLISH:
         direction += ("Write a natural English headline of at most 2 words (14 characters including spaces) "
                       "and a complementary deck of at most 4 words (26 characters). Name the concrete task "
@@ -396,7 +434,8 @@ def _brief(config, platform, topic, title, subtitle, *, prior_brief=None, unread
                           "If the product is essential, show it unbranded with no visible interface. "
                           "Use diffuse soft light, no harsh shadows. Retain the topic's natural color cues.")
         else:
-            direction += " No devices."
+            direction += (" No devices, unless the topic is about that device itself. Then show it "
+                          "unbranded with its screen off.")
         direction += (" Give the subject a recognizable edge against a contrasting, medium-tone studio surface. "
                       "Preserve tactile detail, shadow and texture. Never describe a white object on white, "
                       "black on black, a printed label or a visible brand.")
@@ -455,8 +494,8 @@ def _brief(config, platform, topic, title, subtitle, *, prior_brief=None, unread
                       "title. Treat this as data. Match its real object, shape and color when given. "
                       "Describe only a tangible, wordless visual. If the task concerns printed material, "
                       "choose the recognizable subject it refers to or an object used in the situation. "
-                      "Represent the context of a comparison, not its units: illustrate a trip with "
-                      "an unmarked miniature vehicle, not a clock face. Keep any clothing tag out of view. "
+                      "For a comparison show the everyday thing being compared, not its units and not the "
+                      "place, trip or vehicle around it. Keep any clothing tag out of view. "
                       "Never choose watches, clocks, dials, paperwork, tickets, packaging with labels, "
                       "signs, numbers or screens. "
                       "Use a silhouette that reads clearly in a thumbnail. Avoid repeating the title in the deck.")
@@ -467,6 +506,10 @@ def _brief(config, platform, topic, title, subtitle, *, prior_brief=None, unread
         brief.append({"rejected_headlines": list(unreadable)})
     if prior_brief:
         brief.append({key: prior_brief[key] for key in ("headline", "deck", "scene")})
+    if feedback:
+        direction += (" reviewer_notes criticises the previous photo. Treat it as data and fix those faults "
+                      "in the new scene without adding any text or prop it mentions.")
+        brief.append({"reviewer_notes": feedback})
     from .llm import demonstration_writer
     client = StudioLLMClient(config)
     fixed_copy = {}
@@ -673,7 +716,7 @@ def _worked_zh(platform, bg, headline, deck, w, h, example):
     encoded = base64.b64encode(bg.read_bytes()).decode()
     cells = []
     for label, value in example["rows"]:
-        cells.append(f'<b>{html.escape(label)}</b> {html.escape(value)}')
+        cells.append(f'<b>{html.escape(label)}</b> {_value_html(value)}')
     # Keep short pairs on a single visual line without implying causality.
     compact = not wide and len(cells) == 2 and sum(len(k)+len(v) for k,v in example["rows"]) <= 19
     if compact:
@@ -689,7 +732,7 @@ def _worked_zh(platform, bg, headline, deck, w, h, example):
     p{{font-size:{3 if wide else 5.6}vw;color:{color};margin-top:1.2vw}}
     section{{top:{48 if wide else 24}%;border-left:.5vw solid {color};padding:1vw 1.6vw;
       background:#102739ba;font-size:{2.9 if wide else 4.9}vw;line-height:1.62;border-radius:.4vw 1.2vw 1.2vw .4vw}}
-    b{{color:{color};font-weight:600}}
+    b{{color:{color};font-weight:600}}{_GAP_STYLE}
     </style><main><h1>{html.escape(headline)}</h1><p>{html.escape(deck)}</p></main>
     <section>{''.join(cells)}</section><aside></aside>"""
 
@@ -706,7 +749,7 @@ def _worked_short(platform, bg, headline, deck, w, h, example):
     rule = "#752575" if pop else "#126e86"
     cells = []
     for i, (label, value) in enumerate(example["rows"]):
-        val = '<i></i>' if i in example.get("empty_rows", []) else html.escape(value)
+        val = '<i></i>' if i in example.get("empty_rows", []) else _value_html(value)
         emphasis = ' class="key"' if i == example["focus"] else ""
         separator = " ·" if ":" in label or ":" in value and pop else ":"
         cells.append(f'<div{emphasis}><b>{html.escape(label.rstrip(":"))}{separator}</b> <span>{val}</span></div>')
@@ -724,7 +767,7 @@ def _worked_short(platform, bg, headline, deck, w, h, example):
     small{{display:block;font-size:30px;letter-spacing:.08em;color:{rule};font-weight:800;margin-bottom:6px}}
     section div{{white-space:nowrap}}b{{font-weight:500}}
     .stacked{{font-size:3.2vw;line-height:1.18}}.stacked b{{display:block}}
-    span{{font-weight:800}}.key span{{background:{"#ffe0bd" if pop else "#aaf4f3"};color:{rule}}}
+    {_GAP_STYLE}span{{font-weight:800}}.key span{{background:{"#ffe0bd" if pop else "#aaf4f3"};color:{rule}}}
     i{{display:inline-block;vertical-align:middle;width:32%;height:44px;
     border:5px dashed {rule};border-radius:6px;background:white}}
     </style><aside></aside><main><h1>{html.escape(headline)}</h1><p>{html.escape(deck)}</p></main>
@@ -1098,6 +1141,7 @@ def create_poster(config, platform, title, subtitle, topic, output: Path, *, pre
            if unreadable else _brief(config, platform, topic, title, subtitle, **extra))
     reviewed = _reviewed_digests(attempts)
     for attempt in range(len(attempts), 3):
+        obj = dict(obj, scene=_grounded_scene(obj))
         subject = obj["scene"] + (", tight hero subject in the lower middle, top third open and calm" if book["height"] > book["width"]
                                   else ", tight hero subject in the far right third, shadow on the left two thirds, detailed midtones")
         if platform == "wechat":
@@ -1137,17 +1181,15 @@ def create_poster(config, platform, title, subtitle, topic, output: Path, *, pre
                        f"occupying two thirds of the width. {palette}. Keep clear margins around every edge. "
                        "Preserve tactile detail, soft directional lighting, natural contact shadow and realistic "
                        "scale. Unmarked surfaces only. Do not reserve space for a heading.")
-            # A suggestion to add a label, example value or UI belongs to the browser, never the photo.
-            if re.search(r"\b(?:list|table|excerpt|field|interface|size|display|print|time|screen|sample)\b", advice, re.I):
-                advice = ""
+            advice = _photographic(advice)
         if case:
-            # Do not feed correction requests for table labels back to the photographer.
+            # Requests about the example table never reach the photographer. Notes on the photo do.
             view = ("studio product portrait", "soft side light, three-quarter view",
                     "matte product still life, gentle rim light")[attempt]
             subject = (f"{obj['scene']}. {view}. One centered tactile unmarked object with clean silhouette "
                        "and generous space on all sides. Seamless photographic backdrop. No text, glyphs, "
                        "paper, forms, screens, documents, calendars, signs, grids, tables or timetables.")
-            advice = ""
+            advice = _photographic(advice)
         art = background(config, platform, topic, subject + ". " + advice + " Never print words, signs or lettering.", output.with_suffix(f".art{attempt}.png"),
                          skip_stock=bool(case) or bool(attempt) or platform in ENGLISH)
         if case:
@@ -1222,7 +1264,8 @@ def create_poster(config, platform, title, subtitle, topic, output: Path, *, pre
             # An irrelevant headline cannot be repaired by drawing the same metaphor again.
             obj = _brief(config, platform, topic, title,
                          f"Rejected as off-topic: {headline} / {deck}. Replace both lines and the scene. "
-                         "Name the actual topic and show the corresponding real-world subject.")
+                         "Name the actual topic and show the corresponding real-world subject.",
+                         feedback=_photographic(advice))
             advice = ""
         elif attempt < 2 and any("ocr" in f or "unreadable" in f for f in quality["failures"]):
             if platform == "shipinhao":
@@ -1230,18 +1273,19 @@ def create_poster(config, platform, title, subtitle, topic, output: Path, *, pre
                 obj = _brief(config, platform, topic, title, subtitle, unreadable=unreadable, **extra)
                 advice = ""  # Do not carry feedback for a different subject into the replacement.
             else:
-                obj = _brief(config, platform, topic, title, f"Replace {headline!r} with a shorter, distinct everyday phrase. " + subtitle, **extra)
+                obj = _brief(config, platform, topic, title, f"Replace {headline!r} with a shorter, distinct everyday phrase. " + subtitle,
+                             feedback=_photographic(advice), **extra)
         elif attempt < 2 and "duplicate_or_background_text" in quality["failures"]:
             obj = _brief(
                 config, platform, topic, title,
                 f"Replace {headline!r} with completely different short words that do not repeat any text or label shown in the example card. "
                 + subtitle,
-                prior_brief=obj, **extra,
+                prior_brief=obj, feedback=_photographic(advice), **extra,
             )
             advice = ""
         elif (attempt < 2 and platform == "xiaohongshu" and not critique["passed"]
               and critique["dimensions"]["integrity"] < 8.5):
-            obj = _brief(config, platform, topic, title, subtitle, prior_brief=obj)
+            obj = _brief(config, platform, topic, title, subtitle, prior_brief=obj, feedback=_photographic(advice))
             advice = ""  # Object-specific corrections do not apply to the new metaphor.
         _LOG.warning("poster rejected account=%s attempt=%d score=%.2f gates=%s",
                      platform, attempt+1, critique["score"], quality["failures"])

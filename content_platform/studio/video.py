@@ -8,14 +8,16 @@ import os
 import re
 import shutil
 import tempfile
-from . import checkpoints, control, director, gpu_worker, production, progress
+from . import checkpoints, control, director, gpu_worker, production, progress, retention
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from .cinema_render import remotion_complete, render, timeline
-from .cinema_review import capture_outro, digest, disclosure_text, inventory, review
+from .accounts import VIDEO, decide, is_pet, pillar
+from .cinema_render import remotion_complete, render, timeline, validate_recipe
+from .cinema_review import (capture_outro, comment_starter, digest, disclosure_text, inventory,
+                            paste_card, review)
 from .cinema_script import ACCOUNTS, plan
 from .config import StudioConfig
 from .gates import EnterprisePIIGate, PlatformComplianceGate, run_all_gates
@@ -183,7 +185,7 @@ def _action_frame(config, root, platform, topic, scenes, gpu, index, attempt, fr
             hints.append("Show the " + motion["prop_id"].replace("_", " ") + " at " + motion["start_state"]
                          + ", still before the action with room to move.")
         prompt = " ".join([*hints, prompt])
-    gpu.keyframe(prompt, dst, wide=platform == "bilibili", reference=reference, seed=seed + attempt)
+    gpu.keyframe(prompt, dst, wide=VIDEO[platform].landscape, reference=reference, seed=seed + attempt)
     def review():
         if dst.resolve() != dst or dst.is_symlink():
             raise ValueError("keyframe_location")
@@ -343,7 +345,7 @@ def _gate(config, account, story):
             lines.extend([s["mistake"], s["correction"]])
     report = run_all_gates(
         "\n".join([*lines, disclosure]), platform=account,
-        pillar="douyin_pet" if account == "douyin_pet" else "opensource_automation",
+        pillar=pillar(account),
         blocklist_file=config.pii_blocklist_file, auto_redact_pii=False, auto_fix_disclosures=False, titles=[headline],
         opening=script,
     ).to_dict()
@@ -351,6 +353,18 @@ def _gate(config, account, story):
     for g in report["gates"].values():
         g["findings"] = [{"kind": item["kind"]} for item in g["findings"]]
     return script, disclosure, report
+
+
+def _recipe(config, platform, topic, spec, saved, **signals):
+    """A repair keeps its approved look, so its approved cover is still the matching one."""
+    stored = (saved or {}).get("recipe")
+    if stored:
+        try:
+            validate_recipe(stored, spec)
+            return stored
+        except (ValueError, TypeError, KeyError):
+            pass  # Written by an older release. Resolve a current recipe and draw a new cover.
+    return resolve_recipe(config, platform, topic, **signals)
 
 
 def _root(config, platform, day, topic):
@@ -395,6 +409,7 @@ def _video_stages(
     export_jianying: bool = True, run_qc: bool = True, platform: str = "douyin_pet",
     use_llm: bool | None = None, offline_only: bool = False, guidance: str = "", previous_cover: Path | None = None,
     _strategy_snapshot: dict | None = None, _motion_mode="acceptance", evidence_sources=(), topic_version="",
+    compute: str | None = None,
 ) -> dict:
     """Build manual assets only. No network publishers. A preview cannot cross the delivery gate."""
     if platform not in VIDEO_PLATFORMS:
@@ -420,8 +435,15 @@ def _video_stages(
     stage = "account_lane"
     try:
         check_lane(platform, topic)
+        saved = checkpoints.restore()
         stage = "visual_recipe"
-        recipe = resolve_recipe(config, platform, topic, _strategy_snapshot=_strategy_snapshot, script_copy=guidance)
+        # Choose the narrative once, before the look. The director preset then supports it instead of
+        # adding a second, contradictory structure to the same brief.
+        choice = ((saved or {}).get("story") or {}).get("retention") or retention.choose(
+            config, platform, topic,
+            compute or decide(platform, topic, guidance, gpu_available=config.gpu_mode == "auto").compute)
+        recipe = _recipe(config, platform, topic, spec, saved, _strategy_snapshot=_strategy_snapshot,
+                         script_copy=guidance, archetype=choice["archetype"])
         if _strategy_snapshot is not None:
             pack["strategy_version"] = _strategy_snapshot["version"]
         pack["visual_recipe"] = recipe
@@ -431,12 +453,12 @@ def _video_stages(
             return _stop(pack, "input_rejected")
         stage = "storyboard"
         control.check()
-        saved = checkpoints.restore()
         refs = dict(evidence_sources=evidence_sources, topic_version=topic_version) if evidence_sources else {}
         if saved is None:
             story = plan(
                 config, platform, topic, spec, False if offline_only else use_llm, pack["finops"], merged_guidance,
-                lighting_mood=recipe.get("lighting_mood", ""), camera_style=recipe.get("camera_style", ""), **refs,
+                lighting_mood=recipe.get("lighting_mood", ""), camera_style=recipe.get("camera_style", ""),
+                choice=choice, **refs,
             )
         else:
             from .cinema_script import revalidate
@@ -446,7 +468,7 @@ def _video_stages(
             return _stop(pack, "reviewed_storyboard_required")
         approved_story = story
         if not preview and saved is None:
-            checkpoints.partial("story", approved_story)
+            checkpoints.partial("story", approved_story, recipe=recipe)
         story = director.for_render(story, platform, _motion_mode)
         from . import visual_sync
         demo = False
@@ -466,7 +488,7 @@ def _video_stages(
         scenes = story["scenes"]
         if not private.audit("\n".join(s[k] for s in scenes for k in ("prompt", "keyframe_prompt", "motion_prompt"))).passed:
             return _stop(pack, "visual_prompt_rejected")
-        if platform == "douyin_pet" and pet_profile_id == "doubao_corgi" and "猫" in topic:
+        if is_pet(platform) and pet_profile_id == "doubao_corgi" and "猫" in topic:
             return _stop(pack, "pet_profile_mismatch")
         stage = "script"
         script, disclosure, report = _gate(config, platform, story)
@@ -483,12 +505,13 @@ def _video_stages(
         title = story["title"]
         script_path = atomic_write_text(root / "script.md", f"# {title}\n\n{script}\n\n{disclosure}\n")
         body = story["subtitle"] + "\n" + disclosure
-        if platform == "douyin_pet":
+        if is_pet(platform):
             body += "\n仅供日常观察参考，持续异常请咨询执业兽医。"
-        card = atomic_write_text(root / "发布粘贴卡.md", f"# {title}\n\n{body}\n\n{' '.join(story['tags'])}\n")
+        paste = dict(title=title, body=body, tags=story["tags"], comment=comment_starter(platform, title))
+        card = atomic_write_text(root / "发布粘贴卡.md", paste_card(platform, paste))
         pack.update(topic=topic, date=day, pack_dir=str(root), voice=spec["voice"], script=script,
                     generation_mode=story["mode"], script_path=str(script_path), paste_card_path=str(card),
-                    paste_summary=dict(title=title, body=body, tags=story["tags"]), scenes=scenes,
+                    paste_summary=paste, scenes=scenes,
                     disclosure=disclosure, aspect="16:9" if spec["width"] > spec["height"] else "9:16")
         if preview:
             return _stop(pack, "preview_only")
@@ -511,14 +534,15 @@ def _video_stages(
             except Exception:
                 return _stop(pack, "official_code_unreadable")
         if grounding is not None:
-            checkpoints.save(dict(stage="demonstrations", passed=False, story=approved_story, grounding=grounding),
+            checkpoints.save(dict(stage="demonstrations", passed=False, story=approved_story, grounding=grounding,
+                                  recipe=recipe),
                              assets=(script_path, card))
         elif not saved or not saved.get("demonstrations"):
             checkpoints.partial("demonstrations", approved_story, demonstrations=demonstrations,
-                                assets=(script_path, card))
+                                recipe=recipe, assets=(script_path, card))
         stage = "narration"
         from . import voice
-        pace = {"tiktok": "+9%", "douyin_ai": "+4%", "shipinhao": "-3%", "douyin_pet": "-2%"}.get(platform, "+0%")
+        pace = VIDEO[platform].pace
         with tempfile.TemporaryDirectory(dir=root) as temp:
             for take in range(2):
                 control.check()
@@ -578,7 +602,7 @@ def _video_stages(
                                      feedback=feedback, defer_review=True)
 
             control.check()
-            checkpoints.save(dict(story=approved_story, gate_score=report["overall_score"], passed=True,
+            checkpoints.save(dict(story=approved_story, recipe=recipe, gate_score=report["overall_score"], passed=True,
                                   demonstrations=demonstrations, grounding=grounding,
                                   speech_signature=voice.cache_signature(config)),
                              assets=(script_path, card))
@@ -688,7 +712,9 @@ def _video_stages(
                       platform=platform)
         return result
     except Exception as exc:
-        code = str(exc) if isinstance(exc, ValueError) and re.fullmatch("[a-z_]{4,48}", str(exc)) else type(exc).__name__
+        # Fixed codes only. Per-scene example codes carry an index and a reason, never model text.
+        code = str(exc) if isinstance(exc, ValueError) and re.fullmatch(
+            r"[a-z_]{4,48}|example_(?:rejected|count):[a-z0-9_:,;=+]{1,240}", str(exc)) else type(exc).__name__
         if isinstance(exc, director.StoryboardError):
             code = str(exc)
             pack["storyboard_issues"] = exc.storyboard_issues

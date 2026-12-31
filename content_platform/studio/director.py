@@ -8,27 +8,13 @@ import re
 from copy import deepcopy
 from pathlib import Path
 
+from .accounts import VIDEO, is_pet
 from .gates import PlainLanguageGate, PlatformComplianceGate
 from .playbooks import ENGLISH, check_invitation
 
 # Every camera setup shares the same performer, light and palette. Do not let
 # free-form scene text replace the character between the reference and a cut.
-_PROFILES = {
-    "bilibili": ("man", "short black curls", "indigo overshirt", "blue workshop table",
-                 "soft side light", "slate blue and ice", "documentary realism"),
-    "douyin_ai": ("woman", "black bob", "charcoal jacket", "graphite desk",
-                  "moody cyan rim light", "teal and charcoal", "high contrast photography"),
-    "shipinhao": ("man", "neat chestnut crop", "sage cotton shirt", "bright shared office",
-                  "natural window backlight", "ivory and sage", "editorial photography"),
-    "kuaishou": ("woman", "dark hair in a bun", "red linen blouse", "sunny apartment",
-                 "warm window light", "red and amber", "candid saturated photography"),
-    "douyin_pet": ("woman", "black ponytail", "cream sweater", "tidy living room",
-                   "soft window light", "apricot and honey", "hand-painted watercolor storybook"),
-    "youtube_shorts": ("woman", "brown curls", "mint pullover", "airy home studio",
-                       "natural window backlight", "white and cool mint", "clean product photography"),
-    "tiktok": ("woman", "brown high ponytail", "magenta jacket", "daylight loft",
-               "bright directional light", "magenta and cobalt", "punchy street photography"),
-}
+_PROFILES = {name: account.persona for name, account in VIDEO.items()}
 _CAMERA = {"hook": "Close-up", "pain": "Medium shot", "solution": "Over-the-shoulder",
            "payoff": "Close-up", "cta": "Medium shot"}
 _EXTREME_VIEW = re.compile(
@@ -96,13 +82,13 @@ def bible_for(platform: str, topic: str, *, lighting_mood: str = "", camera_styl
     if lighting_mood and lighting_mood in _DIRECTOR_LIGHTING_EN:
         light = _DIRECTOR_LIGHTING_EN[lighting_mood]
     cam_desc = _DIRECTOR_CAMERA_EN.get(camera_style, "35mm lens with shallow depth of field")
-    if platform != "douyin_pet":
+    if not is_pet(platform):
         if re.search(r"购物|超市|grocery|groceries|supermarket", topic, re.I):
             room = "a single supermarket aisle"
         elif re.search(r"美食|菜|冰箱|晚饭|cook|recipe|kitchen", topic, re.I):
             room = "one sunlit kitchen"
     actor = dict(gender=gender, age=32, hair=hair, outfit=outfit)
-    if platform == "douyin_pet":
+    if is_pet(platform):
         actor = dict(species="orange tabby cat", coat="ginger stripes", eyes="amber eyes",
                      features="white left front paw and white chin")
         for pattern, animal, coat, feature in (
@@ -122,11 +108,11 @@ def bible_for(platform: str, topic: str, *, lighting_mood: str = "", camera_styl
 def instructions(platform: str, *, embedded_anchor: bool = False) -> str:
     anchor = "For each scene add anchor (a short exact phrase from that narration identifying the physical cue). "
     solution = ("a safe, repeatable pet care demonstration without mentioning AI"
-                if platform == "douyin_pet" else "a reproducible demonstration of a specific problem")
-    example = ("A calm animal in soft daylight" if platform == "douyin_pet" else
+                if is_pet(platform) else "a reproducible demonstration of a specific problem")
+    example = ("A calm animal in soft daylight" if is_pet(platform) else
                "Seated presenter, relaxed shoulders in soft daylight")
     if embedded_anchor:
-        subject = "pet" if platform == "douyin_pet" else "person"
+        subject = "pet" if is_pet(platform) else "person"
         actions = subject_actions(platform)
         anchor = (
             f"Give each scene a motion object with only prop_id='{subject}' and action. "
@@ -274,7 +260,7 @@ _SUBJECT_ACTIONS = {
 
 
 def subject_actions(platform):
-    if platform == "douyin_pet":
+    if is_pet(platform):
         return ("turn_head", "look_down", "turn_away", "raise_head", "tilt_head")
     return ("turn_head", "look_down", "open_palm", "lean_forward", "tilt_head", "raise_head")
 
@@ -292,7 +278,7 @@ _CONTACT = re.compile(
 
 def _compile_subject(motion, pose, platform, index, errors):
     prefix = f"scenes[{index}]"
-    pet = platform == "douyin_pet"
+    pet = is_pet(platform)
     subject = "pet" if pet else "person"
     verb = motion["action"]
     actions = subject_actions(platform)
@@ -514,7 +500,7 @@ def compile_motion(raw, pose, platform, index):
         errors.append(StoryboardError("invalid_motion", f"scenes[{index}].prompt", "position_conflicts_with_pose"))
     if errors:
         return None, None, errors
-    actor = "The owner" if platform == "douyin_pet" else "The presenter"
+    actor = "The owner" if is_pet(platform) else "The presenter"
     return motion, f"{actor} {_VERBS[verb]} the {noun} from {start} to {end}", []
 
 
@@ -796,7 +782,7 @@ def for_render(story, platform, mode):
                 if (scene.get("motion") or index >= len(house)
                         or (scene["prompt"], scene["action"]) != (house[index][2], house[index][4])):
                     raise StoryboardError("invalid_motion", f"scenes[{index}].motion", "use_subject_action")
-                pet = platform == "douyin_pet"
+                pet = is_pet(platform)
                 pose = "Calm animal" if pet else "Relaxed presenter"
                 pose += " in natural light" if index == 0 else " in soft side light"
                 raw = dict(prop_id="pet" if pet else "person", action=subject_actions(platform)[0 if index == 0 else 3])

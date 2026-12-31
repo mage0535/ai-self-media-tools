@@ -13,6 +13,7 @@ from .gates import EnterprisePIIGate
 from .ledger import _CST, StudioLedger, _now_iso
 from .llm import StudioLLMClient
 from .metrics import metrics_dashboard, sync_metrics
+from .accounts import LANES
 from .playbooks import ACCOUNT_SEEDS, ENGLISH, check_lane
 from .runtime import assert_in_workspace, atomic_write_text, extract_json_object
 
@@ -26,12 +27,7 @@ _SLOTS = (
     (6, "16:20", "tiktok"),
 )
 PLATFORMS = tuple(platform for _, _, platform in _SLOTS)
-_ACCOUNT_LANE = {
-    "wechat": "enterprise_admin_ai", "zhihu": "enterprise_admin_ai", "shipinhao": "enterprise_admin_ai",
-    "douyin_ai": "enterprise_admin_ai", "douyin_pet": "douyin_pet",
-    "juejin": "opensource_automation", "bilibili": "opensource_automation", "xiaohongshu": "opensource_automation",
-    "kuaishou": "manufacturing_ai", "youtube_shorts": "manufacturing_ai", "tiktok": "manufacturing_ai",
-}
+_ACCOUNT_LANE = LANES
 _SEEDS = {
     "enterprise_admin_ai": [
         ("报销总漏发票？请 AI 先帮你核对这张清单", "把三笔虚构花费和两张发票对上号"),
@@ -177,9 +173,9 @@ def _validate_editorial(plan: dict, gate: EnterprisePIIGate) -> None:
         for s in slots:
             if not isinstance(s, dict):
                 raise TypeError("invalid_slot")
-            base = {k: v for k, v in s.items() if k not in {"hook", "keywords", "tags", "cta"}}
+            base = {k: v for k, v in s.items() if k not in {"hook", "keywords", "tags", "cta", "audience_note"}}
             validate(base, ("platform", "time", "topic", "pillar", "angle", "content_style", "title_pattern"))
-            for field in ("hook", "cta"):
+            for field in ("hook", "cta", "audience_note"):
                 if field in s and not _safe_text(s[field], gate):
                     raise ValueError("invalid_editorial_hook")
             for field in ("keywords", "tags"):

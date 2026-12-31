@@ -8,10 +8,12 @@ import math
 import re
 
 from . import control, progress, exposition
+from .accounts import VIDEO, is_pet, legacy_compute
 from .retention import ARCHETYPES, HOOKS
 
 DEMO = "remotion_demo"
-KNOWLEDGE = {"douyin_ai", "shipinhao", "bilibili", "youtube_shorts", "tiktok"}
+# Accounts whose plans always were diagrams before compute became a per-topic decision.
+KNOWLEDGE = {name for name, account in VIDEO.items() if not account.legacy_story}
 KINDS = exposition.KINDS
 REQUIRED = ("image_observed", "meaning_matches", "specific_visual", "readable", "new_information")
 _SUBJECTIVE = frozenset(("meaning_matches", "specific_visual", "new_information"))
@@ -20,11 +22,13 @@ _SUBJECTIVE = frozenset(("meaning_matches", "specific_visual", "new_information"
 def route(platform, choice):
     if choice["archetype"] not in ARCHETYPES or choice["hook"] not in HOOKS:
         raise ValueError("unknown_creative_brief")
-    if platform == "douyin_pet" or (platform == "kuaishou" and choice["archetype"] in {"postmortem", "reversal"}):
-        return "story"
-    if platform not in KNOWLEDGE | {"kuaishou"}:
+    if platform not in VIDEO:
         raise ValueError("unknown_account")
-    return DEMO
+    # The confirmed plan seals its compute decision. Older seals replay their original rule.
+    compute = choice.get("compute") or legacy_compute(platform, choice["archetype"])
+    if compute not in ("cpu", "gpu"):
+        raise ValueError("unknown_creative_brief")
+    return DEMO if compute == "cpu" else "story"
 
 
 def binding(scene, platform, choice):
@@ -47,7 +51,7 @@ _EXPOSURE = re.compile(
 
 
 def _safe_setting(platform, *parts):
-    if platform == "douyin_pet" and any(_EXPOSURE.search(str(value)) for value in parts):
+    if is_pet(platform) and any(_EXPOSURE.search(str(value)) for value in parts):
         raise ValueError("ungrounded_action:unsafe_exposure")
 
 
@@ -492,7 +496,7 @@ def audit(config, pack):
 
 
 def demo_metrics(platform, item):
-    return (item.get("render_backend") == DEMO and platform in KNOWLEDGE | {"kuaishou"}
+    return (item.get("render_backend") == DEMO and platform in VIDEO
             and item.get("motion_mode") in ("daily", "acceptance")
             and type(item.get("i2v_shots_count")) is int and item["i2v_shots_count"] == 0
             and item.get("vlm_motion_score") is None and not item.get("gpu_fallback_reason")
@@ -528,7 +532,7 @@ def verified(platform, evidence, *, initial=False):
         files = evidence["files"]
         if isinstance(files, list) and "scenes" in evidence:
             files = evidence["visual_inventory"]
-        name = "feature_16x9.mp4" if platform == "bilibili" else "short_9x16.mp4"
+        name = "feature_16x9.mp4" if VIDEO[platform].landscape else "short_9x16.mp4"
         if not isinstance(files, dict) or proof["master"] != files[name]:
             return False
         for i, (row, shot) in enumerate(zip(rows, shots)):

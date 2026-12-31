@@ -599,7 +599,9 @@ class SelectionTests(TestCase):
         self.stages()
         with patch.object(jobs._POOL, "submit") as submit:
             self.assertEqual(self.submit(dict(args, schedule_gpu=[]))["error"], "plan_changed")
-            self.assertEqual(self.submit(dict(args, schedule_gpu=["tiktok"]))["error"], "invalid_schedule")
+            # Any video account may need the GPU, but only the accounts the plan chose.
+            self.assertEqual(self.submit(dict(args, schedule_gpu=["tiktok"]))["error"], "plan_changed")
+            self.assertEqual(self.submit(dict(args, schedule_gpu=["wechat"]))["error"], "invalid_schedule")
             submit.assert_not_called()
         day = self.run_job(args)
         self.assertEqual(set(self.seen), set(routes) - set(needed))

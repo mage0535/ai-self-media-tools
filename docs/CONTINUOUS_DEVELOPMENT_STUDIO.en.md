@@ -4,6 +4,50 @@
 
 Each workspace reserves the final cover SHA-256 before review. A timeout cannot resubmit the same image. Redraws require a new digest and repeated scores invalidate cached evidence. Input/output checks compare the subject, both values and their order. Correction highlights follow the spoken replacement value.
 
+## Unreleased: Studio architecture handover (2026-12-31, branch `feat/studio-architecture-overhaul`)
+
+**Accounts and compute**
+- `studio/accounts.py` is the only source of account attributes: niche, language, frame, skins, layouts,
+  music, persona, speaking rate and compute lean. Add or change an account there first.
+- `accounts.decide(platform, topic, angle and hook)` picks zero-GPU or GPU. Lists, tables, software and
+  comparisons become diagrams. Physical action, outdoor settings and emotion can earn a GPU.
+- A batch films at most 2 accounts on the GPU, pets first. A topic a person approved for one account is
+  exempt and limited only by the lease. When `gpu_mode` is not `auto`, every account except pets falls
+  back to zero-GPU. A pet story stays blocked.
+- The decision is sealed as `retention.compute`. Older checkpoints without it replay the old rule.
+- The full narration does not exist when a plan is confirmed, so "copy" means the angle and hook.
+
+**Layouts**
+- `<Panel>` has five compositions: `editorial_sheet`, `chat_thread`, `evidence_hero`, `split_compare` and
+  `vertical_timeline`. A skin sets colour and a layout sets position. Each rotates separately over 7 days.
+- Films with a digital host always use `editorial_sheet`. Wan films do not count towards layout history.
+- `narrative_arc` rotates only within the arcs its `archetype` allows, so the storyboard brief no longer
+  receives two conflicting structures.
+- The recipe is stored in the checkpoint and reused on resume, so an approved cover can be reused.
+
+**Covers, recovery and handoff**
+- The cover subject must come from the topic, and code checks that the scene opens on it. Reviewer notes
+  reach the redraw, except sentences about typesetting. Values such as "Missing" get a high-contrast block.
+- A malformed example review is asked once more. When only one or two of five panels still fail, and not
+  for safety or facts, they get one extra targeted pass. The gates are unchanged.
+- Batch results include `failures`, one card per failed account: code, scenes, cause, next step and whether
+  a retry of that account alone can help. The dashboard shows them.
+- The paste card has a first comment. Existing works keep their old card format.
+
+**Same-niche signals**
+- The viewer problem, mood and pacing from trend analysis reach the writer as fixed phrases in
+  `audience_note`. Scraped titles and free text still never do.
+
+**Still open**
+- For non-pet accounts the GPU route can only animate one of six presenter gestures, not the action in the topic.
+- `viral_breakdown.py`, `performance_aggregate.py`, `prompt_compiler.py`, `compliance.py`, `claim_ledger.py`
+  and `adaptive_packaging.py` are not connected to Studio.
+- Video platforms have no automatic metrics collector. They rely on manual import or a workspace snapshot.
+- A host that only reads `kuaishou_compute` gets `plan_changed` when another account needs the GPU. Update
+  it to read `compute`.
+- Verify with real models, a real GPU and complete films before release. This branch has only had offline
+  tests and local Chromium frame checks.
+
 ## Unreleased: v1.2.0 audit handover (2026-12-30, branch `fix/v1.2.0-audit`)
 
 - The adaptive template layer is **experimental, opt-in and not enabled in production**. Default
