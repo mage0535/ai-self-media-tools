@@ -30,6 +30,12 @@ CARD_THEMES: dict[str, dict[str, str]] = {
     "forest_journal": {"cover_bg": "#14532D", "cover_fg": "#F0FDF4", "cover_card": "#166534", "body_bg": "#F0FDF4", "body_fg": "#14532D", "body_card": "#FFFFFF", "accent": "#15803D", "secondary": "#0F766E", "muted": "#3F6212", "border": "rgba(21,128,61,0.22)"},
     "violet_studio": {"cover_bg": "#2E1065", "cover_fg": "#F5F3FF", "cover_card": "#4C1D95", "body_bg": "#FAF5FF", "body_fg": "#1E1B4B", "body_card": "#FFFFFF", "accent": "#6D28D9", "secondary": "#4338CA", "muted": "#5B21B6", "border": "rgba(109,40,217,0.20)"},
     "amber_receipt": {"cover_bg": "#451A03", "cover_fg": "#FFFBEB", "cover_card": "#78350F", "body_bg": "#FEFCE8", "body_fg": "#1C1917", "body_card": "#FFFFFF", "accent": "#D97706", "secondary": "#0F766E", "muted": "#78350F", "border": "rgba(217,119,6,0.24)"},
+    "vintage_newspaper": {"cover_bg": "#292524", "cover_fg": "#FAF8F5", "cover_card": "#44403C", "body_bg": "#FAF8F5", "body_fg": "#1C1917", "body_card": "#FFFFFF", "accent": "#78350F", "secondary": "#57534E", "muted": "#78716C", "border": "rgba(41,37,36,0.20)"},
+    "butter_notebook": {"cover_bg": "#431407", "cover_fg": "#FFF7ED", "cover_card": "#7C2D12", "body_bg": "#FFFBF5", "body_fg": "#292524", "body_card": "#FFFFFF", "accent": "#EA580C", "secondary": "#D97706", "muted": "#78716C", "border": "rgba(234,88,12,0.20)"},
+    "mint_checklist": {"cover_bg": "#064E3B", "cover_fg": "#ECFDF5", "cover_card": "#065F46", "body_bg": "#F0FDF9", "body_fg": "#0F172A", "body_card": "#FFFFFF", "accent": "#059669", "secondary": "#0D9488", "muted": "#475569", "border": "rgba(5,150,105,0.22)"},
+    "slate_terminal": {"cover_bg": "#020617", "cover_fg": "#F8FAFC", "cover_card": "#0F172A", "body_bg": "#F8FAFC", "body_fg": "#0F172A", "body_card": "#FFFFFF", "accent": "#0284C7", "secondary": "#334155", "muted": "#475569", "border": "rgba(15,23,42,0.18)"},
+    "rose_editorial": {"cover_bg": "#4C0519", "cover_fg": "#FFF1F2", "cover_card": "#881337", "body_bg": "#FFF9FA", "body_fg": "#1F2937", "body_card": "#FFFFFF", "accent": "#E11D48", "secondary": "#BE123C", "muted": "#6B7280", "border": "rgba(225,29,72,0.20)"},
+    "indigo_roadmap": {"cover_bg": "#1E1B4B", "cover_fg": "#EEF2FF", "cover_card": "#312E81", "body_bg": "#F8FAFF", "body_fg": "#1E1B4B", "body_card": "#FFFFFF", "accent": "#4338CA", "secondary": "#0284C7", "muted": "#4F46E5", "border": "rgba(67,56,202,0.20)"},
 }
 
 _CARD_THEME_SIGNALS: dict[str, re.Pattern[str]] = {
@@ -43,6 +49,12 @@ _CARD_THEME_SIGNALS: dict[str, re.Pattern[str]] = {
     "forest_journal": re.compile(r"手账|生活|技巧|收纳|养宠|放松|健康|清爽", re.I),
     "violet_studio": re.compile(r"趋势|创意|设计|提示词|灵感|工具箱|前沿|升级", re.I),
     "amber_receipt": re.compile(r"清单|表格|报销|账单|核对|明细|预算|公式", re.I),
+    "vintage_newspaper": re.compile(r"新闻|盘点|周报|时间线|纪实|事件|回顾|热点", re.I),
+    "butter_notebook": re.compile(r"便签|贴士|温柔|好物|分享|合集|笔记体|随记", re.I),
+    "mint_checklist": re.compile(r"打卡|清单|必看|自查|清单体|SOP|一步步|新手必看", re.I),
+    "slate_terminal": re.compile(r"命令|日志|调试|Linux|Docker|Python|报错|修复", re.I),
+    "rose_editorial": re.compile(r"爆款|封面|排版|审美|观点|金句|运营|涨粉", re.I),
+    "indigo_roadmap": re.compile(r"路线图|规划|体系|进阶|框架|学习路径|阶段|蓝图", re.I),
 }
 
 
@@ -53,7 +65,7 @@ def select_card_theme(
     pillar: str = "",
     recent_themes: list[str] | None = None,
 ) -> str:
-    """Adaptively choose across all 4 CARD_THEMES using content signals, mild pillar hint, and LRU anti-repetition."""
+    """Adaptively choose across all CARD_THEMES using content signals, mild pillar hint, and LRU anti-repetition."""
     themes = list(CARD_THEMES.keys())
     combined = f"{title}\n{body[:1200]}"
     recent = [str(t).strip() for t in (recent_themes or []) if str(t).strip() in CARD_THEMES]

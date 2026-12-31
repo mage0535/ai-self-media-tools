@@ -26,23 +26,32 @@ function Subtitle({cue, y=72, size=78, font=sans, width=814, style, children}) {
 }
 
 // Prefer measured word starts. Unsupported punctuation and spaces stay on the original line.
-function Karaoke({cue,t,recipe,accent,english,pop,band=false,wide=false}) {
+function Karaoke({cue,t,recipe,accent,english,pop,band=false,wide=false,caption_theme:captionTheme}) {
   if (!cue) return null;
   const tokens = cue.tokens;
   const active = tokens.findLastIndex(token => token.start <= t);
   const pulse = clamp((t - tokens[Math.max(0,active)].start) * 5 * rates[recipe.pacing]);
-  return <Subtitle cue={cue} y={band?50:pop?70:72} size={wide?68:pop?88:82} font={english?latin:sans}
-    width={wide?1460:800} style={{...stroke, lineHeight:1.34}}>
+  const themeKey = captionTheme || recipe?.caption_theme || "";
+  const isPop = pop || themeKey === "pop_bounce" || themeKey === "high_contrast_beast";
+  const boxStyle = themeKey === "frosted_glass"
+    ? {background:"rgba(15,23,42,0.72)", backdropFilter:"blur(10px)", padding:"12px 26px", borderRadius:20, border:"1px solid rgba(255,255,255,0.22)"}
+    : themeKey === "clean_news"
+    ? {background:"rgba(15,23,42,0.88)", padding:"10px 24px", borderRadius:10, borderLeft:`8px solid ${accent}`}
+    : themeKey === "code_terminal"
+    ? {background:"rgba(2,6,23,0.90)", padding:"10px 24px", borderRadius:12, border:`2px solid ${accent}`}
+    : {};
+  return <Subtitle cue={cue} y={band?50:isPop?70:72} size={wide?68:themeKey==="high_contrast_beast"?92:isPop?88:82} font={english?latin:sans}
+    width={wide?1460:800} style={{...stroke, lineHeight:1.34, ...boxStyle}}>
     {tokens.map(({word,leading,tail},i) => {
       const on = i === active;
       const numeric = recipe.highlight === "number" && /[0-9一二三四五六七八九十]/u.test(word);
       const lit = on || numeric;
-      const lift = on && pop ? Math.sin(Math.PI * clamp(pulse+.18)) : 0;
+      const lift = on && isPop ? Math.sin(Math.PI * clamp(pulse+.18)) : 0;
       return <React.Fragment key={i}>{leading}
         <span style={{display:"inline-block", position:"relative", color:lit?accent:"white",
-          transform:"translateY("+(-11*lift)+"px) scale("+(1+(pop?0.15:0.07)*lift)+")"}}>
+          transform:"translateY("+(-11*lift)+"px) scale("+(1+(isPop?0.15:0.07)*lift)+")"}}>
           {word}
-          {on && !pop && <span style={{position:"absolute",height:6,left:0,bottom:1,
+          {on && !isPop && <span style={{position:"absolute",height:6,left:0,bottom:1,
             width:(40+60*pulse)+"%",borderRadius:5,background:accent}}/>}
         </span>{tail}</React.Fragment>;
     })}
@@ -775,14 +784,50 @@ function LandmarkBadge({ text, safe }) {
 function CommentCtaBar({ text, safe }) {
   return <div style={safeBox(safe, { bottom: `${Math.round(Math.max(safe.bottom_copy_pct + 0.03, CTA_BOTTOM) * 100)}%`, padding: "12px 18px", borderRadius: 12, background: "#111827E6", color: "#FDE68A", fontSize: 24, fontWeight: 700, textAlign: "center" })}>{text}</div>;
 }
+function ProgressStepBar({ steps, t, accent = "#0EA5E9", safe }) {
+  const list = objectRows(steps);
+  if (!list.length) return null;
+  const activeIdx = Math.max(0, list.findLastIndex(it => t >= (it.at || 0)));
+  return <div style={safeBox(safe, { top: `${Math.round((safe.top_pct + 0.10) * 100)}%`, display: "flex", gap: 8 })}>
+    {list.slice(0, 5).map((it, idx) => <div key={idx} style={{ flex: 1, padding: "8px 10px", borderRadius: 10, background: idx <= activeIdx ? accent : "#1E293BD9", color: "#FFFFFF", fontSize: 20, fontWeight: 700, textAlign: "center", opacity: idx <= activeIdx ? 1 : 0.72 }}>{plainText(it.label) || `0${idx + 1}`}</div>)}
+  </div>;
+}
+function LowerThirdCallout({ title, detail, accent = "#10B981", safe }) {
+  return <div style={safeBox(safe, { bottom: `${Math.round(Math.max(safe.bottom_copy_pct + 0.10, CTA_BOTTOM + 0.07) * 100)}%`, padding: "14px 20px", borderRadius: 14, background: "#0F172AE8", borderLeft: `8px solid ${accent}` })}>
+    <div style={{ fontSize: 26, fontWeight: 800, color: "#FFFFFF" }}>{plainText(title)}</div>
+    {plainText(detail) && <div style={{ fontSize: 22, color: "#CBD5E1", marginTop: 4 }}>{plainText(detail)}</div>}
+  </div>;
+}
+function TerminalCodeCard({ header = "terminal", lines, accent = "#38BDF8", safe }) {
+  const rows = (Array.isArray(lines) ? lines : []).map(plainText).filter(v => v !== null).slice(0, 4);
+  if (!rows.length) return null;
+  return <div style={safeBox(safe, { top: "38%", padding: "16px 20px", borderRadius: 16, background: "#020617F2", border: `2px solid ${accent}`, fontFamily: "monospace" })}>
+    <div style={{ fontSize: 18, fontWeight: 700, color: accent, marginBottom: 8 }}>{plainText(header)}</div>
+    {rows.map((ln, idx) => <div key={idx} style={{ fontSize: 22, color: "#E2E8F0", lineHeight: 1.45 }}>{ln}</div>)}
+  </div>;
+}
+function MetricCounterStrip({ items, accent = "#F59E0B", safe }) {
+  const list = objectRows(items).slice(0, 3);
+  if (!list.length) return null;
+  return <div style={safeBox(safe, { top: "24%", display: "grid", gridTemplateColumns: `repeat(${list.length}, 1fr)`, gap: 10 })}>
+    {list.map((it, idx) => <div key={idx} style={{ padding: "12px 14px", borderRadius: 12, background: "#0F172AE8", textAlign: "center", borderTop: `4px solid ${accent}` }}>
+      <div style={{ fontSize: 30, fontWeight: 900, color: accent }}>{plainText(it.value)}</div>
+      <div style={{ fontSize: 19, color: "#E2E8F0", marginTop: 4 }}>{plainText(it.label)}</div>
+    </div>)}
+  </div>;
+}
 function AdaptiveBlocksLayer({ blocks, t, safe }) {
   if (!blocks || typeof blocks !== "object" || !safe) return null;
   return <>
     {plainText(blocks.poster?.title) && <ThreeTierPosterFrame {...blocks.poster} safe={safe} />}
     {plainText(blocks.landmark) && <LandmarkBadge text={blocks.landmark} safe={safe} />}
+    {blocks.progress && <ProgressStepBar steps={blocks.progress} t={t} safe={safe} />}
+    {blocks.metrics && <MetricCounterStrip items={blocks.metrics} safe={safe} />}
     {blocks.bubbles && <BubbleBarrage items={blocks.bubbles} t={t} safe={safe} />}
+    {blocks.terminal && <TerminalCodeCard {...blocks.terminal} safe={safe} />}
     {blocks.pip && <NumberedPipCompare items={blocks.pip} t={t} safe={safe} />}
     {blocks.split && <SplitViewCard {...blocks.split} safe={safe} />}
+    {plainText(blocks.lower_third?.title) && <LowerThirdCallout {...blocks.lower_third} safe={safe} />}
     {plainText(blocks.cta?.text) && t >= (blocks.cta.at || 0) && <CommentCtaBar text={blocks.cta.text} safe={safe} />}
   </>;
 }

@@ -567,3 +567,104 @@ def plan_micro_sfx(
             events.append({"at_sec": round(raw_t, 3), "sfx": ("soft_whoosh", "light_thud")[len(events) & 1], "gain_db": clamped_db, "preserves_speech_clock": True})
             last = raw_t
     return events
+
+
+_CAPTION_SIGNALS: dict[str, re.Pattern[str]] = {
+    "code_terminal": re.compile(r"代码|开源|终端|脚本|CLI|Git|API|部署|命令|调试", re.I),
+    "clean_news": re.compile(r"报告|政策|行业|财报|简报|公告|新闻|数据|对比", re.I),
+    "frosted_glass": re.compile(r"笔记|复盘|方法|手账|生活|审美|原则|故事|温柔", re.I),
+    "high_contrast_beast": re.compile(r"避坑|翻车|千万别|警惕|红黑榜|暴雷|坑|必看", re.I),
+    "pop_bounce": re.compile(r"tips|hack|fast|quick|3步|三步|技巧|干货|秒懂", re.I),
+}
+
+
+def select_caption_theme(
+    title: str = "",
+    script_body: str = "",
+    *,
+    platform: str = "",
+    recent_themes: list[str] | None = None,
+    registry: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Select a commercial-font-safe word-level caption theme with platform affinity and LRU anti-repetition."""
+    reg = registry if isinstance(registry, dict) else load_effect_module_registry()
+    themes = reg.get("caption_themes") or {}
+    if not themes:
+        return {"theme_id": "karaoke_underline", "font": "Noto Sans CJK SC", "style": "underline"}
+    plat = _normalize_platform(platform)
+    combined = f"{title or ''}\n{str(script_body or '')[:1000]}"
+    recent = [str(t).strip() for t in (recent_themes or []) if str(t).strip() in themes]
+    recency = {t: idx for idx, t in enumerate(recent)}
+    seed = int(hashlib.sha256(f"{title or ''}|{plat}".encode("utf-8")).hexdigest()[:8], 16)
+    scored = []
+    for pos, (tid, spec) in enumerate(themes.items()):
+        if not isinstance(spec, dict):
+            continue
+        pat = _CAPTION_SIGNALS.get(tid)
+        hits = len(pat.findall(combined)) if pat else 0
+        signal = (1.0 - (0.55 ** hits) if hits else 0.0) + (0.35 if plat and plat in (spec.get("platforms") or []) else 0.0)
+        tie = ((seed + pos * 13) % 100) / 10000.0
+        used_rank = recency.get(tid, -1)
+        scored.append((0 if used_rank < 0 else 1, used_rank, -(signal + tie), tid, spec))
+    if not scored:
+        return {"theme_id": "karaoke_underline", "font": "Noto Sans CJK SC", "style": "underline"}
+    scored.sort()
+    _, _, _, chosen_id, chosen_spec = scored[0]
+    return {"theme_id": chosen_id, **chosen_spec}
+
+
+_WAN_PRESET_SIGNALS: dict[str, re.Pattern[str]] = {
+    "pet_warm_daylight": re.compile(r"猫|狗|宠|幼犬|柯基|爪|喂食|遛狗|pet|cat|dog", re.I),
+    "tech_desk_macro": re.compile(r"AI|代码|开源|软件|电脑|键盘|插件|表格|工具|屏幕", re.I),
+    "calm_kitchen_natural": re.compile(r"厨房|做饭|冰箱|食材|晚饭|咖啡|茶|美食|kitchen", re.I),
+    "minimal_studio_product": re.compile(r"产品|评测|开箱|对比|手机|耳机|充电|硬件|商品", re.I),
+    "urban_golden_hour": re.compile(r"通勤|出行|城市|街拍|户外|旅行|下班|阳光", re.I),
+    "cozy_window_ambient": re.compile(r"复盘|故事|思考|阅读|写作|独处|感悟|习惯", re.I),
+    "clean_corridor_tracking": re.compile(r"流程|架构|步骤|拆解|体系|工厂|车间|路线", re.I),
+    "editorial_rim_portrait": re.compile(r"口播|观点|访谈|职场|汇报|老板|管理|沟通", re.I),
+}
+
+
+def select_wan_cinematography_preset(
+    topic: str = "",
+    *,
+    platform: str = "",
+    i2v: bool = False,
+    recent_presets: list[str] | None = None,
+    registry: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Select a structured Wan 2.2 camera/lighting/micro-motion preset (6-layer T2V or motion-only I2V)."""
+    reg = registry if isinstance(registry, dict) else load_effect_module_registry()
+    presets = reg.get("wan_cinematography_presets") or {}
+    if not presets:
+        return {"preset_id": "default", "prompt_fragment": "Locked eye-level camera, soft natural daylight."}
+    plat = str(platform or "").strip().casefold()
+    topic_text = str(topic or "")
+    recent = [str(p).strip() for p in (recent_presets or []) if str(p).strip() in presets]
+    recency = {p: idx for idx, p in enumerate(recent)}
+    seed = int(hashlib.sha256(f"{topic_text}|{plat}".encode("utf-8")).hexdigest()[:8], 16)
+    scored = []
+    for pos, (pid, spec) in enumerate(presets.items()):
+        if not isinstance(spec, dict):
+            continue
+        pat = _WAN_PRESET_SIGNALS.get(pid)
+        hits = len(pat.findall(topic_text)) if pat else 0
+        signal = (1.0 - (0.55 ** hits) if hits else 0.0) + (0.45 if plat and plat in (spec.get("platforms") or []) else 0.0)
+        tie = ((seed + pos * 17) % 100) / 10000.0
+        used_rank = recency.get(pid, -1)
+        scored.append((0 if used_rank < 0 else 1, used_rank, -(signal + tie), pid, spec))
+    if not scored:
+        return {"preset_id": "default", "i2v": bool(i2v), "prompt_fragment": "Locked eye-level camera, soft natural daylight."}
+    scored.sort()
+    _, _, _, pid, spec = scored[0]
+    if i2v:
+        fragment = str(spec.get("i2v_motion_only") or "Locked eye-level camera, calm natural motion.")
+    else:
+        parts = [
+            str(spec.get("tags") or "").strip(),
+            f"Camera: {spec['camera']}." if spec.get("camera") else "",
+            f"Lighting: {spec['lighting']}." if spec.get("lighting") else "",
+            f"Background dynamics: {spec['micro_motion']}." if spec.get("micro_motion") else "",
+        ]
+        fragment = " ".join(p for p in parts if p)
+    return {"preset_id": pid, "i2v": bool(i2v), "prompt_fragment": fragment, **spec}

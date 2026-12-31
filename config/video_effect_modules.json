@@ -58,6 +58,10 @@
     "split_view_card": {"kind": "remotion_block", "implementation": "remotion_studio/index.jsx::SplitViewCard"},
     "landmark_badge": {"kind": "remotion_block", "implementation": "remotion_studio/index.jsx::LandmarkBadge"},
     "comment_cta_bar": {"kind": "remotion_block", "implementation": "remotion_studio/index.jsx::CommentCtaBar"},
+    "progress_step_bar": {"kind": "remotion_block", "implementation": "remotion_studio/index.jsx::ProgressStepBar"},
+    "lower_third_callout": {"kind": "remotion_block", "implementation": "remotion_studio/index.jsx::LowerThirdCallout"},
+    "terminal_code_card": {"kind": "remotion_block", "implementation": "remotion_studio/index.jsx::TerminalCodeCard"},
+    "metric_counter_strip": {"kind": "remotion_block", "implementation": "remotion_studio/index.jsx::MetricCounterStrip"},
     "platform_safe_zone": {"kind": "quality_gate", "implementation": "content_platform/video_recipe.py::validate_safe_zone"},
     "commercial_font_whitelist": {"kind": "quality_gate", "implementation": "content_platform/video_recipe.py::validate_commercial_font"},
     "micro_sfx_cue": {"kind": "audio", "implementation": "content_platform/video_recipe.py::plan_micro_sfx"},
@@ -185,6 +189,88 @@
       "preferred_asset_mode": "pure_programmatic",
       "feature_weights": {"narrative": 2.2, "checklist": 1.7, "contrast": 1.3, "cta": 1.2, "qa": 0.8, "multi_scene": 0.5},
       "default_modules": ["prep_longform_layout", "whiteboard_infographic", "commercial_font_whitelist", "post_render_anti_template_gate"]
+    }
+  },
+  "caption_themes": {
+    "karaoke_underline": {"label": "逐词高亮下划线", "font": "Noto Sans CJK SC", "style": "underline", "platforms": ["douyin", "shipinhao", "bilibili", "kuaishou"]},
+    "pop_bounce": {"label": "弹跳强调词级字幕", "font": "Smiley Sans", "style": "pop", "platforms": ["tiktok", "youtube_shorts", "douyin"]},
+    "frosted_glass": {"label": "毛玻璃渐显条", "font": "Noto Sans CJK SC", "style": "glass", "platforms": ["xiaohongshu", "shipinhao", "bilibili"]},
+    "clean_news": {"label": "极简新闻底条", "font": "Alibaba PuHuiTi 3.0", "style": "news_bar", "platforms": ["douyin", "shipinhao", "bilibili", "kuaishou"]},
+    "code_terminal": {"label": "极客终端高亮", "font": "Noto Sans CJK SC", "style": "terminal", "platforms": ["bilibili", "douyin", "youtube_shorts"]},
+    "high_contrast_beast": {"label": "高反差强节奏大字", "font": "ZCOOL QingKe HuangYou", "style": "beast", "platforms": ["tiktok", "youtube_shorts", "douyin", "kuaishou"]}
+  },
+  "wan_cinematography_presets": {
+    "pet_warm_daylight": {
+      "category": "pet",
+      "platforms": ["douyin_pet", "douyin", "kuaishou"],
+      "tags": "warm natural daylight, candid pet cinematography, soft 35mm depth of field",
+      "camera": "fixed tripod shot at eye level with gentle micro-breathing",
+      "lighting": "soft morning window daylight with warm rim highlights",
+      "micro_motion": "dust motes drifting slowly in sunlit air, soft floor shadows",
+      "i2v_motion_only": "Gentle natural pet posture shift, ears twitching slightly, slow calm breathing, subtle sunlit dust motes floating in background, locked eye-level camera."
+    },
+    "tech_desk_macro": {
+      "category": "tech",
+      "platforms": ["douyin_ai", "bilibili", "youtube_shorts", "tiktok"],
+      "tags": "crisp modern workspace, clean editorial minimalism, 50mm macro focus",
+      "camera": "slow smooth dolly-in on locked gimbal rail",
+      "lighting": "soft diffused key light with cool slate desk bounce",
+      "micro_motion": "subtle ambient light shimmer across matte desk surface",
+      "i2v_motion_only": "Slow steady forward dolly-in, subtle ambient light shift across matte surface, crisp focus maintained, zero sudden cuts."
+    },
+    "urban_golden_hour": {
+      "category": "lifestyle",
+      "platforms": ["shipinhao", "douyin", "xiaohongshu"],
+      "tags": "cinematic golden hour, warm atmospheric haze, 35mm film grain",
+      "camera": "gentle pan right following natural sightline",
+      "lighting": "low golden hour side lighting with soft amber rim",
+      "micro_motion": "distant leaves gently stirring in evening breeze, warm haze drifting",
+      "i2v_motion_only": "Gentle slow pan right, soft breeze stirring background foliage, warm golden side light remaining steady throughout."
+    },
+    "editorial_rim_portrait": {
+      "category": "portrait",
+      "platforms": ["douyin_ai", "shipinhao", "bilibili"],
+      "tags": "editorial studio portrait, soft volumetric backdrop, shallow depth of field",
+      "camera": "fixed eye-level medium shot with zero shake",
+      "lighting": "soft front key light paired with clean diffused rim lighting",
+      "micro_motion": "natural calm breathing and subtle clothing fold movement",
+      "i2v_motion_only": "Calm natural eye-level posture, smooth steady gaze toward lens, gentle natural breathing, locked camera and stable soft rim lighting."
+    },
+    "minimal_studio_product": {
+      "category": "product",
+      "platforms": ["xiaohongshu", "tiktok", "youtube_shorts"],
+      "tags": "clean tabletop showcase, commercial product lighting, soft matte tones",
+      "camera": "slow 15-degree orbital arc around center subject",
+      "lighting": "top softbox fill with crisp side edge highlight",
+      "micro_motion": "smooth specular reflection gliding across matte object edge",
+      "i2v_motion_only": "Slow smooth 15-degree orbital camera glide, soft specular highlight moving gently along edge, object remains stationary and undistorted."
+    },
+    "calm_kitchen_natural": {
+      "category": "daily",
+      "platforms": ["kuaishou", "shipinhao", "douyin"],
+      "tags": "bright sunlit home kitchen, authentic documentary look, natural tones",
+      "camera": "fixed tripod eye-level framing",
+      "lighting": "bright diffused daylight from side window",
+      "micro_motion": "soft steam rising gently and subtle curtain sway in background",
+      "i2v_motion_only": "Steady natural hand movement over counter, light steam rising gently in sunlit air, soft background curtain sway, locked tripod camera."
+    },
+    "cozy_window_ambient": {
+      "category": "story",
+      "platforms": ["shipinhao", "bilibili", "xiaohongshu"],
+      "tags": "quiet indoor reflection, warm tungsten and window contrast, 35mm film look",
+      "camera": "very slow dolly-out revealing calm room depth",
+      "lighting": "soft overcast window light balanced with warm desk lamp",
+      "micro_motion": "raindrops or soft shadows shifting subtly across windowpane",
+      "i2v_motion_only": "Very slow smooth dolly-out, gentle ambient shadow movement near window, calm steady subject posture and consistent lighting."
+    },
+    "clean_corridor_tracking": {
+      "category": "explainer",
+      "platforms": ["bilibili", "youtube_shorts", "tiktok"],
+      "tags": "architectural symmetry, clean modern lines, balanced neutral palette",
+      "camera": "smooth forward tracking shot along center axis",
+      "lighting": "even architectural overhead light with soft floor reflections",
+      "micro_motion": "smooth perspective parallax along clean wall panels",
+      "i2v_motion_only": "Smooth steady forward tracking glide along center line, clean architectural parallax, consistent neutral exposure and sharp geometry."
     }
   }
 }
