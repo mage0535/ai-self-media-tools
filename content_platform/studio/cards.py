@@ -26,6 +26,45 @@ CARD_THEMES: dict[str, dict[str, str]] = {
     "minimal_ink": {"cover_bg": "#18181B", "cover_fg": "#FAFAFA", "cover_card": "#27272A", "body_bg": "#FFFFFF", "body_fg": "#18181B", "body_card": "#F4F4F5", "accent": "#EA580C", "secondary": "#3F3F46", "muted": "#71717A", "border": "rgba(24,24,27,0.14)"},
 }
 
+_CARD_THEME_SIGNALS: dict[str, re.Pattern[str]] = {
+    "tech_blueprint": re.compile(r"代码|开源|插件|脚本|工具|自动化|快捷键|架构|Git|API|终端|部署", re.I),
+    "minimal_ink": re.compile(r"避坑|对比|红黑榜|清单|核对|步骤|排查|误区|翻车|实测|检查", re.I),
+    "morandi_sage": re.compile(r"方法|流程|笔记|习惯|效率|整理|工作流|阅读|模板|长期", re.I),
+    "editorial_warm": re.compile(r"职场|故事|复盘|经验|日常|思考|建议|新手|提醒|沟通", re.I),
+}
+
+
+def select_card_theme(
+    title: str = "",
+    body: str = "",
+    *,
+    pillar: str = "",
+    recent_themes: list[str] | None = None,
+) -> str:
+    """Adaptively choose across all 4 CARD_THEMES using content signals, mild pillar hint, and LRU anti-repetition."""
+    themes = list(CARD_THEMES.keys())
+    combined = f"{title}\n{body[:1200]}"
+    recent = [str(t).strip() for t in (recent_themes or []) if str(t).strip() in CARD_THEMES]
+    recency = {t: idx for idx, t in enumerate(recent)}
+    seed = int(hashlib.sha256(f"{title}|{pillar}".encode("utf-8")).hexdigest()[:8], 16)
+    pillar_hint = {
+        "opensource_automation": "tech_blueprint",
+        "manufacturing_ai": "minimal_ink",
+        "enterprise_admin_ai": "morandi_sage",
+        "douyin_pet": "editorial_warm",
+    }.get(pillar, "")
+    scored = []
+    for pos, name in enumerate(themes):
+        pat = _CARD_THEME_SIGNALS.get(name)
+        hits = len(pat.findall(combined)) if pat else 0
+        signal = (1.0 - (0.55 ** hits) if hits else 0.0) + (0.15 if name == pillar_hint else 0.0)
+        tie = ((seed + pos * 11) % 100) / 10000.0
+        used_rank = recency.get(name, -1)
+        scored.append((0 if used_rank < 0 else 1, used_rank, -(signal + tie), name))
+    scored.sort()
+    return scored[0][3]
+
+
 _CARD_CSS = """
 *{box-sizing:border-box}
 body{margin:0;padding:56px 64px;width:1080px;height:1440px;overflow:hidden;background:var(--bg);color:var(--fg);

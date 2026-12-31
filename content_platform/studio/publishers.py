@@ -1083,7 +1083,16 @@ def push_platform_draft(
             return blocked("approved_topic_required")
         if not 5 <= len(spec.get("cards", [])) <= 7:
             return blocked("invalid_card_count")
-        theme = xhs_theme or ("tech_blueprint" if pillar in {"manufacturing_ai", "opensource_automation"} else "editorial_warm")
+        from .cards import select_card_theme
+        recent_xhs = []
+        try:
+            for prev in store.list_deliveries(platform="xiaohongshu", limit=6):
+                tname = (prev.get("metadata") or {}).get("theme") or (prev.get("evidence") or {}).get("theme")
+                if tname:
+                    recent_xhs.append(str(tname))
+        except Exception:
+            recent_xhs = []
+        theme = xhs_theme or select_card_theme(title=title, body=body, pillar=pillar, recent_themes=list(reversed(recent_xhs)))
         try:
             diagram = bundle.get("diagram_png") if offline_only else str(checked_file(root, "xiaohongshu/diagram.png"))
             pack = render_xhs_carousel(config, {**bundle, "xiaohongshu": spec, "bundle_dir": str(root),

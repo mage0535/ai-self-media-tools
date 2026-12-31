@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import html
 import math
 import re
@@ -143,11 +144,48 @@ def wechat_article_only(content: str) -> str:
     return article
 
 
+_WECHAT_THEME_SIGNALS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("红白色系", re.compile(r"避坑|红黑榜|对比|反差|纠错|警惕|翻车|误区|错|漏|风险", re.I)),
+    ("石墨极简风", re.compile(r"代码|开源|终端|架构|工程|脚本|部署|插件|CLI|API|Git", re.I)),
+    ("摸鱼票据风", re.compile(r"清单|表格|报销|核对|账单|步骤|明细|公式|数据|预算|统计", re.I)),
+    ("摸鱼绿", re.compile(r"效率|提效|快捷键|自动化|工具|技巧|模板|省时|工作流", re.I)),
+    ("橄榄手记", re.compile(r"复盘|案例|经历|职场|管理|思考|总结|经验|交接|汇报", re.I)),
+    ("留白禅意风", re.compile(r"方法论|原则|长期|认知|习惯|阅读|笔记|写作|专注", re.I)),
+)
+
+
+def select_wechat_theme(markdown_text: str, title: str = "", *, recent_themes: list[str] | None = None) -> str:
+    """Adaptively choose a WeChat theme from gzh_design.VALID_THEMES using content signals and LRU anti-repetition."""
+    themes = [t for t in gzh_design.VALID_THEMES if t in gzh_design.THEME_COLORS]
+    if not themes:
+        return "留白禅意风"
+    combined = f"{title}\n{markdown_text[:1500]}"
+    recent = [str(t).strip() for t in (recent_themes or []) if str(t).strip() in gzh_design.THEME_COLORS]
+    recency = {}
+    for idx, t in enumerate(recent):
+        recency[t] = idx  # larger index = more recent
+    seed = int(hashlib.sha256(f"{title}|{len(markdown_text)}".encode("utf-8")).hexdigest()[:8], 16)
+    scored = []
+    for pos, name in enumerate(themes):
+        pat = dict(_WECHAT_THEME_SIGNALS).get(name)
+        hits = len(pat.findall(combined)) if pat else 0
+        signal = 1.0 - (0.55 ** hits) if hits else 0.0
+        tie = ((seed + pos * 7) % 100) / 10000.0
+        used_rank = recency.get(name, -1)
+        # Prefer unused themes first; if all themes were recently used, pick the least recently used.
+        scored.append((0 if used_rank < 0 else 1, used_rank, -(signal + tie), name))
+    scored.sort()
+    return scored[0][3]
+
+
 def render_wechat_html(markdown_text: str, *, title: str = "", author: str = "工程笔记",
-                       shipinhao_qr_file: Path | None = None) -> str:
+                       shipinhao_qr_file: Path | None = None, theme: str = "",
+                       recent_themes: list[str] | None = None) -> str:
     """Render inline-styled rich HTML compatible with WeChat Official Account draft box."""
-    theme = "留白禅意风"
-    palette = gzh_design.THEME_COLORS[theme]
+    chosen = theme if theme in gzh_design.THEME_COLORS else select_wechat_theme(
+        markdown_text, title, recent_themes=recent_themes
+    )
+    palette = gzh_design.THEME_COLORS[chosen]
     clean_chars = len(re.sub(r"\s+", "", markdown_text))
     chapter = 0
 
@@ -157,12 +195,12 @@ def render_wechat_html(markdown_text: str, *, title: str = "", author: str = "�
         safe = html.escape(markdown, quote=True)
         safe = re.sub(r"\]\((?!https?://)", "]（", safe)
         safe = safe.replace("![", "！[")
-        return gzh_design._md_to_html(safe, "", palette, theme)
+        return gzh_design._md_to_html(safe, "", palette, chosen)
 
     read_mins = max(1, math.ceil(clean_chars / 420))
     blocks: list[str] = []
     if title.strip():
-        blocks.append(f"<h1 style=\"font-size:22px;line-height:1.4;color:#111827;margin:0 0 10px 0;font-weight:700;\">{html.escape(title.strip())}</h1>")
+        blocks.append(f"<h1 style=\"font-size:22px;line-height:1.4;color:{palette['t']};border-left:4px solid {palette['p']};padding-left:10px;margin:0 0 10px 0;font-weight:700;\">{html.escape(title.strip())}</h1>")
         blocks.append(f"<p style=\"font-size:13px;color:#6b7280;margin:0 0 20px 0;\">作者：{html.escape(author)} · 约 {clean_chars} 字 · 预计阅读 {read_mins} 分钟</p>")
 
     lines, idx, in_code, code_buf = markdown_text.splitlines(), 0, False, []
