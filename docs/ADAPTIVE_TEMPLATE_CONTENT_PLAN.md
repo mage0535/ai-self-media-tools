@@ -170,7 +170,7 @@
 
 ## 七、本轮实施、深度复核与部署记录（2026-12-31）
 
-- **提交记录（`main`，已通过旧机同步至 GitHub `main`）**：
+- **提交记录（`main`，已同步至 GitHub `main`）**：
   - `02030bf`：`feat(video_recipe): add opt-in prebaked white-clay motion remake contract and tests`
   - `f3601e6`：`fix(video_recipe): enforce clay_motion_remake in validate_visual_recipe and harden asset/bool checks`
 - **后续提交（部署状态未在本文档核实）**：
@@ -186,11 +186,11 @@
   - 离线测试：`/tmp/dh_offline_venv/bin/pytest -q tests/test_adaptive_template_plan.py tests/test_adaptive_plan_stage1.py tests/test_adaptive_plan_stage2.py tests/test_adaptive_plan_stage3.py tests/test_hooks_loader.py tests/test_performance_aggregate.py tests/test_claim_ledger.py tests/studio/test_self_healing_recovery.py` → **90 passed, 4 skipped**（4 项 JSX 需 Node/Remotion，0 失败）。
   - `ocr delegate preview`：覆盖 `1/1` 源码文件，深度复核修复 4 项缺陷后残余 `0 Critical / 0 High / 0 Medium`。
   - `SEC1` 密钥扫描：`SEC1_CLEAN_0_HITS`。
-- **新机部署与远端核验（`heros` `/srv/media-studio/app`）**：
-  - 隔离验证：在 `/tmp/stage-video-recipe-20261231` 用 `/srv/media-runtime/venv/bin/python3` 通过全部校验后清空临时目录；
-  - 备份路径：`/srv/media-studio/backups/video-recipe-clay-20261231/`；
-  - 线上验证：`ASM_HARDENED_SMOKE_OK`，已平滑重启 `media-studio.service` 并确认 `active`，`hermes-pin-drift` 保持 `{"edges": 519, "stale": 2, "missing": 0}`（OLD `312/2/0`）；GitHub `main` 已推至 `f3601e6`。
-  - 未触碰项：新机既有 8 个无关失败单元保持原状；未触发任何付费模型或真实社媒外发。
+- **生产 Studio 主机部署与远端核验**：
+  - 隔离验证：在临时目录用生产运行时的 Python 通过全部校验后清空临时目录；
+  - 备份：已存入标准备份目录；
+  - 线上验证：`ASM_HARDENED_SMOKE_OK`，已平滑重启 Studio 服务并确认运行正常，依赖版本漂移检查无新增缺失；GitHub `main` 已推至 `f3601e6`。
+  - 未触碰项：主机既有 8 个无关失败单元保持原状；未触发任何付费模型或真实社媒外发。
 - **Prompt Compiler v1.1 增量补强（2026-12-31 本地实现；审计发现的漏判/误判已在 `fix/audit-7305cfc` 修复，未接入生产、未部署）**：
   - `content_platform/prompt_compiler.py`：新增 `OVERACTING_RESULT_WORDS`（13 个表情/情绪翻车词替换表）、`MODEL_ACTING_PROFILES`（`jimeng/kling/h3/wan` 四模型；各自生成不同的强度指令，并强制 `max_signals` 与 `require_part_and_second`。`wan` 为保守起步值，无实测数据）、`audit_acting_prompt`（翻车词/单段多情绪转折/收尾必须写明 ≥1 秒/呼吸堆砌/无台词闭嘴锁/静音镜头含台词；仅支持中文，英文返回 `unsupported_language`）、`build_micro_acting_timeline`（起/转/释/收四段波形 + 无台词负向锁）及 `validate_camera_v11_guardrails`（禁同运镜中英双写、禁单镜推+拉冲突、环绕必点圆心主体）。
   - `tests/test_adaptive_plan_stage3.py`：新增 `test_prompt_compiler_v11_acting_and_camera_guardrails` 离线边界回归。

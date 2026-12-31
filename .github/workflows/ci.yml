@@ -46,6 +46,11 @@ jobs:
         run: >-
           python -m pytest -q
           tests/test_adaptive_template_plan.py
+          tests/test_adaptive_plan_stage1.py
+          tests/test_adaptive_plan_stage2.py
+          tests/test_adaptive_plan_stage3.py
+          tests/test_audit_7305cfc_fixes.py
+          tests/test_surreal_metaphor_visuals.py
           tests/test_hooks_loader.py
           tests/test_performance_aggregate.py
           tests/test_claim_ledger.py
