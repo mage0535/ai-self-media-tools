@@ -248,3 +248,24 @@ def test_clay_motion_remake_contract_and_opt_in_recipe():
     assert with_clay["clay_motion_remake"]["enabled"] is True
     assert with_clay["clay_motion_remake"]["valid"] is True
     assert with_clay["core_fingerprint"] == base["core_fingerprint"]
+
+    # validate_visual_recipe must reject invalid clay_motion_remake (including explicit visual_recipe + path traversal + truthy copy flags)
+    from content_platform.video_recipe import validate_visual_recipe
+
+    assert validate_visual_recipe(with_clay)["passed"] is True
+    bad_recipe = build_visual_recipe(
+        {
+            "visual_recipe": base,
+            "clay_motion_remake": {
+                **valid_spec,
+                "first_frame_ref": "../escape.png",
+                "original_audio_copied": "yes",
+            },
+        },
+        title="测试选题",
+    )
+    assert bad_recipe["clay_motion_remake"]["valid"] is False
+    v_bad = validate_visual_recipe(bad_recipe)
+    assert v_bad["passed"] is False
+    assert any("invalid_first_frame_ref" in f for f in v_bad["failures"])
+    assert any("original_audio_copy_forbidden" in f for f in v_bad["failures"])

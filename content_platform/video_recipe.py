@@ -175,15 +175,15 @@ def build_visual_recipe(
                 selection_reason=adaptive["selection_reason"],
                 requires_external_media=not has_visual_assets and adaptive["asset_mode"] != "pure_programmatic",
             )
+    if "clay_motion_remake" in plan and plan.get("clay_motion_remake") is not None:
         clay_spec = plan.get("clay_motion_remake")
-        if isinstance(clay_spec, dict) and clay_spec:
-            clay_check = validate_clay_motion_remake_contract(clay_spec)
-            recipe["clay_motion_remake"] = {
-                "enabled": True,
-                "valid": clay_check["passed"],
-                "failures": clay_check["failures"],
-                "contract": clay_check["normalized"],
-            }
+        clay_check = validate_clay_motion_remake_contract(clay_spec if isinstance(clay_spec, dict) else None)
+        recipe["clay_motion_remake"] = {
+            "enabled": True,
+            "valid": clay_check["passed"],
+            "failures": clay_check["failures"],
+            "contract": clay_check["normalized"],
+        }
     recipe.setdefault("version", "visual_recipe_v1")
     recipe.setdefault("selected_pipeline", str(plan.get("selected_pipeline") or ""))
     recipe.setdefault("content_form", str(plan.get("content_form") or plan.get("selected_pipeline") or ""))
@@ -235,6 +235,17 @@ def validate_visual_recipe(recipe: dict[str, Any] | None, registry: dict[str, An
         failures.append("avoid must include same_recipe_fingerprint")
     if "same_bgm_fingerprint" not in avoid:
         failures.append("avoid must include same_bgm_fingerprint")
+    if "clay_motion_remake" in recipe and recipe.get("clay_motion_remake") is not None:
+        clay_block = recipe.get("clay_motion_remake")
+        if not isinstance(clay_block, dict):
+            failures.append("clay_motion_remake:invalid_block")
+        else:
+            clay_payload = clay_block.get("contract") if isinstance(clay_block.get("contract"), dict) else clay_block
+            recheck = validate_clay_motion_remake_contract(clay_payload)
+            if clay_block.get("valid") is False or not recheck["passed"]:
+                clay_errs = list(clay_block.get("failures") or []) or recheck["failures"]
+                for err in clay_errs:
+                    failures.append(f"clay_motion_remake:{err}")
     return {
         "passed": not failures,
         "failures": failures,
@@ -1014,6 +1025,17 @@ def validate_caption_spec(
 _HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
+def _is_safe_asset_ref(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    s = value.strip()
+    if not (1 <= len(s) <= 128):
+        return False
+    if ".." in s or "/" in s or "\\" in s:
+        return False
+    return not any(ord(ch) < 32 for ch in s)
+
+
 def validate_clay_motion_remake_contract(spec: dict[str, Any] | None) -> dict[str, Any]:
     """Validate optional P1/P2 high-tier B-path contract for pre-baked green-screen
     white-clay motion library + virtual IP turnaround sheet + first-frame remake.
@@ -1026,15 +1048,19 @@ def validate_clay_motion_remake_contract(spec: dict[str, Any] | None) -> dict[st
     if not isinstance(spec, dict) or not spec:
         return {"passed": False, "failures": ["clay_motion_remake_missing"], "normalized": {}}
 
-    motion_library_id = str(spec.get("motion_library_id") or "").strip()
+    raw_motion_id = spec.get("motion_library_id")
+    motion_library_id = raw_motion_id.strip() if isinstance(raw_motion_id, str) else ""
     if not motion_library_id:
         failures.append("motion_library_id_required")
+    elif not _is_safe_asset_ref(motion_library_id):
+        failures.append("invalid_motion_library_id")
 
     reuse_prebaked = spec.get("reuse_prebaked_motion", False) is True
     if not reuse_prebaked:
         failures.append("must_reuse_prebaked_motion_library")
 
-    green_hex = str(spec.get("green_screen_hex") or "#00B140").strip()
+    raw_hex = spec.get("green_screen_hex")
+    green_hex = raw_hex.strip() if isinstance(raw_hex, str) and raw_hex.strip() else "#00B140"
     if not _HEX_COLOR_RE.fullmatch(green_hex):
         failures.append("invalid_green_screen_hex")
 
@@ -1044,15 +1070,21 @@ def validate_clay_motion_remake_contract(spec: dict[str, Any] | None) -> dict[st
         failures.append("turnaround_sheet_required")
     else:
         for view in ("front", "side", "back"):
-            val = str(turnaround.get(view) or "").strip()
+            raw_v = turnaround.get(view)
+            val = raw_v.strip() if isinstance(raw_v, str) else ""
             if not val:
                 failures.append(f"turnaround_missing_{view}")
+            elif not _is_safe_asset_ref(val):
+                failures.append(f"turnaround_invalid_{view}")
             else:
                 norm_turnaround[view] = val
 
-    first_frame_ref = str(spec.get("first_frame_ref") or "").strip()
+    raw_ff = spec.get("first_frame_ref")
+    first_frame_ref = raw_ff.strip() if isinstance(raw_ff, str) else ""
     if not first_frame_ref:
         failures.append("first_frame_ref_required")
+    elif not _is_safe_asset_ref(first_frame_ref):
+        failures.append("invalid_first_frame_ref")
     first_frame_confirmed = spec.get("first_frame_confirmed", False) is True
     if not first_frame_confirmed:
         failures.append("first_frame_confirmation_required")
@@ -1061,11 +1093,11 @@ def validate_clay_motion_remake_contract(spec: dict[str, Any] | None) -> dict[st
     if not frame_qa_required:
         failures.append("frame_qa_gate_required")
 
-    if spec.get("original_audio_copied", False) is True:
+    if bool(spec.get("original_audio_copied", False)):
         failures.append("original_audio_copy_forbidden")
-    if spec.get("copyrighted_bgm_copied", False) is True:
+    if bool(spec.get("copyrighted_bgm_copied", False)):
         failures.append("copyrighted_bgm_copy_forbidden")
-    if spec.get("protected_choreography_copied", False) is True:
+    if bool(spec.get("protected_choreography_copied", False)):
         failures.append("protected_choreography_copy_forbidden")
 
     ai_disclosure = spec.get("ai_disclosure_required", True) is True
@@ -1084,7 +1116,7 @@ def validate_clay_motion_remake_contract(spec: dict[str, Any] | None) -> dict[st
         "first_frame_ref": first_frame_ref,
         "first_frame_confirmed": first_frame_confirmed,
         "frame_qa_required": frame_qa_required,
-        "scene_json_bound": bool(spec.get("scene_json_bound", False)),
+        "scene_json_bound": spec.get("scene_json_bound", False) is True,
         "ai_disclosure_required": ai_disclosure,
         "reentry_remotion_qa": reentry_remotion,
     }
