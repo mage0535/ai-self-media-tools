@@ -97,7 +97,10 @@ background-size:48px 48px;font-family:'Noto Sans CJK SC','WenQuanYi Zen Hei','Pi
 display:flex;flex-direction:column;justify-content:space-between}
 .top{flex:1;display:flex;flex-direction:column}.meta{display:flex;justify-content:space-between;align-items:center;margin-bottom:36px}
 .pill{background:var(--acc);color:#fff;padding:12px 28px;border-radius:999px;font-size:28px;font-weight:700;letter-spacing:1px}
+.pill-stamp{background:transparent;color:var(--acc);border:3px solid var(--acc);border-radius:8px;padding:8px 22px;transform:rotate(-1.5deg);box-shadow:inset 0 0 0 1px var(--acc)}
 .num{font-size:28px;color:var(--acc);font-weight:800}.hl{margin:0 0 34px 0;font-weight:800;line-height:1.28}
+.hl-highlighter{background-image:linear-gradient(transparent 66%,color-mix(in srgb,var(--acc) 26%,transparent) 66%,color-mix(in srgb,var(--acc) 26%,transparent) 94%,transparent 94%);box-decoration-break:clone;-webkit-box-decoration-break:clone;padding:0 6px}
+.card-tape{position:relative}.card-tape::before{content:"";position:absolute;top:-12px;right:42px;width:118px;height:26px;background:color-mix(in srgb,var(--acc) 20%,rgba(255,255,255,.55));border:1px solid var(--bdr);transform:rotate(2.2deg);border-radius:3px;pointer-events:none}
 .body{flex:1;display:flex;flex-direction:column;justify-content:space-evenly}.sub{font-size:32px;line-height:1.48;opacity:.86;margin-bottom:26px}
 .box{background:var(--card);border-left:9px solid var(--acc);border-radius:18px;border:1px solid var(--bdr);border-left-width:9px;border-left-color:var(--acc);box-shadow:0 8px 24px rgba(15,23,42,.06)}
 .cov{background:var(--ccard);border-left:10px solid var(--acc);border-radius:20px;padding:24px 30px;margin-bottom:20px;box-shadow:0 12px 28px rgba(0,0,0,.22)}
@@ -166,14 +169,49 @@ def ribbon_layout(kind):
             {"steps": 66, "diagram": 74, "comparison": 82, "checklist": 90}.get(kind, 70))
 
 
-def _card_html(card: dict[str, Any], total_cards: int, *, theme_name: str = "editorial_warm", diagram_data_uri: str = "", art_data_uri: str = "") -> str:
+CARD_TITLE_ACCENTS: tuple[str, ...] = ("none", "highlighter", "stamp", "tape")
+
+
+def select_title_accent(theme_name: str = "editorial_warm", kind: str = "cover") -> str:
+    """Choose a subtle OCR-safe CSS accent matching the editorial skin without touching glyph readability."""
+    if str(kind or "").casefold() != "cover":
+        return "none"
+    mapping = {
+        "butter_notebook": "highlighter",
+        "mint_checklist": "highlighter",
+        "cream_magazine": "highlighter",
+        "amber_receipt": "stamp",
+        "vintage_newspaper": "stamp",
+        "crimson_alert": "stamp",
+        "forest_journal": "tape",
+        "morandi_sage": "tape",
+        "editorial_warm": "tape",
+    }
+    return mapping.get(str(theme_name or "").strip(), "none")
+
+
+def _card_html(
+    card: dict[str, Any],
+    total_cards: int,
+    *,
+    theme_name: str = "editorial_warm",
+    diagram_data_uri: str = "",
+    art_data_uri: str = "",
+    title_accent: str = "none",
+) -> str:
     pal = CARD_THEMES.get(theme_name, CARD_THEMES["editorial_warm"])
     idx, kind = int(card.get("index") or 1), str(card.get("kind") or "content").casefold()
     is_cov = kind == "cover"
     bg, fg = (pal["cover_bg"], pal["cover_fg"]) if is_cov else (pal["body_bg"], pal["body_fg"])
     acc = pal["accent"] if is_cov else (pal["secondary"] if kind == "checklist" else pal["accent"])
+    accent = str(title_accent or "none").strip().casefold()
+    if accent not in CARD_TITLE_ACCENTS:
+        accent = "none"
     hl = html.escape(str(card.get("headline") or ""))
     hsz = "70px" if (is_cov and len(hl) <= 14) else ("60px" if is_cov else "52px")
+    hl_inner = f'<span class="hl-highlighter">{hl}</span>' if accent == "highlighter" else hl
+    pill_cls = "pill pill-stamp" if accent == "stamp" else "pill"
+    body_cls = "body card-tape" if accent == "tape" else "body"
     ribbon = ""
     if art_data_uri:
         # Crop the lower photo zone. The poster headline occupies the top half.
@@ -183,9 +221,9 @@ def _card_html(card: dict[str, Any], total_cards: int, *, theme_name: str = "edi
     css_vars = f":root{{--bg:{bg};--fg:{fg};--card:{pal['body_card']};--ccard:{pal['cover_card']};--acc:{acc};--sec:{pal['secondary']};--bdr:{pal['border']};}}"
     return (
         f'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/><style>{css_vars}{_CARD_CSS}</style></head><body>'
-        f'<div class="top"><div class="meta"><span class="pill">{html.escape(str(card.get("kicker") or f"Card {idx}"))}</span>'
-        f'<span class="num">{idx:02d} / {total_cards:02d}</span></div><h1 class="hl" style="font-size:{hsz};">{hl}</h1>'
-        f'{ribbon}<div class="body">{_body_html(card, diagram_data_uri)}</div></div>'
+        f'<div class="top"><div class="meta"><span class="{pill_cls}">{html.escape(str(card.get("kicker") or f"Card {idx}"))}</span>'
+        f'<span class="num">{idx:02d} / {total_cards:02d}</span></div><h1 class="hl" style="font-size:{hsz};">{hl_inner}</h1>'
+        f'{ribbon}<div class="{body_cls}">{_body_html(card, diagram_data_uri)}</div></div>'
         f'<div class="foot"><span>{html.escape(str(card.get("footer") or "AI 辅助排版制图 · 人工核验"))}</span><span>GB 45438-2025 · AI 辅助排版</span></div>'
         "</body></html>"
     )
@@ -291,7 +329,13 @@ def render_xhs_carousel(
         offset = 0 if offline_only else 1
         if prefer_playwright:
             try:
-                html_specs = [(_card_html(c, len(cards), theme_name=theme_name, diagram_data_uri=diag_uri, art_data_uri=art_uri), _CARD_WIDTH, _CARD_HEIGHT, 1) for c in cards[offset:]]
+                html_specs = [
+                    (_card_html(
+                        c, len(cards), theme_name=theme_name, diagram_data_uri=diag_uri, art_data_uri=art_uri,
+                        title_accent=select_title_accent(theme_name, str(c.get("kind") or "")),
+                    ), _CARD_WIDTH, _CARD_HEIGHT, 1)
+                    for c in cards[offset:]
+                ]
                 for png_raw, op in zip(render_html_batch(html_specs), out_paths[offset:], strict=True):
                     atomic_write_bytes(op, inject_png_text_metadata(png_raw, meta))
                 rendered = True

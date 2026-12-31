@@ -680,3 +680,124 @@ def plan_layered_assets(
         "ken_burns_ratio": kb_ratio,
         "passed": kb_ratio <= max_ken_burns_ratio + 1e-6 or (total < 4 and kb_used <= 1),
     }
+
+
+SURREAL_METAPHOR_MOTIFS: dict[str, dict[str, str]] = {
+    "highlighter": {
+        "object": "giant translucent neon highlighter pen",
+        "metaphor": "glowing ink stroke transforming into a miniature illuminated architectural skyline along a matte paper surface",
+        "materials": "frosted acrylic barrel, felt chisel tip, luminous pigment sheen, fine paper grain",
+    },
+    "fountain_pen": {
+        "object": "giant brushed-metal fountain pen with polished gold nib",
+        "metaphor": "flowing ink trail turning into a winding miniature river bordered by tiny trees and a stone arch bridge",
+        "materials": "anodized aluminum, specular metallic nib, glossy wet ink reflection, textured cotton paper",
+    },
+    "eraser": {
+        "object": "giant two-tone rubber block eraser",
+        "metaphor": "sweeping away dark clutter crumbs to reveal a clean, calm minimalist miniature courtyard underneath",
+        "materials": "matte natural rubber, subtle graphite dust texture, crisp paper sleeve edge",
+    },
+    "stamp": {
+        "object": "giant wooden-handle desk stamp",
+        "metaphor": "pressing a crisp vermilion geometric relief that rises into an isometric miniature architectural maze",
+        "materials": "warm turned walnut wood, carved rubber pad, matte mineral ink texture on heavy cardstock",
+    },
+    "tape": {
+        "object": "giant translucent matte adhesive tape roll",
+        "metaphor": "bridging two separated terrain slabs like a sleek architectural suspension bridge over a miniature valley",
+        "materials": "frosted cellulose tape with soft edge highlight, brushed steel dispenser teeth, smooth ceramic base",
+    },
+    "paperclip": {
+        "object": "giant polished steel paperclip",
+        "metaphor": "curving across a clean studio plane as a sculptural elevated railway linking two miniature work hubs",
+        "materials": "chrome-plated bent wire, crisp specular highlights, soft natural contact shadow on matte stone",
+    },
+}
+
+_PLATFORM_NEGATIVE_SPACE: dict[str, str] = {
+    "wechat": "hero subject positioned in the right 45% of frame; left 55% reserved as calm, dark, uncluttered negative space for native headline typography",
+    "zhihu": "hero subject positioned in the right 50% of frame; left 50% reserved as quiet matte negative space for native title overlay",
+    "juejin": "hero subject positioned in the right 50% of frame; left 50% reserved as clean studio negative space for native title overlay",
+    "bilibili": "hero subject positioned in the right 52% of frame; left 48% reserved as uncluttered negative space for horizontal cover title",
+    "xiaohongshu": "hero subject centered in the lower 62% of 3:4 portrait frame; upper 38% reserved as smooth uncluttered negative space for native headline",
+    "douyin_ai": "hero subject centered in the lower 58% of 9:16 vertical frame; upper 42% reserved as clean negative space for native title and safe-zone clearance",
+    "shipinhao": "hero subject centered in the lower 58% of 9:16 vertical frame; upper 42% reserved as clean negative space",
+    "kuaishou": "hero subject centered in the lower 58% of 9:16 vertical frame; upper 42% reserved as clean negative space",
+    "tiktok": "hero subject centered in the lower 60% of 9:16 vertical frame; upper 40% reserved as uncluttered negative space",
+    "youtube_shorts": "hero subject centered in the lower 60% of 9:16 vertical frame; upper 40% reserved as uncluttered negative space",
+}
+
+SURREAL_METAPHOR_MINIATURE_PRESET: dict[str, Any] = {
+    "preset_id": "surreal_metaphor_miniature",
+    "label": "Surreal Functional Metaphor & Miniature Scale Contrast",
+    "text_separated_from_base_media": True,
+    "motifs": tuple(SURREAL_METAPHOR_MOTIFS.keys()),
+    "default_lighting": "soft directional studio key light from upper right with gentle fill and crisp natural contact shadow",
+    "default_lens": "85mm commercial macro lens, f/4 subtle tilt-shift depth of field, sharp focus on hero contact plane",
+    "default_negative": (
+        "no text, no letters, no numbers, no glyphs, no signage, no logos, no brand marks, "
+        "no watermarks, no UI overlays, no floating typography, no cluttered background"
+    ),
+}
+
+
+def compile_surreal_metaphor_background(
+    topic: str,
+    *,
+    platform: str = "wechat",
+    motif: str = "highlighter",
+    accent_color: str = "warm amber and deep slate blue",
+    series_anchor: str = "",
+    custom_object: str = "",
+    custom_metaphor: str = "",
+) -> dict[str, Any]:
+    """Compile an opt-in text-free surreal functional-metaphor miniature background prompt.
+
+    Guarantees strict text/background separation, platform-aware negative space for native
+    HTML/Playwright typography, 10-dim director schema completeness, and lighting mutex safety.
+    """
+    motif_key = str(motif or "highlighter").strip().casefold()
+    spec = SURREAL_METAPHOR_MOTIFS.get(motif_key, SURREAL_METAPHOR_MOTIFS["highlighter"])
+    hero_obj = _text(custom_object) or spec["object"]
+    metaphor_scene = _text(custom_metaphor) or spec["metaphor"]
+    materials = spec["materials"]
+    safe_comp = _PLATFORM_NEGATIVE_SPACE.get(
+        str(platform or "wechat").strip().casefold(),
+        _PLATFORM_NEGATIVE_SPACE["wechat"],
+    )
+    anchor_prefix = f"Series visual anchor: {_text(series_anchor)}. " if _text(series_anchor) else ""
+
+    shot: dict[str, Any] = {
+        "subject": f"{anchor_prefix}{hero_obj} embodying '{_text(topic) or 'focused workflow'}' via {metaphor_scene}",
+        "environment": "clean commercial tabletop studio cyclorama with seamless matte backdrop",
+        "composition": f"dramatic giant-object to miniature-world scale contrast; {safe_comp}",
+        "camera_movement": "static editorial still frame",
+        "lens_focal": SURREAL_METAPHOR_MINIATURE_PRESET["default_lens"],
+        "lighting": SURREAL_METAPHOR_MINIATURE_PRESET["default_lighting"],
+        "color_palette": f"restrained 3-color editorial palette anchored by {_text(accent_color) or 'warm amber and deep slate blue'}",
+        "texture_material": f"hyper-tactile commercial product photography: {materials}",
+        "atmosphere_motion": "calm poised stillness with micro-scale architectural precision",
+        "negative_constraints": SURREAL_METAPHOR_MINIATURE_PRESET["default_negative"],
+    }
+    schema_check = validate_director_schema(shot)
+    lighting_check = validate_lighting_mutex(f"{shot['lighting']} {shot['environment']}")
+    prompt = (
+        f"{shot['subject']}. {shot['composition']}. {shot['environment']}. "
+        f"{shot['lens_focal']}. {shot['lighting']}. {shot['color_palette']}. "
+        f"{shot['texture_material']}. {shot['atmosphere_motion']}. "
+        "Never print words, letters, signs, or typography anywhere in the image."
+    )
+    return {
+        "preset_id": SURREAL_METAPHOR_MINIATURE_PRESET["preset_id"],
+        "platform": str(platform or "wechat").strip().casefold(),
+        "motif": motif_key if motif_key in SURREAL_METAPHOR_MOTIFS else "highlighter",
+        "series_anchor": _text(series_anchor),
+        "text_separated_from_base_media": True,
+        "shot": shot,
+        "prompt": prompt,
+        "negative_prompt": shot["negative_constraints"],
+        "schema_check": schema_check,
+        "lighting_check": lighting_check,
+        "passed": bool(schema_check["passed"] and lighting_check["passed"]),
+    }
