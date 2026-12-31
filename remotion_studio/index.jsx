@@ -98,26 +98,37 @@ function Karaoke({cue,t,recipe,accent,english,pop,band=false,wide=false,caption_
   const pulse = clamp((t - tokens[Math.max(0,active)].start) * 5 * rates[recipe.pacing]);
   const themeKey = captionTheme || recipe?.caption_theme || "";
   const isPop = pop || themeKey === "pop_bounce" || themeKey === "high_contrast_beast";
+  const isWarm = themeKey === "warm_paper";
+  const isBeast = themeKey === "high_contrast_beast";
+  const activeColor = isWarm ? "#FFE082" : isBeast ? "#FACC15" : themeKey === "code_terminal" ? "#67E8F9" : accent;
   const boxStyle = themeKey === "frosted_glass"
-    ? {background:"rgba(15,23,42,0.72)", backdropFilter:"blur(10px)", padding:"12px 26px", borderRadius:20, border:"1px solid rgba(255,255,255,0.22)"}
+    ? {background:"rgba(15,23,42,0.78)", backdropFilter:"blur(10px)", padding:"12px 26px", borderRadius:20, border:"1px solid rgba(255,255,255,0.26)"}
     : themeKey === "clean_news"
-    ? {background:"rgba(15,23,42,0.88)", padding:"10px 24px", borderRadius:10, borderLeft:`8px solid ${accent}`}
+    ? {background:"rgba(15,23,42,0.90)", padding:"10px 24px", borderRadius:10, borderLeft:`8px solid ${activeColor}`}
     : themeKey === "code_terminal"
-    ? {background:"rgba(2,6,23,0.90)", padding:"10px 24px", borderRadius:12, border:`2px solid ${accent}`}
+    ? {background:"rgba(2,6,23,0.92)", padding:"10px 24px", borderRadius:12, border:`2px solid ${activeColor}`, fontFamily:english?'"DejaVu Sans Mono", monospace':sans}
+    : themeKey === "warm_paper"
+    ? {background:"rgba(62,39,35,0.92)", padding:"12px 28px", borderRadius:32, border:"2px solid #FDE68A"}
+    : themeKey === "high_contrast_beast"
+    ? {background:"rgba(9,9,11,0.92)", padding:"10px 24px", borderRadius:14, border:"3px solid #FACC15"}
+    : themeKey === "pop_bounce"
+    ? {padding:"6px 18px"}
     : {};
-  return <Subtitle cue={cue} y={band?50:isPop?70:72} size={wide?68:themeKey==="high_contrast_beast"?92:isPop?88:82} font={english?latin:sans}
-    width={wide?1460:800} fitOptions={{highlightScale:isPop?1.15:1.07}} style={{...stroke, lineHeight:1.34, ...boxStyle}}>
+  const padX = boxStyle.padding ? 28 : 0;
+  const maxWidth = wide ? 1440 : 756;
+  return <Subtitle cue={cue} y={band?50:isPop?69:71} size={wide?68:isBeast?90:isPop?86:80} font={english?latin:sans}
+    width={maxWidth} fitOptions={{highlightScale:isPop?1.15:1.07, paddingX:padX}} style={{...stroke, lineHeight:1.34, ...boxStyle}}>
     {tokens.map(({word,leading,tail},i) => {
       const on = i === active;
       const numeric = recipe.highlight === "number" && /[0-9一二三四五六七八九十]/u.test(word);
       const lit = on || numeric;
       const lift = on && isPop ? Math.sin(Math.PI * clamp(pulse+.18)) : 0;
       return <React.Fragment key={i}>{leading}
-        <span style={{display:"inline-block", position:"relative", color:lit?accent:"white",
+        <span style={{display:"inline-block", position:"relative", color:lit?activeColor:"white",
           transform:"translateY("+(-11*lift)+"px) scale("+(1+(isPop?0.15:0.07)*lift)+")"}}>
           {word}
           {on && !isPop && <span style={{position:"absolute",height:6,left:0,bottom:1,
-            width:(40+60*pulse)+"%",borderRadius:5,background:accent}}/>}
+            width:(40+60*pulse)+"%",borderRadius:5,background:activeColor}}/>}
         </span>{tail}</React.Fragment>;
     })}
   </Subtitle>;
@@ -319,25 +330,160 @@ const themes = {
 function Line({text,width,size=60,style={}}) {
   return <div style={{fontWeight:900,lineHeight:1.25,fontSize:fitted(text,size,width),whiteSpace:"nowrap",...style}}>{text}</div>;
 }
-function Plate({s,account,width,height}) {
-  const [ink,accent,lime,paper] = themes[account];
+// 6 structural visual skins for <Plate> and <Panel>. All foreground/background pairs preserve >= 4.5:1 WCAG contrast.
+const VISUAL_SKIN_PALETTES = {
+  editorial_magazine: {
+    ink:"#18181B", accent:"#9A3412", lime:"#FDE68A", paper:"#FAF7F0",
+    cardBg:"#FFFFFF", cardInk:"#18181B", cardBorder:"2px solid #18181B", cardLeft:"12px solid #9A3412",
+    cardShadow:"0 10px 24px #18181B14", radius:8, badgeRadius:4, dark:false,
+    exShell:"#18181B", exTitle:"#FFFFFF", exCell:"#F5F2EB", exDone:"#FDE68A", exLit:"#FED7AA", exInk:"#18181B",
+  },
+  dark_terminal: {
+    ink:"#E2E8F0", accent:"#22D3EE", lime:"#4ADE80", paper:"#0B1120",
+    cardBg:"#111827", cardInk:"#F8FAFC", cardBorder:"2px solid #334155", cardLeft:"6px solid #22D3EE",
+    cardShadow:"0 14px 32px #020617AA", radius:14, badgeRadius:10, dark:true,
+    exShell:"#020617", exTitle:"#E2E8F0", exCell:"#1E293B", exDone:"#064E3B", exLit:"#164E63", exInk:"#F8FAFC",
+  },
+  minimal_glass: {
+    ink:"#0F172A", accent:"#0369A1", lime:"#BAE6FD", paper:"#F1F5F9",
+    cardBg:"#FFFFFF", cardInk:"#0F172A", cardBorder:"1.5px solid #CBD5E1", cardLeft:null,
+    cardShadow:"0 16px 36px #0F172A14", radius:28, badgeRadius:18, dark:false,
+    exShell:"#0F172A", exTitle:"#F8FAFC", exCell:"#F8FAFC", exDone:"#BAE6FD", exLit:"#E0F2FE", exInk:"#0F172A",
+  },
+  blueprint_grid: {
+    ink:"#F8FAFC", accent:"#38BDF8", lime:"#67E8F9", paper:"#0A1E3C",
+    cardBg:"#0F294D", cardInk:"#F8FAFC", cardBorder:"2px solid #38BDF8", cardLeft:null,
+    cardShadow:"0 12px 26px #040D1F99", radius:12, badgeRadius:999, dark:true,
+    exShell:"#07162C", exTitle:"#F8FAFC", exCell:"#102C54", exDone:"#0369A1", exLit:"#1D4ED8", exInk:"#F8FAFC",
+  },
+  pop_sticker: {
+    ink:"#111111", accent:"#C2410C", lime:"#FACC15", paper:"#FFFBEB",
+    cardBg:"#FFFFFF", cardInk:"#111111", cardBorder:"6px solid #111111", cardLeft:null,
+    cardShadow:"12px 12px 0 #111111", radius:24, badgeRadius:24, dark:false,
+    exShell:"#111111", exTitle:"#FFFFFF", exCell:"#FEF9C3", exDone:"#FACC15", exLit:"#FDE047", exInk:"#111111",
+  },
+  warm_journal: {
+    ink:"#432818", accent:"#9C4221", lime:"#FBD38D", paper:"#FCF5E8",
+    cardBg:"#FFFDF9", cardInk:"#432818", cardBorder:"2px solid #D6BC9B", cardLeft:"8px solid #C05621",
+    cardShadow:"0 12px 24px #7B341E17", radius:20, badgeRadius:14, dark:false,
+    exShell:"#432818", exTitle:"#FFFDF9", exCell:"#FDF6EC", exDone:"#FBD38D", exLit:"#FEEBC8", exInk:"#432818",
+  },
+};
+
+function resolveVisualSkin(recipe, explicitSkin) {
+  const key = explicitSkin || recipe?.visual_skin || "";
+  return VISUAL_SKIN_PALETTES[key] ? key : "";
+}
+
+function Plate({s,account,width,height,recipe,visual_skin:explicitSkin}) {
+  const skinKey = resolveVisualSkin(recipe, explicitSkin);
   const wide=width>height;
   const n=s.scene;
   const tilt=n%2===0?-9:8;
-  return <AbsoluteFill style={{fontFamily:sans,background:paper,color:ink,overflow:"hidden"}}>
+  if (!skinKey) {
+    const [ink,accent,lime,paper] = themes[account];
+    return <AbsoluteFill style={{fontFamily:sans,background:paper,color:ink,overflow:"hidden"}}>
+      <svg width={width} height={height}>
+        <defs><pattern id="dots" width="36" height="36" patternUnits="userSpaceOnUse">
+          <circle cx="12" cy="12" r="2.2" fill={accent} opacity=".18"/></pattern></defs>
+        <rect width="100%" height="100%" fill="url(#dots)"/>
+        <path d={wide?"M0 854 L1920 684 V1080 H0Z":"M0 1350 L1080 1266 V1920 H0Z"} fill={ink}/>
+        <circle r={wide?570:430} cx={wide?1380:735} cy={wide?272:440} fill={accent} opacity=".1"/>
+        <path d={"M-80 "+(height*.93)+"q"+width*.39+" -210 "+width*1.25+" -12"} stroke={lime} strokeWidth={24+n*2} fill="none" opacity=".8"/>
+      </svg>
+      <div style={{position:"absolute",top:wide?"55%":"66%",left:"-3%",color:accent,fontWeight:900,lineHeight:1,
+        fontSize:wide?480:550,opacity:.24,transform:"rotate("+tilt+"deg)"}}>{number(n)}</div>
+      <div style={{position:"absolute",bottom:"5%",left:"10%",color:paper,display:"flex",gap:12}}>
+        {Array.from({length:n},(_,i)=><div key={i} style={{background:lime,width:52,height:6}}/>)}
+      </div>
+    </AbsoluteFill>;
+  }
+  const sk = VISUAL_SKIN_PALETTES[skinKey];
+  if (skinKey === "editorial_magazine") {
+    return <AbsoluteFill data-visual-skin={skinKey} style={{fontFamily:sans,background:sk.paper,color:sk.ink,overflow:"hidden"}}>
+      <svg width={width} height={height}>
+        <defs><pattern id="mag-columns" width="120" height="120" patternUnits="userSpaceOnUse">
+          <line x1="0" y1="0" x2="0" y2="120" stroke="#18181B" strokeOpacity=".06" strokeWidth="1"/></pattern></defs>
+        <rect width="100%" height="100%" fill="url(#mag-columns)"/>
+        <line x1="80" y1={wide?104:152} x2={width-80} y2={wide?104:152} stroke="#18181B" strokeWidth="3"/>
+        <line x1="80" y1={wide?112:160} x2={width-80} y2={wide?112:160} stroke="#18181B" strokeWidth="1"/>
+        <rect x="0" y={wide?840:1360} width={width} height={height} fill="#18181B"/>
+      </svg>
+      <div style={{position:"absolute",right:"6%",top:wide?"52%":"62%",color:sk.accent,fontWeight:900,fontSize:wide?380:440,opacity:.14}}>
+        {number(n)}</div>
+    </AbsoluteFill>;
+  }
+  if (skinKey === "dark_terminal") {
+    return <AbsoluteFill data-visual-skin={skinKey} style={{fontFamily:sans,background:"linear-gradient(180deg,#0B1120 0%,#060B16 74%,#020617 100%)",color:sk.ink,overflow:"hidden"}}>
+      <svg width={width} height={height}>
+        <defs><pattern id="term-dots" width="32" height="32" patternUnits="userSpaceOnUse">
+          <circle cx="4" cy="4" r="1.4" fill="#38BDF8" opacity=".16"/></pattern></defs>
+        <rect width="100%" height="100%" fill="url(#term-dots)"/>
+        <rect x="56" y="42" width={width-112} height={wide?740:1240} rx="22" fill="#0F172A" stroke="#1E293B" strokeWidth="3"/>
+        <rect x="56" y="42" width={width-112} height="52" rx="20" fill="#1E293B"/>
+        <circle cx="92" cy="68" r="9" fill="#EF4444"/><circle cx="120" cy="68" r="9" fill="#F59E0B"/><circle cx="148" cy="68" r="9" fill="#22C55E"/>
+      </svg>
+      <div style={{position:"absolute",right:"8%",bottom:wide?"26%":"35%",color:"#22D3EE",fontFamily:latin,fontWeight:900,fontSize:wide?240:280,opacity:.11}}>
+        #{number(n)}</div>
+    </AbsoluteFill>;
+  }
+  if (skinKey === "minimal_glass") {
+    return <AbsoluteFill data-visual-skin={skinKey} style={{fontFamily:sans,background:"linear-gradient(145deg,#F8FAFC 0%,#E2E8F0 65%,#CBD5E1 100%)",color:sk.ink,overflow:"hidden"}}>
+      <svg width={width} height={height}>
+        <circle cx={width*0.82} cy={height*0.18} r={wide?340:300} fill="#38BDF8" opacity=".14"/>
+        <circle cx={width*0.16} cy={height*0.56} r={wide?290:260} fill="#0284C7" opacity=".10"/>
+        <rect x="64" y={wide?780:1320} width={width-128} height="3" fill="#94A3B8" opacity=".45"/>
+        <rect x="0" y={wide?848:1376} width={width} height={height} fill="#0F172A"/>
+      </svg>
+      <div style={{position:"absolute",right:"7%",top:wide?"50%":"60%",color:"#0369A1",fontWeight:900,fontSize:wide?360:420,opacity:.12}}>
+        {number(n)}</div>
+    </AbsoluteFill>;
+  }
+  if (skinKey === "blueprint_grid") {
+    return <AbsoluteFill data-visual-skin={skinKey} style={{fontFamily:sans,background:sk.paper,color:sk.ink,overflow:"hidden"}}>
+      <svg width={width} height={height}>
+        <defs>
+          <pattern id="bp-minor" width="30" height="30" patternUnits="userSpaceOnUse">
+            <path d="M 30 0 L 0 0 0 30" fill="none" stroke="#38BDF8" strokeOpacity=".12" strokeWidth="1"/>
+          </pattern>
+          <pattern id="bp-major" width="150" height="150" patternUnits="userSpaceOnUse">
+            <rect width="150" height="150" fill="url(#bp-minor)"/>
+            <path d="M 150 0 L 0 0 0 150" fill="none" stroke="#38BDF8" strokeOpacity=".26" strokeWidth="2"/>
+          </pattern>
+        </defs>
+        <rect width="100%" height="100%" fill="url(#bp-major)"/>
+        <rect x="44" y="36" width={width-88} height={wide?760:1270} fill="none" stroke="#38BDF8" strokeOpacity=".45" strokeWidth="2"/>
+        {Array.from({length:12},(_,i)=><line key={i} x1={80+i*140} y1="36" x2={80+i*140} y2="52" stroke="#67E8F9" strokeWidth="2"/>)}
+      </svg>
+      <div style={{position:"absolute",right:"7%",bottom:wide?"26%":"34%",color:"#38BDF8",fontFamily:latin,fontWeight:900,fontSize:wide?250:300,opacity:.16}}>
+        SEC-{number(n)}</div>
+    </AbsoluteFill>;
+  }
+  if (skinKey === "pop_sticker") {
+    return <AbsoluteFill data-visual-skin={skinKey} style={{fontFamily:sans,background:sk.paper,color:sk.ink,overflow:"hidden"}}>
+      <svg width={width} height={height}>
+        <defs><pattern id="pop-halftone" width="28" height="28" patternUnits="userSpaceOnUse">
+          <circle cx="14" cy="14" r="3.2" fill="#F59E0B" opacity=".25"/></pattern></defs>
+        <rect width="100%" height="100%" fill="url(#pop-halftone)"/>
+        <polygon points={wide?"0,830 1920,710 1920,1080 0,1080":"0,1340 1080,1250 1080,1920 0,1920"} fill="#111111"/>
+        <rect x={wide?1420:680} y={wide?70:110} width="320" height="96" rx="22" fill="#FACC15" stroke="#111111" strokeWidth="6" transform={`rotate(${tilt} ${wide?1580:840} 140)`}/>
+      </svg>
+      <div style={{position:"absolute",left:"-2%",top:wide?"54%":"64%",color:"#F59E0B",fontWeight:900,fontSize:wide?440:500,opacity:.26,transform:`rotate(${tilt}deg)`}}>
+        {number(n)}</div>
+    </AbsoluteFill>;
+  }
+  // warm_journal
+  return <AbsoluteFill data-visual-skin={skinKey} style={{fontFamily:sans,background:sk.paper,color:sk.ink,overflow:"hidden"}}>
     <svg width={width} height={height}>
-      <defs><pattern id="dots" width="36" height="36" patternUnits="userSpaceOnUse">
-        <circle cx="12" cy="12" r="2.2" fill={accent} opacity=".18"/></pattern></defs>
-      <rect width="100%" height="100%" fill="url(#dots)"/>
-      <path d={wide?"M0 854 L1920 684 V1080 H0Z":"M0 1350 L1080 1266 V1920 H0Z"} fill={ink}/>
-      <circle r={wide?570:430} cx={wide?1380:735} cy={wide?272:440} fill={accent} opacity=".1"/>
-      <path d={"M-80 "+(height*.93)+"q"+width*.39+" -210 "+width*1.25+" -12"} stroke={lime} strokeWidth={24+n*2} fill="none" opacity=".8"/>
+      <defs><pattern id="journal-ruled" width="100" height="46" patternUnits="userSpaceOnUse">
+        <line x1="0" y1="45" x2="100" y2="45" stroke="#C05621" strokeOpacity=".16" strokeWidth="1.5"/></pattern></defs>
+      <rect width="100%" height="100%" fill="url(#journal-ruled)"/>
+      <line x1={wide?104:78} y1="0" x2={wide?104:78} y2={height} stroke="#E53E3E" strokeOpacity=".22" strokeWidth="2"/>
+      <rect x={width/2-130} y={wide?22:48} width="260" height="44" rx="8" fill="#FBD38D" opacity=".85" transform={`rotate(-3 ${width/2} 60)`}/>
+      <rect x="0" y={wide?848:1372} width={width} height={height} fill="#432818"/>
     </svg>
-    <div style={{position:"absolute",top:wide?"55%":"66%",left:"-3%",color:accent,fontWeight:900,lineHeight:1,
-      fontSize:wide?480:550,opacity:.24,transform:"rotate("+tilt+"deg)"}}>{number(n)}</div>
-    <div style={{position:"absolute",bottom:"5%",left:"10%",color:paper,display:"flex",gap:12}}>
-      {Array.from({length:n},(_,i)=><div key={i} style={{background:lime,width:52,height:6}}/>)}
-    </div>
+    <div style={{position:"absolute",right:"7%",top:wide?"54%":"63%",color:"#9C4221",fontWeight:900,fontSize:wide?360:430,opacity:.15}}>
+      {number(n)}</div>
   </AbsoluteFill>;
 }
 // Break only at natural word boundaries. Never hide a qualifier or silently elide a number.
@@ -376,9 +522,10 @@ const labels={
 const branchConnector=english=>english?"M400 0V66":"M400 0V48M377 28L400 53L423 28";
 
 // Only reviewed values enter the graphics. The display clock is shared with speech.
-function Diagram({s,t,english,account,w,theme}) {
+function Diagram({s,t,english,account,w,theme,skinKey=""}) {
   const {kind,items}=s.board;
-  const [ink,accent,lime]=theme;
+  const sk=skinKey?VISUAL_SKIN_PALETTES[skinKey]:null;
+  const [ink,accent,lime]=sk?[sk.ink,sk.accent,sk.lime]:theme;
   const times=s.item_times;
   if (!Array.isArray(items)||!Array.isArray(times)||times.length!==items.length ||
       !["source","steps","metric",...Object.keys(labels)].includes(kind))
@@ -391,20 +538,30 @@ function Diagram({s,t,english,account,w,theme}) {
   const tween=1-Math.pow(1-clamp((t-beat.at)/.25),3);
   // Move the highlighter through the current takeaway in step with its spoken explanation.
   const fill=100*p;
-  const focus="linear-gradient(90deg,"+lime+" "+fill+"%, "+lime+"44 "+(fill+6)+"%) white";
-  const radius=account==="shipinhao"?7:account==="tiktok"?44:26;
-  const thick=["kuaishou","tiktok"].includes(account);
-  const shell={boxSizing:"border-box",borderRadius:radius,background:"#fff",
-    border:(thick?6:4)+"px solid "+ink,boxShadow:thick?"12px 12px 0 "+ink:"0 14px 0 "+ink+"24"};
+  const cardBg=sk?sk.cardBg:"#fff";
+  const cardInk=sk?sk.cardInk:ink;
+  const focus=sk?.dark
+    ? `linear-gradient(90deg, ${sk.exDone} ${fill}%, ${sk.cardBg} ${fill+8}%)`
+    : "linear-gradient(90deg,"+lime+" "+fill+"%, "+lime+"44 "+(fill+6)+"%) "+cardBg;
+  const radius=sk?sk.radius:(account==="shipinhao"?7:account==="tiktok"?44:26);
+  const thick=!sk && ["kuaishou","tiktok"].includes(account);
+  const shell=sk
+    ? {boxSizing:"border-box",borderRadius:radius,background:cardBg,color:cardInk,
+       border:sk.cardBorder,...(sk.cardLeft?{borderLeft:sk.cardLeft}:{}),boxShadow:sk.cardShadow}
+    : {boxSizing:"border-box",borderRadius:radius,background:"#fff",
+       border:(thick?6:4)+"px solid "+ink,boxShadow:thick?"12px 12px 0 "+ink:"0 14px 0 "+ink+"24"};
+  const badgeBg = active => sk?.dark ? (active ? lime : accent) : (active ? ink : accent);
+  const badgeFg = active => sk?.dark ? "#08101D" : "white";
+  const badgeRadius = rounded => sk ? (skinKey==="blueprint_grid" ? 999 : sk.badgeRadius) : (rounded ? 60 : 14);
   const marker=<div style={{position:"absolute",left:(6+p*66)+"%",bottom:10,width:"22%",
-    height:9,borderRadius:6,background:accent,opacity:.92}}/>;
+    height:9,borderRadius:6,background:sk?.dark?lime:accent,opacity:.94}}/>;
   const row=(i,h,idx,rounded=false)=><div key={i} style={{...shell,position:"relative",display:"flex",gap:24,
-    padding:"0 29px",alignItems:"center",height:h,background:i===k?focus:"white",
+    padding:"0 29px",alignItems:"center",height:h,background:i===k?focus:cardBg,
     transform:"translateX("+(i===k?12*tween:0)+"px)",marginBottom:16}}>
     <div style={{flexShrink:0,display:"grid",placeItems:"center",minWidth:84,padding:"0 9px",height:h<145?70:84,
-      borderRadius:rounded?60:14,background:i===k?ink:accent,color:"white",whiteSpace:"nowrap",fontSize:english?32:38,fontWeight:900}}>
+      borderRadius:badgeRadius(rounded),background:badgeBg(i===k),color:badgeFg(i===k),whiteSpace:"nowrap",fontSize:english?32:38,fontWeight:900}}>
       {idx}</div>
-    <Copy text={items[i]} width={w-(english?305:245)} size={Math.min(61,(h-34)/2.4)} english={english}/>
+    <Copy text={items[i]} width={w-(english?305:245)} size={Math.min(61,(h-34)/2.4)} english={english} style={{color:cardInk}}/>
     {i===k&&marker}
   </div>;
   if(kind==="steps") {
@@ -422,10 +579,12 @@ function Diagram({s,t,english,account,w,theme}) {
       </svg>
       {items.map((text,i)=>{
         const dest=i===n;
+        const nodeBg = i===k ? focus : dest ? (sk?.dark ? accent : ink) : (sk?.dark ? sk.exCell : "#edf3f3");
+        const nodeFg = sk?.dark ? (dest && i!==k ? "#061220" : cardInk) : (dest && i!==k ? "white" : ink);
         return <div key={i} style={{position:"absolute",left:dest?"57%":"3%",width:"40%",
           top:dest?"25%":(100*(i+.5)/n)+"%",transform:dest?"":"translateY(-50%)",height:dest?"50%":Math.min(176,h-16),
           display:"grid",placeItems:"center",textAlign:"center",borderRadius:radius,
-          background:i===k?focus:dest?ink:"#edf3f3",color:dest&&i!==k?"white":ink}}>
+          background:nodeBg,color:nodeFg}}>
           <Copy text={text} width={w*.37} size={dest?54:46} english={english}/>
         </div>;
       })}
@@ -433,12 +592,12 @@ function Diagram({s,t,english,account,w,theme}) {
     </div>;
   }
   if(kind==="metric") return <div style={{...shell,position:"relative",height:452,padding:"24px 32px"}}>
-    <div style={{height:207,display:"flex",alignItems:"center",gap:32,background:k===0?focus:"white",borderRadius:radius}}>
+    <div style={{height:207,display:"flex",alignItems:"center",gap:32,background:k===0?focus:cardBg,borderRadius:radius}}>
       <div style={{width:24,height:140,borderRadius:16,background:k?accent:lime}}/>
-      <Copy text={items[0]} width={w-148} size={78} english={english} style={{color:accent}}/>
+      <Copy text={items[0]} width={w-148} size={78} english={english} style={{color:sk?.dark?lime:accent}}/>
     </div>
-    <div style={{display:"flex",alignItems:"center",padding:"0 20px",height:161,borderRadius:radius,background:k===1?focus:"#eef3ef"}}>
-      <Copy text={items[1]} width={w-130} size={54} english={english}/>
+    <div style={{display:"flex",alignItems:"center",padding:"0 20px",height:161,borderRadius:radius,background:k===1?focus:(sk?.dark?sk.exCell:"#eef3ef")}}>
+      <Copy text={items[1]} width={w-130} size={54} english={english} style={{color:cardInk}}/>
     </div>{marker}
   </div>;
   const tags=labels[kind][Number(english)];
@@ -453,9 +612,9 @@ function Diagram({s,t,english,account,w,theme}) {
     {row(1,182,tags[1])}
   </>;
   return items.map((text,i)=><div key={i} style={{...shell,position:"relative",height:224,padding:"18px 32px",
-    background:i===k?focus:"white",marginBottom:18,borderTopLeftRadius:i?5:radius,borderTopRightRadius:i?radius:5}}>
-    <Line text={tags[i]} width={w-92} size={34} style={{color:accent,marginBottom:6}}/>
-    <Copy text={text} width={w-92} size={50} english={english}/>{i===k&&marker}
+    background:i===k?focus:cardBg,marginBottom:18,borderTopLeftRadius:i?5:radius,borderTopRightRadius:i?radius:5}}>
+    <Line text={tags[i]} width={w-92} size={34} style={{color:sk?.dark?lime:accent,marginBottom:6}}/>
+    <Copy text={text} width={w-92} size={50} english={english} style={{color:cardInk}}/>{i===k&&marker}
   </div>);
 }
 
@@ -677,8 +836,11 @@ function evidenceSummary(s,english) {
   return board.items.at(-1);
 }
 
-function Example({s,t,theme,english,cues=[]}) {
-  const [ink,accent,lime]=theme;
+function Example({s,t,theme,english,cues=[],skinKey=""}) {
+  const sk=skinKey?VISUAL_SKIN_PALETTES[skinKey]:null;
+  const [ink,accent,lime]=sk?[sk.ink,sk.accent,sk.lime]:theme;
+  const shellBg=sk?sk.exShell:ink;
+  const cellInk=sk?sk.exInk:ink;
   const {kind,rows,focus,h,read,progress,quote}=exampleState(s,t);
   const showQuote=quote && fitted(quote,32,598)>=25;
   if(["contrast","grid","diff","flow","timeline"].includes(kind)) {
@@ -696,10 +858,11 @@ function Example({s,t,theme,english,cues=[]}) {
       result?summary:s.board.anchor;
     const badge=english?(result?"Example · Result":"Example · Check"):(result?"示例 · 核对结果":"示例 · 核验依据");
     return <div data-evidence={kind} data-active-row={active} data-active-column={column} data-stage={result?"result":"basis"}
-      style={{width:864,height:454,boxSizing:"border-box",padding:"0 16px",borderRadius:24,
-        background:ink,fontVariantNumeric:"tabular-nums"}}>
+      style={{width:864,height:454,boxSizing:"border-box",padding:"0 16px",borderRadius:sk?sk.radius:24,
+        background:shellBg,border:sk?.dark?sk.cardBorder:skinKey==="pop_sticker"?"6px solid #111111":null,
+        boxShadow:skinKey==="pop_sticker"?"10px 10px 0 #111111":null,fontVariantNumeric:"tabular-nums"}}>
       <div style={{height:78,display:"flex",gap:16,alignItems:"center",color:"white"}}>
-        <div style={{background:result?lime:"#ffffff22",color:result?ink:"white",padding:"9px 13px",borderRadius:12}}>
+        <div style={{background:result?lime:"#ffffff22",color:result?"#0B1120":"white",padding:"9px 13px",borderRadius:12}}>
           <Line text={badge} width={218} size={29}/></div>
         <Line text={title} size={35} width={564}/>
       </div>
@@ -708,13 +871,17 @@ function Example({s,t,theme,english,cues=[]}) {
           const heading=!r, lit=r===active+1;
           const fill=step*100;
           const emphasis=result&&lit;
-          const base=emphasis?"#c2fff0":lit?"#d0e7ff":"#edf2fa";
-          const done=emphasis?lime:lit?"#84c6ff":"#b0d5f5";
+          const base = sk
+            ? (emphasis ? sk.exLit : lit ? sk.exCell : sk.exCell)
+            : (emphasis ? "#c2fff0" : lit ? "#d0e7ff" : "#edf2fa");
+          const done = sk
+            ? (emphasis ? sk.exDone : lit ? sk.exLit : sk.exDone)
+            : (emphasis ? lime : lit ? "#84c6ff" : "#b0d5f5");
           const bg="linear-gradient(90deg,"+done+" "+fill+"%,"+base+" "+(fill+2)+"%)";
           return <div key={c} data-cell={r+"-"+c} style={{width:widths[c],height:r?height-6:56,borderRadius:10,
             display:"flex",alignItems:"center",justifyContent:"center",textAlign:"center",
-            color:heading?"white":ink,background:heading?(result?"#ffffff35":"#ffffff18"):bg,
-            boxShadow:lit?(column===c?"inset 0 0 0 6px ":"inset 0 -7px ")+accent:"none"}}>
+            color:heading?"white":cellInk,background:heading?(result?"#ffffff35":"#ffffff18"):bg,
+            boxShadow:lit?(column===c?"inset 0 0 0 6px ":"inset 0 -7px ")+(sk?.dark?lime:accent):"none"}}>
             <Copy cell text={text} width={widths[c]-18} size={heading?29:matrix.length===3?42:36} english={english}/>
           </div>;
         })}
@@ -723,14 +890,17 @@ function Example({s,t,theme,english,cues=[]}) {
   }
   const list=kind==="list", device=kind==="device";
   const pairedTags=list && sharedLabels(rows,s,t);
-  const marker=ink+"31";
-  const face=(text,w)=><Copy text={text} width={w-28} size={rows.length===2?48:english?34:39}
-    english={english} style={{textAlign:"left"}}/>;
+  const marker=sk?.dark?"#94A3B844":ink+"31";
+  const face=(text,w,fg)=><Copy text={text} width={w-28} size={rows.length===2?48:english?34:39}
+    english={english} style={{textAlign:"left",...(fg?{color:fg}:{})}}/>;
   // Sweep across the whole relation on each phrase, even if no single cell was named.
-  const sweep="linear-gradient(90deg,"+lime+" "+(read*100)+"%,"+lime+"32 "+(read*100+5)+"%)";
+  const sweep=sk?.dark
+    ? `linear-gradient(90deg,${sk.exDone} ${read*100}%,${sk.exCell} ${read*100+6}%)`
+    : "linear-gradient(90deg,"+lime+" "+(read*100)+"%,"+lime+"32 "+(read*100+5)+"%)";
   const wash="linear-gradient(90deg,"+accent+"38 "+(progress*100)+"%,transparent "+(progress*100+3)+"%)";
-  return <div style={{background:ink,width:864,height:454,boxSizing:"border-box",padding:"0 12px 12px",
-    borderRadius:device?54:28,boxShadow:"0 13px 0 "+ink+"36",fontVariantNumeric:"tabular-nums"}}>
+  const innerBg=sk?.dark?sk.cardBg:"white";
+  return <div style={{background:shellBg,width:864,height:454,boxSizing:"border-box",padding:"0 12px 12px",
+    borderRadius:device?54:(sk?sk.radius:28),boxShadow:skinKey==="pop_sticker"?"10px 10px 0 #111111":"0 13px 0 "+shellBg+"36",fontVariantNumeric:"tabular-nums"}}>
     <div style={{height:76,display:"flex",alignItems:"center",padding:"0 24px",gap:21}}>
       <div style={{color:lime,fontSize:37,fontWeight:900}}>{english?"Example":"演示示例"}</div>
       {showQuote?<Line text={quote} width={598} size={32} style={{color:"white"}}/>:
@@ -740,28 +910,30 @@ function Example({s,t,theme,english,cues=[]}) {
           <div style={{width:"20%",marginLeft:read*80+"%",height:"100%",background:lime}}/>
         </div>}
     </div>
-    <div style={{background:"white",borderRadius:device?42:18,overflow:"hidden"}}>
+    <div style={{background:innerBg,borderRadius:device?42:18,overflow:"hidden"}}>
       {rows.map(([a,b],i)=>{
         const chosen=i===focus;
         const tint=chosen?accent:marker;
         const left=392;
         return <div key={i} style={{height:h,position:"relative",display:"flex",alignItems:"center",
-          background:chosen?sweep:wash+(i%2?" "+ink+"0a":" white"),boxShadow:chosen?"inset 0 0 0 6px "+accent:"inset 0 -3px "+marker}}>
+          background:chosen?sweep:wash+(sk?.dark?` ${sk.exCell}`:(i%2?" "+ink+"0a":" white")),
+          boxShadow:chosen?"inset 0 0 0 6px "+(sk?.dark?lime:accent):"inset 0 -3px "+marker}}>
           {list&&<svg width="87" height="66" viewBox="0 0 87 66">
-            <circle cx="46" cy="33" r={chosen?14:9} fill={chosen?accent:ink}/></svg>}
+            <circle cx="46" cy="33" r={chosen?14:9} fill={chosen?accent:cellInk}/></svg>}
           {device&&<div style={{width:44}}/>}
           <div style={{width:left,textAlign:"center",display:"grid",justifyContent:"start",paddingLeft:list?14:0}}>
             {list?<div style={{padding:"6px 10px",borderRadius:13,
-              border:"3px solid "+(pairedTags?accent:marker),background:pairedTags?lime:"white",
-              transform:"translateX("+(pairedTags?8*read:0)+"px)"}}>{face(a,left-26)}</div>:face(a,left)}
+              border:"3px solid "+(pairedTags?accent:marker),background:pairedTags?(sk?.dark?sk.exDone:lime):innerBg,
+              transform:"translateX("+(pairedTags?8*read:0)+"px)"}}>{face(a,left-26,cellInk)}</div>:face(a,left,cellInk)}
           </div>
           <div style={{display:"grid",justifyContent:"center",flex:1,
-            background:chosen?ink:ink+"10",color:chosen?"white":ink,
+            background:chosen?(sk?.dark?accent:ink):(sk?.dark?"#1E293B":ink+"10"),
+            color:chosen?(sk?.dark?"#061220":"white"):cellInk,
             padding:"11px 0",marginRight:24,borderRadius:52}}>
-            {b?face(b,list?310:366):<div style={{width:274,height:58,
-              border:"3px dashed "+tint,background:"white",borderRadius:5}}/>}
+            {b?face(b,list?310:366,chosen?(sk?.dark?"#061220":"white"):cellInk):<div style={{width:274,height:58,
+              border:"3px dashed "+tint,background:innerBg,borderRadius:5}}/>}
           </div>
-          {chosen&&<div style={{position:"absolute",bottom:0,left:0,background:accent,
+          {chosen&&<div style={{position:"absolute",bottom:0,left:0,background:sk?.dark?lime:accent,
             width:100*read+"%",height:12}}/>}
         </div>;
       })}
@@ -769,8 +941,125 @@ function Example({s,t,theme,english,cues=[]}) {
   </div>;
 }
 
-function Panel({s,scenes,cues,account,phase,t,enter,english,presenter,width,height}) {
-  const theme=themes[account], [ink,accent,lime,,brand]=theme;
+function PanelHeader({skinKey,brand,s,scenes,phase,wide,english,headline,anchor,theme}) {
+  const sk = VISUAL_SKIN_PALETTES[skinKey];
+  const [, , , , fallbackBrand] = theme;
+  const label = brand || fallbackBrand;
+  const stepTag = number(s.scene) + " / " + number(scenes.length);
+  if (skinKey === "editorial_magazine") {
+    return <>
+      <div style={{position:"absolute",left:wide?110:91,right:wide?110:91,top:wide?52:96,paddingBottom:12,
+        borderBottom:"3px solid #18181B",display:"flex",alignItems:"center",gap:24}}>
+        <div style={{background:"#18181B",color:"#FAF7F0",padding:"5px 18px",fontWeight:900,fontSize:29,letterSpacing:2}}>{label}</div>
+        <div style={{fontFamily:latin,fontWeight:800,fontSize:27,color:"#9A3412"}}>ISSUE · {stepTag}</div>
+        <div style={{flex:1,height:6,background:"#18181B1F"}}><div style={{height:"100%",width:100*phase+"%",background:"#9A3412"}}/></div>
+      </div>
+      <div style={{position:"absolute",left:wide?110:91,top:wide?118:182,display:wide?"flex":"block",alignItems:"center",gap:44,
+        borderLeft:"10px solid #9A3412",paddingLeft:18}}>
+        {english?<Copy text={headline} width={760} size={54} english style={{color:sk.ink}}/>:
+          <Line text={headline} width={wide?800:796} size={wide?57:78} style={{color:sk.ink}}/>}
+        <Line text={anchor} width={wide?650:780} size={english?36:40} style={{color:sk.accent,marginTop:8}}/>
+      </div>
+    </>;
+  }
+  if (skinKey === "dark_terminal") {
+    return <>
+      <div style={{position:"absolute",left:wide?110:91,right:wide?110:91,top:wide?54:98,height:48,padding:"0 20px",
+        borderRadius:12,background:"#1E293B",border:"1.5px solid #334155",display:"flex",alignItems:"center",gap:14}}>
+        <span style={{width:13,height:13,borderRadius:99,background:"#EF4444"}}/>
+        <span style={{width:13,height:13,borderRadius:99,background:"#F59E0B"}}/>
+        <span style={{width:13,height:13,borderRadius:99,background:"#22C55E"}}/>
+        <Line text={label + "  //  STEP_" + number(s.scene)} width={420} size={27} style={{color:"#67E8F9",marginLeft:10,fontFamily:latin}}/>
+        <div style={{marginLeft:"auto",width:wide?440:200,height:8,borderRadius:6,background:"#0F172A",overflow:"hidden"}}>
+          <div style={{height:"100%",width:100*phase+"%",background:"#4ADE80"}}/>
+        </div>
+      </div>
+      <div style={{position:"absolute",left:wide?110:91,top:wide?120:184,display:wide?"flex":"block",alignItems:"center",gap:44}}>
+        {english?<Copy text={headline} width={770} size={54} english style={{color:"#F8FAFC"}}/>:
+          <Line text={headline} width={wide?810:804} size={wide?56:76} style={{color:"#F8FAFC"}}/>}
+        <Line text={"> " + anchor} width={wide?650:784} size={english?36:39} style={{color:"#4ADE80",marginTop:8}}/>
+      </div>
+    </>;
+  }
+  if (skinKey === "minimal_glass") {
+    return <>
+      <div style={{position:"absolute",left:wide?110:91,right:wide?110:91,top:wide?52:96,padding:"8px 22px",
+        borderRadius:999,background:"#FFFFFFD9",border:"1.5px solid #CBD5E1",boxShadow:"0 8px 20px #0F172A0F",
+        display:"flex",alignItems:"center",gap:22}}>
+        <Line text={label} width={290} size={29} style={{color:"#0369A1"}}/>
+        <Line text={stepTag} width={130} size={26} style={{color:"#334155"}}/>
+        <div style={{flex:1,height:7,borderRadius:99,background:"#E2E8F0",overflow:"hidden"}}>
+          <div style={{height:"100%",width:100*phase+"%",background:"#0284C7"}}/>
+        </div>
+      </div>
+      <div style={{position:"absolute",left:wide?110:91,top:wide?122:186,display:wide?"flex":"block",alignItems:"center",gap:46}}>
+        {english?<Copy text={headline} width={774} size={55} english style={{color:"#0F172A"}}/>:
+          <Line text={headline} width={wide?814:810} size={wide?57:78} style={{color:"#0F172A"}}/>}
+        <Line text={anchor} width={wide?660:790} size={english?37:40} style={{color:"#0369A1",marginTop:8}}/>
+      </div>
+    </>;
+  }
+  if (skinKey === "blueprint_grid") {
+    return <>
+      <div style={{position:"absolute",left:wide?110:91,right:wide?110:91,top:wide?52:98,display:"flex",alignItems:"center",gap:20}}>
+        <div style={{width:52,height:52,borderRadius:"50%",border:"3px solid #67E8F9",background:"#0F294D",
+          display:"grid",placeItems:"center",fontFamily:latin,fontWeight:900,fontSize:25,color:"#67E8F9"}}>{number(s.scene)}</div>
+        <Line text={label + " · SPEC " + stepTag} width={440} size={30} style={{color:"#67E8F9"}}/>
+        <div style={{flex:1,height:8,border:"1.5px solid #38BDF8",background:"#07162C"}}>
+          <div style={{height:"100%",width:100*phase+"%",background:"#38BDF8"}}/>
+        </div>
+      </div>
+      <div style={{position:"absolute",left:wide?110:91,top:wide?120:184,display:wide?"flex":"block",alignItems:"center",gap:44,
+        borderLeft:"6px solid #67E8F9",paddingLeft:16}}>
+        {english?<Copy text={headline} width={766} size={54} english style={{color:"#F8FAFC"}}/>:
+          <Line text={headline} width={wide?806:800} size={wide?56:76} style={{color:"#F8FAFC"}}/>}
+        <Line text={anchor} width={wide?654:786} size={english?36:40} style={{color:"#67E8F9",marginTop:8}}/>
+      </div>
+    </>;
+  }
+  if (skinKey === "pop_sticker") {
+    return <>
+      <div style={{position:"absolute",left:wide?110:91,top:wide?52:96,display:"flex",alignItems:"center",gap:22}}>
+        <div style={{padding:"6px 22px",borderRadius:18,background:"#FACC15",border:"5px solid #111111",
+          boxShadow:"6px 6px 0 #111111",transform:"rotate(-2.5deg)"}}>
+          <Line text={label} width={290} size={31} style={{color:"#111111"}}/>
+        </div>
+        <div style={{padding:"4px 16px",borderRadius:99,background:"#111111",color:"#FACC15",fontWeight:900,fontSize:27}}>{stepTag}</div>
+        <div style={{width:wide?840:230,height:12,borderRadius:99,border:"3px solid #111111",background:"#FFFFFF",overflow:"hidden"}}>
+          <div style={{height:"100%",width:100*phase+"%",background:"#EA580C"}}/>
+        </div>
+      </div>
+      <div style={{position:"absolute",left:wide?110:91,top:wide?122:186,display:wide?"flex":"block",alignItems:"center",gap:42}}>
+        {english?<Copy text={headline} width={760} size={54} english style={{background:"#111111",color:"#FACC15",borderRadius:18,padding:"4px 18px"}}/>:
+          <Line text={headline} width={wide?804:798} size={wide?56:76} style={{background:"#FACC15",color:"#111111",padding:"2px 16px",border:"4px solid #111111",boxShadow:"6px 6px 0 #111111",width:"fit-content"}}/>}
+        <Line text={anchor} width={wide?650:786} size={english?37:41} style={{color:"#9A3412",marginTop:10}}/>
+      </div>
+    </>;
+  }
+  // warm_journal
+  return <>
+    <div style={{position:"absolute",left:wide?110:91,right:wide?110:91,top:wide?54:100,display:"flex",alignItems:"center",gap:22}}>
+      <div style={{padding:"6px 22px",borderRadius:12,background:"#FBD38D",border:"2px solid #C05621",transform:"rotate(-1.5deg)"}}>
+        <Line text={label} width={300} size={31} style={{color:"#432818"}}/>
+      </div>
+      <Line text={"手记 " + stepTag} width={170} size={28} style={{color:"#9C4221"}}/>
+      <div style={{flex:1,height:8,borderRadius:99,background:"#EBD8C0"}}>
+        <div style={{height:"100%",borderRadius:99,width:100*phase+"%",background:"#C05621"}}/>
+      </div>
+    </div>
+    <div style={{position:"absolute",left:wide?110:91,top:wide?120:186,display:wide?"flex":"block",alignItems:"center",gap:44}}>
+      {english?<Copy text={headline} width={774} size={55} english style={{color:"#432818"}}/>:
+        <Line text={headline} width={wide?814:810} size={wide?57:78} style={{color:"#432818"}}/>}
+      <Line text={anchor} width={wide?660:792} size={english?37:41} style={{color:"#9C4221",marginTop:9}}/>
+    </div>
+  </>;
+}
+
+function Panel({s,scenes,cues,account,phase,t,enter,english,presenter,width,height,recipe,visual_skin:explicitSkin,brand:propBrand}) {
+  const theme=themes[account], [ink,accent,lime,,themeBrand]=theme;
+  const skinKey=resolveVisualSkin(recipe, explicitSkin);
+  const sk=skinKey?VISUAL_SKIN_PALETTES[skinKey]:null;
+  const brand=propBrand||themeBrand;
   const wide=width>height;
   // Each 12 fps graphic spans two output frames. Reserve the safe area on both.
   const host=presenter?.some(x=>t+1/12>x.start && t<x.end);
@@ -779,30 +1068,36 @@ function Panel({s,scenes,cues,account,phase,t,enter,english,presenter,width,heig
   const pop=account==="tiktok", memo=account==="shipinhao", sticker=account==="kuaishou";
   const {headline,anchor}=s.board;
   const slide=10*(1-enter);
-  return <div style={{position:"absolute",inset:0,color:ink}}>
-    <div style={{position:"absolute",left:wide?110:91,top:wide?59:103,
-      display:"flex",gap:28,alignItems:"center"}}>
-      <Line text={brand} width={317} size={33} style={{padding:"6px 23px",borderRadius:memo?0:pop?40:10,
-        background:pop||memo?ink:lime,color:pop?lime:memo?"white":ink}}/>
-      <Line text={number(s.scene)+" / "+number(scenes.length)} width={148} size={29}/>
-      <div style={{width:wide?959:270,height:8,background:ink+"24"}}>
-        <div style={{height:"100%",width:100*phase+"%",background:accent}}/>
-      </div>
-    </div>
-    <div style={{position:"absolute",left:wide?110:91,top:wide?119:186,display:wide?"flex":"block",
-      alignItems:"center",gap:52,borderLeft:english?"12px solid "+accent:null,paddingLeft:english?17:0}}>
-      {english?<Copy text={headline} width={774} size={55} english style={{background:pop?ink:null,
-        color:pop?lime:ink,borderRadius:19,padding:pop?"4px 17px":0}}/>:
-        <Line text={headline} width={wide?816:814} size={wide?57:memo?84:78}
-          style={{background:sticker?lime:null,width:"fit-content"}}/>}
-      <Line text={anchor} width={wide?666:799} size={english?37:41} style={{color:accent,marginTop:9}}/>
-    </div>
+  return <div data-panel-skin={skinKey||"legacy_default"} style={{position:"absolute",inset:0,color:sk?sk.ink:ink}}>
+    {skinKey ? (
+      <PanelHeader {...{skinKey,brand,s,scenes,phase,wide,english,headline,anchor,theme}}/>
+    ) : (
+      <>
+        <div style={{position:"absolute",left:wide?110:91,top:wide?59:103,
+          display:"flex",gap:28,alignItems:"center"}}>
+          <Line text={themeBrand} width={317} size={33} style={{padding:"6px 23px",borderRadius:memo?0:pop?40:10,
+            background:pop||memo?ink:lime,color:pop?lime:memo?"white":ink}}/>
+          <Line text={number(s.scene)+" / "+number(scenes.length)} width={148} size={29}/>
+          <div style={{width:wide?959:270,height:8,background:ink+"24"}}>
+            <div style={{height:"100%",width:100*phase+"%",background:accent}}/>
+          </div>
+        </div>
+        <div style={{position:"absolute",left:wide?110:91,top:wide?119:186,display:wide?"flex":"block",
+          alignItems:"center",gap:52,borderLeft:english?"12px solid "+accent:null,paddingLeft:english?17:0}}>
+          {english?<Copy text={headline} width={774} size={55} english style={{background:pop?ink:null,
+            color:pop?lime:ink,borderRadius:19,padding:pop?"4px 17px":0}}/>:
+            <Line text={headline} width={wide?816:814} size={wide?57:memo?84:78}
+              style={{background:sticker?lime:null,width:"fit-content"}}/>}
+          <Line text={anchor} width={wide?666:799} size={english?37:41} style={{color:accent,marginTop:9}}/>
+        </div>
+      </>
+    )}
     <div style={{position:"absolute",left:dx,top:dy+slide,width:w,
       transformOrigin:"top left",transform:"scale("+scale+")"}}>
-      <Diagram {...{s,t,english,account,w,theme}}/>
+      <Diagram {...{s,t,english,account,w,theme,skinKey}}/>
     </div>
     <div style={{position:"absolute",left:ex,top:ey+slide,transformOrigin:"top left",transform:"scale("+zoom+")"}}>
-      <Example {...{s,t,theme,english,cues}}/>
+      <Example {...{s,t,theme,english,cues,skinKey}}/>
     </div>
   </div>;
 }

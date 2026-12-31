@@ -570,7 +570,10 @@ def final_video_check(config, pack):
             failures.append("invalid_music")
         shots = record["scene_manifest"]["scenes"]
         recipe = record["visual_recipe"]
-        validate_recipe(recipe, spec)
+        try:
+            validate_recipe(recipe, spec)
+        except ValueError:
+            failures.append("invalid_visual_recipe")
         cuts, moves = recipe["transitions"], recipe["camera_moves"]
         if (recipe != pack["video"]["visual_recipe"] or recipe["bgm_mood"] != record["bgm"]["category"]
                 or record["transitions"] != [cuts[i % len(cuts)] for i in range(len(shots) - 1)]

@@ -14,7 +14,17 @@ from pathlib import Path
 from .cinema_script import ACCOUNTS
 from .comfy_client import WAN_FPS, WAN_FRAMES
 from .gates import AIComplianceGate, PlatformComplianceGate, WECHAT_ECOSYSTEM_CTA, WECHAT_ECOSYSTEM_TEXT
-from .recipes import TEMPLATES, resolve_recipe
+from .recipes import (
+    CAMERA_STYLES,
+    CAPTION_THEMES,
+    LIGHTING_MOODS,
+    NARRATIVE_ARCS,
+    PLATFORM_SKIN_POOLS,
+    TEMPLATES,
+    TONE_STYLES,
+    VISUAL_SKINS,
+    resolve_recipe,
+)
 from ..video_recipe import platform_safe_zone
 from .runtime import atomic_write_text
 
@@ -36,15 +46,41 @@ def remotion_complete(result):
 
 
 def validate_recipe(recipe, spec):
-    """Only known layout IDs and filter names may reach Chromium and FFmpeg."""
-    cuts, moves = recipe["transitions"], recipe["camera_moves"]
-    if (recipe["template_id"] != TEMPLATES[spec["platform"]] or recipe["pacing"] not in _PACE
-            or recipe["highlight"] not in {"word", "phrase", "number"}
-            or recipe["bgm_mood"] != spec["bgm"] or not recipe["reason"].strip()
-            or not re.fullmatch(r"#[0-9a-fA-F]{6}", recipe["accent"])
-            or len(set(cuts[:3])) < 3 or not set(cuts) <= _CUTS
-            or len(set(moves)) < 3 or not set(moves) <= set(_MOVES)):
+    """Only known layout IDs, whitelisted director presets, and filter names may reach Chromium and FFmpeg."""
+    if not isinstance(recipe, dict):
         raise ValueError("invalid_visual_recipe")
+    try:
+        cuts, moves = recipe["transitions"], recipe["camera_moves"]
+    except KeyError:
+        raise ValueError("invalid_visual_recipe") from None
+    platform = spec["platform"]
+    if (recipe.get("template_id") != TEMPLATES.get(platform) or recipe.get("pacing") not in _PACE
+            or recipe.get("highlight") not in {"word", "phrase", "number"}
+            or recipe.get("bgm_mood") != spec["bgm"] or not str(recipe.get("reason") or "").strip()
+            or not re.fullmatch(r"#[0-9a-fA-F]{6}", str(recipe.get("accent") or ""))
+            or not isinstance(cuts, list) or len(set(cuts[:3])) < 3 or not set(cuts) <= _CUTS
+            or not isinstance(moves, list) or len(set(moves)) < 3 or not set(moves) <= set(_MOVES)):
+        raise ValueError("invalid_visual_recipe")
+    if "visual_skin" in recipe:
+        skin = recipe["visual_skin"]
+        if not isinstance(skin, str) or skin not in VISUAL_SKINS or skin not in PLATFORM_SKIN_POOLS.get(platform, ()):
+            raise ValueError("invalid_visual_recipe")
+    for field, allowed in (
+        ("caption_theme", CAPTION_THEMES),
+        ("narrative_arc", NARRATIVE_ARCS),
+        ("tone_style", TONE_STYLES),
+        ("lighting_mood", LIGHTING_MOODS),
+        ("camera_style", CAMERA_STYLES),
+    ):
+        if field in recipe:
+            val = recipe[field]
+            if not isinstance(val, str) or val not in allowed:
+                raise ValueError("invalid_visual_recipe")
+    for list_field in ("bgm_avoid_ids", "avoided_recent_skins"):
+        if list_field in recipe:
+            items = recipe[list_field]
+            if not isinstance(items, list) or any(not isinstance(x, str) for x in items):
+                raise ValueError("invalid_visual_recipe")
 
 
 def _karaoke(phrase, start, end, offsets, offset, speech_start, english):
@@ -308,14 +344,20 @@ Format: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text
 def render_plates(root, scenes, platform, spec, recipe):
     """Render editable, narration-specific source plates in one short local pass."""
     from .visual_sync import DEMO
+    validate_recipe(recipe, spec)
     folder = root / "frames"
     folder.mkdir(exist_ok=True)
     outputs = []
     with tempfile.TemporaryDirectory(dir=root) as tmp:
         scratch = Path(tmp)
-        result, reason = _overlay(scratch, dict(plates=True, width=spec["width"], height=spec["height"],
-                                                frames=len(scenes), scenes=scenes, account=platform,
-                                                english=spec["language"] == "en", recipe=recipe))
+        plate_props = dict(plates=True, width=spec["width"], height=spec["height"],
+                           frames=len(scenes), scenes=scenes, account=platform,
+                           english=spec["language"] == "en", recipe=recipe)
+        if recipe.get("visual_skin"):
+            plate_props["visual_skin"] = recipe["visual_skin"]
+        if recipe.get("caption_theme"):
+            plate_props["caption_theme"] = recipe["caption_theme"]
+        result, reason = _overlay(scratch, plate_props)
         if not result:
             raise ValueError(reason)
         for scene, source in zip(scenes, sorted(result.parent.glob("*.png")), strict=True):
@@ -710,6 +752,10 @@ def render(root, spec, account, scenes, inputs, speech, music, cues, *, recipe=N
     data = {"width": spec["width"], "height": spec["height"], "english": english, "frames": frames,
             "brand": ACCOUNTS[account][int(english)], "accent": recipe["accent"], "account": account, "recipe": recipe,
             "scenes": overlay_scenes, "cues": cues}
+    if recipe.get("visual_skin"):
+        data["visual_skin"] = recipe["visual_skin"]
+    if recipe.get("caption_theme"):
+        data["caption_theme"] = recipe["caption_theme"]
     if blocks:
         data.update(adaptive_blocks=blocks, safe_zone=safe_zone)
     if all(s.get("board") for s in scenes):

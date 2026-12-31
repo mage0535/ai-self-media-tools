@@ -861,10 +861,14 @@ def revalidate(config, platform, topic, spec, story, *, evidence_sources=(), top
         choice = story.get("retention")
         if "retention" in story:
             retention.validate_choice(config, platform, choice)
+        stored_bible = story.get("bible") if isinstance(story.get("bible"), dict) else {}
+        reval_light = next((k for k, v in director._DIRECTOR_LIGHTING_EN.items() if v == stored_bible.get("lighting")), "")
+        reval_cam = next((k for k, v in director._DIRECTOR_CAMERA_EN.items() if v == stored_bible.get("camera")), "")
         result = _review_plan(config, platform, topic, english, story["title"], story["subtitle"],
                               story["tags"], *parts[:2], story["mode"], motions=parts[2], choice=choice,
                               components=_components(story, evidence_sources) if semantic else (),
-                              intent=story["scenes"][0].get("presenter_intent", "none"))
+                              intent=story["scenes"][0].get("presenter_intent", "none"),
+                              lighting_mood=reval_light, camera_style=reval_cam)
         if semantic:
             _seal(result, platform)
         # A legacy digest was already checked on entry. Re-sign the recompiled scenes with the new choice.
@@ -948,7 +952,7 @@ def _seal(story, platform):
 
 
 def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, finops: dict, guidance: str = "",
-         *, evidence_sources=(), topic_version="") -> dict:
+         *, evidence_sources=(), topic_version="", lighting_mood: str = "", camera_style: str = "") -> dict:
     evidence_sources = _sources(config, topic, evidence_sources, topic_version)
     english = spec["language"] == "en"
     brief = _BRIEFS.get(topic)
@@ -1054,7 +1058,7 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
             "short values for the worksheet, never use them alone as diagram labels. "
             "Open with one concrete consequence in the first clause, not a general title or mere setup.")
     if not demo:
-        params.update(bible=director.bible_for(platform, topic), reactions=director.subject_actions(platform))
+        params.update(bible=director.bible_for(platform, topic, lighting_mood=lighting_mood, camera_style=camera_style), reactions=director.subject_actions(platform))
         instructions += (" Write a scene-driven story. Let the opening and payoff each name a specific visible "
                          "physical cause and a natural response, with a consistent subject and safe setting. "
                          "At the start of each of scenes[0] and scenes[3], give a DIFFERENT real reaction from "
@@ -1131,7 +1135,7 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
                 story = _review_plan(config, platform, topic, english, data["title"], data["subtitle"], data["tags"],
                                      shots, pairs, "llm", motions=motions, choice=choice,
                                      components=_components(data, evidence_sources) if semantic else (),
-                                     intent=intent)
+                                     intent=intent, lighting_mood=lighting_mood, camera_style=camera_style)
             except director.StoryboardError as exc:
                 errors = [exc]
             else:
@@ -1186,7 +1190,7 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
 
 
 def _review_plan(config, platform, topic, english, title, subtitle, tags, shots, pairs, mode, *, motions=(), choice=None,
-                 components=(), intent="none"):
+                 components=(), intent="none", lighting_mood: str = "", camera_style: str = ""):
     demo = components and visual_sync.route(platform, choice) == visual_sync.DEMO
     if not isinstance(tags, list) or not 2 <= len(tags) <= 6:
         raise director.StoryboardError("invalid_storyboard_shape", "tags", "expected_two_to_six_strings")
@@ -1231,9 +1235,15 @@ def _review_plan(config, platform, topic, english, title, subtitle, tags, shots,
     if mode == "editorial":
         for i, reason in retention.issues([s["narration"] for s in scenes], scenes):
             raise director.StoryboardError("retention_required", f"scenes[{i}].narration", reason)
+    direct_kwargs = {}
+    if lighting_mood:
+        direct_kwargs["lighting_mood"] = lighting_mood
+    if camera_style:
+        direct_kwargs["camera_style"] = camera_style
     story = director.direct(dict(title=title, subtitle=subtitle, topic=topic,
                                  retention=choice or retention.choose(config, platform, topic),
-                                 tags=["#" + t.lstrip("#") for t in tags], scenes=scenes, mode=mode), platform)
+                                 tags=["#" + t.lstrip("#") for t in tags], scenes=scenes, mode=mode),
+                            platform, **direct_kwargs)
     directions = "\n".join(s[field] for s in story["scenes"] for field in ("keyframe_prompt", "motion_prompt"))
     if not guard.audit(directions).passed:
         raise ValueError("visual_prompt_rejected")

@@ -74,8 +74,28 @@ _ACTION = re.compile(
 )
 
 
-def bible_for(platform: str, topic: str) -> dict:
+_DIRECTOR_LIGHTING_EN = {
+    "crisp_workbench": "crisp balanced side light",
+    "cyan_rim_studio": "soft cool cyan rim light",
+    "warm_morning_window": "warm gentle morning window daylight",
+    "ivory_editorial_daylight": "bright diffused window daylight",
+    "golden_afternoon": "warm golden afternoon daylight",
+    "airy_mint_daylight": "airy clean daylight with soft neutral fill",
+}
+_DIRECTOR_CAMERA_EN = {
+    "steady_eye_level": "35mm lens at steady eye-level framing with balanced negative space",
+    "clean_desk_demo": "35mm eye-level studio lens with clear foreground workspace",
+    "gentle_intimate_35mm": "35mm lens with shallow depth of field",
+    "crisp_50mm_focus": "50mm natural perspective lens at eye level with sharp focus",
+    "dynamic_wide_candid": "28mm natural eye-level lens with clear room depth",
+}
+
+
+def bible_for(platform: str, topic: str, *, lighting_mood: str = "", camera_style: str = "") -> dict:
     gender, hair, outfit, room, light, palette, style = _PROFILES[platform]
+    if lighting_mood and lighting_mood in _DIRECTOR_LIGHTING_EN:
+        light = _DIRECTOR_LIGHTING_EN[lighting_mood]
+    cam_desc = _DIRECTOR_CAMERA_EN.get(camera_style, "35mm lens with shallow depth of field")
     if platform != "douyin_pet":
         if re.search(r"购物|超市|grocery|groceries|supermarket", topic, re.I):
             room = "a single supermarket aisle"
@@ -96,7 +116,7 @@ def bible_for(platform: str, topic: str) -> dict:
                 break
         actor["companion"] = f"adult owner with {hair} and a {outfit}"
     return dict(character=actor, setting=room, lighting=light, palette=palette,
-                camera="35mm lens with shallow depth of field", style=style)
+                camera=cam_desc, style=style)
 
 
 def instructions(platform: str, *, embedded_anchor: bool = False) -> str:
@@ -641,7 +661,13 @@ def _act(index, size):
     return {0: "hook", 1: "pain", size - 2: "payoff", size - 1: "cta"}.get(index, "solution")
 
 
-def _direction(scene: dict, act: str, bible: dict, index: int) -> dict:
+def _direction(scene: dict, act: str, bible: dict, index: int, *, lighting_mood: str = "", camera_style: str = "") -> dict:
+    if (lighting_mood and lighting_mood in _DIRECTOR_LIGHTING_EN) or (camera_style and camera_style in _DIRECTOR_CAMERA_EN):
+        bible = dict(
+            bible,
+            lighting=_DIRECTOR_LIGHTING_EN.get(lighting_mood, bible["lighting"]),
+            camera=_DIRECTOR_CAMERA_EN.get(camera_style, bible["camera"]),
+        )
     pose, action, anchor = clean_visual(scene.get("prompt")), clean_visual(scene["action"]), scene.get("anchor")
     scene = dict(scene, prompt=pose, action=action)
     prefix = f"scenes[{index}]"
@@ -954,7 +980,7 @@ def speech_issues(platform, title, lines):
     return errors
 
 
-def direct(story: dict, platform: str) -> dict:
+def direct(story: dict, platform: str, *, lighting_mood: str = "", camera_style: str = "") -> dict:
     """Return a fresh, serializable plan. Re-entry must preserve the approved directions."""
     if "director_digest" in story:
         validate(story, platform)
@@ -981,8 +1007,8 @@ def direct(story: dict, platform: str) -> dict:
             return output
     if not all(isinstance(s.get("action"), str) for s in scenes):
         raise ValueError("missing_action")
-    bible = bible_for(platform, story.get("topic", story["title"]))
-    directed = [_direction(scene, _act(i, len(scenes)), bible, i) for i, scene in enumerate(scenes)]
+    bible = bible_for(platform, story.get("topic", story["title"]), lighting_mood=lighting_mood, camera_style=camera_style)
+    directed = [_direction(scene, _act(i, len(scenes)), bible, i, lighting_mood=lighting_mood, camera_style=camera_style) for i, scene in enumerate(scenes)]
     if len({s["action"].casefold() for s in directed}) != len(directed):
         raise ValueError("repeated_motion")
     visuals = "\n".join(s[k] for s in directed for k in ("prompt", "action"))

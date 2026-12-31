@@ -22,7 +22,7 @@ from .gates import EnterprisePIIGate, PlatformComplianceGate, run_all_gates
 from .jianying import export_jianying_draft
 from .media import synthesize_tts_segments
 from .playbooks import check_lane, get_playbook, validate_script
-from .recipes import resolve_recipe
+from .recipes import director_guidance_note, resolve_recipe
 from .runtime import assert_in_workspace, atomic_write_text, get_logger, slugify
 
 _LOG = get_logger("video")
@@ -229,10 +229,10 @@ def _action_frame(config, root, platform, topic, scenes, gpu, index, attempt, fr
     return review()
 
 
-def _music(config, account, spec, job_id, topic, script):
+def _music(config, account, spec, job_id, topic, script, *, avoid_ids=()):
     from .music import select_track, validate_match
 
-    track = select_track(config, account, job_id, topic=topic, script=script)
+    track = select_track(config, account, job_id, topic=topic, script=script, avoid_ids=avoid_ids)
     path = Path(track["path"])
     data = {k: track.get(k) for k in ("category", "style", "id", "sha256", "source", "license", "fit_reason")}
     if not all(data.values()) or digest(path) != data["sha256"] or data["category"] != spec["bgm"]:
@@ -421,16 +421,23 @@ def _video_stages(
     try:
         check_lane(platform, topic)
         stage = "visual_recipe"
-        recipe = resolve_recipe(config, platform, topic, _strategy_snapshot=_strategy_snapshot)
+        recipe = resolve_recipe(config, platform, topic, _strategy_snapshot=_strategy_snapshot, script_copy=guidance)
         if _strategy_snapshot is not None:
             pack["strategy_version"] = _strategy_snapshot["version"]
         pack["visual_recipe"] = recipe
+        director_note = director_guidance_note(recipe, english=spec["language"] == "en")
+        merged_guidance = "\n".join(part for part in (guidance.strip(), director_note.strip()) if part)
+        if merged_guidance and (not private.audit(merged_guidance).passed or not PlatformComplianceGate().audit(merged_guidance).passed):
+            return _stop(pack, "input_rejected")
         stage = "storyboard"
         control.check()
         saved = checkpoints.restore()
         refs = dict(evidence_sources=evidence_sources, topic_version=topic_version) if evidence_sources else {}
         if saved is None:
-            story = plan(config, platform, topic, spec, False if offline_only else use_llm, pack["finops"], guidance, **refs)
+            story = plan(
+                config, platform, topic, spec, False if offline_only else use_llm, pack["finops"], merged_guidance,
+                lighting_mood=recipe.get("lighting_mood", ""), camera_style=recipe.get("camera_style", ""), **refs,
+            )
         else:
             from .cinema_script import revalidate
             story = revalidate(config, platform, topic, spec, saved["story"], **refs)
@@ -560,7 +567,7 @@ def _video_stages(
                 if (old.parent.parent != root.parent or old.name != "cover.png"
                         or (old.parent / "script.md").read_bytes() != script_path.read_bytes()):
                     raise ValueError("different_video_brief")
-            track_path, bgm = _music(config, platform, spec, uuid.uuid4().hex, topic, script)
+            track_path, bgm = _music(config, platform, spec, uuid.uuid4().hex, topic, script, avoid_ids=recipe.get("bgm_avoid_ids", ()))
             if bgm["category"] != recipe["bgm_mood"]:
                 raise ValueError("music_recipe_mismatch")
             pack.update(bgm=bgm, bgm_match_reason=bgm["bgm_match_reason"])

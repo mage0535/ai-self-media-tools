@@ -222,7 +222,7 @@ def install_library(config, *, sources=None):
     return tracks
 
 
-def select_track(config, platform, job_id, *, topic="", script=""):
+def select_track(config, platform, job_id, *, topic="", script="", avoid_ids: tuple[str, ...] | list[str] = ()):
     """Choose a recording by content first, then rotate equals across all accounts."""
     category = get_playbook(platform)["bgm"]
     context = _context(category, topic, script)
@@ -242,6 +242,8 @@ def select_track(config, platform, job_id, *, topic="", script=""):
         if any(t[k] != v for k, v in fields.items() if k in t):
             raise ValueError("music_profile_changed")
         t.update(fields)
+        t["_record_title"] = str(record.get("title") or record.get("id") or "")
+        t["_record_id"] = str(record.get("id") or "")
         rank = _rank(t, context)
         if rank is not None:
             eligible.append((rank, t))
@@ -260,8 +262,18 @@ def select_track(config, platform, job_id, *, topic="", script=""):
             if selected is None:
                 raise ValueError("music_context_changed")
         else:
+            avoid_list = [str(x).strip() for x in (avoid_ids or ()) if str(x).strip()]
+            avoid_rank = {val: idx for idx, val in enumerate(avoid_list)}
+
+            def _avoid_penalty(track: dict) -> tuple[int, int]:
+                keys = (track["sha256"], track.get("_record_title", ""), track.get("_record_id", ""))
+                hits = [avoid_rank[k] for k in keys if k and k in avoid_rank]
+                if not hits:
+                    return (0, -1)
+                return (1, max(hits))
+
             recent = dict(db.execute("SELECT digest,max(rowid) FROM plays GROUP BY digest"))
-            selected = min(pool, key=lambda t: recent.get(t["sha256"], 0))
+            selected = min(pool, key=lambda t: (*_avoid_penalty(t), recent.get(t["sha256"], 0)))
         folder = assert_in_workspace(root / selected["folder"], config)
         source = dict(audio_path=str(folder / "bgm.mp3"), record_path=str(folder / "bgm_source.json"))
         plan = _resolve(_settings(config), source, platform, identity, root)
