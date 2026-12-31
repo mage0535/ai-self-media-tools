@@ -269,3 +269,86 @@ def test_clay_motion_remake_contract_and_opt_in_recipe():
     assert v_bad["passed"] is False
     assert any("invalid_first_frame_ref" in f for f in v_bad["failures"])
     assert any("original_audio_copy_forbidden" in f for f in v_bad["failures"])
+
+
+def test_prompt_compiler_v11_acting_and_camera_guardrails():
+    from content_platform.prompt_compiler import (
+        audit_acting_prompt,
+        build_micro_acting_timeline,
+        validate_camera_v11_guardrails,
+    )
+
+    # 1. Overacting result words + multi-turn + missing settle + stacked breath + silent lock check
+    bad_act = audit_acting_prompt(
+        "她泪流满面又怒不可遏，胸口、锁骨和鼻翼一起起伏。",
+        duration_sec=4.0,
+        silent=True,
+    )
+    assert bad_act["passed"] is False
+    rules = {v["rule"] for v in bad_act["violations"]}
+    assert {
+        "overacting_result_words",
+        "too_many_emotional_turns",
+        "missing_settle_phase",
+        "breathing_cue_stacked",
+        "missing_silent_mouth_lock",
+    } <= rules
+
+    # 2. Clean 4-beat micro-acting timeline with model calibration (jimeng/kling/h3) & silent lock
+    tl_jimeng = build_micro_acting_timeline(
+        rise="她低头看桌面，眼皮半垂，神情平静",
+        turn="视线抬起停顿半拍，瞳孔轻收",
+        release="下巴轻轻皱起一下，鼻翼微张",
+        settle="眨眼抿平嘴角收回情绪，留 1 秒静止",
+        model="jimeng",
+        silent=True,
+    )
+    assert tl_jimeng["passed"] is True
+    assert tl_jimeng["profile"]["intensity"] == "low"
+    assert tl_jimeng["profile"]["max_signals"] == 1
+    assert "不说话，嘴唇闭着" in tl_jimeng["prompt"]
+    assert audit_acting_prompt(tl_jimeng["prompt"], duration_sec=4.0, silent=True)["passed"] is True
+
+    tl_h3 = build_micro_acting_timeline(
+        rise="保持静止直视镜头",
+        turn="眼睑轻垂，视线移向窗外",
+        release="一侧嘴角轻提又抿住",
+        settle="视线看回镜头收回情绪",
+        model="h3",
+        silent=False,
+    )
+    assert tl_h3["passed"] is True
+    assert tl_h3["profile"]["require_part_and_second"] is True
+
+    bad_tl = build_micro_acting_timeline(
+        rise="她瞪大眼睛",
+        turn="视线抬起",
+        release="嘴角轻抿",
+        settle="收回",
+        model="kling",
+    )
+    assert bad_tl["passed"] is False
+    assert any("overacting_word_in_rise:瞪大眼睛" in f for f in bad_tl["failures"])
+
+    # 3. Camera v1.1 guardrails: bilingual duplicate, conflicting push+pull, orbit missing center
+    bad_cam = validate_camera_v11_guardrails(
+        {
+            "camera_movement": "缓慢推进后拉远，slow dolly in，360° 环绕",
+            "subject": "主播",
+        }
+    )
+    assert bad_cam["passed"] is False
+    cam_rules = {v["rule"] for v in bad_cam["violations"]}
+    assert {
+        "bilingual_duplicate_camera_move",
+        "conflicting_camera_directions",
+        "orbit_missing_center_subject",
+    } <= cam_rules
+
+    good_cam = validate_camera_v11_guardrails(
+        {
+            "camera_movement": "以主角为圆心缓慢平稳环绕，从全景平滑过渡到中近景",
+            "subject": "主角",
+        }
+    )
+    assert good_cam["passed"] is True

@@ -184,3 +184,6 @@
   - 备份路径：`/srv/media-studio/backups/video-recipe-clay-20261231/`；
   - 线上验证：`ASM_HARDENED_SMOKE_OK`，已平滑重启 `media-studio.service` 并确认 `active`，`hermes-pin-drift` 保持 `{"edges": 519, "stale": 2, "missing": 0}`（OLD `312/2/0`）；GitHub `main` 已推至 `f3601e6`。
   - 未触碰项：新机既有 8 个无关失败单元保持原状；未触发任何付费模型或真实社媒外发。
+- **Prompt Compiler v1.1 增量补强（2026-12-31 本地已实现与离线验收，待 Claude 审核后再部署）**：
+  - `content_platform/prompt_compiler.py`：新增 `OVERACTING_RESULT_WORDS`（13 个表情/情绪翻车词替换表）、`MODEL_ACTING_PROFILES`（`jimeng/kling/h3` 三模型强度校准）、`audit_acting_prompt`（翻车词/单段多情绪转折/缺少 ≥1s 收尾退潮/呼吸堆砌/无台词闭嘴锁体检）、`build_micro_acting_timeline`（起/转/释/收四段波形 + 无台词负向锁）及 `validate_camera_v11_guardrails`（禁同运镜中英双写、禁单镜推+拉冲突、环绕必点圆心主体）。
+  - `tests/test_adaptive_plan_stage3.py`：新增 `test_prompt_compiler_v11_acting_and_camera_guardrails` 离线边界回归。
