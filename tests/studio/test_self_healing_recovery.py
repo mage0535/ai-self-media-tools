@@ -92,4 +92,4 @@ def test_kuaishou_poster_retries_competing_focal_points_with_compact_layout():
     vtext = Path("content_platform/studio/video.py").read_text(encoding="utf-8")
     assert "exposition.examples(config, platform, approved_story, require_matrix=True)" in vtext
     assert 'example=dict(ex, empty_rows=exposition.blank_rows(ex["rows"]))' in vtext
-    assert "render(root, spec, platform, scenes, visuals, pieces, mix, captions," in vtext
+    assert "render(root, spec, platform, scenes, visuals, pieces, source, captions," in vtext
