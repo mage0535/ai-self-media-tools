@@ -36,7 +36,7 @@ CARD_THEMES: dict[str, dict[str, str]] = {
     "slate_terminal": {"cover_bg": "#020617", "cover_fg": "#F8FAFC", "cover_card": "#0F172A", "body_bg": "#F8FAFC", "body_fg": "#0F172A", "body_card": "#FFFFFF", "accent": "#0284C7", "secondary": "#334155", "muted": "#475569", "border": "rgba(15,23,42,0.18)"},
     "rose_editorial": {"cover_bg": "#4C0519", "cover_fg": "#FFF1F2", "cover_card": "#881337", "body_bg": "#FFF9FA", "body_fg": "#1F2937", "body_card": "#FFFFFF", "accent": "#E11D48", "secondary": "#BE123C", "muted": "#6B7280", "border": "rgba(225,29,72,0.20)"},
     "indigo_roadmap": {"cover_bg": "#1E1B4B", "cover_fg": "#EEF2FF", "cover_card": "#312E81", "body_bg": "#F8FAFF", "body_fg": "#1E1B4B", "body_card": "#FFFFFF", "accent": "#4338CA", "secondary": "#0284C7", "muted": "#4F46E5", "border": "rgba(67,56,202,0.20)"},
-    "crt_phosphor": {"cover_bg": "#06110B", "cover_fg": "#ECFDF5", "cover_card": "#0B1F14", "body_bg": "#08140E", "body_fg": "#E2F8EC", "body_card": "#0F2419", "accent": "#22C55E", "secondary": "#F59E0B", "muted": "#86EFAC", "border": "rgba(34,197,94,0.28)"},
+    "crt_phosphor": {"cover_bg": "#06110B", "cover_fg": "#ECFDF5", "cover_card": "#0B1F14", "body_bg": "#08140E", "body_fg": "#E2F8EC", "body_card": "#0F2419", "accent": "#15803D", "secondary": "#F59E0B", "muted": "#86EFAC", "border": "rgba(34,197,94,0.28)"},
 }
 
 _CARD_THEME_SIGNALS: dict[str, re.Pattern[str]] = {
@@ -56,8 +56,11 @@ _CARD_THEME_SIGNALS: dict[str, re.Pattern[str]] = {
     "slate_terminal": re.compile(r"命令|日志|调试|Linux|Docker|Python|报错|修复", re.I),
     "rose_editorial": re.compile(r"爆款|封面|排版|审美|观点|金句|运营|涨粉", re.I),
     "indigo_roadmap": re.compile(r"路线图|规划|体系|进阶|框架|学习路径|阶段|蓝图", re.I),
-    "crt_phosphor": re.compile(r"CLI|终端|Shell|SSH|Vim|Git|内核|反编译|逆向|命令行|极客|复古", re.I),
+    # Not \b: CJK characters are word characters, so \bGit\b would miss "用Git提交".
+    "crt_phosphor": re.compile(r"(?<![A-Za-z0-9])(?:CLI|Shell|SSH|Vim|Git)(?![A-Za-z0-9])|终端|内核|反编译|逆向|命令行|极客|复古", re.I),
 }
+# Never picked by default rotation. Use an explicit theme name or include_opt_in=True.
+OPT_IN_CARD_THEMES = frozenset({"crt_phosphor"})
 
 
 def select_card_theme(
@@ -66,9 +69,10 @@ def select_card_theme(
     *,
     pillar: str = "",
     recent_themes: list[str] | None = None,
+    include_opt_in: bool = False,
 ) -> str:
-    """Adaptively choose across all CARD_THEMES using content signals, mild pillar hint, and LRU anti-repetition."""
-    themes = list(CARD_THEMES.keys())
+    """Adaptively choose across the standard CARD_THEMES (plus opt-in skins on request) using content signals, mild pillar hint, and LRU anti-repetition."""
+    themes = [name for name in CARD_THEMES if include_opt_in is True or name not in OPT_IN_CARD_THEMES]
     combined = f"{title}\n{body[:1200]}"
     recent = [str(t).strip() for t in (recent_themes or []) if str(t).strip() in CARD_THEMES]
     recency = {t: idx for idx, t in enumerate(recent)}

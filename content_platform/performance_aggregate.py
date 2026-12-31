@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 from .performance_manifest import validate_performance_manifest
+from .video_recipe import finite_number
 
 
 MIN_FEEDBACK_SAMPLES = 5
@@ -19,12 +20,13 @@ class InvalidPerformanceAggregate(ValueError):
 def _completion_ratio(manifest: dict) -> float | None:
     """Completion as 0..1. Studio stores 0..100, so such manifests must say completion_rate_unit="percent"."""
     raw = manifest.get("completion_rate")
-    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not math.isfinite(float(raw)):
+    value = finite_number(raw)
+    if value is None:
         return None
     unit = manifest.get("completion_rate_unit", "ratio")
     if unit not in {"ratio", "percent"}:
         return None
-    ratio = float(raw) / 100 if unit == "percent" else float(raw)
+    ratio = value / 100 if unit == "percent" else value
     # An unlabelled 5.0 may be 5% or a bad row. Drop it rather than clamp it to the top weight.
     return ratio if 0 <= ratio <= 1 else None
 
@@ -43,16 +45,22 @@ def _percentile(values: list[float], percentile: float) -> float:
 
 
 def aggregate_performance_manifests(manifests: list[dict], *, target_seconds: float = 1800.0) -> dict:
-    if target_seconds <= 0:
+    if finite_number(target_seconds) is None or target_seconds <= 0:
         raise InvalidPerformanceAggregate("target_seconds must be positive")
     eligible = []
     excluded = []
     for manifest in manifests:
+        if not isinstance(manifest, dict):
+            excluded.append({"platform_run_id": "", "reason": "manifest_not_a_mapping"})
+            continue
         try:
             validate_performance_manifest(manifest)
             quality = manifest.get("quality", {})
             if manifest.get("final_status") != "success" or quality.get("preserved") is not True:
                 excluded.append({"platform_run_id": manifest.get("platform_run_id", ""), "reason": "quality_or_status_not_eligible"})
+                continue
+            if finite_number(manifest.get("elapsed_seconds")) is None:
+                excluded.append({"platform_run_id": manifest.get("platform_run_id", ""), "reason": "elapsed_seconds_not_finite"})
                 continue
             eligible.append(manifest)
         except Exception as exc:
@@ -128,7 +136,7 @@ def summarize_comment_feedback_to_topics(
     for raw in comments or []:
         if isinstance(raw, dict):
             txt = str(raw.get("text") or raw.get("comment") or "").strip()
-            likes = int(raw.get("likes") or 0) if isinstance(raw.get("likes"), (int, float)) else 0
+            likes = int(finite_number(raw.get("likes")) or 0)
         else:
             txt, likes = str(raw or "").strip(), 0
         if txt:

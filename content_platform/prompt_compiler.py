@@ -10,12 +10,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 from .prompt_registry import PromptRegistry
+from .video_recipe import finite_number
 
 VERSION = "prompt_bundle_v1"
 
@@ -544,7 +544,7 @@ def validate_camera_anti_waste(shot: dict[str, Any]) -> dict[str, Any]:
 
     # Rule 5: Duration & motion budget (<= 6.0s per AI video shot)
     dur = shot.get("duration_sec")
-    if isinstance(dur, (int, float)) and not isinstance(dur, bool) and float(dur) > 6.0:
+    if isinstance(dur, (int, float)) and not isinstance(dur, bool) and dur > 6.0:
         violations.append({
             "rule": "duration_and_motion_budget",
             "detail": f"duration_sec={dur} exceeds 6.0s AI shot stability budget.",
@@ -874,13 +874,13 @@ def compile_halftone_dot_matrix_background(
 # ---------------------------------------------------------------------------
 
 OVERACTING_RESULT_WORDS: dict[str, str] = {
-    "泪流满面": "眼睑轻颤、下巴微皱后视线移开再抿嘴收回",
+    "泪流满面": "眼睑轻颤、下巴微皱后视线移开，再抿嘴收回并静止 1 秒",
     "嚎啕大哭": "鼻翼微张、下唇轻收、忍住不哭",
     "泣不成声": "轻咽一口、停顿半拍后抿平嘴角",
-    "咬牙切齿": "下颌咬紧、眉间轻收",
+    "咬牙切齿": "下颌轻收后自然松开，收回情绪静止 1 秒",
     "面目狰狞": "眼神收紧、嘴角微沉",
     "瞪大眼睛": "瞳孔轻收、眼神短暂停滞",
-    "惊恐万分": "呼吸停半拍、视线微缩后退",
+    "惊恐万分": "呼吸停半拍、视线微微移开，收回情绪静止 1 秒",
     "目瞪口呆": "动作停顿半拍、眼神空出半秒",
     "嘴角疯狂上扬": "一侧嘴角轻提后自然抿住",
     "笑得合不拢嘴": "眼角先柔和弯起、嘴角轻提",
@@ -908,6 +908,18 @@ MODEL_ACTING_PROFILES: dict[str, dict[str, Any]] = {
         "require_part_and_second": True,
         "note": "H3 表现力最收：需精确到具体面部部位与秒数区间。",
     },
+    "wan": {
+        "intensity": "restrained",
+        "max_signals": 1,
+        "require_part_and_second": True,
+        "note": "Wan 为保守起步值（尚无实测校准数据）：1 个微表情信号，并写明部位与秒数。",
+    },
+}
+_MODEL_DIRECTIVES = {
+    "jimeng": "表演强度降一档，整镜只保留 1 个微表情，其余部位不动",
+    "kling": "表演强度标准，整镜最多 2 个微表情，按起、转、释、收推进",
+    "h3": "表演需写清部位与秒数，整镜最多 2 个微表情，动作幅度清晰可见",
+    "wan": "表演克制，整镜只保留 1 个写明部位与秒数的微表情，动作连续缓慢",
 }
 
 SILENT_SHOT_NEGATIVE_LOCK = (
@@ -915,27 +927,108 @@ SILENT_SHOT_NEGATIVE_LOCK = (
 )
 
 _EMOTION_TURN_CLUSTERS: dict[str, re.Pattern[str]] = {
-    "sad": re.compile(r"难过|悲伤|委屈|忍哭|眼泪|塌下|下巴微皱|下唇内收|泪流满面|嚎啕大哭|泣不成声"),
-    "anger": re.compile(r"愤怒|生气|压火|下颌咬紧|眉间收紧|冷笑|怒不可遏|咬牙切齿|面目狰狞"),
-    "joy": re.compile(r"开心|高兴|心动|微笑|笑意|嘴角上提|得意|嘴角疯狂上扬|笑得合不拢嘴"),
-    "fear": re.compile(r"害怕|紧张|受惊|瞳孔收缩|后退|不安|惊恐万分|目瞪口呆|瞪大眼睛"),
+    "sad": re.compile(r"难过|悲伤|委屈|忍哭|眼泪|塌下|下巴微皱|下唇内收|泪流满面|大哭|痛哭|哭泣|啜泣|泣不成声"),
+    "anger": re.compile(r"愤怒|生气|压火|下颌咬紧|眉间收紧|冷笑|暴怒|狂怒|大怒|怒吼|怒不可遏|咬牙切齿|面目狰狞"),
+    "joy": re.compile(r"开心|高兴|心动|微笑|笑意|大笑|狂笑|嘴角上提|得意|嘴角疯狂上扬|笑得合不拢嘴"),
+    "fear": re.compile(r"害怕|恐惧|惊慌|紧张|受惊|瞳孔收缩|后退|不安|惊恐万分|目瞪口呆|瞪大眼睛"),
 }
-_SETTLE_CUE_RE = re.compile(r"收回|抿平|抿住|退潮|装作没事|恢复平静|留\s*1\s*秒|静止|落幅|settle|pull back|compose", re.I)
-_BREATH_PARTS = ("胸口", "锁骨", "鼻翼")
-_SILENT_LOCK_RE = re.compile(r"(不说话|嘴唇闭合|嘴唇闭着|mouth closed|no speaking)", re.I)
-
-_BILINGUAL_CAMERA_FAMILIES: dict[str, tuple[re.Pattern[str], re.Pattern[str]]] = {
-    "push": (re.compile(r"推镜|推进|推近|慢推"), re.compile(r"\b(?:dolly\s+in|push\s+in|zoom\s+in)\b", re.I)),
-    "pull": (re.compile(r"拉镜|拉远|后拉"), re.compile(r"\b(?:dolly\s+out|pull\s+back|zoom\s+out)\b", re.I)),
-    "pan": (re.compile(r"摇镜|摇摄|横摇|甩镜"), re.compile(r"\b(?:pan\s+(?:left|right)|whip\s+pan|smooth\s+pan)\b", re.I)),
-    "orbit": (re.compile(r"环绕|绕镜"), re.compile(r"\b(?:orbit|360\s*(?:degree|deg)?\s*orbit)\b", re.I)),
-    "track": (re.compile(r"跟拍|跟移|平行跟随"), re.compile(r"\b(?:tracking\s+shot|follow\s+shot|parallel\s+tracking)\b", re.I)),
-}
-_ORBIT_TRIGGER_RE = re.compile(r"环绕|绕镜|\borbit\b|360°", re.I)
-_ORBIT_CENTER_RE = re.compile(
-    r"(?:以[^\s，。,.;；]{1,24}为圆心|围绕[^\s，。,.;；]{1,24}|(?:around|orbiting|centered\s+on)\s+[A-Za-z0-9_\-]{2,})",
-    re.I,
+# "镜头缓慢后退" moves the camera, not the character.
+_CAMERA_RETREAT_RE = re.compile(r"(?:镜头|机位|相机|摄影机|摄像机|画面)[^，。,；;\n]{0,6}后退|后退(?=运镜|镜头|跟拍)")
+_SETTLE_CUE_RE = re.compile(
+    r"收回|抿平|抿住|退潮|回落|放松|平复|装作没事|恢复平静|留\s*1\s*秒|静止|落幅|\bsettles?\b|\bpull back\b|\bcompose[sd]?\b", re.I
 )
+_HOLD_RE = re.compile(r"留|停|保持|持续|维持|定格")
+_MIN_SETTLE_SEC = 1.0
+_CN_SECONDS = {"半": 0.5, "一": 1.0, "两": 2.0, "二": 2.0, "三": 3.0}
+_SECOND_RANGE_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:秒|s)?\s*(?:到|至|-|–|~|～|→)\s*(\d+(?:\.\d+)?)\s*(?:秒|s\b)", re.I)
+# "第 3 秒" is a timestamp and "1 秒内" an upper bound, so neither proves a hold.
+_SECONDS_RE = re.compile(r"(?<![第\d.])(?<!第\s)(\d+(?:\.\d+)?|[半一两二三])\s*(?:秒(?!内)|s\b)", re.I)
+_BREATH_PARTS = ("胸口", "锁骨", "鼻翼")
+_SILENT_LOCK_RE = re.compile(r"(不说话|嘴唇闭合|嘴唇闭着|双唇紧闭|嘴唇紧闭|mouth closed|lips closed|no speaking)", re.I)
+_DOUBLE_NEGATION_RE = re.compile(r"(?:不是|并非|没有)$")
+_SPEECH_RE = re.compile(r"说(?:话|道|着|出|台词|[：:])|[她他它我你们]说(?!不)|开口|讲话|台词|对白|喊|念出|朗读|\b(?:says|speaks|talks)\b", re.I)
+_SIGNAL_PARTS: dict[str, re.Pattern[str]] = {
+    "brow": re.compile(r"眉"),
+    "eyelid": re.compile(r"眼睑|眼皮|眼角"),
+    "pupil": re.compile(r"瞳孔"),
+    "nose": re.compile(r"鼻翼|鼻尖"),
+    "mouth": re.compile(r"嘴角|嘴唇|下唇|上唇|抿嘴"),
+    "jaw": re.compile(r"下巴|下颌"),
+    "cheek": re.compile(r"脸颊"),
+    "hand": re.compile(r"手指|指节|拳头"),
+    "shoulder": re.compile(r"肩"),
+    "breath": re.compile(r"胸口|锁骨|呼吸"),
+}
+
+_CLAUSE_SPLIT_RE = re.compile(r"[，,；;。！!？?\n]|\.(?!\d)")
+_SENTENCE_SPLIT_RE = re.compile(r"[；;。！!？?\n]|\.(?!\d)")
+# These contain a negator character but do not negate what follows ("忍不住微笑", "特别开心").
+_AFFIRMING_RE = re.compile(
+    r"忍不住|禁不住|不由得|不由自主|不禁|不自觉|不知不觉|不经意|不停|不断|不安|不舍|"
+    r"特别|分别|区别|个别|告别|别人|别扭|无奈|无声|无助|无辜|无力|无比|无限|未来"
+)
+_NEGATED_ZH_RE = re.compile(
+    r"(?:绝不|并不|从不|毫不|不再|不要再?|不会|不能|不肯|不用|不必|不许|不|没有|没|未|无需|无|别|并非|避免|禁止|严禁|拒绝)"
+    r"[^，,；;。只而但却改\s]{0,3}$"
+)
+_NEGATED_EN_RE = re.compile(r"\b(?:no|not|don't|do not|never|without|avoid)\s+(?:[a-z]+\s+){0,2}$", re.I)
+
+
+def _live_matches(pattern: re.Pattern[str], text: str) -> list[re.Match[str]]:
+    """Matches that are not negated inside their own clause."""
+    live = []
+    for match in pattern.finditer(text):
+        clause = _CLAUSE_SPLIT_RE.split(text[:match.start()])[-1]
+        clause = _AFFIRMING_RE.sub("＿", clause)
+        if not _NEGATED_ZH_RE.search(clause) and not _NEGATED_EN_RE.search(clause):
+            live.append(match)
+    return live
+
+
+def _overacting_hits(text: str) -> list[str]:
+    return [word for word in OVERACTING_RESULT_WORDS if _live_matches(re.compile(re.escape(word)), text)]
+
+
+def _live_clusters(text: str) -> list[str]:
+    actor_text = _CAMERA_RETREAT_RE.sub("", text)
+    return [name for name, pattern in _EMOTION_TURN_CLUSTERS.items() if _live_matches(pattern, actor_text)]
+
+
+def _seconds(text: str) -> list[float]:
+    return [_CN_SECONDS.get(raw) or float(raw) for raw in _SECONDS_RE.findall(_SECOND_RANGE_RE.sub("", text))]
+
+
+def _settle_violation(text: str) -> dict[str, str] | None:
+    """The last emotion must be followed by (or share a clause with) a settle cue held for at least one second."""
+    best: float | None = None
+    found = False
+    sentences = _SENTENCE_SPLIT_RE.split(_CAMERA_RETREAT_RE.sub("", text))
+    clauses = [(i, clause) for i, sentence in enumerate(sentences) for clause in _CLAUSE_SPLIT_RE.split(sentence)]
+    last_emotion = max((n for n, (_, clause) in enumerate(clauses) if _live_clusters(clause)), default=0)
+    for n, (i, clause) in enumerate(clauses):
+        if n < last_emotion or not _live_matches(_SETTLE_CUE_RE, clause):
+            continue
+        found = True
+        same_sentence = [c for j, c in clauses[n + 1:] if j == i and (_HOLD_RE.search(c) or _SETTLE_CUE_RE.search(c))]
+        held = [sec for c in (clause, *same_sentence) for sec in _seconds(c)]
+        if not held:
+            held = [float(end) - float(start) for start, end in _SECOND_RANGE_RE.findall(sentences[i])]
+        best = max([*held, *([best] if best is not None else [])], default=None)
+    if not found:
+        return {"rule": "missing_settle_phase", "detail": "Dynamic emotional acting requires a >=1s settle/pull-back cue to avoid abrupt cutoff."}
+    if best is None or best < _MIN_SETTLE_SEC:
+        stated = "no duration" if best is None else f"{best:g}s"
+        return {"rule": "settle_too_short", "detail": f"State a settle of at least 1 second, e.g. '收回情绪，静止 1 秒' (found {stated})."}
+    return None
+
+
+def _signal_parts(text: str) -> list[str]:
+    """Distinct body parts performing a signal. The closing settle sentence only withdraws one, so it is excluded."""
+    sentences = [part for part in _SENTENCE_SPLIT_RE.split(text.replace(SILENT_SHOT_NEGATIVE_LOCK, "")) if part.strip()]
+    if len(sentences) > 1 and _live_matches(_SETTLE_CUE_RE, sentences[-1]):
+        sentences.pop()
+    active = "。".join(sentences)
+    return [name for name, pattern in _SIGNAL_PARTS.items() if _live_matches(pattern, active)]
 
 
 def audit_acting_prompt(
@@ -943,20 +1036,33 @@ def audit_acting_prompt(
     *,
     duration_sec: float = 4.0,
     silent: bool = False,
+    model: str | None = None,
 ) -> dict[str, Any]:
-    """Audit a character acting prompt against overacting result words, multi-turn cramming,
-    missing settle phase, breathing stacking, and silent-shot mouth/blink lock.
-    """
-    violations: list[dict[str, str]] = []
-    if not isinstance(text, str) or not text.strip():
-        return {"passed": False, "violations": [{"rule": "empty_prompt", "detail": "Prompt text is required."}]}
-    if not isinstance(silent, bool):
-        return {"passed": False, "violations": [{"rule": "invalid_silent_flag", "detail": "silent must be a boolean."}]}
-    if isinstance(duration_sec, bool) or not isinstance(duration_sec, (int, float)) or not math.isfinite(float(duration_sec)) or float(duration_sec) <= 0:
-        return {"passed": False, "violations": [{"rule": "invalid_duration_sec", "detail": "duration_sec must be a finite positive number."}]}
+    """Audit a Chinese character acting prompt against overacting result words, multi-turn cramming,
+    a missing or sub-second settle, breathing stacking, and silent-shot dialogue.
 
-    clean = text.strip()
-    hits = [w for w in OVERACTING_RESULT_WORDS if w in clean]
+    ``model`` also enforces that profile's ``max_signals`` and ``require_part_and_second``.
+    The rules are keyword-based and Chinese-only: other languages are refused, not passed.
+    """
+    def refuse(rule: str, detail: str) -> dict[str, Any]:
+        return {"passed": False, "violations": [{"rule": rule, "detail": detail}]}
+
+    if not isinstance(text, str) or not text.strip():
+        return refuse("empty_prompt", "Prompt text is required.")
+    if not isinstance(silent, bool):
+        return refuse("invalid_silent_flag", "silent must be a boolean.")
+    duration = finite_number(duration_sec)
+    if duration is None or duration <= 0:
+        return refuse("invalid_duration_sec", "duration_sec must be a finite positive number.")
+    model_key = None if model is None else str(model).strip().casefold()
+    if model_key is not None and model_key not in MODEL_ACTING_PROFILES:
+        return refuse("unsupported_model", f"No acting profile for '{model_key}'.")
+    if len(re.findall(r"[A-Za-z]{2,}", text)) > len(re.findall(r"[\u4e00-\u9fff]", text)):
+        return refuse("unsupported_language", "Acting rules only cover Chinese prompts.")
+
+    violations: list[dict[str, str]] = []
+    clean = re.sub(r"(?<=[\u4e00-\u9fff])[^\S\n]+(?=[\u4e00-\u9fff])", "", text.strip())
+    hits = _overacting_hits(clean)
     if hits:
         suggestions = [f"{w} -> {OVERACTING_RESULT_WORDS[w]}" for w in hits]
         violations.append({
@@ -964,18 +1070,16 @@ def audit_acting_prompt(
             "detail": "; ".join(suggestions),
         })
 
-    matched_clusters = [k for k, pat in _EMOTION_TURN_CLUSTERS.items() if pat.search(clean)]
-    if float(duration_sec) <= 4.0 and len(matched_clusters) > 1:
+    matched_clusters = _live_clusters(clean)
+    if duration <= 4.0 and len(matched_clusters) > 1:
         violations.append({
             "rule": "too_many_emotional_turns",
             "detail": f"Multiple emotional turns in <=4s shot ({', '.join(matched_clusters)}); keep at most 1 turn.",
         })
 
-    if matched_clusters and not _SETTLE_CUE_RE.search(clean):
-        violations.append({
-            "rule": "missing_settle_phase",
-            "detail": "Dynamic emotional acting requires a >=1s settle/pull-back cue to avoid abrupt cutoff.",
-        })
+    settle = _settle_violation(clean) if matched_clusters else None
+    if settle:
+        violations.append(settle)
 
     breath_hits = [p for p in _BREATH_PARTS if p in clean]
     if len(breath_hits) >= 2:
@@ -984,11 +1088,31 @@ def audit_acting_prompt(
             "detail": f"Choose only 1 breathing anchor instead of stacking: {', '.join(breath_hits)}.",
         })
 
-    if silent and not _SILENT_LOCK_RE.search(clean):
-        violations.append({
-            "rule": "missing_silent_mouth_lock",
-            "detail": "Silent character shot must explicitly lock mouth closed / no speaking.",
-        })
+    if silent:
+        if not any(not _DOUBLE_NEGATION_RE.search(clean[:m.start()]) for m in _SILENT_LOCK_RE.finditer(clean)):
+            violations.append({
+                "rule": "missing_silent_mouth_lock",
+                "detail": "Silent character shot must explicitly lock mouth closed / no speaking.",
+            })
+        if _live_matches(_SPEECH_RE, clean):
+            violations.append({
+                "rule": "dialogue_in_silent_shot",
+                "detail": "Silent character shot must not describe spoken dialogue.",
+            })
+
+    if model_key is not None:
+        profile = MODEL_ACTING_PROFILES[model_key]
+        parts = _signal_parts(clean)
+        if len(parts) > profile["max_signals"]:
+            violations.append({
+                "rule": "too_many_signals",
+                "detail": f"{model_key} allows {profile['max_signals']} micro-expression signal(s), found {len(parts)}: {', '.join(parts)}.",
+            })
+        if profile["require_part_and_second"] and not (parts and (_seconds(clean) or _SECOND_RANGE_RE.search(clean))):
+            violations.append({
+                "rule": "missing_part_or_second",
+                "detail": f"{model_key} needs a named body part and a time in seconds.",
+            })
 
     return {
         "passed": not violations,
@@ -1009,6 +1133,8 @@ def build_micro_acting_timeline(
 ) -> dict[str, Any]:
     """Build a 4-beat (0-1s rise, 1-2s turn, 2-3s release, 3-4s settle) micro-acting timeline
     calibrated per video model with optional silent-shot negative lock.
+
+    The compiled prompt must pass ``audit_acting_prompt`` for the same model, or no prompt is returned.
     """
     model_key = str(model or "").strip().casefold()
     if model_key not in MODEL_ACTING_PROFILES:
@@ -1020,14 +1146,14 @@ def build_micro_acting_timeline(
     failures: list[str] = []
     cleaned: dict[str, str] = {}
     for name, val in beats.items():
-        if not isinstance(val, str) or not val.strip():
+        s = val.strip().rstrip("。；;，,. ") if isinstance(val, str) else ""
+        if not s:
             failures.append(f"missing_beat:{name}")
-        else:
-            s = val.strip()
-            cleaned[name] = s
-            for bad_word in OVERACTING_RESULT_WORDS:
-                if bad_word in s:
-                    failures.append(f"overacting_word_in_{name}:{bad_word}")
+            continue
+        cleaned[name] = s
+        failures.extend(f"overacting_word_in_{name}:{word}" for word in _overacting_hits(s))
+    if "settle" in cleaned and not _live_matches(_SETTLE_CUE_RE, cleaned["settle"]):
+        failures.append("settle_beat_without_settle_cue")
 
     if failures:
         return {"passed": False, "failures": failures, "prompt": ""}
@@ -1041,7 +1167,10 @@ def build_micro_acting_timeline(
     ]
     if silent:
         segments.append(SILENT_SHOT_NEGATIVE_LOCK)
-    prompt = "。".join(segments) + "。"
+    timeline = "。".join(segments) + "。"
+    audit = audit_acting_prompt(timeline, duration_sec=4.0, silent=silent, model=model_key)
+    if not audit["passed"]:
+        return {"passed": False, "failures": [f"audit:{v['rule']}" for v in audit["violations"]], "prompt": ""}
     return {
         "passed": True,
         "failures": [],
@@ -1049,8 +1178,46 @@ def build_micro_acting_timeline(
         "profile": dict(profile),
         "silent": silent,
         "segments": segments,
-        "prompt": prompt,
+        "prompt": f"{_MODEL_DIRECTIVES[model_key]}。{timeline}",
     }
+
+
+_BILINGUAL_CAMERA_FAMILIES: dict[str, tuple[re.Pattern[str], re.Pattern[str]]] = {
+    "push": (
+        re.compile(r"推镜|推进(?!项目|剧情|工作|进度|流程|情节)|推近|慢推|前推"),
+        re.compile(r"\b(?:doll(?:y|ies|ying)|push(?:es|ing)?|zoom(?:s|ing)?)[\s-]+(?:slowly[\s-]+)?(?:in|forward)\b", re.I),
+    ),
+    "pull": (
+        re.compile(r"拉镜|拉远|后拉|拉开(?!窗|门|帘|抽屉|距离|差距)|拉出"),
+        re.compile(r"\b(?:(?:doll(?:y|ies|ying)|zoom(?:s|ing)?)[\s-]+(?:slowly[\s-]+)?(?:out|back|backward)|pull(?:s|ing)?[\s-]+(?:slowly[\s-]+)?(?:back|out|away))\b", re.I),
+    ),
+    "pan": (
+        re.compile(r"摇镜|摇摄|横摇|甩镜"),
+        re.compile(r"\b(?:pan(?:s|ning)?[\s-]+(?:left|right)|whip[\s-]+pan(?:s|ning)?|smooth[\s-]+pan)\b", re.I),
+    ),
+    "orbit": (
+        re.compile(r"环绕|绕镜|绕拍"),
+        re.compile(r"\b(?:orbit(?:s|ing)?|360[\s-]*(?:degrees?|deg)[\s-]+(?:orbit|spin|rotation)|arc(?:s|ing)?[\s-]+around)\b", re.I),
+    ),
+    "track": (
+        re.compile(r"跟拍|跟移|平行跟随"),
+        re.compile(r"\b(?:tracking[\s-]+shot|follow[\s-]+shot|parallel[\s-]+tracking)\b", re.I),
+    ),
+}
+_NOT_A_SUBJECT = (
+    r"(?!(?:the|an?|it|at|in|on|of|by|to|from|with|for|and|then|while|over|through|around|round|slowly|smoothly|gently|"
+    r"steadily|shot|camera|move|movement|motion|path|left|right|clockwise|counterclockwise|degrees?|once|twice|shots)\b)"
+)
+_ORBIT_CENTER_RE = re.compile(
+    r"以(?![\d\s])[^\s，。,.;；]{1,24}为(?:圆心|中心)"
+    r"|围绕(?![\d\s])[^\s，。,.;；]{1,24}"
+    r"|环绕着?(?!一圈|一周|半圈|半周|拍摄|运镜|镜头|移动|旋转|缓慢|平稳|匀速|慢速|低速|快速|全景|飞行|跟拍|推|拉|式|后|并|再|且|时|的|至|到|从|着)"
+    r"(?:[\u4e00-\u9fff]{2}|[A-Za-z]{2})"
+    r"|\b(?:orbit(?:s|ing)?|arc(?:s|ing)?|centered)(?:[\s-]+(?:shot|slowly|smoothly|gently|steadily|around|round|on))*[\s-]+"
+    rf"(?:(?:the|an?|her|his|their)\s+)?{_NOT_A_SUBJECT}(?:[A-Za-z][\w-]+|[\u4e00-\u9fff]{{2,}})",
+    re.I,
+)
+_CAMERA_TEXT_FIELDS = ("camera_movement", "prompt", "composition", "subject")
 
 
 def validate_camera_v11_guardrails(shot: dict[str, Any]) -> dict[str, Any]:
@@ -1060,31 +1227,35 @@ def validate_camera_v11_guardrails(shot: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(shot, dict) or not shot:
         return {"passed": False, "violations": [{"rule": "invalid_shot", "detail": "shot must be a non-empty dict."}]}
 
-    text = " ".join(
-        str(shot.get(k) or "")
-        for k in ("camera_movement", "prompt", "composition", "subject")
-    ).strip()
+    fields = [shot[k] for k in _CAMERA_TEXT_FIELDS if shot.get(k) is not None]
+    if any(not isinstance(value, str) for value in fields):
+        return {"passed": False, "violations": [{"rule": "invalid_field_type", "detail": "Camera fields must be strings."}]}
+    text = " ".join(fields).strip()
+    if not text:
+        return {"passed": False, "violations": [{"rule": "empty_shot_text", "detail": f"Provide text in one of: {', '.join(_CAMERA_TEXT_FIELDS)}."}]}
     violations: list[dict[str, str]] = []
+    moves = {
+        family: tuple(bool(_live_matches(pattern, text)) for pattern in patterns)
+        for family, patterns in _BILINGUAL_CAMERA_FAMILIES.items()
+    }
 
     # 1. No bilingual duplicate of the same camera movement family
-    for family, (zh_pat, en_pat) in _BILINGUAL_CAMERA_FAMILIES.items():
-        if zh_pat.search(text) and en_pat.search(text):
+    for family, (in_chinese, in_english) in moves.items():
+        if in_chinese and in_english:
             violations.append({
                 "rule": "bilingual_duplicate_camera_move",
                 "detail": f"Camera move '{family}' written in both Chinese and English risks double-strength motion.",
             })
 
     # 2. Conflicting opposite directions in one shot (push + pull)
-    has_push = bool(_BILINGUAL_CAMERA_FAMILIES["push"][0].search(text) or _BILINGUAL_CAMERA_FAMILIES["push"][1].search(text))
-    has_pull = bool(_BILINGUAL_CAMERA_FAMILIES["pull"][0].search(text) or _BILINGUAL_CAMERA_FAMILIES["pull"][1].search(text))
-    if has_push and has_pull:
+    if any(moves["push"]) and any(moves["pull"]):
         violations.append({
             "rule": "conflicting_camera_directions",
             "detail": "Do not combine push-in and pull-back in a single shot prompt.",
         })
 
     # 3. Orbit must explicitly name the center subject
-    if _ORBIT_TRIGGER_RE.search(text) and not _ORBIT_CENTER_RE.search(text):
+    if (any(moves["orbit"]) or "360°" in text) and not _ORBIT_CENTER_RE.search(text):
         violations.append({
             "rule": "orbit_missing_center_subject",
             "detail": "Orbit shots must explicitly specify the center subject (e.g. '以主角为圆心' or 'around subject').",

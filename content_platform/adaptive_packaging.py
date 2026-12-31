@@ -288,6 +288,9 @@ def render_wechat_image_post(
     }
 
 
+_IMAGE_DATA_URI_RE = re.compile(r"data:image/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+")
+
+
 def render_diptych_editorial_cover(
     *,
     title: str,
@@ -310,13 +313,15 @@ def render_diptych_editorial_cover(
     theme = CAROUSEL_SKINS[skin]
     if not validate_commercial_font(theme["font"])["passed"]:
         raise ValueError(f"non_commercial_font:{theme['font']}")
+    if image_data_uri and not (isinstance(image_data_uri, str) and _IMAGE_DATA_URI_RE.fullmatch(image_data_uri)):
+        raise ValueError("invalid_image_data_uri")
 
     top_h = round(height * 0.54)
     bot_h = height - top_h
     pad_x = round(width * 0.08)
     font_esc = html.escape(theme["font"], quote=True)
     bg_style = (
-        f"background-image:url('{html.escape(image_data_uri, quote=True)}');background-size:cover;background-position:center;"
+        f"background-image:url('{image_data_uri}');background-size:cover;background-position:center;"
         if image_data_uri
         else f"background:linear-gradient(135deg,{theme['ink']} 0%,{theme['accent']} 100%);"
     )
@@ -421,16 +426,22 @@ def export_publish_kit(
     assets: list[dict[str, Any]] | None = None,
     claim_ledger: list[dict[str, Any]] | None = None,
     output_dir: str | Path | None = None,
+    overlay_boxes: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Export a draft-box semi-auto publish kit (4+1 metadata, tagged assets, fact-check highlights, checklist).
 
+    ``overlay_boxes`` are the normalized boxes actually laid out. Without them the safe-zone item stays open.
     Never auto-posts or drives a browser; strictly prepares human-reviewable draft-box payloads.
     """
     meta = metadata_4p1 or build_four_plus_one_metadata(title=title, script_body=script_body, platform=platform)
     tagged_assets = tag_material_processes(assets or [])
     fact_check = build_fact_check_highlights(f"{title}\n{script_body}", claim_ledger=claim_ledger)
+    safe_zone_passed = (
+        isinstance(overlay_boxes, list) and bool(overlay_boxes) and all(isinstance(box, dict) for box in overlay_boxes)
+        and validate_safe_zone(str(meta["platform"]), overlay_boxes)["passed"]
+    )
     checklist = [
-        {"item": "platform_safe_zone_checked", "required": True, "done": bool((recipe or {}).get("modules") and "platform_safe_zone" in (recipe or {}).get("modules", []))},
+        {"item": "platform_safe_zone_checked", "required": True, "done": safe_zone_passed},
         {"item": "commercial_font_verified", "required": True, "done": validate_commercial_font(str((recipe or {}).get("commercial_font") or "Noto Sans CJK SC"))["passed"]},
         {"item": "fact_check_highlights_reviewed", "required": True, "done": fact_check["all_verified"]},
         {"item": "ai_disclosure_flag_confirmed", "required": tagged_assets["requires_ai_disclosure"], "done": not tagged_assets["requires_ai_disclosure"]},

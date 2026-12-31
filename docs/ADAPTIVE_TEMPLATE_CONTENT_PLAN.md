@@ -10,6 +10,8 @@
 > - 除非调用方传入 `adaptive_routing=True`（或写入 plan），`build_visual_recipe` 的输出与 `v1.1.1` 相同；显式 `template_family` 始终优先。
 > - 生产规划器总会设置 `template_family`，因此生产视频不使用该路由；`video_toolchain_runner.py` 也不渲染配方中的 Remotion 积木。
 > - 生产中没有 `recent_templates`、`performance_weights`、`adaptive_blocks` 的数据来源，`adaptive_packaging.py` 也没有调用方。生产 7 天去重仍由 `video_toolchain_runner.py` 的配方复用门禁负责。
+> - `prompt_compiler.py` 的导演/运镜/表演检查、`visual_qa.py`、`editorial_v2.py` 目前只有测试调用，未接入生产；`compile_shot_prompts` 也不调用 v1.1 运镜检查。
+> - 第三至五节是设计目标，与代码不一致处以**第八节「实现对照」**为准。
 > - 眼位锁定微推与呼吸帧尚未实现。安全区数值未与平台当前界面核对，尚无 Chromium 像素验收记录。
 > - 实现细节、审计修复与离线验证命令见[英文版](ADAPTIVE_TEMPLATE_CONTENT_PLAN.en.md)。
 
@@ -51,7 +53,7 @@
   - 5 类可组合钩子：`反常识反转`、`悬念缺口`、`具象结果/数字`、`行业内幕`、`精准身份直呼`；
   - 顺手生成 **评论区首条置顶引导话术（Comment Starter）**，拉高小红书/抖音互动率；
   - 口播单句尽量控制在 **20–25 字**，剔除冗余口头禅，开头 0–0.5s 叠加“首句+标题+轻动态”，杜绝慢热空拍。
-- **11 类平等候选范例（按内容自适应，不锁死）**：
+- **平等候选范例（按内容自适应，不锁死）**：下列 11 类加第四节 P2 的 4 类同城门店范例，注册表共 **15 类**（12 短视频 + 3 图文/长文）：
   - **8 类短视频范例**：
     1. 简洁真诚口播（通用保底）
     2. 代际对比 + 弹幕自证 + 互动引流（吸收 49s 小红书 3.0 范例：旧方案立靶 → 质疑气泡 → 低门槛利益 → 编号实证 → 高潮 → 互动 CTA）
@@ -99,7 +101,7 @@
 2. **标准 `4+1` 宣发元数据契约**：
    - 每次内容策划统一联动产出 5 个标准字段并向下游透传：`封面主标题（6–10字情绪/反常识钩子）` + `封面副标题（数字+解决方案）` + `平台发布标题` + `短视频检索话题标签` + `评论区首条置顶话术（Comment Starter）`，支持单字段手工覆写与一键重刷，统一喂给封面模板、小红书轮播首图与平台发布元数据。
 3. **`compliance.py` / `risk.py` 升级为「风险分级 + 自动合规改写 + 差异留痕」**：
-   - 将现有违禁词硬拦截升级为 `高 / 中 / 低风险` 分级报告，并在无人值守跑批时自动产出合规替代文案（例如将潜在医疗功效暗示 `“身体慢慢好了”` 改写为 `“状态逐步调整好了”`）并记录完整审计 diff，避免夜间流水线因单句风险词全线中断，同时保证可追溯审计。
+   - 将现有违禁词硬拦截升级为 `高 / 中 / 低风险` 分级报告，并在无人值守跑批时自动产出合规替代文案（设计示例：`“身体慢慢好了”` → `“状态逐步调整好了”`；**该句式当前未被检测**，已实现词表见第八节）并记录完整审计 diff，避免夜间流水线因单句风险词全线中断，同时保证可追溯审计。
 
 ### P1（视听质感与程序化渲染补强）
 4. **字幕上下文 → 无文字电影感 B-roll 标准 Prompt 公式**（用于 B 路径弹性补图/补视频）：
@@ -122,17 +124,17 @@
 
 ### P0（直接补齐质检门禁、路由稳定性与视听硬参数）
 1. **导出前「切换点自动截图视觉 QA 门禁」**：
-   - 在 Remotion / FFmpeg 正式渲染成片前，于每个切镜/弹窗节点自动抽帧自检：**挡脸、文字溢出、空白帧、首帧吸引力**，同时校验动效切换对齐关键词时间戳，补齐像素级自动验收闭环。
+   - 在 Remotion / FFmpeg 正式渲染成片前，于每个切镜/弹窗节点自动抽帧自检（**抽帧尚未实现**，当前仅校验调用方传入的测量值）：**挡脸、文字溢出、空白帧、首帧吸引力**，同时校验动效切换对齐关键词时间戳，补齐像素级自动验收闭环。
 2. **模板与技能库引入 `RIA-TV++` 规范 + 正负样本路由回归**（借鉴 `geegl/directorskills`，MIT）：
    - 为每条范例/技能补齐 `判停条件` 与 `失败模式` 字段；为 `video_recipe.py` 自适应路由配套 `test-prompts.json` 风格的正负样本集（`should_trigger` / `should_not_trigger`），防止软评分路由漂移或误触发；按环节动态按需加载，严禁全量技能塞入上下文。
 3. **量化混音电平、字幕断行与「单样本先验门禁（Sample-First Gate）」**：
-   - 固化后期默认电平基准：**人声 `-6dB ~ -3dB`、BGM `-18dB ~ -12dB`、音效 `-15dB ~ -8dB`、环境音 `-22dB ~ -16dB`**（人声与 BGM 保持约 `9–12dB` 落差，降噪切忌拉满防人声机械失真）；字幕单行控制 **`12–16` 字**、置于画面下方 1/5 安全区（白字深描边或半透明底框）；
+   - 固化后期默认电平基准：**人声 `-6dB ~ -3dB`、BGM `-18dB ~ -12dB`、音效 `-15dB ~ -8dB`、环境音 `-22dB ~ -16dB`**（人声与 BGM 目标约 `9–12dB` 落差，**代码最低只要求 `6dB`**，降噪切忌拉满防人声机械失真）；字幕单行控制 **`12–16` 字**、置于画面下方 1/5 安全区（白字深描边或半透明底框）；
    - 批量生产前强制先跑通 **1 条单样本**（校验数据、文案、视觉与音字质量），通过后再批量扩量。
 
 ### P1（Prompt 编译器升级、真实素材分层与运营闭环）
 4. **生图 / B-roll Prompt 编译器结构化升级**：
-   - 吸收「**10 维导演视觉 Schema**」（画面类型/景别机位/构图锚点/主体占比/具体肌肉视线动作/前景调度/前中后层/光比色温/2 种具体材质/画幅颗粒，风格轴与内容轴解耦，剔除“8K/电影感/高级感”虚词）+ **9 组光影互斥校验**（如窗纱柔光禁叠硬侧光、蓝调冷光禁叠烛光）；
-   - 视频/B-roll 生成固化 **5 条实测防废片硬规矩**（前景遮挡 `<1s` 且 `zero blackout`、禁招牌文字 `zero text, no signboards`、大环绕单主体单向 `unidirectional orbit`、甩镜同光区单向一次、侧面跟拍锁 `90°` + 前景参照物）与 **分秒时间戳轨迹（`0.0s→2.5s→5.5s`）+ `Single uncut take`**；
+   - 吸收「**10 维导演视觉 Schema**」（画面类型/景别机位/构图锚点/主体占比/具体肌肉视线动作/前景调度/前中后层/光比色温/2 种具体材质/画幅颗粒，风格轴与内容轴解耦，剔除“8K/电影感/高级感”虚词）+ **9 组光影互斥校验**（以下两例为设计示例，**未包含在已实现的 9 组中**，见第八节；如窗纱柔光禁叠硬侧光、蓝调冷光禁叠烛光）；
+   - 视频/B-roll 生成固化 **5 条实测防废片硬规矩**（设计目标，**代码实现的是另外 5 条，见第八节**；前景遮挡 `<1s` 且 `zero blackout`、禁招牌文字 `zero text, no signboards`、大环绕单主体单向 `unidirectional orbit`、甩镜同光区单向一次、侧面跟拍锁 `90°` + 前景参照物）与 **分秒时间戳轨迹（`0.0s→2.5s→5.5s`）+ `Single uncut take`**；
    - 多镜分镜遵循 **反漂移独立转译**（上镜末态 = 下镜初态、声桥跨切、关键音效不重复、**每镜独立写全身份/服装/道具约束，严禁写“沿用上镜”**）。
 5. **素材分层去“纯 AI 拼凑味”**：
    - 优先「真实录屏/实拍素材 + Remotion 动态架构/原理图」分层组合，避免 100% 纯 AI 拼凑画面拉高 2 秒跳出率；参考 `xianyu110/ecommerce-video-skills`（MIT）的 `storyboard.json` 中间层与 `Ken Burns` 仅作低频兜底。
@@ -171,8 +173,13 @@
 - **提交记录（`main`，已通过旧机同步至 GitHub `main`）**：
   - `02030bf`：`feat(video_recipe): add opt-in prebaked white-clay motion remake contract and tests`
   - `f3601e6`：`fix(video_recipe): enforce clay_motion_remake in validate_visual_recipe and harden asset/bool checks`
+- **后续提交（部署状态未在本文档核实）**：
+  - `49f8a25`：新增 `surreal_metaphor_miniature` 无字背景预设与封面标题点缀（点缀仅出现在离线预览；正式交付直接使用已审核封面图）。
+  - `5a8cd78`：新增 `crt_phosphor` 卡片皮肤、`halftone_dot_matrix` 预设、双联封面。该提交曾让 `crt_phosphor` 进入小红书默认轮换，修复分支已改为仅显式启用。
+  - `7305cfc`：Prompt Compiler v1.1（见本节末）。
+  - 分支 `fix/audit-7305cfc`：修复 `7305cfc` 审计的 H1–H3、M1–M6、L1–L6 与文档差异（见第八节）。
 - **实际改动文件**：
-  - `content_platform/video_recipe.py`：新增 `validate_clay_motion_remake_contract` 与 `_is_safe_asset_ref`；在 `build_visual_recipe` 中仅对显式传入 `plan["clay_motion_remake"]` 生效（含显式 `plan["visual_recipe"]` 路径），且在 `validate_visual_recipe` 中强制联动复检（禁止非法/篡改契约绕过门禁）；版权禁抄字段采用 fail-closed `bool(...)` 检查；常规配方与 `core_fingerprint` 零变化。
+  - `content_platform/video_recipe.py`：新增 `validate_clay_motion_remake_contract` 与 `_is_safe_asset_ref`；在 `build_visual_recipe` 中仅对显式传入 `plan["clay_motion_remake"]` 生效（含显式 `plan["visual_recipe"]` 路径），且在 `validate_visual_recipe` 中强制联动复检。`f3601e6` 当时仍可被篡改或漏填绕过，已由 `fix/audit-7305cfc` 改为：版权/抽帧 QA/AI 标识字段必须显式声明，`valid` 非 `True`、`failures` 非空或契约外出现多余字段一律拒绝；常规配方与 `core_fingerprint` 零变化。
   - `tests/test_adaptive_plan_stage3.py`：补充正反例、路径穿越、非布尔真值、`validate_visual_recipe` 联动拦截及 `core_fingerprint` 不变性单测。
   - `docs/ADAPTIVE_TEMPLATE_CONTENT_PLAN.md`：合并 `C:\1\优化` 10 视频、16 篇实战技术资料、`zhouxiaoka/autoclip`（MIT）与白模动作库可选产线方案。
 - **离线验证与安全审计**：
@@ -184,6 +191,27 @@
   - 备份路径：`/srv/media-studio/backups/video-recipe-clay-20261231/`；
   - 线上验证：`ASM_HARDENED_SMOKE_OK`，已平滑重启 `media-studio.service` 并确认 `active`，`hermes-pin-drift` 保持 `{"edges": 519, "stale": 2, "missing": 0}`（OLD `312/2/0`）；GitHub `main` 已推至 `f3601e6`。
   - 未触碰项：新机既有 8 个无关失败单元保持原状；未触发任何付费模型或真实社媒外发。
-- **Prompt Compiler v1.1 增量补强（2026-12-31 本地已实现与离线验收，待 Claude 审核后再部署）**：
-  - `content_platform/prompt_compiler.py`：新增 `OVERACTING_RESULT_WORDS`（13 个表情/情绪翻车词替换表）、`MODEL_ACTING_PROFILES`（`jimeng/kling/h3` 三模型强度校准）、`audit_acting_prompt`（翻车词/单段多情绪转折/缺少 ≥1s 收尾退潮/呼吸堆砌/无台词闭嘴锁体检）、`build_micro_acting_timeline`（起/转/释/收四段波形 + 无台词负向锁）及 `validate_camera_v11_guardrails`（禁同运镜中英双写、禁单镜推+拉冲突、环绕必点圆心主体）。
+- **Prompt Compiler v1.1 增量补强（2026-12-31 本地实现；审计发现的漏判/误判已在 `fix/audit-7305cfc` 修复，未接入生产、未部署）**：
+  - `content_platform/prompt_compiler.py`：新增 `OVERACTING_RESULT_WORDS`（13 个表情/情绪翻车词替换表）、`MODEL_ACTING_PROFILES`（`jimeng/kling/h3/wan` 四模型；各自生成不同的强度指令，并强制 `max_signals` 与 `require_part_and_second`。`wan` 为保守起步值，无实测数据）、`audit_acting_prompt`（翻车词/单段多情绪转折/收尾必须写明 ≥1 秒/呼吸堆砌/无台词闭嘴锁/静音镜头含台词；仅支持中文，英文返回 `unsupported_language`）、`build_micro_acting_timeline`（起/转/释/收四段波形 + 无台词负向锁）及 `validate_camera_v11_guardrails`（禁同运镜中英双写、禁单镜推+拉冲突、环绕必点圆心主体）。
   - `tests/test_adaptive_plan_stage3.py`：新增 `test_prompt_compiler_v11_acting_and_camera_guardrails` 离线边界回归。
+
+---
+
+## 八、实现对照（以代码为准，`fix/audit-7305cfc`）
+
+| 主题 | 实际实现 |
+| --- | --- |
+| 范例数量 | 注册表 15 类：12 短视频（含 4 类同城门店）+ 3 图文/长文 |
+| 10 维 Schema | `subject`、`environment`、`composition`、`camera_movement`、`lens_focal`、`lighting`、`color_palette`、`texture_material`、`atmosphere_motion`、`negative_constraints`，只检查是否填写 |
+| 9 组光影互斥 | 正午×黄金时刻、正午×蓝调/夜景、高调×低调、阴天柔光×硬聚光、暖钨丝×冷荧光、自然窗光×赛博霓虹、烛光×强泛光、剪影×正面平光、月光×直射阳光。「窗纱柔光×硬侧光」「蓝调冷光×烛光」未实现 |
+| 5 条运镜防废片 | 禁叠加运镜、禁甩镜/360 狂转/剧烈晃动、禁画面内生成文字、禁单 prompt 多切、单镜 ≤6 秒。前景遮挡时长、招牌文字、单向环绕、90° 侧跟未实现 |
+| v1.1 运镜检查 | 同一运镜中英双写、推拉冲突、环绕缺圆心主体、空文本或非文本字段 |
+| 切换点视觉 QA | 只校验调用方给出的 `at_sec`、`mean_luma`、`luma_std`、`face_boxes`、`overlay_boxes`；缺失、非有限数或非 0–1 坐标一律失败。不自动抽帧，不校验关键词时间戳 |
+| 混音 | 必须有人声；各轨需在目标区间内；人声与 BGM 至少相差 6 dB |
+| 单样本门禁 | `risk_tier` 必须是 `none/low/medium/high` 之一，不接受首尾空格；`high` 拒绝 |
+| 合规检测 | 识别全角、零宽字符与同行空格混淆。医疗词仅限：包治百病、药到病除、根治、彻底治愈、立竿见影消炎、抗癌防癌、替代药物治疗、治愈、治疗功效、疗效显著、降血压降血糖 |
+| 合规改写 | `rewritten_text` 只是建议，生产未使用；「第一步」等序数不改写，但 `risk.py` 仍会提示复核 |
+| AI 标识 | 未声明或无法识别的素材标为 `unknown_media`，默认需要 AI 标识；TTS 配音目前不触发该标记 |
+| 发布包安全区 | 仅当传入 `overlay_boxes` 且校验通过时，清单项才标记完成 |
+| 小红书皮肤 | 默认轮换 16 套；`crt_phosphor` 需显式指定主题名或 `include_opt_in=True` |
+| 风险过滤参数 | `9b325e1` 曾改变 `RiskFilter` 位置参数顺序，导致 `Pipeline` 每次安全检查抛 `TypeError`；已恢复 `v1.1.1` 顺序 |

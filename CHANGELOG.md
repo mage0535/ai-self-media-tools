@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased — `7305cfc` audit fixes
+
+- Restore the `1.1.1` positional order of `RiskFilter`. `Pipeline` was passing its timeout as the
+  legacy script path, so every safety check raised `TypeError`.
+- Keep `crt_phosphor` out of the default Xiaohongshu rotation; it is now opt-in.
+- Fail closed on forged or incomplete clay contracts, unmeasured visual QA points, and undeclared media.
+- Detect banned phrases hidden with full-width, zero-width or spaced characters, and leave ordinals such as `第一步` intact.
+- Enforce the acting model profiles and correct false passes and false alarms in the v1.1 prompt checks.
+- Default recipes and core fingerprints still match `1.1.1`. See
+  [Implemented Rules vs. Plan](docs/ADAPTIVE_TEMPLATE_CONTENT_PLAN.en.md).
+
 ## 1.1.2 — Experimental adaptive packaging, safe zones, and audit hardening
 
 The adaptive layer is **experimental, opt-in and not connected to production**. Default recipes

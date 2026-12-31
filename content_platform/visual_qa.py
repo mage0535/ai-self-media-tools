@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import math
 from typing import Any
 
-from .video_recipe import load_effect_module_registry, validate_safe_zone
+from .video_recipe import finite_number as _finite, load_effect_module_registry, validate_safe_zone
 
 
 DEFAULT_AUDIO_MIX_TARGETS: dict[str, tuple[float, float]] = {
@@ -16,10 +15,14 @@ DEFAULT_AUDIO_MIX_TARGETS: dict[str, tuple[float, float]] = {
 }
 
 
-def _finite(val: Any) -> float | None:
-    if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(float(val)):
-        return None
-    return float(val)
+def _unit_box(box: Any) -> bool:
+    """True for a dict with finite x/y/w/h, positive size, fully inside the normalized 0..1 frame."""
+    if not isinstance(box, dict):
+        return False
+    x, y, w, h = (_finite(box.get(k)) for k in ("x", "y", "w", "h"))
+    if None in (x, y, w, h):
+        return False
+    return w > 0 and h > 0 and x >= 0 and y >= 0 and x + w <= 1.0 + 1e-6 and y + h <= 1.0 + 1e-6
 
 
 def _box_overlap_ratio(a: dict[str, Any], b: dict[str, Any]) -> float:
@@ -27,7 +30,7 @@ def _box_overlap_ratio(a: dict[str, Any], b: dict[str, Any]) -> float:
     try:
         ax, ay, aw, ah = (float(a[k]) for k in ("x", "y", "w", "h"))
         bx, by, bw, bh = (float(b[k]) for k in ("x", "y", "w", "h"))
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, OverflowError):
         return 1.0
     if aw <= 0 or ah <= 0 or bw <= 0 or bh <= 0:
         return 0.0
@@ -48,15 +51,31 @@ def run_switch_point_visual_qa(
     min_luma_std: float = 3.0,
     registry: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Pre-export visual QA gate checking switch points for face occlusion, text overflow, blank frames, and first-frame hook."""
+    """Pre-export visual QA gate checking switch points for face occlusion, text overflow, blank frames, and first-frame hook.
+
+    Every point needs ``at_sec``, ``mean_luma``, ``luma_std``, ``face_boxes`` and ``overlay_boxes`` (empty lists
+    mean "measured, none found"). Missing or malformed evidence fails as ``invalid_measurement``.
+    """
     failures: list[dict[str, Any]] = []
     by_check: dict[str, int] = {
         "face_occlusion": 0,
         "text_overflow": 0,
         "blank_frame": 0,
         "first_frame": 0,
+        "invalid_measurement": 0,
     }
-    valid_points = [p for p in (switch_points or []) if isinstance(p, dict)]
+
+    def invalid(at_sec: float, detail: str) -> None:
+        failures.append({"check": "invalid_measurement", "at_sec": at_sec, "detail": detail})
+        by_check["invalid_measurement"] += 1
+
+    if any(_finite(v) is None for v in (max_face_overlap, min_mean_luma, min_luma_std)):
+        invalid(0.0, "invalid_threshold")
+        return {"passed": False, "checked_points": 0, "failures": failures, "by_check": by_check}
+    points = switch_points if isinstance(switch_points, (list, tuple)) else []
+    valid_points = [p for p in points if isinstance(p, dict)]
+    for _ in range(len(points) - len(valid_points)):
+        invalid(0.0, "switch_point_not_a_mapping")
     if not valid_points:
         failures.append({"check": "first_frame", "at_sec": 0.0, "detail": "no_switch_points_provided"})
         by_check["first_frame"] += 1
@@ -78,16 +97,33 @@ def run_switch_point_visual_qa(
     for idx, pt in enumerate(ordered):
         raw_t = _finite(pt.get("at_sec"))
         t = raw_t if raw_t is not None else float(idx)
+        if raw_t is None or raw_t < 0:
+            invalid(t, "at_sec_missing_or_invalid")
+        for flag in ("is_blank", "has_visual_hook"):
+            if flag in pt and not isinstance(pt[flag], bool):
+                invalid(t, f"{flag}_not_boolean")
 
         # 2. Blank-frame check
         mean_luma = _finite(pt.get("mean_luma"))
         luma_std = _finite(pt.get("luma_std"))
+        for name, value in (("mean_luma", mean_luma), ("luma_std", luma_std)):
+            if value is None:
+                invalid(t, f"{name}_missing_or_invalid")
         if pt.get("is_blank") is True or (mean_luma is not None and mean_luma < min_mean_luma) or (luma_std is not None and luma_std < min_luma_std):
             failures.append({"check": "blank_frame", "at_sec": t, "detail": "blank_or_flat_frame_detected"})
             by_check["blank_frame"] += 1
 
-        face_boxes = [b for b in (pt.get("face_boxes") or []) if isinstance(b, dict)]
-        overlay_boxes = [b for b in (pt.get("overlay_boxes") or []) if isinstance(b, dict)]
+        for key in ("face_boxes", "overlay_boxes"):
+            if not isinstance(pt.get(key), list):
+                invalid(t, f"{key}_missing_or_invalid")
+        raw_faces = pt["face_boxes"] if isinstance(pt.get("face_boxes"), list) else []
+        raw_overlays = pt["overlay_boxes"] if isinstance(pt.get("overlay_boxes"), list) else []
+        face_boxes = [b for b in raw_faces if _unit_box(b)]
+        overlay_boxes = [b for b in raw_overlays if isinstance(b, dict)]
+        if len(face_boxes) != len(raw_faces):
+            invalid(t, "face_box_not_normalized")
+        if len(overlay_boxes) != len(raw_overlays):
+            invalid(t, "overlay_box_not_a_mapping")
 
         # 3. Face-occlusion check
         for fbox in face_boxes:
@@ -103,13 +139,11 @@ def run_switch_point_visual_qa(
 
         # 4. Text-overflow & bounds check
         for obox in overlay_boxes:
-            x = _finite(obox.get("x"))
-            y = _finite(obox.get("y"))
-            w = _finite(obox.get("w"))
-            h = _finite(obox.get("h"))
-            if None in (x, y, w, h) or w <= 0 or h <= 0 or x < 0 or y < 0 or x + w > 1.0 + 1e-6 or y + h > 1.0 + 1e-6:
+            if not _unit_box(obox):
                 failures.append({"check": "text_overflow", "at_sec": t, "detail": f"{obox.get('name', 'overlay')}_out_of_bounds"})
                 by_check["text_overflow"] += 1
+            if "overflows" in obox and not isinstance(obox["overflows"], bool):
+                invalid(t, "overflows_not_boolean")
             if obox.get("overflows") is True:
                 failures.append({"check": "text_overflow", "at_sec": t, "detail": f"{obox.get('name', 'overlay')}_text_clipped"})
                 by_check["text_overflow"] += 1
@@ -138,7 +172,9 @@ def validate_audio_mix_levels(
     *,
     registry: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Validate voice/bgm/sfx/ambient mix levels (dBFS) against registry audio_mix_targets."""
+    """Validate voice/bgm/sfx/ambient mix levels (dBFS) against registry audio_mix_targets. Voice is required."""
+    if not isinstance(levels_db, dict):
+        return {"passed": False, "checked_channels": {}, "failures": ["levels_db_not_a_mapping"]}
     reg = registry if isinstance(registry, dict) else load_effect_module_registry()
     raw_targets = reg.get("audio_mix_targets") or DEFAULT_AUDIO_MIX_TARGETS
     targets: dict[str, tuple[float, float]] = {}
@@ -163,6 +199,9 @@ def validate_audio_mix_levels(
     if not checked:
         failures.append("no_audio_channels_provided")
 
+    if levels_db.get("voice") is None:
+        failures.append("voice_track_missing")
+
     voice_db = _finite(levels_db.get("voice"))
     bgm_db = _finite(levels_db.get("bgm"))
     if voice_db is not None and bgm_db is not None and (voice_db - bgm_db) < 6.0:
@@ -179,6 +218,9 @@ def plan_bgm_chorus_windows(
     duck_ratio: float = 0.28,
 ) -> dict[str, Any]:
     """Plan BGM chorus alignment and 25%-30% ducked windows under speech."""
+    for name, value in (("duration_sec", duration_sec), ("chorus_start_sec", chorus_start_sec), ("duck_ratio", duck_ratio)):
+        if _finite(value) is None:
+            raise ValueError(f"invalid_{name}")
     total = max(0.5, float(duration_sec))
     clamped_duck = round(max(0.25, min(0.30, float(duck_ratio))), 3)
     norm_speech: list[tuple[float, float]] = []
@@ -239,11 +281,16 @@ def run_sample_first_gate(
         failures.append("audio_mix_not_passed")
     if sample_manifest.get("compliance_passed") is not True:
         failures.append("compliance_not_passed")
-    if str(sample_manifest.get("risk_tier") or "").casefold() == "high":
+    risk_tier = sample_manifest.get("risk_tier")
+    if not isinstance(risk_tier, str) or risk_tier.casefold() not in {"none", "low", "medium", "high"}:
+        failures.append("risk_tier_missing_or_invalid")  # padded values such as "HIGH " land here too
+    elif risk_tier.casefold() == "high":
         failures.append("high_risk_blocker_present")
+    if _finite(full_batch_count) is None:
+        failures.append("invalid_full_batch_count")
 
     passed = not failures
-    requested = max(1, int(full_batch_count))
+    requested = max(1, int(full_batch_count)) if passed else 0
     return {
         "passed": passed,
         "batch_authorized": passed,

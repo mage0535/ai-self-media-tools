@@ -236,16 +236,7 @@ def validate_visual_recipe(recipe: dict[str, Any] | None, registry: dict[str, An
     if "same_bgm_fingerprint" not in avoid:
         failures.append("avoid must include same_bgm_fingerprint")
     if "clay_motion_remake" in recipe and recipe.get("clay_motion_remake") is not None:
-        clay_block = recipe.get("clay_motion_remake")
-        if not isinstance(clay_block, dict):
-            failures.append("clay_motion_remake:invalid_block")
-        else:
-            clay_payload = clay_block.get("contract") if isinstance(clay_block.get("contract"), dict) else clay_block
-            recheck = validate_clay_motion_remake_contract(clay_payload)
-            if clay_block.get("valid") is False or not recheck["passed"]:
-                clay_errs = list(clay_block.get("failures") or []) or recheck["failures"]
-                for err in clay_errs:
-                    failures.append(f"clay_motion_remake:{err}")
+        failures.extend(f"clay_motion_remake:{err}" for err in _clay_block_failures(recipe["clay_motion_remake"]))
     return {
         "passed": not failures,
         "failures": failures,
@@ -316,6 +307,9 @@ def recipe_instance_fingerprint(recipe: dict[str, Any]) -> str:
         "scene_asset_match": recipe.get("scene_asset_match") or [],
         "selection_reason": recipe.get("selection_reason") or "",
     }
+    clay = recipe.get("clay_motion_remake")
+    if clay is not None:  # absent for ordinary recipes, whose fingerprint must not move
+        stable["clay_motion_remake"] = clay.get("contract") if isinstance(clay, dict) else str(clay)
     blob = json.dumps(stable, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return "sha256:" + hashlib.sha256(blob).hexdigest()
 
@@ -451,10 +445,18 @@ def _extract_content_features(title: str, script_body: str, prompt: str = "") ->
     return scores
 
 
-def _finite(raw: Any) -> float | None:
-    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not math.isfinite(float(raw)):
+def finite_number(raw: Any) -> float | None:
+    """The value as a finite float, or None for bools, non-numbers, NaN, Inf and ints too large for a float."""
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
         return None
-    return float(raw)
+    try:
+        value = float(raw)
+    except OverflowError:
+        return None
+    return value if math.isfinite(value) else None
+
+
+_finite = finite_number
 
 
 def _safe_perf_multiplier(perf: dict[str, Any], eid: str, platform: str = "") -> float:
@@ -551,7 +553,7 @@ def validate_safe_zone(
         name = str(box.get("name") or "overlay")
         try:
             x, y, w, h = (float(box[k]) for k in ("x", "y", "w", "h"))
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, OverflowError):
             collisions.append({"overlay": name, "zone": "invalid_box"})
             continue
         if not all(math.isfinite(v) for v in (x, y, w, h)) or w <= 0 or h <= 0 or x < 0 or y < 0 or x + w > 1.0 + 1e-6 or y + h > 1.0 + 1e-6:
@@ -576,11 +578,11 @@ def plan_micro_sfx(
     db_level: float = -14.0,
 ) -> list[dict[str, Any]]:
     """Schedule restrained royalty-free micro-SFX (<=1 per 3-4s, -16..-12 dB) without altering speech clock."""
-    raw_db = float(db_level) if isinstance(db_level, (int, float)) and not isinstance(db_level, bool) and math.isfinite(float(db_level)) else -14.0
-    raw_iv = float(min_interval_sec) if isinstance(min_interval_sec, (int, float)) and not isinstance(min_interval_sec, bool) and math.isfinite(float(min_interval_sec)) else 3.0
+    raw_db = -14.0 if _finite(db_level) is None else _finite(db_level)
+    raw_iv = 3.0 if _finite(min_interval_sec) is None else _finite(min_interval_sec)
     clamped_db = round(max(-16.0, min(-12.0, raw_db)), 1)
     interval = max(3.0, raw_iv)
-    valid_times = sorted(float(x) for x in beat_times_sec if isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(float(x)) and float(x) >= 0.0)
+    valid_times = sorted(x for x in map(_finite, beat_times_sec) if x is not None and x >= 0.0)
     events: list[dict[str, Any]] = []
     last = -interval
     for raw_t in valid_times:
@@ -815,7 +817,14 @@ _MATERIAL_PROCESS_MAP = {
     "programmatic_diagram": "programmatic_diagram",
     "i2v": "still_to_video",
     "still_to_video": "still_to_video",
+    "ai_video": "ai_generated_video",
+    "generated_video": "ai_generated_video",
+    "t2v": "ai_generated_video",
+    "v2v": "ai_generated_video",
+    "r2v": "ai_generated_video",
+    "ai_generated_video": "ai_generated_video",
     "ai_image": "ai_image_still",
+    "t2i": "ai_image_still",
     "generated_image": "ai_image_still",
     "ai_image_still": "ai_image_still",
     "stock": "licensed_stock",
@@ -829,7 +838,17 @@ _MATERIAL_PROCESS_MAP = {
     "micro_sfx": "micro_sfx",
 }
 
-_AI_DISCLOSURE_PROCESSES = frozenset({"still_to_video", "ai_image_still"})
+# Unknown media may be AI-generated, so it needs disclosure until someone declares what it is.
+_AI_DISCLOSURE_PROCESSES = frozenset({"still_to_video", "ai_image_still", "ai_generated_video", "unknown_media"})
+_CAMERA_OR_STOCK_PROCESSES = frozenset({"real_footage", "screen_recording", "licensed_stock", "unknown_media"})
+_AI_ORIGINS = frozenset({"ai_generated", "ai_edited"})
+# Names match as prefixes ("sora_out", "kling2"); short ones need an end boundary ("wan2.2", not "wander").
+_AI_GENERATOR_RE = re.compile(
+    r"(?<![a-z])(?:sora|flux|midjourney|kling|jimeng|seedance|seedream|hailuo|runway|hunyuan|cogvideo|dall-?e|"
+    r"stable[-_ ]?diffusion|sdxl|wanx|wanxiang|(?:wan|veo|vidu|pika|t2v|v2v|r2v|t2i)(?![a-z])|"
+    r"ai[-_ ]?(?:video|image|generated))|generated[-_ ]?(?:video|image)|即梦|可灵|海螺|通义万相"
+)
+_IMAGE_EXT_RE = re.compile(r"\.(?:png|jpe?g|webp|gif|bmp|avif)(?:$|[?#])")
 
 
 def tag_material_processes(materials: list[dict[str, Any]] | None) -> dict[str, Any]:
@@ -842,12 +861,15 @@ def tag_material_processes(materials: list[dict[str, Any]] | None) -> dict[str, 
         hint = str(item.get("process") or item.get("kind") or item.get("type") or item.get("source_type") or "").strip().casefold()
         src = str(item.get("source") or item.get("path") or "").strip().casefold()
         process_tag = _MATERIAL_PROCESS_MAP.get(hint)
+        looks_generated = bool(_AI_GENERATOR_RE.search(hint) or _AI_GENERATOR_RE.search(src))
+        if hint and not process_tag:
+            process_tag = "unknown_media"
         if not process_tag:
             if any(ext in src for ext in (".svg", ".html", "remotion")):
                 process_tag = "programmatic_diagram"
             elif any(tok in src for tok in ("screen", "capture", "record")):
                 process_tag = "screen_recording"
-            elif any(tok in src for tok in ("i2v", "wan", "kling", "generated_video")):
+            elif "i2v" in src:
                 process_tag = "still_to_video"
             elif any(tok in src for tok in ("tts", "voice")):
                 process_tag = "voiceover_track"
@@ -855,11 +877,12 @@ def tag_material_processes(materials: list[dict[str, Any]] | None) -> dict[str, 
                 process_tag = "bgm_track"
             elif "sfx" in src:
                 process_tag = "micro_sfx"
-            elif any(ext in src for ext in (".mp4", ".mov")):
-                process_tag = "real_footage"
             else:
-                process_tag = "licensed_stock"
-        requires_ai = bool(item.get("ai_generated")) or process_tag in _AI_DISCLOSURE_PROCESSES
+                process_tag = "unknown_media"
+        declared_ai = bool(item.get("ai_generated")) or str(item.get("origin") or "").strip().casefold() in _AI_ORIGINS
+        if (declared_ai or looks_generated) and process_tag in _CAMERA_OR_STOCK_PROCESSES:
+            process_tag = "ai_image_still" if _IMAGE_EXT_RE.search(src) or "image" in hint else "ai_generated_video"
+        requires_ai = declared_ai or looks_generated or process_tag in _AI_DISCLOSURE_PROCESSES
         if requires_ai:
             any_ai = True
         counts[process_tag] = counts.get(process_tag, 0) + 1
@@ -1023,6 +1046,7 @@ def validate_caption_spec(
 
 
 _HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+_SAFE_ASSET_REF_RE = re.compile(r"[A-Za-z0-9][\w.-]*", re.ASCII)
 
 
 def _is_safe_asset_ref(value: Any) -> bool:
@@ -1031,9 +1055,40 @@ def _is_safe_asset_ref(value: Any) -> bool:
     s = value.strip()
     if not (1 <= len(s) <= 128):
         return False
-    if ".." in s or "/" in s or "\\" in s:
+    return ".." not in s and _SAFE_ASSET_REF_RE.fullmatch(s) is not None
+
+
+def _is_green_screen_hex(value: str) -> bool:
+    """#RRGGBB whose green channel clearly dominates, so it can work as a chroma key."""
+    if not _HEX_COLOR_RE.fullmatch(value):
         return False
-    return not any(ord(ch) < 32 for ch in s)
+    red, green, blue = (int(value[i:i + 2], 16) for i in (1, 3, 5))
+    return green - max(red, blue) >= 64
+
+
+_CLAY_COPY_FLAGS = {
+    "original_audio_copied": "original_audio_copy_forbidden",
+    "copyrighted_bgm_copied": "copyrighted_bgm_copy_forbidden",
+    "protected_choreography_copied": "protected_choreography_copy_forbidden",
+}
+
+
+def _clay_block_failures(block: Any) -> list[str]:
+    """Recheck a recipe's clay block. The stored verdict can only add failures, never clear them."""
+    if not isinstance(block, dict):
+        return ["invalid_block"]
+    errors: list[str] = []
+    recorded = block.get("failures")
+    if not isinstance(recorded, list):
+        errors.append("invalid_failures_list")
+    else:
+        errors.extend(map(str, recorded))
+    if block.get("valid") is not True:
+        errors.append("not_marked_valid")
+    errors.extend(f"unexpected_outer_field:{key}" for key in block if key not in {"enabled", "valid", "failures", "contract"})
+    contract = block.get("contract")
+    errors.extend(validate_clay_motion_remake_contract(contract if isinstance(contract, dict) else None)["failures"])
+    return list(dict.fromkeys(errors))
 
 
 def validate_clay_motion_remake_contract(spec: dict[str, Any] | None) -> dict[str, Any]:
@@ -1060,8 +1115,8 @@ def validate_clay_motion_remake_contract(spec: dict[str, Any] | None) -> dict[st
         failures.append("must_reuse_prebaked_motion_library")
 
     raw_hex = spec.get("green_screen_hex")
-    green_hex = raw_hex.strip() if isinstance(raw_hex, str) and raw_hex.strip() else "#00B140"
-    if not _HEX_COLOR_RE.fullmatch(green_hex):
+    green_hex = "#00B140" if raw_hex is None else raw_hex.strip() if isinstance(raw_hex, str) else ""
+    if not _is_green_screen_hex(green_hex):
         failures.append("invalid_green_screen_hex")
 
     turnaround = spec.get("turnaround_sheet")
@@ -1089,18 +1144,21 @@ def validate_clay_motion_remake_contract(spec: dict[str, Any] | None) -> dict[st
     if not first_frame_confirmed:
         failures.append("first_frame_confirmation_required")
 
-    frame_qa_required = spec.get("frame_qa_required", True) is True
+    frame_qa_required = spec.get("frame_qa_required") is True
     if not frame_qa_required:
         failures.append("frame_qa_gate_required")
 
-    if bool(spec.get("original_audio_copied", False)):
-        failures.append("original_audio_copy_forbidden")
-    if bool(spec.get("copyrighted_bgm_copied", False)):
-        failures.append("copyrighted_bgm_copy_forbidden")
-    if bool(spec.get("protected_choreography_copied", False)):
-        failures.append("protected_choreography_copy_forbidden")
+    # Each flag must be an explicit False. Anything else counts as copied, so a recheck still sees it.
+    copy_flags: dict[str, bool] = {}
+    for flag, code in _CLAY_COPY_FLAGS.items():
+        if spec.get(flag) is None:
+            failures.append(f"{flag}_attestation_required")
+            continue
+        copy_flags[flag] = spec[flag] is not False
+        if copy_flags[flag]:
+            failures.append(code)
 
-    ai_disclosure = spec.get("ai_disclosure_required", True) is True
+    ai_disclosure = spec.get("ai_disclosure_required") is True
     if not ai_disclosure:
         failures.append("ai_disclosure_required")
 
@@ -1117,6 +1175,7 @@ def validate_clay_motion_remake_contract(spec: dict[str, Any] | None) -> dict[st
         "first_frame_confirmed": first_frame_confirmed,
         "frame_qa_required": frame_qa_required,
         "scene_json_bound": spec.get("scene_json_bound", False) is True,
+        **copy_flags,
         "ai_disclosure_required": ai_disclosure,
         "reentry_remotion_qa": reentry_remotion,
     }

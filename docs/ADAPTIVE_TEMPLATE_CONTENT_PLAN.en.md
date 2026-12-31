@@ -9,6 +9,7 @@
 - `build_visual_recipe` returns the same recipe as `v1.1.1` unless the caller passes `adaptive_routing=True` or sets it on the plan. An explicit `template_family` always wins.
 - The production planner (`content_platform/video_toolchain.py`) always sets `template_family`, so production videos do not use the router.
 - `video_toolchain_runner.py` does not render the Remotion blocks listed in an adaptive recipe. They appear only when a caller passes `adaptive_blocks` to the Studio `render(...)`.
+- The director, camera and acting checks in `prompt_compiler.py`, plus `visual_qa.py` and `editorial_v2.py`, are called only by tests. `compile_shot_prompts` does not run the v1.1 camera checks.
 - Nothing in production supplies `recent_templates`, `performance_weights` or `adaptive_blocks`, and nothing calls `adaptive_packaging.py`. The production 7-day check is still the recipe reuse gate in `video_toolchain_runner.py`.
 
 Connecting any of these changes real output and needs its own acceptance pass (`v1.3+`).
@@ -17,7 +18,7 @@ Connecting any of these changes real output and needs its own acceptance pass (`
 
 This upgrade moves the content pipeline away from rigid template lock-in toward **content-driven, restraint-first programmatic packaging** across short-form video, 3:4 image carousels, and long-form articles:
 
-1. **No Single-Template Lock-In:** Every piece of content is dynamically routed across **11 equal open exemplars** (8 short-video styles + 3 article/card styles) using soft multi-feature scoring on `title + script + prompt + visual_assets`, platform affinity, bounded performance feedback, and **least-recently-used rotation**: an unused exemplar always outranks one in the supplied 7-day history (oldest first), and once all were used the oldest is chosen. A high-contrast comparison/CTA format is just one of 11 peers—never a hardcoded default.
+1. **No Single-Template Lock-In:** Every piece of content is dynamically routed across **15 equal open exemplars** (12 short-video styles, including 4 local-store ones, + 3 article/card styles) using soft multi-feature scoring on `title + script + prompt + visual_assets`, platform affinity, bounded performance feedback, and **least-recently-used rotation**: an unused exemplar always outranks one in the supplied 7-day history (oldest first), and once all were used the oldest is chosen. A high-contrast comparison/CTA format is just one of 15 peers—never a hardcoded default.
 2. **Restraint-First Visual Discipline:**
    - At most **1 primary visual motion per 3 seconds**.
    - **Strict text/media separation:** Text is never baked into base images or generated video frames; overlays are composited programmatically.
@@ -34,7 +35,7 @@ This upgrade moves the content pipeline away from rigid template lock-in toward 
 
 | Area | File | What Was Added / Changed |
 | --- | --- | --- |
-| Registry & Policy | `config/video_effect_modules.json` | Upgraded to `video_effect_modules_v2` (preserving all 6 legacy `template_families` and 15 modules); added `restraint_policy`, `commercial_fonts`, `platform_safe_zones`, 12 modular capabilities, and 11 equal `adaptive_exemplars`. |
+| Registry & Policy | `config/video_effect_modules.json` | Upgraded to `video_effect_modules_v2` (preserving all 6 legacy `template_families` and 15 modules); added `restraint_policy`, `commercial_fonts`, `platform_safe_zones`, modular capabilities, and 15 equal `adaptive_exemplars`. |
 | Hook Framework | `config/hooks_library.json`, `content_platform/hooks_loader.py` | Added version-tracked `Hook-Retain-Reward` meta-framework (25-char sentence cap), 5 psychological hooks, fortune-cookie endings, and comment starters; `_merge_adaptive_hook_sections` auto-merges these into older runtime `data/hooks_library.json` files. |
 | Adaptive Router & Gates | `content_platform/video_recipe.py` | Added `select_adaptive_exemplar`, `validate_safe_zone`, `validate_commercial_font`, `plan_micro_sfx`, and registry caching keyed on file mtime and size; available through `build_visual_recipe(adaptive_routing=True)`. |
 | Remotion Blocks | `remotion_studio/index.jsx` | Added `COMMERCIAL_FONT_STACK` and 6 modular blocks (`ThreeTierPosterFrame`, `BubbleBarrage`, `NumberedPipCompare`, `SplitViewCard`, `LandmarkBadge`, `CommentCtaBar`) mounted via `AdaptiveBlocksLayer` only when `props.adaptive_blocks` is supplied (zero impact on existing Studio renders). Safe-zone geometry arrives in `props.safe_zone`. |
@@ -43,10 +44,12 @@ This upgrade moves the content pipeline away from rigid template lock-in toward 
 | Feedback Aggregation | `content_platform/performance_aggregate.py` | Added `by_creative_key` aggregating `(template_id, hook_type, asset_mode, platform)` with bounded `feedback_weight` (`0.90..1.30`), neutral below 5 completion samples. `completion_rate` is 0–1 unless `completion_rate_unit` is `percent`. |
 | Editorial v2 (Stage 1) | `content_platform/editorial_v2.py` | Stdlib-only `score_hook`, `verify_closure`, and `salvage_json` helpers. |
 | Viral Attribution (Stage 1) | `content_platform/viral_breakdown.py` | Added 4-way parallel attribution (`not_because_but_because`) extractor & template builder. |
-| Tiered Compliance & Risk (Stage 2) | `content_platform/compliance.py`, `content_platform/risk.py` | Upgraded to `high`/`medium`/`low` risk tiers with automatic compliant rewrite (including medical efficacy hints) and structured `audit_diff` trail while preserving existing `.evaluate()` keys. |
-| Visual & Sample-First QA (Stage 2) | `content_platform/visual_qa.py` | Pre-export Switch-Point Visual QA gate (face occlusion, text overflow, blank frame, first frame), `validate_audio_mix_levels`, BGM chorus 25%-30% ducking planner, and `run_sample_first_gate`. |
-| Prompt Compiler (Stage 3) | `content_platform/prompt_compiler.py` | 10-Dim Director Visual Schema, 9 Lighting Mutual-Exclusion validators, 5 AI Camera Anti-Waste rules, per-shot anti-drift compiler, and layered asset planner (`real_footage + remotion_diagram`, Ken Burns low-frequency fallback only). |
-| Packaging & Publish Kit (Stage 3) | `content_platform/adaptive_packaging.py` | Added `render_wechat_image_post` (小绿书), `build_fact_check_highlights`, `export_publish_kit` (draft-box semi-auto), and loose `autoclip_mcp_command` (`uvx autoclip-mcp`, zero hard dependency). |
+| Tiered Compliance & Risk (Stage 2) | `content_platform/compliance.py`, `content_platform/risk.py` | Upgraded to `high`/`medium`/`low` risk tiers with automatic compliant rewrite (including medical efficacy hints) and structured `audit_diff` trail while preserving existing `.evaluate()` keys. Detection sees through full-width, zero-width and same-line spacing tricks. The rewrite is a suggestion that production does not use. |
+| Visual & Sample-First QA (Stage 2) | `content_platform/visual_qa.py` | Switch-Point Visual QA gate (face occlusion, text overflow, blank frame, first frame) over caller-supplied measurements: it does not capture frames, and missing or malformed evidence fails. `validate_audio_mix_levels` (voice required, at least 6 dB above BGM), BGM chorus 25%-30% ducking planner, and `run_sample_first_gate`. |
+| Prompt Compiler (Stage 3) | `content_platform/prompt_compiler.py` | 10-Dim Director Visual Schema, 9 Lighting Mutual-Exclusion validators, 5 AI Camera Anti-Waste rules, per-shot anti-drift compiler, and layered asset planner (`real_footage + remotion_diagram`, Ken Burns low-frequency fallback only). v1.1 adds the acting audit, 4-beat timeline and camera guardrails; see section 7. Also `surreal_metaphor_miniature` (`49f8a25`) and `halftone_dot_matrix` (`5a8cd78`) text-free background presets. |
+| Packaging & Publish Kit (Stage 3) | `content_platform/adaptive_packaging.py` | Added `render_wechat_image_post` (小绿书), `build_fact_check_highlights`, `export_publish_kit` (draft-box semi-auto), loose `autoclip_mcp_command` (`uvx autoclip-mcp`, zero hard dependency), and `render_diptych_editorial_cover` (`5a8cd78`; embedded PNG/JPEG/WebP data URIs only). |
+| Clay Motion Remake | `content_platform/video_recipe.py` | Opt-in `clay_motion_remake` contract (`02030bf`, `f3601e6`). It validates metadata only; no renderer reads it. See section 7. |
+| Card Skins | `content_platform/studio/cards.py` | Cover title accents (`49f8a25`, offline previews only) and the `crt_phosphor` skin (`5a8cd78`). Default rotation covers the 16 standard skins; `crt_phosphor` needs an explicit theme name or `include_opt_in=True`. |
 | Feedback & A/B Analysis (Stage 3) | `content_platform/performance_aggregate.py` | Added `summarize_comment_feedback_to_topics` and `compare_same_account_ab` (same-account viral vs non-viral cover/copy comparison). |
 | Offline Test Suites | `tests/test_adaptive_template_plan.py`, `tests/test_adaptive_plan_stage1.py`, `tests/test_adaptive_plan_stage2.py`, `tests/test_adaptive_plan_stage3.py`, `tests/fixtures/routing_prompts.json` | Covers Stage 1–3 routing (including 4 local-store exemplars & RIA-TV++ fields), 4+1 metadata, 3D variants, schema validators, tiered compliance, Remotion `fitted()`/CJK wrap/cue hardening, visual QA, prompt compiler, publish kit, and A/B feedback loops. |
 
@@ -97,6 +100,7 @@ pytest -q \
   tests/test_adaptive_plan_stage1.py \
   tests/test_adaptive_plan_stage2.py \
   tests/test_adaptive_plan_stage3.py \
+  tests/test_audit_7305cfc_fixes.py \
   tests/test_hooks_loader.py \
   tests/test_performance_aggregate.py \
   tests/test_claim_ledger.py \
@@ -111,3 +115,26 @@ pytest -q tests/studio/
 The JSX tests are skipped unless Node and the Remotion packages are present. Run `npm ci --prefix remotion_studio` first, or point `STUDIO_REMOTION_DIR` at an existing install. Set `REQUIRE_JSX_TESTS=1` to fail instead of skip.
 
 *Baseline note:* Three pre-existing tests in `tests/test_video_toolchain.py` (`media_bridge` tests expecting an external delivery manifest and a legacy `strategy_router` literal assertion) predate this work and were intentionally left untouched.
+
+---
+
+## 7. Implemented Rules vs. Plan (`fix/audit-7305cfc`)
+
+The Chinese plan describes design goals. Where they differ, this is what the code does.
+
+| Topic | Implemented |
+| --- | --- |
+| 10 dimensions | `subject`, `environment`, `composition`, `camera_movement`, `lens_focal`, `lighting`, `color_palette`, `texture_material`, `atmosphere_motion`, `negative_constraints`. Presence only. |
+| 9 lighting conflicts | Noon × golden hour, noon × blue hour/night, high-key × low-key, overcast × hard spotlight, tungsten × fluorescent, window light × neon, candle × floodlight, silhouette × flat front light, moonlight × direct sun. The plan's "sheer-curtain light × hard side light" and "cool blue × candle" examples are not covered. |
+| 5 anti-waste rules | No stacked moves, no whip-pan/360 spin/violent shake, no text generated in frame, no multi-cut prompt, at most 6 s per shot. The plan's occlusion time, signboard, one-way orbit and 90° side-tracking rules are not implemented. |
+| v1.1 camera checks | Same move in Chinese and English, push with pull, orbit without a named subject, empty or non-text fields. |
+| v1.1 acting audit | Overacting words, more than one emotion in 4 s, a settle that does not state at least 1 s, stacked breathing cues, missing mouth lock, dialogue in a silent shot. Chinese only: other languages return `unsupported_language`. |
+| Model profiles | `jimeng`, `kling`, `h3`, `wan` each add their own directive and enforce `max_signals` and `require_part_and_second`. The `wan` values are a conservative starting point, not measured. |
+| Audio mix | Voice is required and must sit at least 6 dB above BGM. The plan's 9–12 dB is a target. |
+| Sample-first gate | `risk_tier` must be exactly `none`, `low`, `medium` or `high`; `high` is refused. |
+| Medical wording | A fixed word list. The plan's "身体慢慢好了" example is not detected. |
+| Clay contract | Copyright, frame-QA and AI-disclosure fields must be stated. `valid` other than `True`, any recorded failure, or a stray field beside `contract` fails. The contract changes the instance fingerprint, never the core one. |
+| AI disclosure | Undeclared or unrecognized media is tagged `unknown_media` and needs disclosure. TTS voice-over does not trigger it. |
+| Publish kit safe zone | Marked done only when `overlay_boxes` are supplied and pass. |
+
+`9b325e1` had inserted `low_words` into `RiskFilter`'s positional arguments, so every `Pipeline` safety check raised `TypeError`. The `v1.1.1` order is restored and covered by a test.

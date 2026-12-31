@@ -185,15 +185,23 @@ def verify_closure(
     }
 
 
+_MAX_SALVAGE_CHARS = 200_000
+_MAX_SCAN_STEPS = 1_000_000  # bounds the restart-per-bracket scan on input such as "{" * 200_000
+
+
 def _extract_balanced_json(text: str) -> str | None:
     """Find the first balanced {...} or [...] slice while respecting JSON strings."""
+    steps = 0
     for start_idx, ch in enumerate(text):
         if ch not in "{[":
             continue
+        if steps > _MAX_SCAN_STEPS:
+            return None
         stack = [ch]
         in_str = False
         escaped = False
         for i in range(start_idx + 1, len(text)):
+            steps += 1
             c = text[i]
             if in_str:
                 if escaped:
@@ -208,65 +216,74 @@ def _extract_balanced_json(text: str) -> str | None:
             elif c in "{[":
                 stack.append(c)
             elif c in "}]":
+                if (stack[-1], c) not in {("{", "}"), ("[", "]")}:
+                    break
+                stack.pop()
                 if not stack:
-                    break
-                opener = stack[-1]
-                if (opener == "{" and c == "}") or (opener == "[" and c == "]"):
-                    stack.pop()
-                    if not stack:
-                        return text[start_idx : i + 1]
-                else:
-                    break
+                    return text[start_idx : i + 1]
     return None
 
 
+def _strip_trailing_commas(text: str) -> str:
+    """Drop commas directly before } or ], never inside a string literal."""
+    out: list[str] = []
+    closing = ""
+    escaped = False
+    for i, c in enumerate(text):
+        if closing:
+            if escaped:
+                escaped = False
+            elif c == "\\":
+                escaped = True
+            elif c == closing:
+                closing = ""
+        elif c in '"“':
+            closing = '"' if c == '"' else "”"
+        elif c in "}]":
+            j = len(out) - 1
+            while j >= 0 and out[j].isspace():
+                j -= 1
+            if j >= 0 and out[j] == ",":
+                del out[j]
+        out.append(c)
+    return "".join(out)
+
+
 def salvage_json(raw_text: str, *, default: Any = None) -> dict[str, Any]:
-    """Parse or repair malformed LLM JSON output using stdlib only (no external deps)."""
+    """Parse or repair malformed LLM JSON output using stdlib only (no external deps).
+
+    Repairs run from least to most invasive, and parsing is retried after each one.
+    """
     if not isinstance(raw_text, str) or not raw_text.strip():
         return {"ok": False, "data": default, "repaired": False, "repair_steps": [], "error": "empty_input"}
+    if len(raw_text) > _MAX_SALVAGE_CHARS:
+        return {"ok": False, "data": default, "repaired": False, "repair_steps": [], "error": "input_too_large"}
 
-    text = raw_text.strip()
-    try:
-        return {"ok": True, "data": json.loads(text), "repaired": False, "repair_steps": [], "error": None}
-    except json.JSONDecodeError:
-        pass
+    def strip_fence(text: str) -> str:
+        fence = re.search(r"```(?:json)?\s*([\s\S]*?)```", text, re.I)
+        return fence.group(1).strip() if fence else text
 
+    repairs = (
+        ("strip_markdown_fence", strip_fence),
+        ("extract_balanced_json", lambda text: _extract_balanced_json(text) or text),
+        ("remove_trailing_commas", _strip_trailing_commas),
+        ("normalize_smart_quotes", lambda text: re.sub("[“”]", '"', re.sub("[‘’]", "'", text))),
+        ("strip_control_chars", lambda text: re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", text)),
+    )
+    candidate = raw_text.strip()
     steps: list[str] = []
-    candidate = text
-
-    # 1. Strip markdown code fences if present
-    fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)```", candidate, re.I)
-    if fence_match:
-        candidate = fence_match.group(1).strip()
-        steps.append("strip_markdown_fence")
-
-    # 2. Extract first balanced JSON object/array from surrounding prose
-    extracted = _extract_balanced_json(candidate)
-    if extracted and extracted != candidate:
-        candidate = extracted
-        steps.append("extract_balanced_json")
-
-    # 3. Remove trailing commas before } or ]
-    no_trailing = re.sub(r",\s*([}\]])", r"\1", candidate)
-    if no_trailing != candidate:
-        candidate = no_trailing
-        steps.append("remove_trailing_commas")
-
-    # 4. Replace smart quotes with standard quotes
-    normalized_quotes = candidate.replace("“", '"').replace("”", '"').replace("‘", "'").replace("’", "'")
-    if normalized_quotes != candidate:
-        candidate = normalized_quotes
-        steps.append("normalize_smart_quotes")
-
     try:
-        return {"ok": True, "data": json.loads(candidate), "repaired": True, "repair_steps": steps, "error": None}
-    except json.JSONDecodeError as exc:
-        # 5. Final fallback: remove raw control characters inside strings
-        sanitized = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", candidate)
-        if sanitized != candidate:
-            steps.append("strip_control_chars")
-            try:
-                return {"ok": True, "data": json.loads(sanitized), "repaired": True, "repair_steps": steps, "error": None}
-            except json.JSONDecodeError as exc2:
-                exc = exc2
-        return {"ok": False, "data": default, "repaired": False, "repair_steps": steps, "error": str(exc)}
+        return {"ok": True, "data": json.loads(candidate), "repaired": False, "repair_steps": [], "error": None}
+    except (ValueError, RecursionError) as exc:
+        error = str(exc)
+    for name, repair in repairs:
+        repaired = repair(candidate)
+        if repaired == candidate:
+            continue
+        candidate = repaired
+        steps.append(name)
+        try:
+            return {"ok": True, "data": json.loads(candidate), "repaired": True, "repair_steps": steps, "error": None}
+        except (ValueError, RecursionError) as exc:
+            error = str(exc)
+    return {"ok": False, "data": default, "repaired": False, "repair_steps": steps, "error": error}

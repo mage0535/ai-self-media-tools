@@ -85,7 +85,7 @@ def test_crt_phosphor_skin_renders_clean_scanlines_and_matches_cli_signals():
     from content_platform.studio.cards import CARD_THEMES, select_card_theme
 
     assert "crt_phosphor" in CARD_THEMES
-    chosen = select_card_theme("SSH 与 Vim 终端命令行逆向排查技巧", "Shell CLI 极客调试实测")
+    chosen = select_card_theme("SSH 与 Vim 终端命令行逆向排查技巧", "Shell CLI 极客调试实测", include_opt_in=True)
     assert chosen == "crt_phosphor"
     card = {"index": 1, "kind": "cover", "kicker": "CLI 实战", "headline": "三条命令查清进程阻塞", "highlights": ["查端口"]}
     rendered = _card_html(card, 3, theme_name="crt_phosphor")

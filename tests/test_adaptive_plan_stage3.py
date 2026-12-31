@@ -296,9 +296,9 @@ def test_prompt_compiler_v11_acting_and_camera_guardrails():
 
     # 2. Clean 4-beat micro-acting timeline with model calibration (jimeng/kling/h3) & silent lock
     tl_jimeng = build_micro_acting_timeline(
-        rise="她低头看桌面，眼皮半垂，神情平静",
-        turn="视线抬起停顿半拍，瞳孔轻收",
-        release="下巴轻轻皱起一下，鼻翼微张",
+        rise="她低头看桌面，神情平静",
+        turn="视线抬起停顿半拍",
+        release="下巴轻轻皱起一下",
         settle="眨眼抿平嘴角收回情绪，留 1 秒静止",
         model="jimeng",
         silent=True,

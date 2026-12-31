@@ -7,6 +7,8 @@ import re
 import subprocess
 from typing import Any
 
+from .text_obfuscation import ORDINAL_SUFFIX, normalize_with_offsets, overlaps, phrase_pattern, raw_span, replace_spans
+
 
 DEFAULT_BLOCK = ["儿童色情", "制作炸弹", "银行卡盗刷", "仇恨灭绝"]
 DEFAULT_REVIEW = ["保证收益", "稳赚不赔", "治愈", "第一", "最强", "内幕消息"]
@@ -37,9 +39,9 @@ class RiskFilter:
         self,
         block_words: list[str] | None = None,
         review_words: list[str] | None = None,
-        low_words: list[str] | None = None,
         legacy_script: str = "",
         timeout: int = 20,
+        low_words: list[str] | None = None,  # last: Pipeline passes the other four by position
     ):
         self.block_words = block_words if block_words is not None else list(DEFAULT_BLOCK)
         self.review_words = review_words if review_words is not None else list(DEFAULT_REVIEW)
@@ -49,10 +51,12 @@ class RiskFilter:
 
     def evaluate(self, text: Any) -> dict[str, Any]:
         raw = str(text)
-        lowered = raw.lower()
-        block_hits = [word for word in self.block_words if str(word).lower() in lowered]
-        review_hits = [word for word in self.review_words if str(word).lower() in lowered]
-        low_hits = [word for word in self.low_words if str(word).lower() in lowered]
+        normalized, offsets = normalize_with_offsets(raw)
+
+        def hits_in(words: list[str]) -> list[str]:
+            return [word for word in words if phrase_pattern((word,)).search(normalized)]
+
+        block_hits, review_hits, low_hits = map(hits_in, (self.block_words, self.review_words, self.low_words))
 
         legacy = self._legacy(raw) if self.legacy_script else None
         if legacy and not legacy.get("pass", True):
@@ -63,14 +67,22 @@ class RiskFilter:
         level = "block" if block_hits else "review" if review_hits else "pass"
         risk_tier = "high" if block_hits else "medium" if review_hits else "low" if low_hits else "none"
 
-        rewritten = raw
         audit_diff: list[dict[str, Any]] = []
+        spans: list[tuple[int, int, str]] = []
         for tier_name, hits in (("medium", review_hits), ("low", low_hits)):
             for hit in dict.fromkeys(hits):
                 suggestion = _REWRITE_SUGGESTIONS.get(hit)
-                if suggestion and hit in rewritten:
-                    replacement, reason = suggestion
-                    rewritten = rewritten.replace(hit, replacement)
+                if not suggestion:
+                    continue
+                replacement, reason = suggestion
+                found = []
+                for m in phrase_pattern((hit,)).finditer(normalized):
+                    ordinal = hit == "第一" and normalized[m.end():m.end() + 1] in tuple(ORDINAL_SUFFIX)
+                    span = raw_span(m, offsets)
+                    if not ordinal and not overlaps(span, spans):
+                        found.append((*span, replacement))
+                if found:
+                    spans.extend(found)
                     audit_diff.append({
                         "tier": tier_name,
                         "original": hit,
@@ -87,7 +99,7 @@ class RiskFilter:
                 "medium": list(dict.fromkeys(review_hits)),
                 "low": list(dict.fromkeys(low_hits)),
             },
-            "rewritten_text": rewritten,
+            "rewritten_text": replace_spans(raw, spans),
             "audit_diff": audit_diff,
             "legacy": legacy,
         }

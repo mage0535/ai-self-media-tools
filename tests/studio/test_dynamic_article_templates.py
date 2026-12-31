@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from content_platform import gzh_design
-from content_platform.studio.cards import CARD_THEMES, select_card_theme
+from content_platform.studio.cards import CARD_THEMES, OPT_IN_CARD_THEMES, select_card_theme
 from content_platform.studio.templates import render_wechat_html, select_wechat_theme
 from content_platform.video_recipe import (
     select_caption_theme,
@@ -52,11 +52,13 @@ def test_xhs_card_theme_adapts_across_all_skins_with_lru():
     assert t_code != t_alert
 
     seen = []
-    for _ in range(len(CARD_THEMES)):
+    standard = set(CARD_THEMES) - OPT_IN_CARD_THEMES
+    assert len(standard) == 16
+    for _ in standard:
         chosen = select_card_theme("开源工具排查", "步骤核对", pillar="opensource_automation", recent_themes=seen)
         assert chosen not in seen
         seen.append(chosen)
-    assert set(seen) == set(CARD_THEMES)
+    assert set(seen) == standard
     assert select_card_theme("开源工具排查", "步骤核对", pillar="opensource_automation", recent_themes=seen) == seen[0]
 
 
