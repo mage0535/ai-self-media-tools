@@ -11,17 +11,15 @@
 
 AI Self-Media Studio is an automated, multi-platform content production pipeline built to help a solo creator / small team consistently publish high-trust, practical content across **11 social media accounts**:
 
-- **4 Article / Image-Card Accounts (Zero-GPU):**
+- **4 Article / Image-Card Accounts:**
   - Juejin (`juejin`), Zhihu (`zhihu`), WeChat Official Account (`wechat`), Xiaohongshu (`xiaohongshu`, 3:4 HTML/CSS card carousels).
-- **6 Zero-GPU Short/Long Video Accounts:**
-  - Douyin AI (`douyin_ai`), WeChat Channels / Shipinhao (`shipinhao`), Kuaishou (`kuaishou`), Bilibili 16:9 (`bilibili`), YouTube Shorts (`youtube_shorts`), TikTok (`tiktok`).
-- **1 GPU-Assisted Video Account:**
-  - Douyin Pet (`douyin_pet`, image-to-video motion via Wan 2.2 during off-peak hours).
+- **7 Video Accounts (Dynamic Compute Routing — NOT Account-Locked):**
+  - Douyin AI (`douyin_ai`), Douyin Pet (`douyin_pet`), WeChat Channels / Shipinhao (`shipinhao`), Kuaishou (`kuaishou`), Bilibili 16:9 (`bilibili`), YouTube Shorts (`youtube_shorts`), TikTok (`tiktok`).
 
 ### Core Operating Principles
 1. **Quality Gates Are Non-Negotiable:** Never lower review thresholds, disable OCR/visual checks, or silently pass unverified claims just to boost completion rates. Fix the underlying script, visual, or prompt defect instead.
 2. **Human-Safe Publishing:** Default to **draft-box / manual-handoff delivery packages** (video + cover + paste card + SRT subtitles + script + Jianying draft). No fragile, unattended browser auto-posting that risks account bans.
-3. **Cost Discipline:** Keep 10 of 11 accounts strictly **zero-GPU**; reserve GPU compute only for `douyin_pet` off-peak runs with strict lease/budget controls.
+3. **Content-Driven Compute Routing & Cost Discipline:** Whether a video uses **zero-GPU procedural/visual packaging** or **GPU-accelerated video generation (I2V / Wan 2.2)** MUST be decided dynamically by **`Platform + Niche/Track + Topic + Script Copy`** (bounded by budget and off-peak scheduling policy)—**never hardcoded to specific account names**. For example, a checklist or table-driven pet topic should run zero-GPU, while a physical-action or high-immersion story on any other video account should be eligible for GPU video when justified.
 4. **Compliance & Provenance:** Enforce PII scrubbing, platform compliance, GB 45438-2025 AI content disclosure, commercial-free CJK fonts, and licensed BGM provenance (`sha256` + license metadata).
 
 ---
@@ -66,7 +64,14 @@ Specifically, all **9 creative dimensions** should work together as a cohesive *
 
 ## 4. Verified Open Problems & Structural Gaps
 
-Despite passing unit tests and live QC gates, real visual inspection of delivered videos exposed **5 substantive problems** that still need an honest architectural solution:
+Despite passing unit tests and live QC gates, code inspection and real visual review of delivered videos exposed **6 substantive problems** that need an honest architectural solution:
+
+### P0 (Architectural Lock-In): GPU vs. Zero-GPU & Account Attributes Are Hardcoded by Account Name
+- **Evidence in Code:**
+  - `content_platform/studio/visual_sync.py:20-27`: `route(platform, choice)` hardcodes `if platform == "douyin_pet" or (platform == "kuaishou" and choice["archetype"] in {"postmortem", "reversal"}):` to use GPU/I2V, locking all 5 other video accounts (`douyin_ai`, `bilibili`, `shipinhao`, `youtube_shorts`, `tiktok`) permanently to `remotion_demo` (zero-GPU), and locking `douyin_pet` permanently to GPU.
+  - `content_platform/studio/operations.py:276`: hardcodes `wan_accounts = platforms & {"douyin_pet", "kuaishou"}`.
+  - Account attributes (niche/track, compute eligibility, visual persona, BGM mood, template ID) are scattered across hardcoded `if platform == "..."` branches in `playbooks.py`, `visual_sync.py`, `operations.py`, `video.py`, and `recipes.py`.
+- **Why This Must Change:** Compute mode (`zero_gpu` vs. `gpu_video`) should be a **content-driven routing decision** based on `Platform + Niche/Track + Topic + Script Copy` (plus budget/off-peak guardrails), and account profiles should be **data-driven/configurable** rather than baked into scattered Python conditionals.
 
 ### P1 (Primary UX Blocker): `<Panel>` Reskinned Colors & Chrome, Not Actual Spatial Layout
 - **Evidence:** Comparing the newly rendered `douyin_ai` (`dark_terminal`, dark navy background `RGB [15, 24, 47]`) against earlier `shipinhao` (`RGB [254, 241, 218]`) confirms the palette changed, **but the viewer still sees the exact same 3-tier vertical PowerPoint skeleton**:

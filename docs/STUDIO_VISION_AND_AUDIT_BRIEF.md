@@ -11,14 +11,13 @@
 
 AI 自媒体工坊是一套面向个人创作者/小团队的多平台自动化内容生产流水线，目标是在**不降低内容与画面质量门禁**的前提下，稳定服务 **11 个自媒体账号**：
 
-- **4 个图文 / 卡片账号（零 GPU）**：掘金（`juejin`）、知乎（`zhihu`）、微信公众号（`wechat`）、小红书（`xiaohongshu`，3:4 HTML/CSS 轮播卡片）。
-- **6 个零 GPU 视频账号**：抖音 AI（`douyin_ai`）、视频号（`shipinhao`）、快手（`kuaishou`）、B 站横屏（`bilibili`）、YouTube Shorts（`youtube_shorts`）、TikTok（`tiktok`）。
-- **1 个算力视频账号**：抖音萌宠（`douyin_pet`，夜间低峰时段调用 Wan 2.2 生成动作镜头）。
+- **4 个图文 / 卡片账号**：掘金（`juejin`）、知乎（`zhihu`）、微信公众号（`wechat`）、小红书（`xiaohongshu`，3:4 HTML/CSS 轮播卡片）。
+- **7 个视频账号（动态算力路由，严禁按账号固化）**：抖音 AI（`douyin_ai`）、抖音萌宠（`douyin_pet`）、视频号（`shipinhao`）、快手（`kuaishou`）、B 站横屏（`bilibili`）、YouTube Shorts（`youtube_shorts`）、TikTok（`tiktok`）。
 
 ### 不可妥协的工程红线
 1. **绝不放宽质量门禁**：绝不为了提高出片率而降低视觉评分、OCR、安全区或合规门禁，所有失败必须从脚本、画面、提示词或架构根因解决。
 2. **安全半自动交付**：默认输出草稿箱或人工发布三件套（成片/图集 + 封面 + 发布粘贴卡 + SRT 字幕 + 脚本 + 剪映草稿），严禁高封号风险的无人值守浏览器群发。
-3. **成本可控**：11 个账号中 10 个保持严格 **零 GPU**，仅 `douyin_pet` 在夜间低峰期按严格租约控制开卡。
+3. **内容驱动的算力路由与成本可控**：每条视频究竟采用**零 GPU 程序化/视觉包装**还是**算力 GPU 视频（Wan 2.2 / I2V）**，必须由 **「平台 + 赛道 + 选题 + 文案」** 联合动态决策（叠加预算与低峰排单护栏），**绝不能固化在账号名上**（例如萌宠清单/避坑表格题完全可以走零 GPU，其他视频账号遇到强实景动作/强叙事题也应允许走算力视频）。
 4. **合规与可溯源**：强制 PII 过滤、平台合规、GB 45438-2025 AI 标识披露、100% 免费商用中文字体、以及带 `sha256` 和授权记录的合法 BGM 曲库。
 
 ---
@@ -58,7 +57,14 @@ AI 自媒体工坊是一套面向个人创作者/小团队的多平台自动化�
 
 ---
 
-## 四、已实测暴露的 5 个核心问题（供独立审查）
+## 四、已实测暴露的 6 个核心问题（供独立审查）
+
+### 问题 0（顶层架构固化缺陷）：零 GPU vs 算力视频及账号属性被硬编码锁死在账号名上
+- **源码实证**：
+  - `content_platform/studio/visual_sync.py:20-27`：`route(platform, choice)` 直接写死 `if platform == "douyin_pet" or (platform == "kuaishou" and choice["archetype"] in {"postmortem", "reversal"}):` 走 GPU/I2V，把其余 5 个视频账号（`douyin_ai`/`bilibili`/`shipinhao`/`youtube_shorts`/`tiktok`）永久锁死在 `remotion_demo`（零 GPU），也把 `douyin_pet` 永久锁死在 GPU。
+  - `content_platform/studio/operations.py:276`：写死 `wan_accounts = platforms & {"douyin_pet", "kuaishou"}`。
+  - 账号赛道、算力权限、人设、BGM 类别与模板 ID 大量散落在 `playbooks.py`、`visual_sync.py`、`operations.py`、`video.py`、`recipes.py` 的 `if platform == "..."` 硬编码分支中。
+- **必须改造的方向**：将算力模式（零 GPU vs 算力 GPU）改造为由 **「平台 + 赛道 + 选题 + 文案」** 动态评分决策（受预算/低峰策略约束），并将账号属性收口为**可配置的账号画像数据**，彻底解耦对账号名的硬编码依赖。
 
 ### 问题 1（最核心体验痛点）：`<Panel>` 只“换皮不换骨”，版面骨架依然雷同
 - **实测证据**：对比刚生成的 `douyin_ai`（深蓝黑 `dark_terminal`）与之前的 `shipinhao`（米白），配色确实变了，但观众一眼看到的**依然是完全相同的三段式竖屏 PPT 骨架**：顶栏标题（`top: 96..260`）+ 中部竖排 `<Diagram>` 矩形框 + 下部 `864×454` `<Example>` 矩形表格 + 底部 `<Karaoke>` 字幕。
