@@ -17,9 +17,10 @@ started and needs the owner's separate approval. Scope and limits are in the [pr
 | `d9ec1a5` | 0B: hot lists blocked, scene evidence, stock rights, outside pack, Xiaohongshu 5-7 cards |
 | `576c698` | 0B fix: two uncut takes can fill five scenes; a pilot pet film without footage waits |
 | `282ef02` | Step 2: pet films find free uncut stock footage; login-free feeds added for all four lanes |
+| `35dee93` | Three framings chosen scene by scene from the copy; late scene number and early caption fixed; shorter footage reserve |
 
-**Tests**: `pytest -q tests/studio/` gives 1033 passed, 0 failed and 12 skipped (no Playwright here). The whole repository gives
-3061 passed, 196 failed, 18 skipped and 8 expected failures. All 196 are in the failure list of the starting point `acefd24`, and
+**Tests**: `pytest -q tests/studio/` gives 1049 passed, 0 failed and 13 skipped (12 need Playwright, 1 needs the Remotion and Chromium variables and passes with them). The whole repository gives
+3078 passed, 196 failed, 18 skipped and 8 expected failures. All 196 are in the failure list of the starting point `acefd24`, and
 none is in Studio. After a change, run `pytest tests/studio`, then compare the whole-repository list. Nothing new may appear.
 
 **Verified**: three films (vertical with mixed media, uncut pet footage, landscape Bilibili) were really rendered and passed the
@@ -28,8 +29,10 @@ two takes, five scenes and a finished film to the outside pack, with synthetic s
 layouts were laid out in a real browser. Scripts, worked examples, cover, music and AI review
 were stand-ins, and every picture except the screen recording was a placeholder.
 
-**Not verified**: real scripts, cover scoring, AI review, licensed music, settling a real paid request, and searching
-or downloading stock footage with a real key. The plan names scenarios `01-41` and `P01-P06` but never lists them. Tests follow C1-C8, so
+**Not verified**: real scripts, cover scoring, AI review, licensed music, settling a real paid request, and a whole
+film on real stock footage. The owner reports that search and download worked with real keys on the NEW sandbox (20 results each from
+Pexels and Pixabay); this was not repeated here. All three framings were checked on synthetic pictures, so a person must still
+judge how real pet footage is cropped. The plan names scenarios `01-41` and `P01-P06` but never lists them. Tests follow C1-C8, so
 do not report all 41 as passed.
 
 **Before 1A**
@@ -117,6 +120,24 @@ do not report all 41 as passed.
   on 5-7 cards, never split or shrunk. Flowchart and cover strip are no longer required. Cut text or anything over the
   bottom-right labels stops the pack. Local OCR reads the cards again; without it the gate records `browser_only`. Old
   five-card packs still replay.
+
+**Implemented: framing chosen from the copy**
+- **Choice**: `framing.py` scores the words of the narration and headline, the evidence kind, the picture's shape, the neighbouring
+  scenes and the director recipe. The account is not an input. `full_bleed` suits observation, `split_focus` suits steps and
+  comparisons, and `framed_editorial` suits explanation and screen recordings. One framing runs for two scenes at most.
+- **Lists**: from scene 2 on, a pure list or set of amounts uses its native table instead of footage we searched for. Media that a
+  person supplied is always shown.
+- **Limits**: a screen recording is never full screen, because a title could hide the interface. Full screen must keep at least half
+  of the picture. Split needs 2-3 points.
+- **Rotation**: `recent_openings` lists each "opening framing:skin" used on the platform in 7 days, and the opening avoids them. A
+  repeat is allowed only when every pair has been used.
+- **Contract**: `board.media.framing` is optional and older films read as `framed_editorial`. An unknown value or a full-screen
+  recording is refused.
+- **Scene number and captions**: backgrounds no longer draw a scene number, so only the synchronised header shows it. A caption never
+  starts before its voice. When two are less than one frame apart, the first stays up so that it does not flicker.
+- **Footage length**: the automatic search reserves 1.4 times the planned scene, down from 1.5. That is 9.5 s for the pet account, so
+  a "10 s" clip that lasts 9.78 s qualifies. `check_lengths` is unchanged.
+- **Render test**: `Rendered` in `tests/studio/test_framing.py` needs `STUDIO_REMOTION_DIR` and `STUDIO_CHROMIUM`, and skips without them.
 
 **Step 2 implemented: stock footage and lane feeds**
 - **When it runs**: `scene_media.source`. A pet film with no supplied media, outside a preview and with a key set, searches Pexels,

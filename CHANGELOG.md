@@ -11,6 +11,9 @@
   without originals.
 - Find uncut pet footage in Pexels and Pixabay (`PEXELS_API_KEY`, `PIXABAY_API_KEY`) with complete rights, and stop
   when none passes the checks. Cut media now has an exact length, so the editing draft no longer refuses it.
+- Choose full-screen, split or framed footage scene by scene from the copy, evidence and director recipe, never the account.
+  Pure lists keep their native table, and openings rotate by framing and skin over 7 days.
+- Keep the scene number in step with its scene, never show a caption before its voice, and accept stock clips of about 9.8 s.
 - Add dated, login-free feeds for all four lanes, 38 sources in total. General hot lists stay blocked.
 - Lay out Xiaohongshu as 5-7 cards from whole blocks, without a mandatory flowchart.
 - Keep every account attribute in one registry, `studio/accounts.py`. Choose zero-GPU or GPU from the
