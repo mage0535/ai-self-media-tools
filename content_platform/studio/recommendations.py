@@ -82,7 +82,30 @@ _SIGNALS = (
     (TOOLS, r"文件备份|开源备份|file backup|backup software", "备份", "开源备份工具好用吗？拿一个文件试着还原"),
     (TOOLS, r"开源|GitHub|open.source|self.hosted", "开源工具", "开源工具会不会停更？先看最近的更新记录"),
 )
-_SIGNALS = [(lane, re.compile(pattern, re.I), word, question) for lane, pattern, word, question in _SIGNALS]
+# Everyday words mean little on their own. These count only when the source itself belongs to the lane.
+_LANE_SIGNALS = (
+    (OFFICE, r"usage limits?|rate limits?|credits? (?:vanish|disappear|drain)|usage drain|用量上限|额度用完",
+     "用量上限", "AI 用量突然到顶怎么办？先把要紧的文稿排在前面"),
+    (OFFICE, r"retire(?:d|ment)|legacy (?:models?|voices?)|bring back|model choice|模型下线",
+     "更换模型", "常用的 AI 模型下线了怎么办？拿旧稿核对新回答"),
+    (OFFICE, r"uploads? (?:local|private|your)|private mode|training and analytics|隐私设置",
+     "隐私设置", "AI 会上传哪些本地文件？先逐项核对隐私设置"),
+    (OFFICE, r"formula|公式", "表格公式", "表格公式结果不对怎么办？拿三行小样本逐步核对"),
+    (OFFICE, r"(?:combin|transpos|merg).{0,40}(?:data|rows|sheets)|sheet names", "汇总表格", "几张表格合并后对不上？先核对行数和合计"),
+    (LIFE, r"wi-?fi", "无线网络", "手机连不上 Wi-Fi 怎么办？先分清是手机还是路由器"),
+    (LIFE, r"musty|odou?r|bad smell|异味", "异味", "背包有异味怎么办？先找出哪件东西受潮"),
+    (LIFE, r"(?:sms|texts?|messages|phone|iphone|android|photos?).{0,24}back ?up|back ?ups?.{0,24}(?:sms|texts?|messages|phone|photos?)",
+     "手机备份", "手机短信备份会漏吗？换机前先核对三条"),
+    (LIFE, r"silently installed|bloatware|预装应用", "陌生应用", "手机多了没装过的应用？先查它的安装来源"),
+    (LIFE, r"light(?:s| kit| bulb)|灯泡", "换灯", "换灯买错型号怎么办？先记下灯座和尺寸"),
+    (PET, r"\btoys?\b|宠物玩具", "宠物玩具", "宠物对新玩具没兴趣？逐个试出它喜欢的"),
+    (PET, r"\bscratch(?:es|ing)?\b|猫抓板", "猫抓板", "猫咪总抓沙发怎么办？对比它更爱哪种抓板"),
+    (PET, r"\b(?:sleeps|sleeping|beds?|blankets?)\b|猫窝|狗窝", "宠物睡窝", "宠物不睡新窝怎么办？先看它常去哪个角落"),
+    (PET, r"\b(?:curtains?|windows?)\b|纱窗", "窗边安全", "宠物爱趴窗边怎么办？先检查纱窗有没有关牢"),
+    (PET, r"\b(?:teach|train(?:ing)?)\b|扑人", "日常训练", "狗狗见人就扑怎么办？先记下它什么时候最激动"),
+)
+_SIGNALS, _LANE_SIGNALS = ([(lane, re.compile(pattern, re.I), word, question) for lane, pattern, word, question in table]
+                           for table in (_SIGNALS, _LANE_SIGNALS))
 _FACTS = ("views", "likes", "comments", "score", "rank", "upvote_ratio", "comments_per_score",
           "outlier", "subscriber_count", "low_follower_breakout", "as_of")
 _NOISE = re.compile(r"木马|换脸|渗透测试|deepfake|trojan|pentest|vulnerability scanner|reverse engineer|face swap|概念股|股价|市值|明星|辟谣|融资|获投|募资|估值|上市敲钟|绯闻|恋情|八卦|财报|票房|裸照|抽奖|直播带货|"
@@ -163,19 +186,23 @@ def _signal(item):
     title = unicodedata.normalize("NFKC", item["title"])
     if trends.excluded(title) or _NOISE.search(title):
         return None
-    if item["source"] == "github_trending":
+    if item["source"] in ("github_trending", "github_new"):
         # Match the capability described by the project. An isolated technology
         # word in a description is not evidence for unrelated troubleshooting.
         description = title.partition(" ")[2]
         for pattern, word, question in _PROJECTS:
             if re.search(pattern, description, re.I):
                 return TOOLS, word, question
-        return None
+        if item["source"] == "github_trending":
+            return None
     hint = item.get("lane", "")
     if item["source"] == "bilibili_animals":
         hint = PET
     for lane, pattern, word, question in _SIGNALS:
         if (not hint or lane == hint) and pattern.search(title):
+            return lane, word, question
+    for lane, pattern, word, question in _LANE_SIGNALS:
+        if lane == hint and pattern.search(title):
             return lane, word, question
     return None
 
@@ -199,7 +226,7 @@ def _live(items, now, matched):
         stamp = item.get("published_at")
         if item["source"].startswith("uapi_"):
             continue  # A replayed snapshot cannot bring a site-wide list back.
-        if not stamp and item["source"] in vertical_feeds._RSS:
+        if not stamp and item["source"] in vertical_feeds.DATED:
             continue  # An undated feed item cannot establish a seven-day signal.
         if stamp:
             try:

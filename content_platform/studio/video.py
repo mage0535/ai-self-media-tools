@@ -449,10 +449,15 @@ def _video_stages(
         stage = "scene_media"
         from . import scene_media
         media = scene_media.load(config, platform, topic)
-        if (is_pet(platform) and not preview and (media or budget.enabled(config))
-                and not {1, 2, 3, 4, 5} <= media.keys()):
-            # A pilot pays nothing for the GPU, so a pet film waits for real footage.
-            return _stop(pack, "blocked_missing_continuous_footage")
+        if is_pet(platform) and not preview:
+            if not media and saved is None:
+                media = scene_media.source(config, platform, topic)
+            # A story that needs a moving animal waits for real footage when the GPU is off. A pilot always waits.
+            # A checklist topic needs neither and keeps its native tables.
+            filmed = (compute or decide(platform, topic, guidance).compute) == "gpu"
+            if not {1, 2, 3, 4, 5} <= media.keys() and (
+                    media or budget.enabled(config) or filmed and config.gpu_mode != "auto"):
+                return _stop(pack, "blocked_missing_continuous_footage")
         if media:
             # Supplied pictures replace the film's own motion, so nothing is left for the GPU to make.
             compute = "cpu"
@@ -612,6 +617,7 @@ def _video_stages(
                     pace = "-12%" if raw < spec["min_seconds"] else "+12%"
             if story.get("retention"):
                 visual_sync.bind_cues(scenes, captions)
+            scene_media.check_lengths(scenes)
             from .shoot import Film
             stage = "preflight"
             director.validate(story, platform)

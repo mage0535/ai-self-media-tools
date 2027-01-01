@@ -1024,6 +1024,121 @@ def _download_image(url: str, output: Path) -> None:
     output.write_bytes(body)
 
 
+VIDEO_MAX_BYTES = 80 * 1024 * 1024
+_VIDEO_HOSTS = {"pexels": ("api.pexels.com", "videos.pexels.com"), "pixabay": ("pixabay.com", "cdn.pixabay.com")}
+_VIDEO_KEYS = {"pexels": "PEXELS_API_KEY", "pixabay": "PIXABAY_API_KEY"}
+
+
+def stock_video_providers() -> list[str]:
+    """Free video libraries with a key, Pexels first."""
+    return [name for name, key in _VIDEO_KEYS.items() if load_secret(key)]
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _stock_video_read(url: str, host: str, sink, *, limit: int, seconds: float, headers: dict | None = None) -> None:
+    """One bounded GET to one known host. Errors never repeat the address, which can carry a key."""
+    from .studio.runtime import assert_public_http_url
+    from .studio.sources import is_broad_list
+
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "https" or parts.netloc != host or is_broad_list(url):
+        raise ImageProviderError("stock_video_address")
+    end, size = time.monotonic() + seconds, 0
+    try:
+        assert_public_http_url(url)
+        request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 ai-self-media-tools/1.0.0", **(headers or {})})
+        with urllib.request.build_opener(_NoRedirect()).open(request, timeout=min(15, seconds)) as resp:
+            if int(resp.headers.get("Content-Length") or 0) > limit:
+                raise ImageProviderError("stock_video_too_large")
+            # One receive at a time, so a slow drip cannot outlast the deadline.
+            while chunk := resp.read1(65536):
+                size += len(chunk)
+                if size > limit:
+                    raise ImageProviderError("stock_video_too_large")
+                if time.monotonic() > end:
+                    raise ImageProviderError("stock_video_timeout")
+                sink.write(chunk)
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        raise ImageProviderError(f"stock_video_http_{exc.code}") from None
+    except (OSError, ValueError, RuntimeError) as exc:
+        if isinstance(exc, ImageProviderError):
+            raise
+        raise ImageProviderError("stock_video_unavailable") from None
+
+
+def _video_file(files: list[dict], landscape: bool) -> dict | None:
+    """The file nearest 1080 on its short side. Below 360 is unusable and below 720 is a last resort."""
+    usable = [f for f in files if all(type(f.get(k)) is int for k in ("width", "height")) and min(f["width"], f["height"]) >= 360
+              and isinstance(f.get("url"), str) and 0 <= (f.get("size") or 0) <= VIDEO_MAX_BYTES]
+    return min(usable, key=lambda f: (min(f["width"], f["height"]) < 720, (f["width"] > f["height"]) != landscape,
+                                      abs(min(f["width"], f["height"]) - 1080)), default=None)
+
+
+def search_stock_videos(provider: str, query: str, *, landscape: bool) -> list[dict]:
+    """Candidates with complete rights, never one that its uploader marked as AI-made."""
+    from datetime import datetime, timezone
+
+    body, key = io.BytesIO(), load_secret(_VIDEO_KEYS[provider])
+    if provider == "pexels":
+        url = "https://api.pexels.com/videos/search?" + urllib.parse.urlencode(
+            dict(query=query, per_page=20, size="medium", orientation="landscape" if landscape else "portrait"))
+        headers = {"Authorization": key}
+    else:
+        url = "https://pixabay.com/api/videos/?" + urllib.parse.urlencode(
+            dict(key=key, q=query, per_page=20, video_type="film", safesearch="true"))
+        headers = {}
+    _stock_video_read(url, _VIDEO_HOSTS[provider][0], body, limit=4_000_000, seconds=20, headers=headers)
+    try:
+        data = json.loads(body.getvalue())
+        rows = data["videos" if provider == "pexels" else "hits"]
+    except (ValueError, KeyError, TypeError):
+        raise ImageProviderError("stock_video_response") from None
+    found, stamp = [], datetime.now(timezone.utc).isoformat(timespec="seconds")
+    for row in rows[:20]:
+        try:
+            if provider == "pexels":
+                page, author = row["url"], row["user"]["name"]
+                # Pexels describes a video only in its page address.
+                words = urllib.parse.urlsplit(page).path.strip("/").split("/")[-1].replace("-", " ")
+                tags = " , ".join([words, *(str(t.get("name", t) if isinstance(t, dict) else t) for t in row.get("tags") or [])])
+                files = [dict(f, url=f.get("link")) for f in row["video_files"] if f.get("file_type") == "video/mp4"]
+                licence = "Pexels License https://www.pexels.com/license/"
+            else:
+                if row.get("type", "film") != "film":
+                    continue
+                page, author, tags = row["pageURL"], row["user"], row["tags"]
+                files = list(row["videos"].values())
+                licence = "Pixabay Content License https://pixabay.com/service/license-summary/"
+            file = _video_file(files, landscape)
+            if not file or ai_tagged({**row, "tags": tags}):
+                continue
+            found.append(dict(provider=provider, url=file["url"], width=file["width"], height=file["height"],
+                              duration=float(row["duration"]), words=str(tags).lower(),
+                              rights=dict(author=str(author).strip(), asset_id=f"{provider}:{row['id']}", source_url=page,
+                                          license=licence, retrieved_at=stamp, tags=str(tags)[:400])))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+    return found
+
+
+def download_stock_video(candidate: dict, output: Path, *, seconds: float = 60) -> None:
+    try:
+        with output.open("xb") as sink:
+            _stock_video_read(candidate["url"], _VIDEO_HOSTS[candidate["provider"]][1], sink,
+                              limit=VIDEO_MAX_BYTES, seconds=seconds)
+        with output.open("rb") as saved:
+            if saved.read(12)[4:8] != b"ftyp":
+                raise ImageProviderError("stock_video_not_mp4")
+    except BaseException:
+        output.unlink(missing_ok=True)
+        raise
+
+
 def _stock_orientation(width: int, height: int) -> str:
     if width > height:
         return "landscape"

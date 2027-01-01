@@ -1,12 +1,14 @@
 """Vertical feed fixtures. No live provider or account access."""
 import json
 import os
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from unittest import TestCase
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
-from content_platform.studio import vertical_feeds as feeds
+from content_platform.studio import recommendations, vertical_feeds as feeds
+from content_platform.studio.gates import EnterprisePIIGate
 
 NOW = datetime(2026, 1, 12, tzinfo=UTC)
 
@@ -37,7 +39,7 @@ class VerticalFeeds(TestCase):
             raise OSError(429, "private error text")
 
         report = feeds.collect(now=NOW, fetch=read)
-        self.assertEqual(len(report["sources"]), 17)
+        self.assertEqual(len(report["sources"]), 38)
         self.assertFalse(report["items"])
         self.assertTrue(all(not headers for _, headers in urls))
         for host in ("reddit", "googleapis", "jiqizhixin"):
@@ -94,6 +96,87 @@ class VerticalFeeds(TestCase):
         self.assertIsNone(story["score"])
         self.assertEqual(rows(result, "github_trending")[0]["score"], 8452)
         self.assertEqual(rows(result, "hackernews")[0]["comments"], 10)
+
+    def test_new_sources_carry_a_lane_a_date_and_a_real_count_and_fail_alone(self):
+        day = NOW - timedelta(days=1)
+        asked = []
+
+        def read(url, *, timeout):
+            asked.append(url)
+            host, query = urlsplit(url).netloc, parse_qs(urlsplit(url).query)
+            if host == "lemmy.world" and query["community_name"] == ["cat"]:
+                post = dict(id=5, name="No interest in toys", published="2026-01-11T00:00:00.5Z")
+                counts = dict(score=90, comments=4)
+                return encoded({"posts": [dict(post=post, counts=counts), dict(post=dict(post, id=6, nsfw=True), counts=counts)]})
+            if host == "api.stackexchange.com" and query["site"] == ["android"]:
+                self.assertEqual(query["fromdate"], [str(int((NOW - timedelta(days=7)).timestamp()))])
+                return encoded({"items": [dict(question_id=9, title="Can&#39;t see wifi", creation_date=day.timestamp(),
+                                               view_count=70, score=2, answer_count=1)]})
+            if host == "dev.to" and query["tag"] == ["productivity"]:
+                return encoded([dict(title="Notes", url="https://dev.to/a/notes", published_at=day.isoformat(),
+                                     positive_reactions_count=30, comments_count=5),
+                                dict(title="Elsewhere", url="https://dev.to.example.com/a", published_at=day.isoformat())])
+            if host == "community.openai.com":
+                topic = dict(id=3, title="Usage limits", created_at=day.isoformat(), views=900, like_count=40, reply_count=6)
+                return encoded({"topic_list": {"topics": [topic, dict(topic, id=4, pinned=True)]}})
+            if host == "api.github.com":
+                return encoded({"items": [dict(full_name="a/b", description=None, html_url="https://github.com/a/b",
+                                               created_at=day.isoformat(), stargazers_count=80)]})
+            if "whole-dog-journal" in host:
+                return b"""<rss xmlns:slash="http://purl.org/rss/1.0/modules/slash/"><channel><item><title>Training a puppy</title>
+                  <link>https://www.whole-dog-journal.com/a/</link><pubDate>Sun, 11 Jan 2026 00:00:00 +0000</pubDate>
+                  <slash:comments>12</slash:comments></item></channel></rss>"""
+            if host == "www.mrexcel.com":
+                return b"<html>moved</html>"
+            raise OSError(503, "down")
+
+        report = feeds.collect(now=NOW, fetch=read)
+        expected = dict(lemmy_cat="douyin_pet", stack_android="manufacturing_ai", dev_productivity="enterprise_admin_ai",
+                        openai_forum="enterprise_admin_ai", github_new="opensource_automation", whole_dog_journal="douyin_pet")
+        for name, lane in expected.items():
+            with self.subTest(source=name):
+                row, = rows(report, name)
+                self.assertEqual(row["lane"], lane)
+                self.assertEqual(datetime.fromisoformat(row["published_at"]).date(), day.date())
+                self.assertGreaterEqual(recommendations._heat(row), 20)
+                self.assertIn(name, feeds.DATED)
+        self.assertEqual(rows(report, "stack_android")[0]["title"], "Can't see wifi")
+        self.assertEqual(source(report, "mrexcel")["reason"], "invalid_feed")
+        self.assertEqual(source(report, "stack_pets")["reason"], "http_503")
+        self.assertEqual(sum("site=pets" in url for url in asked), 1)
+        self.assertFalse([url for url in asked if feeds.sources.is_broad_list(url)])
+        self.assertEqual(set(expected.values()), set(recommendations.LANES))
+
+    def test_a_dropped_connection_gets_one_more_try_but_a_refusal_or_timeout_does_not(self):
+        for error, tries in ((OSError("reset"), 2), (OSError(429, "no"), 1), (TimeoutError(), 1)):
+            asked = []
+
+            def read(url, *, timeout):
+                asked.append(url)
+                raise error
+            with self.subTest(error=repr(error)):
+                feeds.collect(now=NOW, fetch=read)
+                self.assertEqual(sum("whole-dog-journal" in url for url in asked), tries)
+
+    def test_everyday_words_count_only_inside_their_own_lane_and_only_while_fresh(self):
+        item = dict(title="Android wifi drops", lane=recommendations.LIFE, source="stack_android", score=90,
+                    url="https://android.stackexchange.com/questions/1", observed_at=NOW.isoformat())
+        def topics(**change):
+            return [r["topic"] for r in recommendations._live([{**item, **change}], NOW, Counter())]
+        fresh = (NOW - timedelta(days=6)).isoformat()
+        self.assertEqual(topics(published_at=fresh), ["手机连不上 Wi-Fi 怎么办？先分清是手机还是路由器"])
+        self.assertEqual(topics(published_at=fresh, lane=""), [])
+        self.assertEqual(topics(published_at=(NOW - timedelta(days=8)).isoformat()), [])
+        self.assertEqual(topics(published_at=""), [])
+        self.assertEqual(topics(published_at=fresh, score=1), [])     # Recent but unnoticed.
+
+    def test_every_lane_question_passes_the_publishing_checks(self):
+        guard = EnterprisePIIGate(None)
+        for lane, _, word, question in recommendations._LANE_SIGNALS:
+            with self.subTest(question=question):
+                hooks = [word + "哪里容易错？", question.split("？")[1]]
+                self.assertTrue(recommendations._quality(dict(topic=question, hooks=hooks, lane=lane,
+                                                              url="https://a.example.com/x"), guard))
 
     def test_feed_positions_are_not_rankings_and_only_explicit_counts_are_measured(self):
         def read(url, *, timeout):

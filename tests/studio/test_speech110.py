@@ -8,6 +8,8 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
+import numpy  # noqa: F401 - loaded before patch.dict(sys.modules), which would unload it and break the next import
+
 from content_platform.studio import media, speech_segments, voice
 from content_platform.studio.config import load_studio_config
 from content_platform.tts_text_compiler import TTSTextCompiler

@@ -128,6 +128,13 @@ def mark_published(config, ledger, job_id, platform, metrics=None) -> dict:
     return {"ok": True, "published": True, "local_only": True}
 
 
+def _footage_instead(config, platform, topic):
+    """Where the GPU is off or not allowed, a pet film can still be made from real footage."""
+    from . import budget, scene_media
+    return ((config.gpu_mode != "auto" or budget.enabled(config))
+            and scene_media.obtainable(config, platform, " ".join(topic.split())))
+
+
 def video_delivery(config, ledger, *, topic, platform="douyin_pet", sync_onedrive=True, **kwargs) -> dict:
     from dataclasses import replace
     preview = kwargs.get("offline_only") or not all(kwargs.get(key, True) for key in (
@@ -136,7 +143,7 @@ def video_delivery(config, ledger, *, topic, platform="douyin_pet", sync_onedriv
     if not preview:
         config = replace(config, require_wan_motion=True)
         kwargs["compute"] = kwargs.get("compute") or topic_selection.compute(config, platform, " ".join(topic.split()), kwargs.get("guidance", ""))
-        needs_wan = kwargs["compute"] == "gpu"
+        needs_wan = kwargs["compute"] == "gpu" and not _footage_instead(config, platform, topic)
         if needs_wan and config.gpu_mode != "auto":
             problem = "wan_motion_required"
         elif sync_onedrive:
@@ -483,6 +490,8 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
                 if s.get("blocked") and s["platform"] in targets and s["platform"] not in overrides:
                     isolated[s["platform"]] = s["reason"]
         wan.difference_update(isolated)
+        subjects = {s["platform"]: s.get("topic", "") for s in slots}
+        wan -= {n for n in wan if _footage_instead(config, n, subjects[n])}
         if config.gpu_mode != "auto" and wan:
             if mode == "daily":
                 isolated.update(dict.fromkeys(wan, "wan_motion_required"))
@@ -551,7 +560,10 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
                     external=fixed, topic=subject, sources=proof, topic_version=version, mode=mode,
                     compute=routes.get(name))
             item, _, _, work = entry
-            if accepted and deferred and ((schedule_policy and isinstance(work.request, production.Film) != (name in schedule_gpu))
+            # An approved GPU film may turn out not to need the GPU, because real footage was found.
+            spared = name in (schedule_gpu or ()) and scene_media.supplied(config, name, slot.get("topic", ""))
+            if accepted and deferred and ((schedule_policy and not spared
+                                           and isinstance(work.request, production.Film) != (name in schedule_gpu))
                                           or (config.gpu_mode != "auto" and isinstance(work.request, production.Film))):
                 work.close()
                 item.update(ok=False, status="blocked", error="plan_changed")

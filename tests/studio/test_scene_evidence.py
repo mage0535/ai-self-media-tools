@@ -130,6 +130,9 @@ class ManifestTests(Base):
                     scene_media.prepare(self.root, [scene], spec, {}, [plate])
                     self.assertEqual(scene["source"], "screen_capture")
                     self.assertEqual(scene_media._stream(scene["media_edit"])[:2], (540, 960))
+                    # The header clock (mvhd, version 0) must count whole frames, or the editing draft refuses the cut.
+                    head = Path(scene["media_edit"]).read_bytes().split(b"mvhd", 1)[1]
+                    self.assertEqual(int.from_bytes(head[12:16]) % cinema_render.FPS, 0)
                     source.write_bytes(b"swapped")
                     with self.assertRaisesRegex(ValueError, "scene_media_changed"):
                         scene_media.prepare(self.root, [scene], spec, {}, [plate])
@@ -151,13 +154,13 @@ class ManifestTests(Base):
         pet = "幼犬到家第一周：5项用品清单"
         with patch(f"{__name__}.TOPIC", pet):
             film(self.manifest("douyin_pet", scenes={"1": row}) / "a.mp4", moving(1))
-        with patch("content_platform.studio.cinema_script.plan") as plan:
+        with patch.object(video, "plan") as plan:
             pack = video.build_video_pack(self.cfg, platform="douyin_pet", topic=pet, compute="cpu")
         self.assertEqual(pack["error"], "blocked_missing_continuous_footage")
         plan.assert_not_called()
 
     def test_a_pilot_pet_film_without_footage_waits_instead_of_using_the_gpu(self):
-        with patch("content_platform.studio.cinema_script.plan") as plan, \
+        with patch.object(video, "plan") as plan, \
                 patch("content_platform.studio.budget.enabled", return_value=True):
             pack = video.build_video_pack(self.cfg, platform="douyin_pet", topic="幼犬到家第一周：5项用品清单", compute="gpu")
         self.assertEqual(pack["error"], "blocked_missing_continuous_footage")
@@ -392,6 +395,10 @@ class ExternalPackTests(Base):
         for name in ("voiceover", "music", "effects"):
             (assets / f"{name}.wav").write_bytes(name.encode())
         (assets / "scene_01.png").write_bytes(b"stock original")
+        # Raw stock takes as downloaded, in every place where one could lie.
+        for folder in (assets, self.pack / "media", self.root / "scene_media/douyin_pet/film"):
+            folder.mkdir(parents=True, exist_ok=True)
+            film(folder / "take_1.mp4", moving(5, 24))
         (self.pack / "jianying_draft/sources.json").write_text('{"kept": true}')
         (self.pack / "captions.srt").write_text("1\n00:00:00,000 --> 00:00:01,000\n打电话 13800138000 核对\n", encoding="utf-8")
         self.record = dict(bgm=dict(source="demo library", license="CC0"),
@@ -409,7 +416,11 @@ class ExternalPackTests(Base):
                          {"picture.mp4", "voiceover.wav", "music.wav", "effects.wav", "captions.json", "pack.json"})
         tags = gates.AIComplianceGate.verify_media_metadata_preserved(out / "picture.mp4")["tags"]
         self.assertEqual(tags["ai_disclosure"], "GB 45438-2025")
+        from content_platform.studio.cinema_review import digest
+        raw = digest(self.root / "scene_media/douyin_pet/film/take_1.mp4")
+        self.assertNotIn(raw, {digest(p) for p in out.iterdir()})
         text = (out / "captions.json").read_text() + (out / "pack.json").read_text()
+        self.assertNotIn("take_1", text)
         self.assertNotIn("13800138000", text)
         self.assertNotIn(str(self.root), text)
         self.assertEqual(before, {p: p.read_bytes() for p in self.pack.rglob("*") if p.is_file()})

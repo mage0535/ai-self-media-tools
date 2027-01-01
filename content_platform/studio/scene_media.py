@@ -9,20 +9,29 @@ An operator supplies media in `<workspace>/scene_media/<account>/<topic slug>/me
       "asset_kind": "screen_capture", "file": "export.mp4", "shows": "导出前后的文件大小",
       "action_box": [x, y, w, h], "result_box": [x, y, w, h], "action_at": 1.2, "result_at": 3.0,
       "rights": {"source_url": "https://...", "license": "...", "retrieved_at": "2026-12-31T10:00:00+08:00"}}}}
+
+Without a manifest, `source` can fill a pet film from Pexels or Pixabay and writes the same file.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
+import shutil
 import subprocess
+import tempfile
+import time
 from datetime import datetime, timezone
 from fractions import Fraction
 from pathlib import Path
 
+from .. import image_provider
 from ..image_provider import ai_tagged
-from .accounts import VIDEO
-from .runtime import assert_in_workspace, slugify
+from .accounts import VIDEO, is_pet
+from .runtime import assert_in_workspace, atomic_write_text, get_logger, slugify
+
+_LOG = get_logger("studio.scene_media")
 
 SCHEMA = 2
 MAX_STILL_S = 3.5
@@ -191,6 +200,173 @@ def load(config, platform, topic):
     return found
 
 
+def supplied(config, platform, topic):
+    return (config.workspace_dir / "scene_media" / platform / slugify(" ".join(topic.split())) / "media.json").is_file()
+
+
+def obtainable(config, platform, topic):
+    """Real footage exists or can be searched for, so the film may not need the GPU."""
+    return is_pet(platform) and (supplied(config, platform, topic) or bool(image_provider.stock_video_providers()))
+
+
+# Closed vocabulary. Remote words are only matched against it and never reach a prompt.
+_ANIMALS = (("猫", "cat", r"cats?|kittens?|kitty", "猫"), ("狗|犬", "dog", r"dogs?|pupp(?:y|ies)|canine", "狗"),
+            ("兔", "rabbit", r"rabbits?|bunn(?:y|ies)", "兔子"), ("仓鼠", "hamster", r"hamsters?", "仓鼠"),
+            ("鹦鹉", "parrot", r"parrots?|budgies?", "鹦鹉"))
+_ACTIONS = (("猫砂", "litter box", r"litter", "在猫砂盆旁"), ("纸袋|袋子", "paper bag", r"bags?", "靠近袋子"),
+            ("纸箱|盒", "box", r"box(?:es)?", "在纸箱旁活动"), ("玩", "playing", r"play(?:s|ing|ful)?|toys?", "玩耍"),
+            ("喝水|饮水", "drinking water", r"drink(?:s|ing)?", "喝水"), ("吃|喂|粮", "eating", r"eat(?:s|ing)?|feeding", "吃东西"),
+            ("牵引|遛|散步", "walking leash", r"walk(?:s|ing)?|leash", "走动"), ("跑", "running", r"run(?:s|ning)?", "奔跑"),
+            ("梳毛|掉毛|毛发", "grooming", r"groom(?:s|ing)?|lick(?:s|ing)?", "整理毛发"),
+            ("闻|嗅", "sniffing", r"sniff(?:s|ing)?|smell(?:s|ing)?", "嗅闻"),
+            ("抓板|抓挠|猫抓|抓沙发", "scratching", r"scratch(?:es|ing)?", "抓挠"),
+            ("窗|张望", "looking window", r"look(?:s|ing)?|watch(?:es|ing)?|star(?:es|ing)", "张望"),
+            ("睡|窝|休息|角落", "resting", r"sleep(?:s|ing|y)?|rest(?:s|ing)?|ly(?:ing|es)|nap(?:s|ping)?", "休息"))
+_PLACES = ((r"grass|parks?|gardens?|outdoors?|beach|street|field|forest|snow", "户外"),
+           (r"sofa|couch|bed|home|house|indoors?|room|floor|kitchen|carpet|rug", "室内"))
+_UNFIT = r"cartoon|animation|animated|3d|render(?:ed|ing)?|cgi|drawing|illustration|injured|sick|dead|cruelty|surgery|collage|compilation"
+SOURCE_SECONDS = 240
+SOURCE_DOWNLOADS = 8
+
+
+def _says(pattern, words):
+    return re.search(rf"(?<![a-z])(?:{pattern})(?![a-z])", words)
+
+
+def source(config, platform, topic):
+    """Fill a pet film with free stock footage. Returns {} unless all five scenes pass every check."""
+    animals = [row for row in _ANIMALS if re.search(row[0], topic)]
+    folder = config.workspace_dir / "scene_media" / platform / slugify(topic)
+    providers = image_provider.stock_video_providers()
+    # A folder without a manifest may be an operator's unfinished upload. Leave it alone.
+    if not is_pet(platform) or not providers or folder.exists() or folder.is_symlink() or len(animals) > 1:
+        return {}
+    _, animal, mark, name = subject = animals[0] if animals else _ANIMALS[0]
+    others = "|".join(row[2] for row in _ANIMALS if row != subject)
+    action = next((query for zh, query, _, _ in _ACTIONS if re.search(zh, topic)), "")
+    queries = [f"{animal} {action}", f"{animal} at home"] if action else [f"{animal} at home"]
+    account = VIDEO[platform]
+    # Planned scene length with half as much again in reserve. `check_lengths` measures the real narration.
+    slot = round(1.5 * (account.seconds[0] + 4) / 5, 1)
+    end, used, chosen, tried = time.monotonic() + SOURCE_SECONDS, _used(config), [], 0
+    parent = assert_in_workspace(folder.parent, config)
+    parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".stock-", dir=parent) as scratch:
+        tmp = Path(scratch) / "takes"
+        tmp.mkdir()
+        for provider in providers:
+            if len(chosen) == 5:
+                break
+            pool = {}
+            for query in queries:
+                try:
+                    for row in _search(config, provider, query, account.landscape):
+                        pool.setdefault(row["rights"]["asset_id"], row)
+                except image_provider.ImageProviderError as exc:
+                    _LOG.warning("stock search failed provider=%s reason=%s", provider, exc)
+            pool = [r for r in pool.values() if r["rights"]["source_url"] not in used and r["duration"] >= slot
+                    and _says(mark, r["words"]) and not _says(others, r["words"]) and not _says(_UNFIT, r["words"])]
+            for row in pool:
+                row["scenes"] = min(5, int(row["duration"] // slot))
+            owned = {}
+            for row in pool:
+                owned[row["rights"]["author"]] = owned.get(row["rights"]["author"], 0) + row["scenes"]
+            # Few takes by one author look like one animal. Mixed animals are the last choice.
+            pool.sort(key=lambda r: (-min(5, owned[r["rights"]["author"]]), r["rights"]["author"], -r["scenes"],
+                                     (r["width"] > r["height"]) != account.landscape, min(r["width"], r["height"]) < 720))
+            for row in pool:
+                _running()
+                if len(chosen) == 5 or tried == SOURCE_DOWNLOADS or time.monotonic() >= end:
+                    break
+                tried += 1
+                path = tmp / f"take_{tried}.mp4"
+                try:
+                    found = _stretches(row, path, slot, 5 - len(chosen), platform, end, name)
+                except (image_provider.ImageProviderError, ValueError, KeyError, OSError, subprocess.SubprocessError) as exc:
+                    _LOG.warning("stock take refused asset=%s reason=%s", row["rights"]["asset_id"],
+                                 exc if isinstance(exc, (image_provider.ImageProviderError, ValueError)) else type(exc).__name__)
+                    found = []
+                if not found:
+                    path.unlink(missing_ok=True)
+                chosen += found
+        if len(chosen) < 5:
+            return {}
+        atomic_write_text(tmp / "media.json", json.dumps(dict(
+            schema_version=SCHEMA, scenes={str(i): row for i, row in enumerate(chosen, 1)}), ensure_ascii=False, indent=2))
+        try:
+            tmp.rename(folder)     # Fails if an operator's files appeared meanwhile.
+        except OSError:
+            return {}
+    try:
+        return load(config, platform, topic)
+    except BaseException:
+        shutil.rmtree(folder)
+        raise
+
+
+def _search(config, provider, query, landscape):
+    """Pixabay asks that the same search is kept for 24 hours. A saved answer holds no key."""
+    name = hashlib.sha256(json.dumps([provider, query, landscape]).encode()).hexdigest()[:24] + ".json"
+    path = assert_in_workspace(config.workspace_dir / ".stock-search" / name, config)
+    try:
+        if not path.is_symlink() and 0 <= time.time() - path.stat().st_mtime < 86_400:
+            return json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        pass
+    rows = image_provider.search_stock_videos(provider, query, landscape=landscape)
+    atomic_write_text(path, json.dumps(rows, ensure_ascii=False))
+    return rows
+
+
+def _running():
+    from . import control
+    control.check()
+
+
+def _used(config):
+    """Stock takes already shown in another film."""
+    seen = set()
+    for path in (config.workspace_dir / "scene_media").glob("*/*/media.json"):
+        try:
+            seen.update(row["rights"].get("source_url") for row in json.loads(path.read_bytes())["scenes"].values())
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return seen
+
+
+def _stretches(row, path, slot, wanted, platform, end, name):
+    """Download one take, prove it is unbroken and cut each stretch exactly as the film will."""
+    from PIL import Image
+
+    from .cinema_review import digest
+    record = rights("real_video", dict(row["rights"], retrieved_at=datetime.now(timezone.utc).isoformat(timespec="seconds")))
+    image_provider.download_stock_video(row, path, seconds=max(1, min(60, end - time.monotonic())))
+    width, height, duration, _ = _stream(path)
+    if min(width, height) < 360:
+        raise ValueError("scene_media_invalid")
+    continuity(path)
+    place = next((zh for pattern, zh in _PLACES if _says(pattern, row["words"])), "")
+    doing = next((zh for _, _, pattern, zh in _ACTIONS if _says(pattern, row["words"])), "的日常活动")
+    shows = f"{name}{doing}" + (f"，地点在{place}" if place else "") + "，网络图库实拍"
+    shape = (1920, 1080) if VIDEO[platform].landscape else (1080, 1920)
+    found, sha = [], digest(path)
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        plate = Path(tmp) / "plate.png"
+        Image.new("RGB", shape, "#808080").save(plate)
+        for n in range(int(duration // slot)):
+            if len(found) == wanted or time.monotonic() >= end:
+                break
+            item = dict(evidence_kind=LIVE, start_s=round(n * slot, 3), duration_s=duration, source_sha256=sha, asset_kind="real_video")
+            try:
+                prepare(Path(tmp), [dict(media_file=str(path), duration_s=slot, board=dict(media=item))],
+                        dict(width=shape[0], height=shape[1]), dict(pacing="steady"), [plate])
+            except ValueError:
+                continue     # This stretch rests too long. Another one may not.
+            found.append(dict(evidence_kind=LIVE, asset_kind="real_video", file=path.name, start_s=item["start_s"],
+                              shows=shows, rights=record))
+    return found
+
+
 def _textless(path):
     from PIL import Image, ImageOps
 
@@ -252,6 +428,25 @@ def aperture(width, height):
     return (480, 176, 960, 540) if width > height else (91, 408, 898, 838)
 
 
+def check_lengths(scenes):
+    """Compare footage with the real narration, before covers and pictures are bought."""
+    shown = []
+    for scene in scenes:
+        if not scene.get("media_file"):
+            continue
+        item = scene["board"]["media"]
+        if item["evidence_kind"] == ART:
+            continue
+        need = scene["duration_s"] - scene.get("outro_duration_s", 0)
+        # A live observation is never frozen. A recording may hold its final result briefly.
+        if item["duration_s"] - item["start_s"] < need - (0 if item["evidence_kind"] == LIVE else 3):
+            raise ValueError("scene_media_too_short")
+        first, last = item["start_s"], item["start_s"] + need
+        if any(sha == item["source_sha256"] and first < b and a < last for sha, a, b in shown):
+            raise ValueError("scene_media_repeated")
+        shown.append((item["source_sha256"], first, last))
+
+
 def prepare(root, scenes, spec, recipe, plates):
     """Cut each supplied asset to its scene, inside the frame, over the film's own background."""
     from .cinema_render import FPS, motion_seconds
@@ -260,7 +455,7 @@ def prepare(root, scenes, spec, recipe, plates):
 
     width, height = spec["width"], spec["height"]
     x, y, w, h = aperture(width, height)
-    shown = []
+    check_lengths(scenes)
     for i, scene in enumerate(scenes):
         if not scene.get("media_file"):
             continue
@@ -279,15 +474,7 @@ def prepare(root, scenes, spec, recipe, plates):
                     f"zoompan=z='1+0.16*on/{frames}':x='(iw-iw/zoom)*on/{frames}':y='ih/2-ih/zoom/2':"
                     f"d={frames}:s={w}x{h}:fps={FPS},setsar=1")
         else:
-            used = item["duration_s"] - item["start_s"]
             need = scene["duration_s"] - scene.get("outro_duration_s", 0)
-            # A live observation is never frozen. A recording may hold its final result briefly.
-            if used < need - (0 if item["evidence_kind"] == LIVE else 3):
-                raise ValueError("scene_media_too_short")
-            first, last = item["start_s"], item["start_s"] + need
-            if any(sha == item["source_sha256"] and first < b and a < last for sha, a, b in shown):
-                raise ValueError("scene_media_repeated")
-            shown.append((item["source_sha256"], first, last))
             if item["evidence_kind"] == SCREEN:
                 if item["result_at"] - item["start_s"] > need:
                     raise ValueError("screen_result_not_shown")
@@ -308,7 +495,8 @@ def prepare(root, scenes, spec, recipe, plates):
         args += ["-filter_complex", f"[0:v]scale={width}:{height},setsar=1[bg];[1:v]{look}[in];"
                  f"[bg][in]overlay={x}:{y}:shortest=0,format=yuv420p[out]", "-map", "[out]", "-an",
                  "-frames:v", str(frames), "-r", str(FPS), "-c:v", "libx264", "-crf", "15", "-preset", "veryfast",
-                 "-threads:v", "3", str(dest)]
+                 # A header in whole milliseconds misstates some lengths, and the editing draft then refuses them.
+                 "-movie_timescale", str(1000 * FPS), "-threads:v", "3", str(dest)]
         subprocess.run(args, check=True, capture_output=True, timeout=240)
         # The finished film must not rest longer than this. Say so now, not after the full render.
         if _cadence(dest, [dict(end_s=min(frames / FPS, scene["duration_s"] - scene.get("outro_duration_s", 0)))]) > MAX_STILL_S:

@@ -76,6 +76,8 @@ _ADVICE = (
      "从检查点续跑 / Resume from the checkpoint", True),
     (("keyframes", "motion", "gpu", "wan_motion_required"), "动态镜头不可用 / Motion footage is unavailable",
      "确认 GPU 窗口后重试，或改用零 GPU 选题 / Check the GPU window and retry, or pick a zero-GPU topic", False),
+    (("blocked_missing_continuous_footage", "scene_media"), "缺少可用的连续实拍 / No usable uncut footage",
+     "换选题，或在 scene_media 提供素材 / Change the topic, or supply footage in scene_media", False),
     (("duplicate_",), "近期已有相同选题 / This topic was already used recently",
      "换一个选题 / Choose another topic", False),
     (("zhihu_evidence_required",), "缺少可信来源 / A verifiable source is missing",
