@@ -1,93 +1,50 @@
-# AI 自媒体工坊 — 可实施落地终稿方案（0A → 0B → 1A → 1B）
+# AI 自媒体工坊 — 最终定稿可实施落地方案（0A → 0B → 1A → 1B）
 
 **仓库：** `mage0535/ai-self-media-tools` · 分支 `feat/studio-architecture-overhaul`  
-**状态：** 已融合 Claude、ChatGPT、Gemini 三方交叉复审结论 + Gemini 5 条必改红线 + 业主确认的 6 项默认前提，**0A / 0B 具备立即开工条件**，1A / 1B 按前置条件分项准入。
+**状态：** 四方（Claude / ChatGPT / Gemini / Antigravity）已达成最终一致，已合入 Gemini 5 条正式替换条文与 6 项立即删减项。**获准立即实施 0A 与 0B（纯离线、零 GPU、零外部模型费）；1A / 1B 按前置条件分项准入。**
 
 ---
 
-## 一、业主已确认的 6 项实施前提
+## 一、已拍板的 6 项核心前提与范围删减
 
 1. **首批试点阵容**：抖音 AI + 抖音萌宠 + 小红书（两波共 6 件）+ 公众号 3 篇历史回流验证；快手与英文 TikTok 移至 Step 2 扩面。
-2. **萌宠连续实拍熔断**：若短期无 2 段自有或明确授权的无 AI 污染同源连续实拍视频，1A 先跑完抖音 AI + 小红书（4 件），抖音萌宠如实标 `blocked_missing_continuous_footage` 挂起，绝不用拼贴、多猫混剪或 AI 假动作顶替。
-3. **Step 1 隔离模型位置与费用硬上限**：在隔离沙盒环境运行（不碰生产库、不建真实草稿、零自有 GPU）；单批 6 件外部 API 费用硬上限 **¥30**、单件修订重试硬上限 **2 轮**、GPU 增量费用 **¥0**。
-4. **公众号只读统计授权**：1B 实测已认证公众号 `getarticletotal` 3 篇历史文章回流（含 `msg_data_id + idx` 防串账）；若缺权限/白名单报 `48001/40164`，如实标“待授权”，严禁以快照文件冒充闭环。
-5. **剪映工程接收方隔离**：代码同时实现 `delivery_scope`：`internal_archive`（本机工作区只读引用 + 完整溯源账本）与 `external_pack`（外发压缩包强制只打包合成画面轨，递归解析软链并剥离一切无独立再分发授权的图库原片）。
-6. **停用综合热榜降级策略**：彻底禁用无垂类限制的综合热榜；若某垂直赛道当日无新热点，明示标注并启用常青实测/观察题库。
+2. **萌宠连续实拍熔断**：若 1A 前无 2 段自有或明确授权的无 AI 污染同源连续实拍视频，1A 先跑完抖音 AI + 小红书（4 件），抖音萌宠自动标 `blocked_missing_continuous_footage` 挂起，绝不用拼贴、多猫混剪或 AI 假动作顶替。
+3. **隔离与双层硬控费（正式条文）**：
+   - `1A`、`1B` 共用一笔 6 件外部付费调用总上限 **¥30（3,000 分）**，单件硬熔断上限 **¥8（800 分）**，自有 GPU 增量 **¥0**。
+   - 开工前须同时落实两道防线：① 外部供应商侧绑定硬额度不超过 ¥28（或等值 $4）的独立隔离 API 子密钥；② 0A 在本地 SQLite 建立以整数“分”计价的静态单价预留账本，在 `llm.py`、`poster.py` 及生图/配音实际 HTTP 出站点前执行 `BEGIN IMMEDIATE` 原子预留（`已结算 + 未结占款 + 本次最坏上界 <= 3,000 分`，且单件 `<= 800 分`），试点期禁用 SDK 隐式重试（`max_retries=0`）与 `llm.py` 跨模型静默切换。
+   - 单价未知、余额不足或存在超额未决占款时物理出站请求数为 0；进程崩溃遗留的在途占款（`inflight` → `unconfirmed_hold`）不得自动退回；更换 `workflow_id` / `client_request_id` 不重置试点余额。
+   - “每件初稿后最多两轮修订”专指**业主审看成片后的整件退改（最多 2 次）**；代码内部阶段自动纠错维持原上限单列计数，两类调用均计入同一笔 ¥30 与单件 ¥8 限额。
+4. **公众号真人创作红线与 30 天只读回流（正式条文）**：
+   - 严格遵守《微信公众平台运营规范》第 3.27 条（禁止利用 AI/自动化替代真人创作）：`1B` 阶段公众号仅执行 `getarticletotaldetail` 历史已发表文章只读统计（回看窗口扩至 **14–30 天**以确保取满 3 篇已发表样本，按账号与复合 `msg_data_id + idx` 归因，遇 `48001/40164` 标未验，禁用快照文件冒充）。
+   - 在未建立“主理人原创实操底稿输入 + 真人实质编辑留痕校验”前，冻结公众号长文与小绿书的全自动 AI 撰稿送草稿箱入口。
+5. **连续专题收口边界（正式条文）**：
+   - **本期立即删减**：① 6–15 集动态专题引擎、章节重排状态机与 28 天模拟；② 全部加长规格（6 分钟 B 站 / 120s 竖屏 / 9 图小红书 / 4500 字长文）；③ 多币种动态汇率换算引擎；④ C1 虚设“双语编辑”角色与 KB/KiB 自动换算；⑤ 首期新建 `studio_series` / `studio_series_episodes` 表及生产期跨工具 `experiment` 代码改造；⑥ `recap_bridge` / `next_question` / `withheld_for_next` 必填约束。
+   - 仅保留 `1B` 验收通过后单独立项的“单账号（`douyin_ai`）、现行日常规格（35–45s）、3 张现有核准卡 + 1 份无状态 `series_dossier.json`”三集微专题试点（运行态/发表态 100% 从 SQLite 实时只读推导）。
+6. **停用综合热榜与剪映接收方隔离**：
+   - 彻底禁用综合热榜；某赛道无新热点时明示启用常青题库。
+   - 剪映草稿维持工作区 `internal_archive`（含 `sources.json`）完成终审与 FFmpeg 关键帧核验；外发走独立 `export_external_pack` 仅打包合成无字幕画面轨 `picture.mp4`、获权音轨与脱敏字幕 JSON，物理剔除 `sources.json` 与所有无再分发权图库原片。
 
 ---
 
-## 二、必须落地的 8 项核心代码契约（已合入 Gemini 5 条必改红线）
+## 二、0A + 0B 必须落地的核心代码契约（不可降标）
 
-> **不可降标的既有红线**：封面 `>= 8.5`、画文相关性 `>= 0.72`、双帧运动 `>= 1.2`、切镜差值 `>= 4`、最大视觉变化间隔 `<= 3.5s`、静止比例 `< 0.45`、Wan 49 帧 16 fps 三项各 `>= 8.5`、保持 `checkpoints.py` `_POLICY = "5.0.5"` 与 16 个 MCP 工具接口不变。所有美学建议值（35% 留白、40% 标题重合度、35–75 英文词、叠层数、连续同类镜头次数）一律作为**生成软引导**，不作为新增退稿硬门禁。
+> **既有不变量（严禁降标）**：封面 `>= 8.5`、画文相关性 `>= 0.72`、双帧运动 `>= 1.2`、切镜差值 `>= 4`、最大视觉变化间隔 `<= 3.5s`、静止比例 `< 0.45`、Wan 49 帧 16 fps 三项各 `>= 8.5`、保持 `checkpoints.py` `_POLICY = "5.0.5"` 与 16 个 MCP 工具接口不变。美学建议值一律为软引导，不作新增退稿硬门禁。
 
-### C1 事实可信度（`exposition.py`、`cinema_script.py`、`articles.py`、`gates.py`）
-- 视频与图文的标题、标签、正文、旁白、图卡、封面与粘贴卡中，凡含统计数字、幅度（含“最高/最多/平均/至少/部分/up to”等量词）、收益、健康、政策或实测断言，须绑定获批来源 `quote_id` 的完整原文、出处与版本。
-- `basis="fact"` 旁白保持逐字引用；其余字段仅放行数字一致、**封闭单位换算表**（时间 `s/min/h`、存储 `B/KB/MB/GB`、比例小数与百分数）可复算等价、且否定极性词（`未/不/无/并非/没有/not/never/no`）与极值量词未被增删的表述。
-- `basis="example"` 必须明示虚构且禁止包含真实机构名、真实产品型号或现实统计口径。**不建通用语义/NLI 解析器**；旧链 `claim_ledger.py` 单独修复，不计入 Studio 验收。
-
-### C2 审片硬错误一票否决（`visual_sync.py`）
-- 先做回执结构校验：凡 `approved` 为真的票，`diagnostic` 与 `subcause` 必须均为 `"none"`，否则判矛盾回执直接拒绝。
-- `_needs_tiebreak` 必须同时校验 `failed_bools` 与 `subcause`：仅当 `subcause == "unclear_hierarchy"`，或 `subcause == "missing_contrast"` 且程序已从渲染帧/DOM 证实对比双侧数值完整可读时，才允许进入 2/3 有限仲裁（全部三票使用完全相同的 `instructions` 与 `response_format()`）。
-- `insufficient_fit`、`wrong_value`、`wrong_unit`、`missing_source`、`reversed_change`、`unsubstantiated_claim` 等其余子因任一票出现即独立否决，严禁发起第 2、3 票重投。
-
-### C3 指标单位与部分刷新（`metrics.py`、`ledger.py`、`retention.py`）
-- 来源显式声明 `ratio` / `percent` / `percent_string`；入库统一 `0–100`，评分固定除以 `100` 一次，彻底废除 `val > 1.0` 猜单位逻辑（保证 `0.8%` → `0.032`、`1%` → `0.04`、`1.01%` → `0.0404`、`80%` → `3.2` 连续单调）。
-- 解除 `retention.py` 的 `m.recorded_at = f.recorded_at` 等值耦合，部分刷新播放量不丢失有效完播率；移除无入库字段的 `hook_retention_3s`/`save_rate` 死分支；公众号归因绑定 `msg_data_id + idx` 防止同日多图文串账。
-
-### C4 算力路由与窗口级原子上限（`accounts.py`、`topic_selection.py`、`jobs.py`、`operations.py`、`nightly.py`）
-- 修复 `accounts.py` 孤立动作词误判（“雨天跑 Python 脚本”与“执行 Python 脚本”均走 CPU）。
-- 在 `jobs.py` / `operations.py` 最终执行入队事务中，按「同一批准批次 + 同一夜间授权窗口的已占及在途重试 GPU 任务」使用 SQLite 写事务原子计数，硬上限 `<= 2` 条 GPU 影片；普通预览、未封存日历、手动覆盖、替补与单号补做均共享该配额，仅相同 `idempotency_key` 断线重发免重复计占。
-
-### C5 4 赛道采集白名单边界（`vertical_feeds.py`、`trends.py`、`sources.py`、`mcp_server.py`）
-- 所有入口出站前拦截无垂类限制的综合热榜、禁用重定向回退泛榜，入库前保留 4 赛道正向实体词硬校验，隔离 `weekly_strategy.json` 持久化旧泛榜热度，并按赛道披露剩余时效题与常青题数量。
-
-### C6 逐镜证据与介质解耦（`video.py`、`visual_sync.py`、`cinema_review.py`、`motion_review.py`、`delivery.py`、`remotion_studio/index.jsx`）
-- 保持 `compute` 与 `render_backend` 原义；每镜新增 `evidence_kind` 与 `asset_kind`，绑定台词、源摘要、时间区间与核验任务，靠显式 `schema_version` 区分新旧产物（旧记录按旧规则重放，新记录删字段不可伪装旧版）。
-- 解除 `<Panel>` 每场强制画顶部进度条与例表、`cinema_review.py:304–345` 锁死 Wan 镜头、`video.py:466–483` 强制 CPU 片每镜带例表；全局 `visual_skin` 保统一质感，逐镜按证据任务选介质（真实录屏 / 连续实拍 / 原生对照 / 无字插画 / 非证明镜大字过渡），取消机械切镜硬计数。
-
-### C7 素材权利、连续实拍与双标识（`poster.py`、`video.py`、`jianying.py`、`delivery.py`、`motion_review.py`）
-- 补全 `video.py:60–67` 图库字段（作者/ID/链接/许可/取得时间）全链路透传；删除 `poster.py:36,388–413` 对 `asset_kind="real_photo"` 写入 `"AI-assisted visual"` 的错误元数据。
-- 实拍观察片段（`evidence_kind="live_observation"`）经 OpenCV/PySceneDetect 零硬切与时间单调性校验，剔除 Pixabay 标记为 AI 的上传物；成片重编码后调用 `ffprobe` 回读核验 GB 45438-2025 显隐式标识存在性；外发工程按 `delivery_scope="external_pack"` 剥离原片。
-
-### C8 前置审片上下文检查、动态分页与抽帧（`visual_sync.py`、`poster.py`、`articles.py`、`art_pixels.py`、`gates.py`）
-- 在 TTS、生图与 Remotion 渲染前，复用与最终审片完全一致的上下文序列化函数核对长度 `<= 1800` 字符，超限在文本阶段定点精简后重过 C1；同步删除 `poster.py:148` 在 `audit_trace is None` 下的 `context[:1800]` 静默截断，改为显式报错。
-- 双帧抽样时刻避开未稳态入场帧，对齐结果就绪与字幕在屏峰值时刻；小红书采用 Playwright `document.fonts.ready` + 原子语义块 DOM 高度自动分页（5–7 张弹性），解除 `articles.py:728` 固定五卡、`gates.py:814–820` 强制唯一流程图、`art_pixels.py:107–121` 每页强制封面图条的旧约束，同时校验正文与右下角角标零交集。
+- **C1 事实可信度（`exposition.py`、`cinema_script.py`、`articles.py`、`gates.py`）**：高风险统计/幅度/收益/健康/政策/外部实测断言须绑定获批来源 `quote_id` 原文、出处与版本；`basis="fact"` 旁白改为**引号内原样完整内嵌核准摘录**（解除 `speech.strip() == quote.strip()` 死锁），引号外衔接句严禁新增任何数字、百分比或事实断言；其余字段仅放行数字一致、封闭单位换算表（时间 `s/min/h`、比例小数↔百分数）可复算等价、且否定极性词与极值/范围限定词（`最高/最多/平均/至少/部分/通常`）未被增删的表述；`basis="example"` 必须明示虚构且禁含真实机构/型号/现实统计。0A–1B 仅用同语种材料；不建通用 NLI 解析器；旧链 `claim_ledger.py` 单独修复不计入 Studio 验收。
+- **C2 审片硬错误一票否决（`visual_sync.py`）**：先做回执结构校验（`approved` 为真时 `diagnostic` 与 `subcause` 必为 `"none"`，否则判 `contradictory_verdict` 拒绝）；`_needs_tiebreak` 必须同时校验 `failed_bools` 与 `subcause`——仅 `unclear_hierarchy` 及程序证实双侧数值完整可读且与字幕无像素遮挡的 `missing_contrast` 可进 2/3 有限仲裁（三票同 `instructions` 与 `response_format()`）；`insufficient_fit`、`wrong_value`、`wrong_unit`、`missing_source`、`reversed_change`、`unsubstantiated_claim` 等其余子因任一票即否决，不发起第 2、3 票重投。
+- **C3 指标单位与部分刷新（`metrics.py`、`ledger.py`、`retention.py`）**：显式声明 `ratio`/`percent`/`percent_string`；入库统一 `0–100`，评分固定除以 `100` 一次，废除 `val > 1.0` 猜单位；解除 `m.recorded_at = f.recorded_at` 耦合防部分刷新丢完播率；删除无入库字段的 `hook_retention_3s`/`save_rate` 死分支；公众号 `getarticletotaldetail` 回看窗口扩至 14–30 天，按 `msg_data_id + idx` 防串账。
+- **C4 算力路由与窗口级原子上限（`accounts.py`、`topic_selection.py`、`jobs.py`、`operations.py`、`nightly.py`）**：修复孤立动作词误判；在 `jobs.py` / `operations.py` 最终入队事务中按「同一批准批次 + 同一夜间窗口（18:00–次日 06:00）已占及在途重试 GPU 任务」用 SQLite 写事务原子计数 `<= 2`，普通预览、未封存日历、手动覆盖、替补与单号补做共享配额，仅同 `idempotency_key` 重发免重复计占。
+- **C5 采集与外部核准防撤权（`vertical_feeds.py`、`trends.py`、`sources.py`、`mcp_server.py`、`articles.py`、`topic_selection.py`）**：出站前拦截综合热榜与重定向回退，入库前保留 4 赛道正向实体词硬校验，隔离 `weekly_strategy.json` 旧泛榜热度；除显式 `offline_only=True` 外，所有外部核准题强制连接只读 `STUDIO_APPROVED_TOPICS_DB`（废除 `articles.py:446` 默认返回 `True`），按 `card_id + topic_version` 主键精查（不受前 20 条截断），核对状态与 `verified_excerpts` 摘要一致；准入要求 `age <= 6d 22h`，执行中只拦显式 `revoked`/`superseded`。
+- **C6 逐镜证据与介质解耦（`video.py`、`visual_sync.py`、`cinema_review.py`、`motion_review.py`、`delivery.py`、`remotion_studio/index.jsx`）**：保持 `compute`/`render_backend` 原义，每镜增 `evidence_kind`、`asset_kind` 与显式 `schema_version`（新记录删字段不可回落旧规则）；解除 `<Panel>` 每场强制进度条/例表、`cinema_review.py:304–345` 锁死 Wan、`video.py:466–483` 强制 CPU 每镜带例表；全局 `visual_skin` 保统一，逐镜按证据选介质，取消机械切镜硬计数。
+- **C7 权利账本、连续实拍与外发工程隔离（`poster.py`、`video.py`、`jianying.py`、`delivery.py`、`motion_review.py`）**：保留图库作者/ID/链接/许可/取得时间全链路透传；删除 `poster.py:36,388–413` 对 `real_photo` 写入 `"AI-assisted visual"` 元数据；`live_observation` 经 OpenCV/PySceneDetect 零硬切与时间单调校验，剔除 Pixabay AI 标签上传物；重编码后 `ffprobe` 回读核验 GB 45438-2025 显隐式标识；实现独立 `export_external_pack` 剥离 `sources.json` 与图库原片。
+- **C8 前置 1800 字检查、小红书骨架分页与抽帧（`visual_sync.py`、`poster.py`、`articles.py`、`art_pixels.py`、`gates.py`）**：在 TTS/生图/渲染前复用同一序列化函数拦截 `> 1800` 字符，删掉 `poster.py:148` 无 trace 路径的 `context[:1800]` 静默截断；解除 `articles.py:728` 固定五卡、`gates.py:670–685` 强制唯一流程图与 `art_pixels.py:99–116` 每页封面裁切条硬锁，按实际骨架（双联实景 / 问答清单，5–7 张弹性）经 `document.fonts.ready` + 原子 DOM 块高度分页并执行 `art_pixels.photo` 与角标零交集校验。
 
 ---
 
-## 三、分波执行与准入清单
+## 三、执行与验收波次
 
-| 阶段 | 准入状态 | 交付内容 | 硬验收证据 |
-|---|---|---|---|
-| **0A 止漏** | **立即启动（¥0 GPU）** | 落地 C1、C2、C3、C4 与 C8 长度/抽帧前置修复 | 附录 `01–14, 16–18, 22–23, 31–34, 40` 在 `studio/` 真实入口全绿；既有核心套件 0 新增回归；SEC1 0 命中 |
-| **0B 接口** | **0A 全绿后启动（¥0 GPU）** | 落地 C5、C6、C7、录屏联合框与 Playwright 语义块分页、PySceneDetect/OpenCV 连续性门禁 | 累计 `01–41` 契约夹具全绿；综合榜出站请求 `== 0`；旧检查点与旧交付重放通过；输出 4 赛道候选统计表 |
-| **1A 首波** | **0B 全绿 + 隔离 API 确认后启动** | 抖音 AI（录屏+对照）、小红书（动态分页图集）、抖音萌宠（若有连续实拍则跑，无则标 `blocked`）各 1 件 | 真实编码 MP4/PNG 全过既有门禁（封面 `>=8.5`、画文 `>=0.72`、运动 `>=1.2`、静止 `<0.45`）；业主静音能指出结果/行为；单件平均修订 `<=2` 轮且总费 `<=¥30` |
-| **1B 次波** | **1A 通过后启动** | 同账号各加 1 件（换开场与表现方式）+ 5 条历史样片离线零 API 回归 + 公众号 3 篇历史 `getarticletotal` 回流（缺权限单列未验） | 累计 6/6（或无宠物素材时 4/4 + 1 挂起）；业主盲看确认同号两件明显不同；历史回归 5/5；公众号 3 篇权重复算一致 |
-| **Step 2 / 3** | **1B 验收后另行授权** | 扩面全部 11 账号（含快手、B 站、视频号、Shorts、TikTok、公众号长短图文、掘金、知乎）+ 自动化管理后台 + 旧链分模块退役 | 另行按全量 11 账号验收矩阵执行 |
-
----
-
-## 四、新增规划模块：AI 赛道动态连续专题引擎（3–15 集 Series Engine）
-
-> **定位与边界**：不固化固定栏目，不替代日常单集，也不阻断 `0A/0B` 止漏。作为 Studio 轻量扩展模块（`studio/series.py` + SQLite 两张轻量表 `studio_series` / `studio_series_episodes`），全面复用 `C1–C8` 质量门禁与多形态渲染引擎。
-
-### 1. 双入口动态起题
-- **系统按热度推荐**：基于 4 赛道垂直源（GitHub Trending、官方 Release、开源社区高频痛点），自动识别“单集讲不透、适合连载”的高潜主题，输出 3 张专题提案卡（热点依据、建议集数 `3–15` 集、可核验真实案例、适配平台）。
-- **业主随时自提**：支持业主根据业务/市场判断随时提出任意 AI 专题方向，进入同一条资料检索与规划流水线。
-
-### 2. 「资料先行 → 蓝图锁定 → 逐集实施」防跑题工作流
-1. **专题一手资料与案例库（`series_dossier.json`）**：写大纲前先检索官方一手文档、源码/Issue、真实基准数据与可复现案例，构建全系列共享的 `approved_quotes[]` 事实池，彻底杜绝大而空与前后集数据矛盾。
-2. **先生成并锁定《多集专题规划表（Series Blueprint）》**（经业主审批后冻结主线，防止长系列跑题烂尾）：
-   - **专题定位**：目标人群、要打透的总痛点、差异化视角、合集视觉识别锚点（如系列编号角标 `EP.02/10`）；
-   - **总大纲与集数规划**：按内容体量动态规划 **`3–15` 集**（长系列自动划分为 2–3 个小阶段/章节弧线，每 3–5 集设一次阶段复盘或阶段实测高潮）；
-   - **逐集锁定清单**：每一集提前明确 **① 本集选题与唯一重心、② 本集核心关键词/搜索词、③ 绑定真实案例与详实数据、④ 内容展示形式（录屏/对照/实拍/图集骨架/长文体裁等）、⑤ 刻意留给下一集不提前说破的悬念（`withheld_for_next`）、⑥ 结尾追更钩子（`cliffhanger_hook`）、⑦ 下一集前 3 秒独立承接句（`recap_bridge`，保证新观众不迷路、老粉愿追更）**。
-3. **逐集实施 + 评论动态微调**：按规划逐集制作交付（绝不一口气把 15 集写死渲染）；已发集数的真实评论高频追问可在不偏离主蓝图的前提下注入下一集微调。
-
-### 3. 专题专属内容容量与连续性门禁（加量不加水、门禁零妥协）
-- **篇幅与容量放宽**：视频允许 **抖音/视频号/快手 60–120 秒、B 站横屏 3–6 分钟**；图文允许 **小红书 7–9 张深度干货卡、公众号/掘金/知乎 2,500–4,500 字深度实测长文**。
-- **表现形式跨集变化**：同系列保留统一合集辨识度，但每集内部与跨集按真实证据动态切换展示形式（录屏实操 / 实测对比 / 成本数据拆解 / 翻车排雷），避免 10 集长成同一个模板。
-- **跨集连续性检查（Pre-Render Series Continuity Gate）**：每集进入渲染前自动校验 ① 与 `series_dossier.json` 及已发前集无术语/数据矛盾；② 未提前消耗 `withheld_for_next` 造成剧透泄气；③ 非末集具备具体下集追更钩子、非首集具备前 3 秒承接句。
-
-### 4. 与 0A–1B 节奏的衔接
-- `0A + 0B` 保持零耦合优先止漏；
-- `1A + 1B` 的抖音 AI（2 条）与小红书（2 组）可直接以 **2 集迷你专题** 形态顺带验证上下集钩子与承接，通过后再完整落地 `series.py`（支持 3–15 集全生命周期管理）。
+| 波次 | 范围 | 验收标准 |
+|---|---|---|
+| **0A 止漏与预算硬闸门** | C1、C2、C3、C4、C8 长度/抽帧修复 + SQLite 整数“分”预留账本（¥30 总限 / ¥8 单件 / 禁用静默重试）+ 审批库 Fail-Closed | `01–14, 16–18, 22–23, 31–34, 40` + 并发/崩溃/换号/未定价预算反例（`P01–P06`）在 `studio/` 真实入口全绿；既有套件 0 新增失败；SEC1 0 命中 |
+| **0B 试点证据与素材接口** | C5、C6、C7、Playwright 录屏联合框、OpenCV/PySceneDetect 连续实拍核验、小红书 5–7 页语义分页与 `art_pixels.photo` 骨架校验、`export_external_pack` | 累计 `01–41` + `P01–P06` 契约夹具全绿；综合榜出站请求 `== 0`；旧检查点与旧交付重放通过；输出 4 赛道去重后时效/常青题计数表 |
+| **1A / 1B（0B 后由业主另批隔离 Key 启动）** | 1A 首波 3 件（抖音 AI + 小红书 + 有实拍时的萌宠）→ 1B 次波 +3 件 + 5 条历史零 API 回归 + 公众号 14–30 天只读回流 | 真实成片全过原门禁（封面 `>=8.5`、画文 `>=0.72`、运动 `>=1.2`、静止 `<0.45`）、业主静音盲看确认差异与结果、费用 `<= ¥30`、GPU `¥0` |
