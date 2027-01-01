@@ -6,6 +6,39 @@
 
 ## 未发布：Studio 架构调整交接（2026-12-31，分支 `feat/studio-architecture-overhaul`）
 
+### 接手先看（2026-12-31）
+
+**状态**：0A 与 0B 已提交在本地分支，未推送、未部署，`main` 未改动。1A 尚未开始，须由业主另行批准。计划与边界见[统一落地方案](STUDIO_UNIFIED_PRODUCTION_PLAN.md)。
+
+| 提交 | 内容 |
+|---|---|
+| `8c7d03c` | 0A：试点预算闸门、事实绑定、审片投票、GPU 上限、外部选题批准 |
+| `d9ec1a5` | 0B：综合榜拦截、镜头证据、图库权利、外部素材包、小红书 5–7 张 |
+| `576c698` | 0B 修正：两段连续实拍可供五镜使用，试点期无实拍的宠物片挂起 |
+
+**测试**：全仓 3037 通过、197 失败、18 跳过、8 预期失败。这 197 条与起点 `acefd24` 完全相同，其中 Studio 只有 1 条：`test_speech110.py::EdgeRecovery::test_only_failed_segment_is_resumed_in_fresh_take`。改动后先跑 `pytest tests/studio`，再将全仓失败清单与 `acefd24` 对比，不得新增。
+
+**已验证**：三部影片（竖屏混合素材、宠物连续实拍、横屏 B 站）经真实渲染通过本地检查，两种小红书版式经真实浏览器排版。文案、例表、封面、配乐和 AI 审片均为替身，除录屏外的画面为占位图。
+
+**尚未验证**：真实文案、封面评分、AI 审片、有许可的配乐、真实付费结算，以及两段实拍供五镜使用的完整影片。计划提到的场景 `01–41` 与 `P01–P06` 没有逐条清单，测试按 C1–C8 编写，不能视为 41 条全部通过。
+
+**启动 1A 前**
+1. 业主批准，并提供供应商侧限额不超过 ¥28 的独立密钥。密钥只放运行环境，不进仓库。
+2. 设置 `STUDIO_PILOT_ID` 和 `STUDIO_PILOT_PRICES_FILE`，填入真实单价。格式见下方“价格文件”和 `studio/budget.py`。两轮共六件使用同一个 `STUDIO_PILOT_ID`，更换会重新计算额度。
+3. 设置 `STUDIO_APPROVED_TOPICS_DB` 与 `STUDIO_APPROVED_TOPICS_DIR`，确认库中有 `verified_excerpts` 列。
+4. 在生产机安装 `.[studio-media]`、Chromium 与 tesseract（含 `chi_sim`）。没有 tesseract 时，小红书文字只有浏览器检查，`missing_contrast` 直接否决。
+5. 先试一次看图服务是否接受 `max_output_tokens`，并检查配音服务的连接。开发机约一半连接失败。
+6. 准备素材：宠物片需两段获权连续实拍，合计约 40 秒以上；双联版式需 3–5 组实拍。缺素材时先做抖音 AI 和小红书问答清单。
+
+**已知限制**
+- 2026-12-31 实测四条赛道的新鲜选题均为 0，常青选题为 48–52 条。Reddit 与机器之心需授权，YouTube 未配置，B 站科技区拒绝访问，GitHub 当时无法连接。
+- `scene_media.capture_screen` 与 `jianying.export_external_pack` 目前只是 Python 函数，没有命令行或 MCP 入口。
+- 离线旧生成器 `composer.py` 仍固定五张卡，公众号、知乎和掘金长文仍要求流程图。
+- 公众号长文与小绿书的全自动撰稿冻结、整件最多退改两次，目前只有人工约束，代码不拦截。
+- 失败和超时的请求永久占用预算，GPU 重试也占每晚 2 条的名额。
+
+### 改动说明
+
 **0A 已实施：止漏与预算硬闸门**
 - **预算**：`studio/budget.py`。设置 `STUDIO_PILOT_ID` 与 `STUDIO_PILOT_PRICES_FILE` 后启用，不设置时行为不变。每次付费请求发出前，按最坏价格用写事务预留整数分：全试点不超过 3000，单件不超过 800。供应商报告用量后按实际结算，超时、拒绝和崩溃都永久占用全额。未定价的模型不发请求。试点内不重试、不切换模型，Codex 生图桥自带隐藏重试，故停用。
 - **价格文件**：键为 `"<provider>:<model>"`，值为 `input_fen_per_mtok`、`output_fen_per_mtok`、`max_output_tokens`，看图模型另需 `image_tokens`；生图键为 `"image:cloudflare"`，值为 `per_call_fen`。全部为整数。

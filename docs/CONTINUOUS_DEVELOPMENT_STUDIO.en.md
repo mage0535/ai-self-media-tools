@@ -6,6 +6,55 @@ Each workspace reserves the final cover SHA-256 before review. A timeout cannot 
 
 ## Unreleased: Studio architecture handover (2026-12-31, branch `feat/studio-architecture-overhaul`)
 
+### Start here (2026-12-31)
+
+**Status**: 0A and 0B are committed on the local branch. Nothing is pushed or deployed, and `main` is unchanged. 1A has not
+started and needs the owner's separate approval. Scope and limits are in the [production plan](STUDIO_UNIFIED_PRODUCTION_PLAN.md).
+
+| Commit | Content |
+|---|---|
+| `8c7d03c` | 0A: pilot budget gate, fact binding, review votes, GPU limit, external topic approval |
+| `d9ec1a5` | 0B: hot lists blocked, scene evidence, stock rights, outside pack, Xiaohongshu 5-7 cards |
+| `576c698` | 0B fix: two uncut takes can fill five scenes; a pilot pet film without footage waits |
+
+**Tests**: the whole repository gives 3037 passed, 197 failed, 18 skipped and 8 expected failures. The 197 are identical to
+the starting point `acefd24`. Only one is in Studio:
+`test_speech110.py::EdgeRecovery::test_only_failed_segment_is_resumed_in_fresh_take`. After a change, run
+`pytest tests/studio`, then compare the whole-repository failure list with `acefd24`. Nothing new may appear.
+
+**Verified**: three films (vertical with mixed media, uncut pet footage, landscape Bilibili) were really rendered and passed the
+local checks. Both Xiaohongshu layouts were laid out in a real browser. Scripts, worked examples, cover, music and AI review
+were stand-ins, and every picture except the screen recording was a placeholder.
+
+**Not verified**: real scripts, cover scoring, AI review, licensed music, settling a real paid request, and a complete film
+with two takes across five scenes. The plan names scenarios `01-41` and `P01-P06` but never lists them. Tests follow C1-C8, so
+do not report all 41 as passed.
+
+**Before 1A**
+1. Get the owner's approval and a separate key capped by the provider at no more than CNY 28. Keep it in the runtime
+   environment, never in the repository.
+2. Set `STUDIO_PILOT_ID` and `STUDIO_PILOT_PRICES_FILE` with real prices. See "Price file" below and `studio/budget.py`. Use one
+   `STUDIO_PILOT_ID` for all six works in both rounds, because a new one starts a new allowance.
+3. Set `STUDIO_APPROVED_TOPICS_DB` and `STUDIO_APPROVED_TOPICS_DIR`, and confirm that the database has `verified_excerpts`.
+4. Install `.[studio-media]`, Chromium and tesseract with `chi_sim` on the production host. Without tesseract, Xiaohongshu text
+   gets only the browser check and `missing_contrast` is always a rejection.
+5. Try one call to see whether the vision service accepts `max_output_tokens`, and test the speech connection. About half the
+   connections failed on the development machine.
+6. Prepare media: two licensed uncut takes for a pet film, about 40 seconds or more in total, and 3-5 photograph pairs for the
+   diptych. Without them, start with Douyin AI and the Xiaohongshu question list.
+
+**Known limits**
+- On 2026-12-31 every lane had 0 fresh topics and 48-52 evergreen ones. Reddit and Jiqizhixin need approval, YouTube is not
+  configured, Bilibili's technology board refused access and GitHub could not be reached.
+- `scene_media.capture_screen` and `jianying.export_external_pack` are Python functions only, with no CLI or MCP entry.
+- The old offline generator `composer.py` still makes exactly five cards. Long WeChat, Zhihu and Juejin articles still need a
+  flowchart.
+- The freeze on fully automatic WeChat articles and image posts, and the limit of two whole-piece returns, are rules for
+  people. The code does not enforce them.
+- A failed or timed-out request keeps its budget forever, and a GPU retry uses one of the two nightly places.
+
+### What changed
+
 **0A implemented: leak-stop and hard budget gate**
 - **Budget**: `studio/budget.py`, on only when `STUDIO_PILOT_ID` and `STUDIO_PILOT_PRICES_FILE` are set. Each paid
   request first reserves its worst price in whole fen inside a write transaction: at most 3000 per pilot and 800 per
@@ -45,8 +94,9 @@ Each workspace reserves the final cover SHA-256 before review. A timeout cannot 
   hard cut and no backward or missing timestamp. An illustration may hold no writing. Media that rests
   for more than 3.5 seconds stops when it is cut (`scene_media_too_still`). A pet film on real footage fills
   all five scenes and then uses no GPU. One uncut take may serve several scenes through `start_s`, but no stretch may
-  show twice. In a pilot, a pet film without footage waits as `blocked_missing_continuous_footage`. Other scenes keep the native table. `scene_media.capture_screen` records a real
-  page with Playwright.
+  show twice. In a pilot, a pet film without footage waits as
+  `blocked_missing_continuous_footage`. Other scenes keep the native table. `scene_media.capture_screen` records a real page
+  with Playwright.
 - **Layout**: the forced progress bar and forced table are gone. Brand and step number stay, and media sits in the film's
   own skin. Counts and repeats are guidance, never a gate.
 - **Stock rights**: author, id, address, licence and time of retrieval are kept, and a picture missing one is not used. An

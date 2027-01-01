@@ -1,7 +1,8 @@
 # AI 自媒体工坊 — 最终定稿可实施落地方案（0A → 0B → 1A → 1B）
 
 **仓库：** `mage0535/ai-self-media-tools` · 分支 `feat/studio-architecture-overhaul`  
-**状态：** 四方（Claude / ChatGPT / Gemini / Antigravity）已达成最终一致，已合入 Gemini 5 条正式替换条文与 6 项立即删减项。**获准立即实施 0A 与 0B（纯离线、零 GPU、零外部模型费）；1A / 1B 按前置条件分项准入。**
+**状态：** 四方（Claude / ChatGPT / Gemini / Antigravity）已达成最终一致，已合入 Gemini 5 条正式替换条文与 6 项立即删减项。**获准立即实施 0A 与 0B（纯离线、零 GPU、零外部模型费）；1A / 1B 按前置条件分项准入。**  
+**进度（2026-12-31）：** 0A（`8c7d03c`）与 0B（`d9ec1a5`、`576c698`）已在本地提交，1A 未开始，待业主另批。验证范围与前置条件见[交接说明](CONTINUOUS_DEVELOPMENT_STUDIO.zh.md#接手先看2026-12-31)。
 
 ---
 

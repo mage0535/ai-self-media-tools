@@ -2,6 +2,14 @@
 
 ## Unreleased — Studio architecture
 
+- Add a pilot budget gate that reserves the worst price before each paid request: CNY 30 per pilot, 8 per work.
+- Bind high-risk claims to approved excerpts, and make an AI review that names a defect a rejection.
+- Block general hot lists on every entry point and count fresh and evergreen topics per lane.
+- Record the evidence and asset kind of every scene. Accept screen recordings, uncut footage and illustrations
+  beside worked examples, and remove the forced progress bar.
+- Keep stock author and licence details, stop labelling real photographs as AI, and export an outside pack
+  without originals.
+- Lay out Xiaohongshu as 5-7 cards from whole blocks, without a mandatory flowchart.
 - Keep every account attribute in one registry, `studio/accounts.py`. Choose zero-GPU or GPU from the
   topic and its angle instead of the account name, with a limit of 2 GPU films per batch.
 - Add four spatial layouts to the demonstration panel, five in total, and rotate layout, skin, narrative
