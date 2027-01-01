@@ -96,9 +96,6 @@ class ManifestTests(Base):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, error):
                 self.manifest("douyin_pet", scenes={"1": {**row, **change}})
                 scene_media.load(self.cfg, "douyin_pet", TOPIC)
-        self.manifest("douyin_pet", scenes={"1": row, "2": row})
-        with self.assertRaisesRegex(ValueError, "scene_media_repeated"):
-            scene_media.load(self.cfg, "douyin_pet", TOPIC)
 
     def test_recording_needs_an_action_and_a_later_result_both_in_frame(self):
         row = dict(evidence_kind="screen_recording", asset_kind="screen_capture", file="s.mp4", shows="点击后出现清单",
@@ -156,8 +153,37 @@ class ManifestTests(Base):
             film(self.manifest("douyin_pet", scenes={"1": row}) / "a.mp4", moving(1))
         with patch("content_platform.studio.cinema_script.plan") as plan:
             pack = video.build_video_pack(self.cfg, platform="douyin_pet", topic=pet, compute="cpu")
-        self.assertEqual(pack["error"], "continuous_footage_required")
+        self.assertEqual(pack["error"], "blocked_missing_continuous_footage")
         plan.assert_not_called()
+
+    def test_a_pilot_pet_film_without_footage_waits_instead_of_using_the_gpu(self):
+        with patch("content_platform.studio.cinema_script.plan") as plan, \
+                patch("content_platform.studio.budget.enabled", return_value=True):
+            pack = video.build_video_pack(self.cfg, platform="douyin_pet", topic="幼犬到家第一周：5项用品清单", compute="gpu")
+        self.assertEqual(pack["error"], "blocked_missing_continuous_footage")
+        plan.assert_not_called()
+
+    def test_two_takes_fill_five_scenes_without_showing_a_second_twice(self):
+        row = dict(evidence_kind="live_observation", asset_kind="real_video", shows="猫走过纸袋", rights=OWN)
+        rows = {str(i + 1): dict(row, file=name, start_s=start) for i, (name, start) in
+                enumerate((("a.mp4", 0), ("a.mp4", 1), ("a.mp4", 2), ("b.mp4", 0), ("b.mp4", 1)))}
+        folder = self.manifest("douyin_pet", scenes=rows)
+        film(folder / "a.mp4", moving(1, 110))
+        film(folder / "b.mp4", moving(2, 110))
+        with patch.object(scene_media, "continuity", wraps=scene_media.continuity) as check:
+            found = scene_media.load(self.cfg, "douyin_pet", TOPIC)
+        self.assertEqual((len(found), check.call_count), (5, 2))
+        plate = self.root / "plate.png"
+        Image.fromarray(texture(8, (540, 960))).save(plate)
+        for length, repeated in ((1, False), (1.5, True)):
+            scenes = [dict(scene=n, duration_s=length, media_file=m["path"], board=dict(media=m)) for n, m in found.items()]
+            with self.subTest(length=length), patch.object(scene_media, "aperture", return_value=(46, 204, 448, 418)), \
+                    patch.object(cinema_render, "motion_seconds", return_value=length):
+                if repeated:
+                    with self.assertRaisesRegex(ValueError, "scene_media_repeated"):
+                        scene_media.prepare(self.root, scenes, dict(width=540, height=960), {}, [plate] * 5)
+                else:
+                    scene_media.prepare(self.root, scenes, dict(width=540, height=960), {}, [plate] * 5)
 
     def test_loopback_capture_refuses_a_general_hot_list(self):
         with patch.dict("sys.modules", {"playwright": unittest.mock.Mock(), "playwright.sync_api": unittest.mock.Mock()}), \

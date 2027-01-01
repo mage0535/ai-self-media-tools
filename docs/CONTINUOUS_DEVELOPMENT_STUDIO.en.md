@@ -43,8 +43,9 @@ Each workspace reserves the final cover SHA-256 before review. A timeout cannot 
 - **Supplying media**: use `<workspace>/scene_media/<account>/<topic slug>/` with a `media.json` (format in the module).
   A recording needs the action box, the result box and their times, and the crop keeps both. Uncut footage may have no
   hard cut and no backward or missing timestamp. An illustration may hold no writing. Media that rests
-  for more than 3.5 seconds stops when it is cut (`scene_media_too_still`). A pet film on real footage needs
-  all five scenes and then uses no GPU. Other scenes keep the native table. `scene_media.capture_screen` records a real
+  for more than 3.5 seconds stops when it is cut (`scene_media_too_still`). A pet film on real footage fills
+  all five scenes and then uses no GPU. One uncut take may serve several scenes through `start_s`, but no stretch may
+  show twice. In a pilot, a pet film without footage waits as `blocked_missing_continuous_footage`. Other scenes keep the native table. `scene_media.capture_screen` records a real
   page with Playwright.
 - **Layout**: the forced progress bar and forced table are gone. Brand and step number stay, and media sits in the film's
   own skin. Counts and repeats are guidance, never a gate.

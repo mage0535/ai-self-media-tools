@@ -19,7 +19,7 @@
 **0B 已实施：证据、素材与卡片契约**
 - **综合榜**：`sources.is_broad_list` 在连接前拦截知乎、微博、百度等综合榜及其聚合服务，跳转后再查一次。选题只来自四条赛道的定向来源，GitHub Trending 与 B 站分区榜属于赛道来源，予以保留。旧策略文件里的综合热度不再加分。`recommendations.lane_supply` 按赛道给出去重后的 `fresh`、`evergreen`、`own_history`。
 - **镜头证据**：`scene_media.py`。每镜写明 `schema_version=2`、`evidence_kind`（`worked_example`、`screen_recording`、`live_observation`、`illustration`、`story_motion`）和 `asset_kind`。`compute` 与 `render_backend` 含义不变，仍只表示由谁渲染。删掉任一新字段即失败，不退回旧规则；旧回执仍可重读，但新片缺契约不能归档。
-- **提供素材**：放在 `<workspace>/scene_media/<账号>/<选题 slug>/`，并写 `media.json`（格式见模块说明）。录屏须有动作框、结果框及先后时间，裁切保留两框的并集；连续实拍不得有硬切、倒退或缺失的时间戳；插图不得有文字。画面静止超过 3.5 秒的素材在合成时即停（`scene_media_too_still`）。宠物片用实拍时五镜都要提供，随后不再动用 GPU。没有素材的镜头沿用原生表格。`scene_media.capture_screen` 用 Playwright 录制真实页面。
+- **提供素材**：放在 `<workspace>/scene_media/<账号>/<选题 slug>/`，并写 `media.json`（格式见模块说明）。录屏须有动作框、结果框及先后时间，裁切保留两框的并集；连续实拍不得有硬切、倒退或缺失的时间戳；插图不得有文字。画面静止超过 3.5 秒的素材在合成时即停（`scene_media_too_still`）。宠物片用实拍时五镜都要填写，随后不再动用 GPU；同一段连续实拍可用 `start_s` 分给多镜，但画面不得重复。试点期没有实拍的宠物片以 `blocked_missing_continuous_footage` 挂起。没有素材的镜头沿用原生表格。`scene_media.capture_screen` 用 Playwright 录制真实页面。
 - **版式**：取消每镜强制进度条和强制表格，保留品牌名与步骤号，素材沿用本片皮肤。数量、连续次数只作参考，不设硬门槛。
 - **图库权利**：保存作者、编号、网址、许可和取得时间，缺一不用。标注 AI 生成的图片不能冒充实拍。实拍原图不再写入 AI 标签，合成封面仍保留 GB 45438-2025 标识。
 - **外部素材包**：`jianying.export_external_pack` 只输出无字幕成片画面、有许可的音轨、脱敏字幕 JSON 与清单，写入后用 `ffprobe` 复核标识。内部归档、`sources.json` 和图库原件原样保留，终审仍需要它们。

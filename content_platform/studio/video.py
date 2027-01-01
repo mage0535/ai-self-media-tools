@@ -449,9 +449,11 @@ def _video_stages(
         stage = "scene_media"
         from . import scene_media
         media = scene_media.load(config, platform, topic)
+        if (is_pet(platform) and not preview and (media or budget.enabled(config))
+                and not {1, 2, 3, 4, 5} <= media.keys()):
+            # A pilot pays nothing for the GPU, so a pet film waits for real footage.
+            return _stop(pack, "blocked_missing_continuous_footage")
         if media:
-            if is_pet(platform) and not {1, 2, 3, 4, 5} <= media.keys():
-                return _stop(pack, "continuous_footage_required")
             # Supplied pictures replace the film's own motion, so nothing is left for the GPU to make.
             compute = "cpu"
             guidance = "\n".join(part for part in (guidance.strip(), scene_media.note(media)) if part)

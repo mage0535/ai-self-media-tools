@@ -151,7 +151,7 @@ def load(config, platform, topic):
             raise ValueError
     except (ValueError, KeyError, TypeError):
         raise ValueError("scene_media_invalid") from None
-    found, seen = {}, set()
+    found, seen, proofs = {}, set(), {}
     for number, row in rows.items():
         kind, asset, name = (row.get(k) for k in ("evidence_kind", "asset_kind", "file"))
         if (not re.fullmatch("[1-6]", number) or kind not in SUPPLIED or asset not in ASSETS[kind]
@@ -164,7 +164,8 @@ def load(config, platform, topic):
             raise ValueError("scene_media_missing")
         item = dict(schema_version=SCHEMA, evidence_kind=kind, asset_kind=asset, shows=row["shows"].strip(),
                     source_sha256=digest(path), rights=rights(asset, row.get("rights")))
-        if item["source_sha256"] in seen:
+        # One uncut take may serve several scenes. `prepare` refuses any stretch shown twice.
+        if item["source_sha256"] in seen and item["source_sha256"] not in proofs:
             raise ValueError("scene_media_repeated")
         seen.add(item["source_sha256"])
         if kind == ART:
@@ -176,7 +177,8 @@ def load(config, platform, topic):
                 raise ValueError("scene_media_invalid")
             item.update(start_s=start, duration_s=round(duration, 3), size=[width, height])
             if kind == LIVE:
-                item["continuity"] = continuity(path)
+                sha = item["source_sha256"]
+                item["continuity"] = proofs[sha] = proofs.get(sha) or continuity(path)
             else:
                 acted, shown = row.get("action_at"), row.get("result_at")
                 if (not all(type(v) in (int, float) for v in (acted, shown)) or not start <= acted < shown <= duration):
@@ -258,6 +260,7 @@ def prepare(root, scenes, spec, recipe, plates):
 
     width, height = spec["width"], spec["height"]
     x, y, w, h = aperture(width, height)
+    shown = []
     for i, scene in enumerate(scenes):
         if not scene.get("media_file"):
             continue
@@ -281,6 +284,10 @@ def prepare(root, scenes, spec, recipe, plates):
             # A live observation is never frozen. A recording may hold its final result briefly.
             if used < need - (0 if item["evidence_kind"] == LIVE else 3):
                 raise ValueError("scene_media_too_short")
+            first, last = item["start_s"], item["start_s"] + need
+            if any(sha == item["source_sha256"] and first < b and a < last for sha, a, b in shown):
+                raise ValueError("scene_media_repeated")
+            shown.append((item["source_sha256"], first, last))
             if item["evidence_kind"] == SCREEN:
                 if item["result_at"] - item["start_s"] > need:
                     raise ValueError("screen_result_not_shown")
