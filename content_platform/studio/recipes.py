@@ -241,13 +241,14 @@ _ARC_STAGING: dict[str, tuple[tuple[str, ...], str]] = {
 # (visual_skin, narrative_arc, tone_style, lighting_mood, camera_style)
 _PLATFORM_DEFAULTS = {name: account.defaults for name, account in VIDEO.items()}
 
+# Pure copy-genre and communication-intent signals. Never bind any skin to a niche, species, or account.
 _SKIN_SIGNALS: dict[str, re.Pattern[str]] = {
-    "dark_terminal": re.compile(r"代码|命令|终端|报错|日志|表格|公式|API|JSON|PDF|Excel|脚本|\b(?:code|cli|json|api|spreadsheet|script|log)\b", re.I),
-    "blueprint_grid": re.compile(r"原理|架构|拆解|流程|机制|对比实验|测试|规则|通知|条款|\b(?:system|workflow|test|check|rule|diagram)\b", re.I),
-    "editorial_magazine": re.compile(r"职场|邮件|会议|周报|汇报|群消息|沟通|改期|报销|\b(?:meeting|email|office|report|schedule|notes)\b", re.I),
-    "minimal_glass": re.compile(r"清单|收纳|整理|行李|设备|线材|设置|桌面|极简|\b(?:pack|packing|cable|gear|clean|minimal|organize|bag)\b", re.I),
-    "pop_sticker": re.compile(r"避坑|千万别|买菜|冰箱|晚饭|做菜|省时|秒懂|翻车|窍门|\b(?:grocery|fridge|quick|fast|mistake|hack|aisle|shop)\b", re.I),
-    "warm_journal": re.compile(r"猫|狗|宠|幼犬|猫咪|小狗|散步|陪伴|日常|观察|安心|角落|\b(?:cat|dog|pet|puppy|kitten|calm|home|cozy)\b", re.I),
+    "dark_terminal": re.compile(r"代码|命令|终端|报错|日志|公式|API|JSON|PDF|Excel|脚本|快捷键|调试|\b(?:code|cli|json|api|spreadsheet|script|log|debug|shortcut)\b", re.I),
+    "blueprint_grid": re.compile(r"原理|架构|拆解|流程|机制|对比实验|测试|规则|通知|条款|核对标准|结构|\b(?:system|workflow|test|check|rule|diagram|structure|criteria)\b", re.I),
+    "editorial_magazine": re.compile(r"深度|分析|观察|趋势|观点|复盘|报道|案例|真相|指南|汇总|沟通|汇报|会议|邮件|周报|\b(?:analysis|report|guide|case|review|summary|meeting|email|notes|editorial)\b", re.I),
+    "minimal_glass": re.compile(r"清单|用品|必买|收纳|整理|准备|设置|极简|实用|逐项|打勾|步骤|\b(?:checklist|list|pack|packing|gear|clean|minimal|organize|setup|essentials|steps?)\b", re.I),
+    "pop_sticker": re.compile(r"避坑|千万别|误区|翻车|窍门|省时|秒懂|别急着|先别|实用技巧|\b(?:quick|fast|mistake|hack|pitfall|avoid|warning|trick)\b", re.I),
+    "warm_journal": re.compile(r"陪伴|故事|暖心|安心|温柔|慢下来|心情|感受|相处|随笔|治愈|留白|\b(?:story|calm|cozy|warm|gentle|comfort|journal|companion|quiet)\b", re.I),
 }
 
 _ARC_SIGNALS: dict[str, re.Pattern[str]] = {
@@ -256,7 +257,7 @@ _ARC_SIGNALS: dict[str, re.Pattern[str]] = {
     "step_checklist": re.compile(r"[1-9一二三四五]\s*(?:步|个|条|件|项)|清单|步骤|按顺序|逐一|逐条|\b(?:step|list|check|count|first|second|group)\b", re.I),
     "myth_bust": re.compile(r"以为|其实|误区|别急着|先别|算数吗|真能|编造|\b(?:myth|actually|wait|blind spot|odd)\b", re.I),
     "deep_breakdown": re.compile(r"拆解|原理|条件|例外|规则|通知|复核|核实|\b(?:condition|exception|verify|separate|compare)\b", re.I),
-    "scene_story": re.compile(r"猫|狗|宠|日常|回家|散步|陪它|角落|厨房|超市|\b(?:cat|dog|pet|kitchen|store|walk|home)\b", re.I),
+    "scene_story": re.compile(r"日常|回家|散步|陪伴|相处|角落|现场|真实经历|故事|\b(?:story|home|walk|scene|moment|daily|experience)\b", re.I),
 }
 
 
@@ -413,10 +414,12 @@ def _pick_lru_scored(
     for idx, val in enumerate(recent_values):
         if val:
             last_idx[val] = idx
+    has_signal = any(scores.get(cid, 0.0) > 0.0 for cid in candidates)
     ranked = []
     for pos, cid in enumerate(candidates):
         used_rank = last_idx.get(cid, -1)
-        sig = scores.get(cid, 0.0) + (0.18 if cid == default_choice else 0.0)
+        # Default only breaks a zero-signal fallback; real copy signals always win over account defaults.
+        sig = scores.get(cid, 0.0) + (0.01 if not has_signal and cid == default_choice else 0.0)
         tie = ((tie_seed + pos * 17) % 97) / 10000.0
         ranked.append((0 if used_rank < 0 else 1, used_rank, -(sig + tie), pos, cid))
     ranked.sort()
@@ -446,10 +449,7 @@ def _select_director_bundle(
     recent_skins = [str(r.get("visual_skin") or "").strip() for r in recent if r.get("visual_skin") in skin_pool]
     chosen_skin = _pick_lru_scored(skin_pool, skin_scores, recent_skins, default_skin, seed)
 
-    if is_pet(platform):
-        arc_pool: tuple[str, ...] = ("scene_story", "pain_question", "step_checklist", "myth_bust")
-    else:
-        arc_pool = tuple(NARRATIVE_ARCS)
+    arc_pool = tuple(NARRATIVE_ARCS)
     fitting = tuple(a for a in _ARCHETYPE_ARCS.get(archetype, ()) if a in arc_pool)
     if len(fitting) == 1 and fitting[0] != "scene_story":
         fitting += ("scene_story",)  # A plain observation suits any story, so two films in a row never share an arc.
@@ -475,15 +475,13 @@ def _select_director_bundle(
     others = [name for name in layout_pool if name != chosen_layout]
     partner = max(others, key=lambda name: (layout_scores[name], -others.index(name)))
 
-    if is_pet(platform):
-        chosen_tone = "warm_companion"
-    elif energy >= 2 and VIDEO[platform].fast_cuts:
+    if energy >= 2 and VIDEO[platform].fast_cuts:
         chosen_tone = "punchy_direct" if chosen_arc in ("pain_question", "step_checklist") else NARRATIVE_ARCS[chosen_arc]["tone"]
     else:
         chosen_tone = NARRATIVE_ARCS[chosen_arc]["tone"] if combined else default_tone
 
     caption_theme = VISUAL_SKINS[chosen_skin]["caption_theme"]
-    if skin_pool[0] == "pop_sticker" == chosen_skin and energy >= 2:
+    if chosen_skin == "pop_sticker" and energy >= 2:
         caption_theme = "high_contrast_beast"
 
     skin_to_light = {
@@ -503,11 +501,7 @@ def _select_director_bundle(
         "scene_story": "gentle_intimate_35mm",
     }
     lighting_mood = default_light if not combined and not recent else skin_to_light.get(chosen_skin, default_light)
-    camera_style = (
-        "gentle_intimate_35mm"
-        if is_pet(platform)
-        else (default_cam if not combined and not recent else arc_to_cam.get(chosen_arc, default_cam))
-    )
+    camera_style = default_cam if not combined and not recent else arc_to_cam.get(chosen_arc, default_cam)
 
     bgm_avoid: list[str] = []
     for r in recent:

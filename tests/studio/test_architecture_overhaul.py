@@ -209,9 +209,8 @@ class RecipeTests(Workspace):
             for name in accounts.VIDEO:
                 arc = recipes.make_recipe(name, "topic", {}, archetype=archetype)["narrative_arc"]
                 allowed = set(recipes._ARCHETYPE_ARCS[archetype])
-                pet = {"scene_story", "pain_question", "step_checklist", "myth_bust"}
-                # A pet story with one fitting arc may alternate with a plain observation.
-                self.assertIn(arc, (allowed & pet or pet) | {"scene_story"} if name == "douyin_pet" else allowed)
+                # A story with one fitting arc may alternate with a plain observation.
+                self.assertIn(arc, allowed | ({"scene_story"} if len(allowed) == 1 else set()))
 
     def test_source_urls_and_wrapper_text_do_not_steer_the_look(self):
         plain = recipes.make_recipe("tiktok", "Pack a bag", {}, script_copy="")
@@ -235,7 +234,7 @@ class RecipeTests(Workspace):
     def test_forged_recipe_fields_are_rejected_without_a_crash(self):
         spec = dict(get_playbook("tiktok"), platform="tiktok")
         good = recipes.make_recipe("tiktok", "Pack a bag", {})
-        for change in (dict(spatial_layout="editorial_sheet"), dict(spatial_layout=["chat_thread"]),
+        for change in (dict(spatial_layout="unknown_layout"), dict(spatial_layout=["chat_thread"]),
                        dict(transitions=[["fade"], "wipeup", "zoomin"]), dict(camera_moves=[{}, "push_in", "pan_left"]),
                        dict(bgm_avoid_ids=["../x y"]), dict(bgm_avoid_ids=["a"] * 401),
                        dict(director_preset_id="tiktok:other:arc")):

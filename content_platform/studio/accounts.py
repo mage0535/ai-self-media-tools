@@ -45,6 +45,9 @@ class VideoAccount:
 
 
 _ALL_ARCHETYPES = ("contrarian", "postmortem", "walkthrough", "comparison", "mystery", "reversal")
+# Every visual skin and spatial layout is available to every account; the copy decides, never the lane.
+ALL_SKINS = ("editorial_magazine", "dark_terminal", "minimal_glass", "blueprint_grid", "pop_sticker", "warm_journal")
+ALL_LAYOUTS = ("editorial_sheet", "evidence_hero", "split_compare", "vertical_timeline", "chat_thread")
 _GENERAL_ZH = "没有技术背景的普通读者和上班族"
 _GENERAL_EN = "Curious beginners with no technical background"
 
@@ -55,8 +58,8 @@ VIDEO: dict[str, VideoAccount] = {
         seconds=(60, 90), landscape=True, audience=_GENERAL_ZH,
         style="中文横屏科普，从常见误会出发，拆解可复做的生活小实验，三连与弹幕交流",
         template="bili_explainer",
-        skins=("blueprint_grid", "dark_terminal", "editorial_magazine", "minimal_glass"),
-        layouts=("evidence_hero", "split_compare", "vertical_timeline", "editorial_sheet"),
+        skins=ALL_SKINS,
+        layouts=ALL_LAYOUTS,
         defaults=("blueprint_grid", "deep_breakdown", "calm_analyst", "crisp_workbench", "clean_desk_demo"),
         persona=("man", "short black curls", "indigo overshirt", "blue workshop table",
                  "soft side light", "slate blue and ice", "documentary realism"),
@@ -67,8 +70,8 @@ VIDEO: dict[str, VideoAccount] = {
         seconds=(35, 45), audience=_GENERAL_ZH,
         style="可直接照抄的 AI 用法与易错点，演示输入、对比结果、逐项核验",
         template="ai_chat_demo",
-        skins=("dark_terminal", "minimal_glass", "blueprint_grid", "pop_sticker"),
-        layouts=("chat_thread", "split_compare", "evidence_hero", "vertical_timeline"),
+        skins=ALL_SKINS,
+        layouts=ALL_LAYOUTS,
         defaults=("dark_terminal", "contrast_fix", "sharp_pitfall", "cyan_rim_studio", "crisp_50mm_focus"),
         persona=("woman", "black bob", "charcoal jacket", "graphite desk",
                  "moody cyan rim light", "teal and charcoal", "high contrast photography"),
@@ -79,8 +82,8 @@ VIDEO: dict[str, VideoAccount] = {
         seconds=(30, 50), audience="初次养宠的普通家庭",
         style="新手养宠的日常观察与陪伴，暖光实景，温暖女声，执业兽医免责",
         template="warm_journal",
-        skins=("warm_journal", "minimal_glass", "editorial_magazine"),
-        layouts=("vertical_timeline", "editorial_sheet", "split_compare", "evidence_hero"),
+        skins=ALL_SKINS,
+        layouts=ALL_LAYOUTS,
         defaults=("warm_journal", "scene_story", "warm_companion", "warm_morning_window", "gentle_intimate_35mm"),
         persona=("woman", "black ponytail", "cream sweater", "tidy living room",
                  "soft window light", "apricot and honey", "hand-painted watercolor storybook"),
@@ -91,8 +94,8 @@ VIDEO: dict[str, VideoAccount] = {
         seconds=(45, 75), audience=_GENERAL_ZH,
         style="上班族当天能照做的办公妙招，沉稳职场声线，办公摄影与易读大字幕",
         template="light_magazine_split",
-        skins=("editorial_magazine", "warm_journal", "minimal_glass", "blueprint_grid"),
-        layouts=("editorial_sheet", "chat_thread", "vertical_timeline", "split_compare"),
+        skins=ALL_SKINS,
+        layouts=ALL_LAYOUTS,
         defaults=("editorial_magazine", "myth_bust", "calm_analyst", "ivory_editorial_daylight", "steady_eye_level"),
         persona=("man", "neat chestnut crop", "sage cotton shirt", "bright shared office",
                  "natural window backlight", "ivory and sage", "editorial photography"),
@@ -103,8 +106,8 @@ VIDEO: dict[str, VideoAccount] = {
         seconds=(30, 45), audience=_GENERAL_ZH,
         style="用家里常见物品直接演示生活妙招，高对比摄影与明快转场",
         template="street_bold_sticker",
-        skins=("pop_sticker", "warm_journal", "editorial_magazine", "minimal_glass"),
-        layouts=("split_compare", "vertical_timeline", "evidence_hero", "chat_thread"),
+        skins=ALL_SKINS,
+        layouts=ALL_LAYOUTS,
         defaults=("pop_sticker", "step_checklist", "punchy_direct", "golden_afternoon", "dynamic_wide_candid"),
         persona=("woman", "dark hair in a bun", "red linen blouse", "sunny apartment",
                  "warm window light", "red and amber", "candid saturated photography"),
@@ -115,8 +118,8 @@ VIDEO: dict[str, VideoAccount] = {
         seconds=(30, 55), audience=_GENERAL_EN,
         style="Everyday AI tips for first-time users, conversational US English and a simple visual test",
         template="yt_clean_tech",
-        skins=("minimal_glass", "blueprint_grid", "dark_terminal", "editorial_magazine"),
-        layouts=("evidence_hero", "vertical_timeline", "split_compare", "chat_thread"),
+        skins=ALL_SKINS,
+        layouts=ALL_LAYOUTS,
         defaults=("minimal_glass", "step_checklist", "peer_pragmatic", "airy_mint_daylight", "crisp_50mm_focus"),
         persona=("woman", "brown curls", "mint pullover", "airy home studio",
                  "natural window backlight", "white and cool mint", "clean product photography"),
@@ -126,8 +129,8 @@ VIDEO: dict[str, VideoAccount] = {
         seconds=(25, 45), audience=_GENERAL_EN,
         style="Quick everyday hacks for curious beginners, plain US English, kinetic cuts and vivid photography",
         template="tiktok_kinetic_pop",
-        skins=("pop_sticker", "dark_terminal", "minimal_glass", "blueprint_grid"),
-        layouts=("chat_thread", "evidence_hero", "split_compare", "vertical_timeline"),
+        skins=ALL_SKINS,
+        layouts=ALL_LAYOUTS,
         defaults=("pop_sticker", "pain_question", "punchy_direct", "cyan_rim_studio", "dynamic_wide_candid"),
         persona=("woman", "brown high ponytail", "magenta jacket", "daylight loft",
                  "bright directional light", "magenta and cobalt", "punchy street photography"),
