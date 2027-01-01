@@ -47,7 +47,10 @@ class VideoAccount:
 _ALL_ARCHETYPES = ("contrarian", "postmortem", "walkthrough", "comparison", "mystery", "reversal")
 # Every visual skin and spatial layout is available to every account; the copy decides, never the lane.
 ALL_SKINS = ("editorial_magazine", "dark_terminal", "minimal_glass", "blueprint_grid", "pop_sticker", "warm_journal")
-ALL_LAYOUTS = ("editorial_sheet", "evidence_hero", "split_compare", "vertical_timeline", "chat_thread")
+ALL_LAYOUTS = (
+    "editorial_sheet", "evidence_hero", "split_compare", "vertical_timeline", "chat_thread",
+    "telemetry_ab", "spotlight_hud", "workbench_flow", "swiss_grid",
+)
 _GENERAL_ZH = "没有技术背景的普通读者和上班族"
 _GENERAL_EN = "Curious beginners with no technical background"
 

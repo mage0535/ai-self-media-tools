@@ -207,14 +207,154 @@ SPATIAL_LAYOUTS: dict[str, str] = {
     "evidence_hero": "证据主视觉",
     "split_compare": "左右对照",
     "vertical_timeline": "纵向时间轴",
+    "telemetry_ab": "遥测双栏对照",
+    "spotlight_hud": "焦点演示舞台",
+    "workbench_flow": "固定工作台流",
+    "swiss_grid": "极简知识格栅",
 }
+
+MOTION_STYLES: dict[str, dict[str, str]] = {
+    "modular_assembly": {"label": "装配式分帧弹入", "summary": "底板先落位，标题与卡片错峰弹入，告别默认淡入淡出"},
+    "word_spotlight": {"label": "随词高亮聚焦", "summary": "关键证据随口播触发下划线与聚焦框"},
+    "in_place_swap": {"label": "原位状态刷新", "summary": "外框容器固定，旧态灰化、新态原位高亮替换"},
+    "node_flow": {"label": "节点连线脉冲", "summary": "SVG 路径连线流动脉冲，串联步骤与因果依赖"},
+    "eased_punch": {"label": "缓动变速推拉", "summary": "缓起快落定稳再出结论，强化节奏呼吸感"},
+    "calm_settled": {"label": "静稳克制读表", "summary": "高密度数据与表格停稳零晃动，保障手机端清晰可读"},
+}
+
+VISUAL_MEDIUMS: dict[str, str] = {
+    "screen_capture": "真实操作录屏舞台",
+    "real_video": "真实实拍/授权视频画面",
+    "pose_reference": "姿态与穿搭参考视觉",
+    "presenter_cutaway": "人物口播与证据切镜",
+    "remotion_diagram": "原生动态图解与工作台",
+}
+
+BACKDROP_MODES: dict[str, str] = {
+    "solid_atmosphere": "纯净动态光影画布（高密度数据与表格清晰首选）",
+    "photo_scrim": "高清实景/AI底图+定向压暗景深罩（有氛围且文字高对比）",
+    "motion_broll": "真实实拍/录屏动态B-roll底板（强现场信任感与钩子）",
+    "gpu_wan22_hero": "算力池高仿真动态视频镜头（精准用于关键钩子/情绪镜）",
+}
+
+COVER_ARCHETYPES: dict[str, str] = {
+    "hud_telemetry_cover": "科技暗调遥测双数对比封面",
+    "editorial_magazine_cover": "杂志社论留白排版封面",
+    "swiss_typo_poster": "瑞士极简大字海报封面",
+    "lookbook_portrait_cover": "人像/穿搭满屏实景时尚封面",
+    "split_before_after_cover": "左右/上下翻车对比冲击封面",
+}
+
+ILLUSTRATION_STYLES: dict[str, str] = {
+    "annotated_ui_card": "实拍界面标注说明插图",
+    "metric_comparison_infographic": "同口径指标对比信息图",
+    "editorial_scene_callout": "实景氛围底图+重点摘录插图",
+    "swiss_checklist_sheet": "瑞士格栅步骤清单插图",
+    "lookbook_spec_sheet": "穿搭/商品卖点规格卡插图",
+}
+
+_COVER_SIGNALS: dict[str, re.Pattern[str]] = {
+    "hud_telemetry_cover": re.compile(r"参数|延迟|帧率|实测|基准|终端|代码|AI|\b(?:benchmark|latency|fps|cli|code|telemetry)\b", re.I),
+    "editorial_magazine_cover": re.compile(r"深度|复盘|指南|职场|汇报|规则|分析|\b(?:editorial|review|guide|office|analysis)\b", re.I),
+    "swiss_typo_poster": re.compile(r"清单|规则|条|招|盘点|要点|总结|\b(?:checklist|rules|tips|summary|poster)\b", re.I),
+    "lookbook_portrait_cover": re.compile(r"穿搭|女装|换装|姿态|模特|上身|人像|宠物|\b(?:outfit|fashion|pose|portrait|lookbook|pet)\b", re.I),
+    "split_before_after_cover": re.compile(r"对比|翻车|改前|改后|避坑|误区|差距|\b(?:vs|compare|before|after|mistake|pitfall)\b", re.I),
+}
+
+_ILLUSTRATION_SIGNALS: dict[str, re.Pattern[str]] = {
+    "annotated_ui_card": re.compile(r"界面|录屏|工具|开源|按钮|安装|插件|控制台|\b(?:ui|screen|tool|install|console|plugin)\b", re.I),
+    "metric_comparison_infographic": re.compile(r"参数|耗时|对比|倍率|单价|算式|数据|\b(?:metric|compare|ratio|formula|data)\b", re.I),
+    "editorial_scene_callout": re.compile(r"职场|办公|故事|日常|场景|门店|复盘|\b(?:office|story|daily|scene|store|review)\b", re.I),
+    "swiss_checklist_sheet": re.compile(r"清单|步骤|规则|核对|要点|防翻车|\b(?:checklist|steps|rules|verify)\b", re.I),
+    "lookbook_spec_sheet": re.compile(r"穿搭|女装|外套|面料|尺码|价格|上新|\b(?:outfit|coat|fabric|size|price|lookbook)\b", re.I),
+}
+
+_BACKDROP_SIGNALS: dict[str, re.Pattern[str]] = {
+    "solid_atmosphere": re.compile(r"算式|公式|参数|表格|条款|代码|延迟|基准|口径|\b(?:formula|spec|table|code|benchmark|latency)\b", re.I),
+    "photo_scrim": re.compile(r"职场|办公|工位|穿搭|换装|避坑|指南|复盘|效率|日常|门店|\b(?:office|desk|outfit|guide|review|workflow|store)\b", re.I),
+    "motion_broll": re.compile(r"录屏|实拍|现场|开箱|宠物|猫|狗|居家|做菜|散步|演示|\b(?:screen|real|footage|unbox|pet|cat|dog|home|demo)\b", re.I),
+    "gpu_wan22_hero": re.compile(r"高仿真|电影感|大片|动态|3秒|震撼|光影|拟真|\b(?:cinematic|photoreal|hero|dynamic|film)\b", re.I),
+}
+
+_MEDIUM_SIGNALS: dict[str, re.Pattern[str]] = {
+    "screen_capture": re.compile(r"录屏|软件|界面|按钮|网页|安装|插件|工具|开源|CLI|GitHub|Excel|\b(?:screen|ui|app|tool|browser|repo|install|cli)\b", re.I),
+    "real_video": re.compile(r"实拍|宠物|猫|狗|日常|现场|门店|实物|开箱|居家|做菜|散步|\b(?:footage|pet|cat|dog|real|live|shop|daily|home)\b", re.I),
+    "pose_reference": re.compile(r"穿搭|姿态|姿势|女装|换装|模特|构图|机位|三视图|\b(?:pose|outfit|apparel|fashion|model|angle)\b", re.I),
+    "presenter_cutaway": re.compile(r"口播|大实话|故事|避坑|老板|分享|问答|提问|评论|\b(?:talk|story|qa|question|comment|host|presenter)\b", re.I),
+    "remotion_diagram": re.compile(r"算式|推导|单价|参数|倍率|流程|节点|架构|对比|清单|原理|\b(?:formula|metric|ratio|flow|node|diagram|table|compare)\b", re.I),
+}
+
+
+def choose_scene_mediums(scenes: list[dict[str, Any]], topic: str = "", platform: str = "",
+                         available_assets: set[str] | None = None) -> list[str]:
+    """Select the best visual medium per scene so one film can mix media naturally."""
+    avail = set(available_assets) if available_assets is not None else set(VISUAL_MEDIUMS)
+    pool = tuple(m for m in VISUAL_MEDIUMS if m in avail) or ("remotion_diagram",)
+    result: list[str] = []
+    for idx, sc in enumerate(scenes):
+        text = " ".join(str(sc.get(k) or "") for k in ("headline", "narration", "anchor"))
+        if idx == 0 and topic:
+            text = f"{topic} {text}"
+        scores = _signal_scores(pool, _MEDIUM_SIGNALS, text)
+        # Mild diversity penalty if previous two scenes used the exact same medium
+        if len(result) >= 2 and result[-1] == result[-2] and len(pool) > 1:
+            scores[result[-1]] -= 0.45
+        best = max(pool, key=lambda m: (scores[m], -pool.index(m)))
+        result.append(best)
+    return result
+
+
+def score_combo_weights(metrics_history: list[dict[str, Any]], *, explore_ratio: float = 0.2) -> dict[str, float]:
+    """80/20 explore-exploit weighting from imported platform metrics (fail-open)."""
+    if not metrics_history:
+        return {}
+    totals: dict[str, list[float]] = {}
+    for row in metrics_history:
+        key = str(row.get("combo_key") or "").strip()
+        val = row.get("score")
+        if key and isinstance(val, (int, float)):
+            totals.setdefault(key, []).append(float(val))
+    if not totals:
+        return {}
+    exploit = max(0.0, min(1.0, 1.0 - float(explore_ratio)))
+    return {k: round((sum(vs) / len(vs)) * exploit + float(explore_ratio) * 50.0, 2) for k, vs in totals.items()}
 
 _SPATIAL_SIGNALS: dict[str, re.Pattern[str]] = {
     "editorial_sheet": re.compile(r"规则|条款|通知|长文|合同|\b(?:rules?|terms|policy|article)\b", re.I),
     "chat_thread": re.compile(r"群聊|群消息|消息|对话|回复|答复|提问|追问|\b(?:chat|messages?|reply|replies|ask|prompts?)\b", re.I),
-    "evidence_hero": re.compile(r"数字|金额|证据|核对|查到|找到|清单|\b(?:numbers?|proof|evidence|check|find|lists?)\b", re.I),
+    "evidence_hero": re.compile(r"数字|金额|证据|核对|查到|找到|\b(?:numbers?|proof|evidence|check|find)\b", re.I),
     "split_compare": re.compile(r"对比|对照|错误|翻车|改前|改后|区别|\b(?:vs|versus|compare|mistake|wrong|instead|difference)\b", re.I),
     "vertical_timeline": re.compile(r"步骤|顺序|时间|先.{1,12}再|几点|流程|\b(?:steps?|order|timeline|schedule|first|then|before)\b", re.I),
+    "telemetry_ab": re.compile(r"参数|指标|实测|倍率|帧率|精度|延迟|功耗|良率|产能|基准|\b(?:benchmark|metric|latency|fps|ratio|spec|throughput|yield)\b", re.I),
+    "spotlight_hud": re.compile(r"演示|录屏|界面|工具|项目|开源|安装|插件|按钮|CLI|GitHub|\b(?:demo|ui|tool|repo|install|screen|plugin|open.?source)\b", re.I),
+    "workbench_flow": re.compile(r"订单|账单|单价|算式|推导|节点|连线|工作流|复算|条件|\b(?:order|bill|formula|node|workflow|pipeline|recalculate)\b", re.I),
+    "swiss_grid": re.compile(r"清单|技巧|要点|总结|盘点|[一二三四五六七八九十\d]+[种个条招]|\b(?:checklist|tips|rules|methods|grid|summary|essentials)\b", re.I),
+}
+
+_MOTION_SIGNALS: dict[str, re.Pattern[str]] = {
+    "modular_assembly": re.compile(r"清单|步骤|技巧|盘点|拆解|组件|\b(?:checklist|steps?|tips|modular|parts?)\b", re.I),
+    "word_spotlight": re.compile(r"演示|录屏|工具|开源|证据|关键词|界面|\b(?:demo|tool|repo|evidence|highlight|ui)\b", re.I),
+    "in_place_swap": re.compile(r"改前|改后|替换|修正|翻车|对比|错误|改色|\b(?:replace|fix|before|after|compare|mistake|swap)\b", re.I),
+    "node_flow": re.compile(r"流程|节点|连线|依赖|工作流|订单|推导|因果|\b(?:flow|node|pipeline|dependency|order|causal)\b", re.I),
+    "eased_punch": re.compile(r"反转|悬念|为什么|真相|实测|揭秘|\b(?:reveal|why|truth|twist|benchmark)\b", re.I),
+    "calm_settled": re.compile(r"参数|指标|价格|金额|条款|表格|口径|\b(?:price|amount|terms|table|spec|metric)\b", re.I),
+}
+
+_LIGHTING_SIGNALS: dict[str, re.Pattern[str]] = {
+    "cyan_rim_studio": re.compile(r"代码|终端|实测|基准|延迟|帧率|硬件|AI|开源|黑屏|夜|\b(?:code|cli|benchmark|latency|fps|studio|dark|tech)\b", re.I),
+    "crisp_workbench": re.compile(r"拆解|原理|工作流|订单|算式|核验|清单|架构|流程|\b(?:workbench|workflow|formula|verify|audit|architecture)\b", re.I),
+    "ivory_editorial_daylight": re.compile(r"复盘|规则|条款|报告|职场|会议|汇报|社论|深度|\b(?:editorial|report|policy|office|review|analysis)\b", re.I),
+    "warm_morning_window": re.compile(r"日常|宠物|猫|狗|居家|陪伴|温暖|治愈|清晨|故事|\b(?:pet|cat|dog|home|morning|cozy|story|daily)\b", re.I),
+    "golden_afternoon": re.compile(r"穿搭|换装|门店|探店|下午|生活|好物|避坑|窍门|\b(?:outfit|fashion|shop|lifestyle|hack|golden|afternoon)\b", re.I),
+    "airy_mint_daylight": re.compile(r"极简|收纳|整理|效率|插件|工具|清爽|界面|设置|\b(?:minimal|clean|organize|plugin|ui|setup|fresh)\b", re.I),
+}
+
+_CAMERA_SIGNALS: dict[str, re.Pattern[str]] = {
+    "clean_desk_demo": re.compile(r"演示|录屏|实操|步骤|算式|表格|界面|安装|工具|\b(?:demo|screen|steps?|formula|table|ui|install|desk)\b", re.I),
+    "crisp_50mm_focus": re.compile(r"细节|对比|参数|差距|翻车|改前|改后|核对|穿搭|\b(?:detail|compare|metric|mistake|verify|outfit|close)\b", re.I),
+    "steady_eye_level": re.compile(r"规则|条款|结论|复盘|真相|误区|大实话|口播|\b(?:rules?|terms|truth|myth|review|talk|steady)\b", re.I),
+    "gentle_intimate_35mm": re.compile(r"日常|陪伴|故事|宠物|猫|狗|居家|观察|感受|\b(?:daily|story|pet|cat|dog|home|gentle|calm)\b", re.I),
+    "dynamic_wide_candid": re.compile(r"现场|探店|开箱|场景|为什么|怎么|避坑|全局|\b(?:scene|shop|unbox|why|how|wide|candid)\b", re.I),
 }
 
 # The approved archetype decides the story. These arcs phrase that same story, so the storyboard
@@ -230,12 +370,12 @@ _ARCHETYPE_ARCS: dict[str, tuple[str, ...]] = {
 
 # How each story shape is staged: preferred compositions, then the camera move it opens on.
 _ARC_STAGING: dict[str, tuple[tuple[str, ...], str]] = {
-    "pain_question": (("chat_thread", "evidence_hero"), "push_in"),
-    "contrast_fix": (("split_compare", "evidence_hero"), "pan_right"),
-    "step_checklist": (("vertical_timeline", "editorial_sheet"), "drift_up"),
-    "myth_bust": (("evidence_hero", "split_compare"), "pull_out"),
-    "deep_breakdown": (("evidence_hero", "vertical_timeline"), "push_in"),
-    "scene_story": (("editorial_sheet", "vertical_timeline"), "pan_left"),
+    "pain_question": (("spotlight_hud", "chat_thread", "evidence_hero"), "push_in"),
+    "contrast_fix": (("telemetry_ab", "split_compare", "evidence_hero"), "pan_right"),
+    "step_checklist": (("swiss_grid", "vertical_timeline", "editorial_sheet"), "drift_up"),
+    "myth_bust": (("telemetry_ab", "evidence_hero", "split_compare"), "pull_out"),
+    "deep_breakdown": (("workbench_flow", "evidence_hero", "vertical_timeline"), "push_in"),
+    "scene_story": (("editorial_sheet", "swiss_grid", "vertical_timeline"), "pan_left"),
 }
 
 # (visual_skin, narrative_arc, tone_style, lighting_mood, camera_style)
@@ -386,6 +526,11 @@ def load_recent_platform_history(config, platform: str, days: int = 7) -> list[d
             "recorded_at": ts.isoformat(),
             "visual_skin": str(vr.get("visual_skin") or "").strip(),
             "spatial_layout": _shown_layout(payload, vr),
+            "motion_style": str(vr.get("motion_style") or "").strip(),
+            "primary_medium": str(vr.get("primary_medium") or "").strip(),
+            "backdrop_mode": str(vr.get("backdrop_mode") or "").strip(),
+            "cover_archetype": str(vr.get("cover_archetype") or "").strip(),
+            "illustration_style": str(vr.get("illustration_style") or "").strip(),
             "narrative_arc": str(vr.get("narrative_arc") or "").strip(),
             "tone_style": str(vr.get("tone_style") or "").strip(),
             "lighting_mood": str(vr.get("lighting_mood") or "").strip(),
@@ -408,20 +553,26 @@ def _pick_lru_scored(
     recent_values: list[str],
     default_choice: str,
     tie_seed: int,
+    *,
+    fit_first: bool = False,
 ) -> str:
-    """Rank unused candidates above used ones; among used ones prefer oldest (LRU)."""
+    """Rank unused candidates above used ones (LRU); when fit_first=True, keep physically fitting media ahead of unfit ones."""
     last_idx: dict[str, int] = {}
     for idx, val in enumerate(recent_values):
         if val:
             last_idx[val] = idx
-    has_signal = any(scores.get(cid, 0.0) > 0.0 for cid in candidates)
+    max_sig = max((scores.get(cid, 0.0) for cid in candidates), default=0.0)
+    has_signal = max_sig > 0.0
+    if fit_first and not has_signal and default_choice in candidates:
+        return default_choice
+    fit_floor = max_sig * 0.45 if (fit_first and max_sig >= 0.45) else 0.0
     ranked = []
     for pos, cid in enumerate(candidates):
         used_rank = last_idx.get(cid, -1)
-        # Default only breaks a zero-signal fallback; real copy signals always win over account defaults.
         sig = scores.get(cid, 0.0) + (0.01 if not has_signal and cid == default_choice else 0.0)
+        fit_tier = 0 if (fit_floor == 0.0 or scores.get(cid, 0.0) >= fit_floor) else 1
         tie = ((tie_seed + pos * 17) % 97) / 10000.0
-        ranked.append((0 if used_rank < 0 else 1, used_rank, -(sig + tie), pos, cid))
+        ranked.append((fit_tier, 0 if used_rank < 0 else 1, used_rank, -(sig + tie), pos, cid))
     ranked.sort()
     return ranked[0][-1]
 
@@ -475,6 +626,113 @@ def _select_director_bundle(
     others = [name for name in layout_pool if name != chosen_layout]
     partner = max(others, key=lambda name: (layout_scores[name], -others.index(name)))
 
+    motion_pool = tuple(MOTION_STYLES.keys())
+    recent_motions = [str(r.get("motion_style") or "") for r in recent if r.get("motion_style") in motion_pool]
+    motion_scores = _signal_scores(motion_pool, _MOTION_SIGNALS, combined)
+    if VIDEO[platform].fast_cuts and energy >= 1:
+        motion_scores["eased_punch"] += 0.15
+        motion_scores["word_spotlight"] += 0.12
+    elif not VIDEO[platform].fast_cuts:
+        motion_scores["calm_settled"] += 0.15
+        motion_scores["node_flow"] += 0.12
+    chosen_motion_style = _pick_lru_scored(motion_pool, motion_scores, recent_motions, "modular_assembly", seed ^ 0x71E3)
+
+    medium_pool = tuple(VISUAL_MEDIUMS.keys())
+    recent_mediums = [str(r.get("primary_medium") or "") for r in recent if r.get("primary_medium") in medium_pool]
+    medium_scores = _signal_scores(medium_pool, _MEDIUM_SIGNALS, combined)
+    chosen_medium = _pick_lru_scored(medium_pool, medium_scores, recent_mediums, "remotion_diagram", seed ^ 0x4B2D, fit_first=True)
+
+    backdrop_pool = tuple(BACKDROP_MODES.keys())
+    recent_backdrops = [str(r.get("backdrop_mode") or "") for r in recent if r.get("backdrop_mode") in backdrop_pool]
+    backdrop_scores = _signal_scores(backdrop_pool, _BACKDROP_SIGNALS, combined)
+    if max(backdrop_scores.values(), default=0.0) == 0.0:
+        chosen_backdrop = "solid_atmosphere"
+    else:
+        if VIDEO[platform].fast_cuts and energy >= 1:
+            backdrop_scores["solid_atmosphere"] += 0.14
+            backdrop_scores["photo_scrim"] += 0.10
+        else:
+            backdrop_scores["solid_atmosphere"] += 0.14
+        chosen_backdrop = _pick_lru_scored(backdrop_pool, backdrop_scores, recent_backdrops, "solid_atmosphere", seed ^ 0x83C1, fit_first=True)
+
+    cover_pool = tuple(COVER_ARCHETYPES.keys())
+    recent_covers = [str(r.get("cover_archetype") or "") for r in recent if r.get("cover_archetype") in cover_pool]
+    cover_scores = _signal_scores(cover_pool, _COVER_SIGNALS, combined)
+    chosen_cover = _pick_lru_scored(cover_pool, cover_scores, recent_covers, "editorial_magazine_cover", seed ^ 0x51F3)
+
+    illus_pool = tuple(ILLUSTRATION_STYLES.keys())
+    recent_illus = [str(r.get("illustration_style") or "") for r in recent if r.get("illustration_style") in illus_pool]
+    illus_scores = _signal_scores(illus_pool, _ILLUSTRATION_SIGNALS, combined)
+    chosen_illus = _pick_lru_scored(illus_pool, illus_scores, recent_illus, "editorial_scene_callout", seed ^ 0x29E7)
+
+    # Lighting & camera are driven by platform + topic + copy signals + 7-day LRU (never 1-to-1 locked to skin/arc).
+    skin_light_affinity = {
+        "editorial_magazine": "ivory_editorial_daylight",
+        "dark_terminal": "cyan_rim_studio",
+        "minimal_glass": "airy_mint_daylight",
+        "blueprint_grid": "crisp_workbench",
+        "pop_sticker": "golden_afternoon",
+        "warm_journal": "warm_morning_window",
+    }
+    arc_cam_affinity = {
+        "deep_breakdown": "clean_desk_demo",
+        "step_checklist": "clean_desk_demo",
+        "contrast_fix": "crisp_50mm_focus",
+        "myth_bust": "steady_eye_level",
+        "pain_question": "dynamic_wide_candid",
+        "scene_story": "gentle_intimate_35mm",
+    }
+    light_pool = tuple(LIGHTING_MOODS.keys())
+    recent_lights = [str(r.get("lighting_mood") or "") for r in recent if r.get("lighting_mood") in light_pool]
+    light_scores = _signal_scores(light_pool, _LIGHTING_SIGNALS, combined)
+    if skin_light_affinity.get(chosen_skin) in light_scores:
+        light_scores[skin_light_affinity[chosen_skin]] += 0.15
+    if default_light in light_scores and not VIDEO[platform].fast_cuts:
+        light_scores[default_light] += 0.10
+    lighting_mood = _pick_lru_scored(light_pool, light_scores, recent_lights, default_light, seed ^ 0x62A9)
+
+    cam_pool = tuple(CAMERA_STYLES.keys())
+    recent_cams = [str(r.get("camera_style") or "") for r in recent if r.get("camera_style") in cam_pool]
+    cam_scores = _signal_scores(cam_pool, _CAMERA_SIGNALS, combined)
+    if arc_cam_affinity.get(chosen_arc) in cam_scores:
+        cam_scores[arc_cam_affinity[chosen_arc]] += 0.15
+    if VIDEO[platform].fast_cuts and energy >= 1:
+        cam_scores["crisp_50mm_focus"] += 0.10
+    camera_style = _pick_lru_scored(cam_pool, cam_scores, recent_cams, default_cam, seed ^ 0x91D7)
+
+    # Cross-film 7-dimension diversity guard: ensure consecutive films differ on >=5 dimensions when pools allow.
+    if recent:
+        last = recent[-1]
+        same_dims = sum([
+            chosen_skin == str(last.get("visual_skin") or ""),
+            chosen_layout == str(last.get("spatial_layout") or ""),
+            chosen_arc == str(last.get("narrative_arc") or ""),
+            chosen_motion_style == str(last.get("motion_style") or ""),
+            chosen_medium == str(last.get("primary_medium") or ""),
+            chosen_backdrop == str(last.get("backdrop_mode") or ""),
+            lighting_mood == str(last.get("lighting_mood") or ""),
+            camera_style == str(last.get("camera_style") or ""),
+        ])
+        if same_dims > 1:
+            alt_motions = [m for m in motion_pool if m != str(last.get("motion_style") or "")]
+            if alt_motions and chosen_motion_style == str(last.get("motion_style") or ""):
+                chosen_motion_style = max(alt_motions, key=lambda m: (motion_scores[m], -alt_motions.index(m)))
+            if max(backdrop_scores.values(), default=0.0) > 0.0:
+                alt_backdrops = [b for b in backdrop_pool if b != str(last.get("backdrop_mode") or "")]
+                if alt_backdrops and chosen_backdrop == str(last.get("backdrop_mode") or ""):
+                    chosen_backdrop = max(alt_backdrops, key=lambda b: (backdrop_scores[b], -alt_backdrops.index(b)))
+            alt_lights = [lt for lt in light_pool if lt != str(last.get("lighting_mood") or "")]
+            if alt_lights and lighting_mood == str(last.get("lighting_mood") or ""):
+                lighting_mood = max(alt_lights, key=lambda lt: (light_scores[lt], -alt_lights.index(lt)))
+            alt_cams = [cm for cm in cam_pool if cm != str(last.get("camera_style") or "")]
+            if alt_cams and camera_style == str(last.get("camera_style") or ""):
+                camera_style = max(alt_cams, key=lambda cm: (cam_scores[cm], -alt_cams.index(cm)))
+            alt_layouts = [l for l in layout_pool if l != str(last.get("spatial_layout") or "")]
+            if alt_layouts and chosen_layout == str(last.get("spatial_layout") or ""):
+                chosen_layout = max(alt_layouts, key=lambda l: (layout_scores[l], -alt_layouts.index(l)))
+                others = [name for name in layout_pool if name != chosen_layout]
+                partner = max(others, key=lambda name: (layout_scores[name], -others.index(name)))
+
     if energy >= 2 and VIDEO[platform].fast_cuts:
         chosen_tone = "punchy_direct" if chosen_arc in ("pain_question", "step_checklist") else NARRATIVE_ARCS[chosen_arc]["tone"]
     else:
@@ -483,25 +741,6 @@ def _select_director_bundle(
     caption_theme = VISUAL_SKINS[chosen_skin]["caption_theme"]
     if chosen_skin == "pop_sticker" and energy >= 2:
         caption_theme = "high_contrast_beast"
-
-    skin_to_light = {
-        "editorial_magazine": "ivory_editorial_daylight",
-        "dark_terminal": "cyan_rim_studio",
-        "minimal_glass": "airy_mint_daylight",
-        "blueprint_grid": "crisp_workbench",
-        "pop_sticker": "golden_afternoon",
-        "warm_journal": "warm_morning_window",
-    }
-    arc_to_cam = {
-        "deep_breakdown": "clean_desk_demo",
-        "step_checklist": "clean_desk_demo",
-        "contrast_fix": "crisp_50mm_focus",
-        "myth_bust": "steady_eye_level",
-        "pain_question": "dynamic_wide_candid",
-        "scene_story": "gentle_intimate_35mm",
-    }
-    lighting_mood = default_light if not combined and not recent else skin_to_light.get(chosen_skin, default_light)
-    camera_style = default_cam if not combined and not recent else arc_to_cam.get(chosen_arc, default_cam)
 
     bgm_avoid: list[str] = []
     for r in recent:
@@ -518,6 +757,11 @@ def _select_director_bundle(
         "visual_skin": chosen_skin,
         "spatial_layout": chosen_layout,
         "partner_layout": partner,
+        "motion_style": chosen_motion_style,
+        "primary_medium": chosen_medium,
+        "backdrop_mode": chosen_backdrop,
+        "cover_archetype": chosen_cover,
+        "illustration_style": chosen_illus,
         "caption_theme": caption_theme,
         "narrative_arc": chosen_arc,
         "tone_style": chosen_tone,

@@ -654,7 +654,7 @@ def verified(platform, evidence, *, initial=False):
             if expected == DEMO and (shot["motion"].get("clips") or not current and shot["asset"]["provider"] != DEMO):
                 return False
             if current and (not scene_media.valid_row(b["media"], shot["asset"]["provider"], demo=expected == DEMO)
-                            or (b["media"]["evidence_kind"] == scene_media.WAN) != bool(shot["motion"].get("clips"))):
+                            or (b["media"]["evidence_kind"] == scene_media.WAN and "source_sha256" not in b["media"]) != bool(shot["motion"].get("clips"))):
                 return False
             if "scenes" in evidence:
                 scene = evidence["scenes"][i]

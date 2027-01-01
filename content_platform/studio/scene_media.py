@@ -39,13 +39,15 @@ MAX_STILL_S = 3.5
 TABLE, SCREEN, LIVE, ART, WAN = ("worked_example", "screen_recording", "live_observation",
                                  "illustration", "story_motion")
 ASSETS = {TABLE: {"native_table"}, SCREEN: {"screen_capture"}, LIVE: {"real_video"},
-          ART: {"real_photo", "generated_image"}, WAN: {"wan_clip"}}
-SUPPLIED = (SCREEN, LIVE, ART)
+          ART: {"real_photo", "generated_image"}, WAN: {"wan_clip", "generated_video"}}
+SUPPLIED = (SCREEN, LIVE, ART, WAN)
 _RIGHTS = {"real_photo": ("author", "asset_id", "source_url", "license", "retrieved_at"),
            "real_video": ("author", "asset_id", "source_url", "license", "retrieved_at"),
            "screen_capture": ("source_url", "license", "retrieved_at"),
-           "generated_image": ("license", "retrieved_at")}
-_SUFFIX = {SCREEN: (".mp4",), LIVE: (".mp4", ".mov"), ART: (".png", ".jpg", ".jpeg")}
+           "generated_image": ("license", "retrieved_at"),
+           "generated_video": ("license", "retrieved_at"),
+           "wan_clip": ("license", "retrieved_at")}
+_SUFFIX = {SCREEN: (".mp4",), LIVE: (".mp4", ".mov"), ART: (".png", ".jpg", ".jpeg"), WAN: (".mp4", ".mov")}
 
 
 def rights(asset_kind, record):
@@ -192,6 +194,8 @@ def load(config, platform, topic):
             if kind == LIVE:
                 sha = item["source_sha256"]
                 item["continuity"] = proofs[sha] = proofs.get(sha) or continuity(path)
+            elif kind == WAN:
+                pass
             else:
                 acted, shown = row.get("action_at"), row.get("result_at")
                 if (not all(type(v) in (int, float) for v in (acted, shown)) or not start <= acted < shown <= duration):
@@ -543,7 +547,7 @@ def valid_row(media, provider, *, demo):
         return False
     if evidence == TABLE:
         return demo and provider == "remotion_demo"
-    if evidence == WAN:
+    if evidence == WAN and "source_sha256" not in media:
         return not demo
     if "source_sha256" not in media:       # A story still from the picture routes.
         return not demo and evidence == ART and (asset != "real_photo" or bool(rights(asset, media["rights"])))

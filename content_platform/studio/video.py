@@ -667,6 +667,7 @@ def _video_stages(
             stage = "poster"
             cover = root / "cover.png"
             poster = create_poster(config, platform, title, story["subtitle"], topic, cover,
+                                   recipe=recipe,
                                    **({"cover_scenes": scene_media.tables(scenes)}
                                       if demo and scene_media.tables(scenes[:1]) else {}),
                                    **({"previous": previous_cover} if previous_cover else {}))
@@ -690,6 +691,8 @@ def _video_stages(
             if len({digest(p) for p in visuals}) != len(visuals):
                 raise ValueError("duplicate_backgrounds")
             pack["frame_paths"] = [str(p) for p in visuals]
+            from .recipes import choose_scene_mediums
+            pack["scene_mediums"] = choose_scene_mediums(scenes, topic=topic, platform=platform)
             stage = "render"
             progress.emit("compose", state="started", platform=platform)
             source = _mix_source(track_path, bgm, Path(temp))

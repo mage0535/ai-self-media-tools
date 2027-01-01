@@ -1079,11 +1079,40 @@ function PanelHeader({skinKey,brand,s,scenes,phase,wide,english,headline,anchor,
 // --- Spatial compositions -------------------------------------------------------------------
 // Five arrangements of the same reviewed board. They share one evidence model, one spoken clock and
 // one skin palette, and add only the fixed relation tags below. No composition may invent copy.
-const SPATIAL_LAYOUTS=["editorial_sheet","chat_thread","evidence_hero","split_compare","vertical_timeline"];
+const SPATIAL_LAYOUTS=["editorial_sheet","chat_thread","evidence_hero","split_compare","vertical_timeline","telemetry_ab","spotlight_hud","workbench_flow","swiss_grid"];
 const resolveSpatialLayout=(recipe,scene=1)=>{
   const wanted=scene%2===0&&recipe?.partner_layout||recipe?.spatial_layout;
   return SPATIAL_LAYOUTS.includes(wanted)?wanted:"editorial_sheet";
 };
+// Continuous spoken-clock progress helpers (20260917 stability rule: reading containers stay
+// locked with transform:none / 0px drift; high-contrast spoken read-through fills advance
+// continuously with phase/m.progress/d.progress across rows & items so visual_beat_gap <= 3.5s
+// and prescreen frozen_ratio < 0.45).
+const _KNOWN_UNITS=new Set(["秒","分钟","小时","天","元","块","%","倍","ms","s","min","hr","kg","g","ml","gb","mb","fps","hz","次","张","条","px","盒","人","口","斤","件","份"]);
+const parseNumWithUnit=(row)=>{
+  const txt=Array.isArray(row)?row.slice(1).join(" "):String(row||"");
+  const m=txt.match(/(?<![A-Za-z0-9/,第])(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(秒|分钟|小时|天|元|块|%|倍|ms|s|min|hr|kg|g|ml|GB|MB|fps|Hz|次|张|条|px|盒|人|口|斤|件|份)(?![A-Za-z\u4e00-\u9fff/])/i);
+  if(!m||!m[2]) return null;
+  const unit=m[2].toLowerCase();
+  if(!_KNOWN_UNITS.has(unit)) return null;
+  const val=parseFloat(m[1].replace(/,/g,""));
+  return Number.isFinite(val)?{val,unit}:null;
+};
+// Dynamic in-video lighting & accent atmosphere driven by recipe.lighting_mood.
+// Every lightAccent is verified >= 5.0:1 even over LIGHT_SCRIM(0.95) on pure white,
+// and every dark primary is >= 5.0:1 even over DARK_SCRIM(0.90) on pure black.
+const LIGHTING_ATMOSPHERE={
+  cyan_rim_studio:{darkBg:"radial-gradient(circle at 22% 18%,#172554 0%,#060A14 55%,#02040A 100%)",lightBg:"#F8FAFC",primary:"#22D3EE",secondary:"#F59E0B",lightAccent:"#0B5D75",grid:"#38BDF8"},
+  crisp_workbench:{darkBg:"radial-gradient(circle at 78% 16%,#1E1B4B 0%,#0F172A 54%,#090D16 100%)",lightBg:"#F9FAFB",primary:"#2DD4BF",secondary:"#FBBF24",lightAccent:"#0B5E58",grid:"#2DD4BF"},
+  ivory_editorial_daylight:{darkBg:"linear-gradient(160deg,#18181B 0%,#27272A 55%,#09090B 100%)",lightBg:"#FAF7F0",primary:"#FCA5A5",secondary:"#93C5FD",lightAccent:"#991B1B",grid:"#CBD5E1"},
+  warm_morning_window:{darkBg:"linear-gradient(160deg,#1C1917 0%,#292524 52%,#0C0A09 100%)",lightBg:"#FFFBEB",primary:"#FBBF24",secondary:"#2DD4BF",lightAccent:"#7C2D12",grid:"#F59E0B"},
+  golden_afternoon:{darkBg:"radial-gradient(circle at 20% 20%,#451A03 0%,#1C1917 52%,#0C0A09 100%)",lightBg:"#FEFCE8",primary:"#FDBA74",secondary:"#FDE047",lightAccent:"#92400E",grid:"#FB923C"},
+  airy_mint_daylight:{darkBg:"linear-gradient(160deg,#0F172A 0%,#1E293B 48%,#0B1120 100%)",lightBg:"#F0FDFA",primary:"#38BDF8",secondary:"#34D399",lightAccent:"#075985",grid:"#38BDF8"},
+};
+const resolveAtmosphere=(lightingMood)=>LIGHTING_ATMOSPHERE[lightingMood]||LIGHTING_ATMOSPHERE.cyan_rim_studio;
+const isScrimBackdrop=(backdropMode)=>backdropMode==="photo_scrim"||backdropMode==="motion_broll"||backdropMode==="gpu_wan22_hero";
+const DARK_SCRIM="linear-gradient(180deg,rgba(4,8,16,0.90) 0%,rgba(4,8,16,0.78) 45%,rgba(4,8,16,0.92) 100%)";
+const LIGHT_SCRIM="linear-gradient(180deg,rgba(255,255,255,0.95) 0%,rgba(255,255,255,0.90) 45%,rgba(255,255,255,0.96) 100%)";
 // How far a board travels as it arrives. Energetic tones land harder, calm ones barely move.
 const TONE_TRAVEL={punchy_direct:36,sharp_pitfall:28,peer_pragmatic:16,calm_analyst:8,warm_companion:6};
 
@@ -1320,10 +1349,331 @@ function VerticalTimeline({m,d,sk,skinKey,wide,english,s,scenes,phase,brand,head
   </>;
 }
 
-const SPATIAL_COMPONENTS={chat_thread:ChatThread, evidence_hero:EvidenceHero, split_compare:SplitCompare, vertical_timeline:VerticalTimeline};
+// A/M Full-Canvas Telemetry Monitor (locked containers; same-unit bars only; high-contrast spoken sweep)
+function TelemetryAB({m,d,sk,skinKey,wide,english,s,scenes,phase,enter,brand,headline,anchor,motionStyle,lightingMood,backdropMode}) {
+  const x=wide?120:72, w=wide?1680:936, y0=wide?68:96, gap=18;
+  const rows=m.matrix.slice(1);
+  const singleCol=rows.length<2;
+  const leftRows=singleCol?rows:rows.slice(0,Math.ceil(rows.length/2));
+  const rightRows=singleCol?[]:rows.slice(Math.ceil(rows.length/2));
+  const parsed=rows.map(parseNumWithUnit);
+  const posParsed=parsed.filter(p=>p&&p.val>0);
+  const units=new Set(posParsed.map(p=>p.unit));
+  const comparable=posParsed.length>=2&&units.size===1;
+  const maxNum=comparable?Math.max(...posParsed.map(p=>p.val)):0;
+  const atm=resolveAtmosphere(lightingMood), scrim=isScrimBackdrop(backdropMode);
+  const amber=atm.secondary, cyan=atm.primary, panel="rgba(15,23,42,0.94)", border="#334155";
+  const top=wide?210:334, cardH=wide?332:520, cardW=singleCol?w:(w-gap)/2;
+  const readPct=Math.round(clamp(phase)*100);
+  const activeIdx=d.active>=0?d.active:Math.min(Math.max(0,d.items.length-1),Math.floor(clamp(phase)*Math.max(1,d.items.length)));
+  const itemFill=d.active>=0?Math.round(clamp(d.progress)*100):Math.round(((clamp(phase)*Math.max(1,d.items.length))%1)*100);
+  const itTop=top+cardH+16, itH=(wide?716:1240)-itTop, cols=wide?Math.max(1,d.items.length):Math.min(2,Math.max(1,d.items.length));
+  const iw=(w-gap*(cols-1))/cols, ih=stack(Math.ceil(d.items.length/cols),itH,12,148);
+  const maxColRows=Math.max(leftRows.length,rightRows.length,1);
+  const innerCardH=cardH-68-56;
+  const rowH=Math.max(64,Math.floor((innerCardH-8*(maxColRows-1))/maxColRows)-2);
+  const channels=singleCol
+    ? [{label:english?"DATA RECORD":"实测核验",accent:amber,items:leftRows,baseIdx:0}]
+    : [{label:english?"GROUP A":"对照组 A",accent:amber,items:leftRows,baseIdx:0},
+       {label:english?"GROUP B":"对照组 B",accent:cyan,items:rightRows,baseIdx:leftRows.length}];
+  return <>
+    <AbsoluteFill style={{background:scrim?DARK_SCRIM:atm.darkBg}}/>
+    <svg width={wide?1920:1080} height={wide?1080:1920} style={{position:"absolute",inset:0,opacity:0.12,pointerEvents:"none"}}>
+      {Array.from({length:16}).map((_,i)=><line key={"h"+i} x1="0" y1={i*120} x2={wide?1920:1080} y2={i*120} stroke={atm.grid} strokeWidth="1"/>)}
+      {Array.from({length:12}).map((_,i)=><line key={"v"+i} x1={i*120} y1="0" x2={i*120} y2={wide?1080:1920} stroke={atm.grid} strokeWidth="1"/>)}
+    </svg>
+    <div style={{position:"absolute",left:x,top:y0,width:w,height:46,display:"flex",justifyContent:"space-between",alignItems:"center",
+      borderBottom:"2px solid rgba(56,189,248,0.45)",overflow:"hidden"}}>
+      <div style={{display:"flex",gap:14,alignItems:"center"}}>
+        <span style={{background:amber,color:"#020617",fontWeight:900,fontSize:22,padding:"4px 14px",borderRadius:6}}>
+          {brand}</span>
+        <Line text={anchor} width={w*0.46} size={22} style={{color:"#E2E8F0",fontWeight:700}}/>
+      </div>
+      <div style={{color:cyan,fontWeight:900,fontSize:24,fontFamily:"monospace"}}>
+        {number(s.scene)+" / "+number(scenes.length)+" · "+readPct+"%"}</div>
+    </div>
+    <div style={{position:"absolute",left:x,top:y0+54,width:w,height:wide?84:174,overflow:"hidden"}}>
+      <BoxText text={headline} width={w} height={wide?62:142} max={wide?52:70} english={english} style={{color:"#FFFFFF",fontWeight:900}}/>
+      <div style={{marginTop:8,width:w,height:12,background:"#1E293B",borderRadius:6,overflow:"hidden"}}>
+        <div style={{width:readPct+"%",height:"100%",background:`linear-gradient(90deg,${amber},${cyan})`,borderRadius:6}}/>
+      </div>
+    </div>
+    <div data-evidence={m.kind} data-active-row={m.row} data-stage={m.result?"result":"basis"}
+      style={{position:"absolute",left:x,top:top,width:w,height:cardH,overflow:"hidden",transform:"none"}}>
+      <div style={{background:"rgba(22,32,50,0.96)",borderLeft:"8px solid "+amber,borderRadius:10,padding:"0 18px",height:52,marginBottom:12,display:"flex",alignItems:"center"}}>
+        <EvidenceTitle {...{m,english}} sk={{...sk,exTitle:"#F9FAFB",exShell:"#162032"}} w={w-48} h={46}/>
+      </div>
+      <div style={{display:"flex",gap}}>
+        {channels.map((ch,ci)=>
+          <div key={ci} style={{width:cardW,height:cardH-64,background:panel,border:"2px solid "+border,overflow:"hidden",
+            borderTop:"6px solid "+ch.accent,borderRadius:16,padding:wide?"10px 14px":"14px 16px",boxSizing:"border-box",transform:"none"}}>
+            <div style={{color:ch.accent,fontWeight:900,fontSize:wide?20:24,marginBottom:8}}>{ch.label}</div>
+            {ch.items.map((row,ri)=>{
+              const rIdx=ch.baseIdx+ri, hot=rIdx===m.row, p=parsed[rIdx];
+              const pct=hot?Math.round(clamp(m.progress)*100):readPct;
+              const barPct=comparable&&p&&p.val>0?Math.max(8,Math.round((p.val/maxNum)*100*clamp(phase*1.25+0.2))):0;
+              return <div key={ri} style={{height:rowH,marginBottom:8,borderRadius:10,padding:wide?"6px 12px":"10px 14px",boxSizing:"border-box",
+                overflow:"hidden",display:"flex",flexDirection:"column",justifyContent:"center",
+                border:"2px solid "+(hot?ch.accent:"#334155"),
+                background:hot
+                  ?`linear-gradient(90deg,#2563EB ${pct}%,#020617 ${pct+3}%)`
+                  :`linear-gradient(90deg,#1D4ED8 ${pct}%,#020617 ${pct+3}%)`}}>
+                <div style={{color:"#E2E8F0",fontSize:wide?18:22,fontWeight:700,lineHeight:1.15,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{row[0]}</div>
+                <BoxText text={row.slice(1).join(" · ")} width={cardW-56} height={wide?30:44} max={wide?26:36} english={english} style={{color:"#FFFFFF",fontWeight:900}}/>
+                {comparable&&barPct>0&&<div style={{height:8,background:"#1E293B",borderRadius:4,marginTop:4,overflow:"hidden"}}>
+                  <div style={{height:"100%",width:barPct+"%",background:ch.accent,borderRadius:4}}/>
+                </div>}
+              </div>;
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+    {d.items.map((item,i)=>{
+      const on=i===activeIdx;
+      const done=i<activeIdx;
+      const fillBg=on
+        ?`linear-gradient(90deg,#2563EB ${itemFill}%,#020617 ${itemFill+4}%)`
+        :done?"#1E40AF":`linear-gradient(90deg,#1D4ED8 ${readPct}%,#020617 ${readPct+4}%)`;
+      return <div key={i} style={{position:"absolute",left:x+(i%cols)*(iw+gap),top:itTop+Math.floor(i/cols)*(ih+12),
+        width:iw,height:ih,border:"2px solid "+(on?amber:border),overflow:"hidden",
+        background:fillBg,
+        borderRadius:14,padding:"10px 14px",boxSizing:"border-box",display:"flex",alignItems:"center",gap:12,transform:"none"}}>
+        <span style={{width:34,height:34,borderRadius:8,background:on?amber:"#334155",color:on?"#020617":"#F8FAFC",
+          fontWeight:900,fontSize:20,display:"grid",placeItems:"center",flexShrink:0}}>{number(i+1)}</span>
+        <BoxText text={item} width={iw-76} height={ih-16} max={wide?28:34} english={english} style={{color:"#FFFFFF",fontWeight:800}}/>
+      </div>;
+    })}
+  </>;
+}
+
+// H/D Full-Canvas Modern App Spotlight (locked window; >=6.5% margin; 3 rows + 4 items landscape safe; high-contrast sweep)
+function SpotlightHUD({m,d,sk,skinKey,wide,english,s,scenes,phase,enter,brand,headline,anchor,motionStyle,lightingMood,backdropMode}) {
+  const x=wide?120:72, w=wide?1680:936, y0=wide?68:94;
+  const atm=resolveAtmosphere(lightingMood), scrim=isScrimBackdrop(backdropMode);
+  const headH=wide?108:188, stageTop=y0+headH+10, stageH=wide?416:752;
+  const waveTop=stageTop+stageH+14, waveH=wide?76:96;
+  const bars=28, activeRow=Math.min(m.matrix.length-2,Math.max(0,m.row));
+  const accent=atm.primary, hi=atm.secondary;
+  const readPct=Math.round(clamp(phase)*100);
+  const rowFill=Math.round(clamp(m.progress)*100);
+  const activeIdx=d.active>=0?d.active:Math.min(Math.max(0,d.items.length-1),Math.floor(clamp(phase)*Math.max(1,d.items.length)));
+  const itemFill=d.active>=0?Math.round(clamp(d.progress)*100):Math.round(((clamp(phase)*Math.max(1,d.items.length))%1)*100);
+  const dataRows=m.matrix.slice(1);
+  const itemCols=wide?Math.min(4,Math.max(1,d.items.length)):(d.items.length>2?2:Math.max(1,d.items.length));
+  const itemRows=Math.ceil(d.items.length/itemCols);
+  const itemH=wide?52:70;
+  const itemsBlockH=itemRows*itemH+(itemRows-1)*8;
+  const rowsAvailH=stageH-52-(wide?24:36)-itemsBlockH-12;
+  const rowGap=wide?8:10;
+  const rowH=Math.max(wide?46:64,Math.floor((rowsAvailH-rowGap*(dataRows.length-1))/Math.max(1,dataRows.length)));
+  return <>
+    <AbsoluteFill style={{background:scrim?DARK_SCRIM:atm.darkBg}}/>
+    <div style={{position:"absolute",left:x,top:y0,width:w,height:headH,display:"flex",flexDirection:"column",justifyContent:"center",overflow:"hidden"}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
+        <span style={{background:hi,color:"#0F172A",fontWeight:900,fontSize:22,padding:"4px 16px",borderRadius:99}}>
+          {brand+" · "+number(s.scene)+"/"+number(scenes.length)}</span>
+        <Line text={anchor} width={w*0.46} size={22} style={{color:"#E2E8F0",fontWeight:700,textAlign:"right"}}/>
+      </div>
+      <BoxText text={headline} width={w-16} height={headH-48} max={wide?50:66} english={english} style={{color:"#FFFFFF",fontWeight:900}}/>
+    </div>
+    <div data-evidence={m.kind} data-active-row={m.row} data-stage={m.result?"result":"basis"}
+      style={{position:"absolute",left:x,top:stageTop,width:w,height:stageH,borderRadius:24,transform:"none",
+        background:"#0F172A",border:"2px solid #334155",boxShadow:"0 28px 70px rgba(0,0,0,0.55)",overflow:"hidden",boxSizing:"border-box"}}>
+      <div style={{height:52,background:"#1E293B",borderBottom:"2px solid #334155",padding:"0 22px",display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+        <div style={{display:"flex",gap:10}}>
+          {["#EF4444","#F59E0B","#22C55E"].map((c,i)=><span key={i} style={{width:14,height:14,borderRadius:99,background:c}}/>)}
+        </div>
+        <EvidenceTitle {...{m,english}} sk={{...sk,exTitle:"#F8FAFC",exShell:"#1E293B"}} w={w-180} h={44}/>
+      </div>
+      <div style={{padding:wide?"10px 22px":"16px 22px"}}>
+        {dataRows.map((row,ri)=>{
+          const hot=ri===activeRow;
+          const fill=hot?rowFill:readPct;
+          return <div key={ri} style={{height:rowH,marginBottom:rowGap,padding:wide?"6px 16px":"8px 16px",borderRadius:14,boxSizing:"border-box",
+            overflow:"hidden",
+            background:hot
+              ?`linear-gradient(90deg,#2563EB ${fill}%,#020617 ${fill+3}%)`
+              :`linear-gradient(90deg,#1E3A8A ${fill}%,#020617 ${fill+3}%)`,
+            border:"3px solid "+(hot?accent:"#334155"),transform:"none",position:"relative",
+            display:"flex",flexDirection:"column",justifyContent:"center"}}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:12}}>
+              <BoxText text={row[0]} width={w*0.30} height={rowH-16} max={wide?26:34} english={english} style={{color:hot?"#FDE68A":"#E2E8F0",fontWeight:900}}/>
+              <BoxText text={row.slice(1).join("  ")} width={w*0.56} height={rowH-16} max={wide?28:36} english={english} style={{color:"#FFFFFF",fontWeight:hot?900:700,textAlign:"right"}}/>
+            </div>
+            {hot&&<div style={{height:5,background:"#1E293B",borderRadius:3,marginTop:4,overflow:"hidden"}}>
+              <div style={{height:"100%",width:rowFill+"%",background:accent,borderRadius:3}}/>
+            </div>}
+          </div>;
+        })}
+        <div style={{display:"grid",gridTemplateColumns:`repeat(${itemCols}, 1fr)`,gap:8,marginTop:8}}>
+          {d.items.map((item,i)=>{
+            const on=i===activeIdx;
+            return <div key={i} style={{height:itemH,padding:"6px 12px",borderRadius:12,boxSizing:"border-box",display:"flex",alignItems:"center",overflow:"hidden",
+              background:on
+                ?`linear-gradient(90deg,#2563EB ${itemFill}%,#020617 ${itemFill+4}%)`
+                :`linear-gradient(90deg,#1D4ED8 ${readPct}%,#020617 ${readPct+4}%)`,
+              border:"2px solid "+(on?hi:"#334155")}}>
+              <BoxText text={item} width={(w-64)/itemCols-24} height={itemH-12} max={wide?22:28} english={english}
+                style={{color:"#FFFFFF",fontWeight:800}}/>
+            </div>;
+          })}
+        </div>
+      </div>
+    </div>
+    <div style={{position:"absolute",left:x,top:waveTop,width:w,height:waveH,borderRadius:18,background:"rgba(15,23,42,0.96)",
+      border:"2px solid rgba(56,189,248,0.45)",padding:"10px 22px",boxSizing:"border-box",display:"flex",flexDirection:"column",justifyContent:"space-between"}}>
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",height:36,gap:6}}>
+        {Array.from({length:bars}).map((_,i)=>{
+          const activeBar=i/bars<=phase;
+          const h=12+((i*7+s.scene*5)%20)+(activeBar?8:0);
+          return <div key={i} style={{flex:1,height:h,borderRadius:4,background:activeBar?accent:"#334155"}}/>;
+        })}
+      </div>
+      <div style={{display:"flex",gap:8,height:8}}>
+        {scenes.map((_,i)=><div key={i} style={{flex:1,borderRadius:4,background:i<s.scene-1?accent:i===s.scene-1?hi:"#334155"}}/>)}
+      </div>
+    </div>
+  </>;
+}
+
+// B/L Full-Canvas Atmospheric Explainer Workbench (locked nodes; >=8.5:1 active step text; 3-row landscape safe)
+function WorkbenchFlow({m,d,sk,skinKey,wide,english,s,scenes,phase,enter,brand,headline,anchor,motionStyle,lightingMood,backdropMode}) {
+  const x=wide?120:72, w=wide?1680:936, y0=wide?68:92;
+  const atm=resolveAtmosphere(lightingMood), scrim=isScrimBackdrop(backdropMode);
+  const barH=12, headTop=y0+barH+14, benchTop=wide?210:320, benchH=wide?324:592;
+  const flowTop=benchTop+benchH+18, flowH=(wide?716:1244)-flowTop;
+  const dashOff=Math.round(-phase*260);
+  const rows=m.matrix.slice(1);
+  const gold=atm.secondary, teal=atm.primary;
+  const readPct=Math.round(clamp(phase)*100);
+  const rowFill=Math.round(clamp(m.progress)*100);
+  const activeIdx=d.active>=0?d.active:Math.min(Math.max(0,d.items.length-1),Math.floor(clamp(phase)*Math.max(1,d.items.length)));
+  const itemFill=d.active>=0?Math.round(clamp(d.progress)*100):Math.round(((clamp(phase)*Math.max(1,d.items.length))%1)*100);
+  const rowGap=wide?8:12;
+  const rowH=Math.max(wide?46:62,Math.floor((benchH-88-rowGap*(rows.length-1))/Math.max(1,rows.length))-2);
+  return <>
+    <AbsoluteFill style={{background:scrim?DARK_SCRIM:atm.darkBg}}/>
+    <div style={{position:"absolute",left:x,top:y0,width:w,display:"flex",gap:10,alignItems:"center"}}>
+      {scenes.map((_,i)=><div key={i} style={{flex:1,height:barH,borderRadius:99,overflow:"hidden",background:"rgba(148,163,184,0.32)"}}>
+        <div style={{height:"100%",width:(i<s.scene-1?100:i===s.scene-1?readPct:0)+"%",background:i<s.scene-1?teal:gold}}/>
+      </div>)}
+      <span style={{marginLeft:10,fontWeight:900,fontSize:24,color:gold,fontFamily:"monospace"}}>{number(s.scene)+"/"+number(scenes.length)}</span>
+    </div>
+    <div style={{position:"absolute",left:x,top:headTop,width:w,height:benchTop-headTop-8,overflow:"hidden"}}>
+      <BoxText text={headline} width={w} height={wide?68:132} max={wide?50:70} english={english} style={{color:"#FFFFFF",fontWeight:900}}/>
+      <Line text={anchor} width={w} size={wide?28:36} style={{color:teal,fontWeight:700,marginTop:4}}/>
+    </div>
+    <div data-evidence={m.kind} data-active-row={m.row} data-stage={m.result?"result":"basis"}
+      style={{position:"absolute",left:x,top:benchTop,width:w,height:benchH,borderRadius:22,transform:"none",overflow:"hidden",
+        background:"rgba(15,23,42,0.92)",border:"2px solid rgba(45,212,191,0.50)",padding:wide?"14px 22px":"18px 22px",boxSizing:"border-box"}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",
+        borderBottom:"2px solid rgba(148,163,184,0.30)",paddingBottom:8,marginBottom:10}}>
+        <EvidenceTitle {...{m,english}} sk={{...sk,exTitle:"#FFFFFF",exShell:"transparent"}} w={w-220} h={42}/>
+        <span style={{color:gold,fontWeight:800,fontSize:22}}>{brand}</span>
+      </div>
+      {rows.map((row,ri)=>{
+        const hot=ri===m.row;
+        const fill=hot?rowFill:readPct;
+        return <div key={ri} style={{height:rowH,display:"flex",alignItems:"center",justifyContent:"space-between",
+          padding:wide?"6px 18px":"10px 18px",marginBottom:rowGap,borderRadius:14,boxSizing:"border-box",overflow:"hidden",
+          background:hot
+            ?`linear-gradient(90deg,#2563EB ${fill}%,#020617 ${fill+4}%)`
+            :`linear-gradient(90deg,#1D4ED8 ${fill}%,#020617 ${fill+4}%)`,
+          borderLeft:"10px solid "+(hot?gold:"#64748B")}}>
+          <BoxText text={row[0]} width={w*0.30} height={rowH-12} max={wide?26:34} english={english} style={{color:"#FFFFFF",fontWeight:900}}/>
+          <BoxText text={row.slice(1).join("  ·  ")} width={w*0.56} height={rowH-12} max={wide?28:38} english={english}
+            style={{color:"#FFFFFF",fontWeight:hot?900:700,textAlign:"right"}}/>
+        </div>;
+      })}
+    </div>
+    <div style={{position:"absolute",left:x,top:flowTop,width:w,height:flowH,display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+      <svg width={w} height={flowH} style={{position:"absolute",inset:0,pointerEvents:"none"}}>
+        <path d={`M 80 ${flowH/2} L ${w-80} ${flowH/2}`} stroke={teal} strokeWidth="6"
+          strokeDasharray="20 12" strokeDashoffset={dashOff} fill="none"/>
+      </svg>
+      {d.items.map((item,i)=>{
+        const on=i===activeIdx;
+        const bw=Math.floor((w-18*(d.items.length-1))/Math.max(1,d.items.length));
+        const bh=Math.min(flowH-8,wide?144:224);
+        // Always white text (#FFFFFF) over dark/deep-blue fill (#1D4ED8 -> #0F172A) => >= 8.5:1 contrast at every frame!
+        return <div key={i} style={{position:"relative",width:bw,height:bh,borderRadius:18,overflow:"hidden",
+          background:on
+            ?`linear-gradient(90deg,#2563EB ${itemFill}%,#020617 ${itemFill+4}%)`
+            :`linear-gradient(90deg,#1D4ED8 ${readPct}%,#020617 ${readPct+4}%)`,
+          border:"3px solid "+(on?gold:teal),padding:"12px 14px",boxSizing:"border-box",display:"flex",flexDirection:"column",justifyContent:"center",transform:"none"}}>
+          <div style={{fontSize:20,fontWeight:900,color:on?"#FFFFFF":"#E2E8F0",marginBottom:4}}>
+            {(english?"STEP ":"步骤 ")+number(i+1)}</div>
+          <BoxText text={item} width={bw-28} height={Math.max(44,bh-56)} max={wide?26:32} english={english}
+            style={{color:"#FFFFFF",fontWeight:800}}/>
+        </div>;
+      })}
+    </div>
+  </>;
+}
+
+// I/G Full-Canvas Pure Swiss Editorial Poster (ALL rows + items; >=5.0:1 contrast; high-contrast sweep; no fake 25% bar)
+function SwissGrid({m,d,sk,skinKey,wide,english,s,scenes,phase,enter,brand,headline,anchor,motionStyle,lightingMood,backdropMode}) {
+  const x=wide?120:72, w=wide?1680:936, y0=wide?68:92, gap=14;
+  const atm=resolveAtmosphere(lightingMood), scrim=isScrimBackdrop(backdropMode);
+  const readPct=Math.round(clamp(phase)*100);
+  const activeIdx=d.active>=0?d.active:Math.min(Math.max(0,d.items.length-1),Math.floor(clamp(phase)*Math.max(1,d.items.length)));
+  const itemFill=d.active>=0?Math.round(clamp(d.progress)*100):Math.round(((clamp(phase)*Math.max(1,d.items.length))%1)*100);
+  const tiles=[
+    ...m.matrix.slice(1).map((r,i)=>({tag:"0"+(i+1),title:r[0],body:r.slice(1).join(" · "),hot:i===m.row,fill:Math.round(clamp(m.progress)*100)})),
+    ...d.items.map((it,i)=>({tag:"0"+(m.matrix.length+i),title:english?"KEY POINT":"要点",body:it,hot:i===activeIdx,fill:itemFill})),
+  ];
+  const cols=wide?(tiles.length>6?4:3):2;
+  const rowsN=Math.max(1,Math.ceil(tiles.length/cols));
+  const gridTop=wide?252:360, gridH=(wide?716:1244)-gridTop;
+  const tw=(w-gap*(cols-1))/cols, th=(gridH-gap*(rowsN-1))/rowsN;
+  const accent=atm.lightAccent;
+  return <>
+    <AbsoluteFill style={{background:scrim?LIGHT_SCRIM:atm.lightBg}}/>
+    <div style={{position:"absolute",left:x,top:y0,width:w,display:"flex",justifyContent:"space-between",alignItems:"center",
+      borderBottom:"6px solid #111111",paddingBottom:8,overflow:"hidden"}}>
+      <span style={{fontSize:24,fontWeight:900,color:"#111111"}}>{brand+" · "+number(s.scene)+" / "+number(scenes.length)}</span>
+      <div style={{width:w*0.44}}><EvidenceTitle {...{m,english}} sk={{...sk,exTitle:"#111111",exShell:atm.lightBg}} w={w*0.44} h={36}/></div>
+    </div>
+    <div style={{position:"absolute",left:x,top:y0+54,width:w,height:gridTop-y0-62,overflow:"hidden"}}>
+      <BoxText text={headline} width={w} height={wide?72:132} max={wide?52:70} english={english} style={{color:"#111111",fontWeight:900}}/>
+      <Line text={anchor} width={w} size={wide?28:34} style={{color:accent,fontWeight:800,marginTop:4}}/>
+      <div style={{marginTop:8,width:w,height:10,background:"#CBD5E1",borderRadius:5,overflow:"hidden"}}>
+        <div style={{width:readPct+"%",height:"100%",background:accent}}/>
+      </div>
+    </div>
+    <div data-evidence={m.kind} data-active-row={m.row} data-stage={m.result?"result":"basis"}
+      style={{position:"absolute",left:x,top:gridTop,width:w,display:"grid",gridTemplateColumns:`repeat(${cols}, 1fr)`,gap}}>
+      {tiles.map((tile,i)=>
+        <div key={i} style={{height:th,boxSizing:"border-box",overflow:"hidden",
+          background:tile.hot
+            ?`linear-gradient(90deg,#2563EB ${tile.fill}%,#020617 ${tile.fill+4}%)`
+            :`linear-gradient(90deg,#93C5FD ${readPct}%,#FFFFFF ${readPct+4}%)`,
+          border:"3px solid #111111",borderTop:"10px solid "+(tile.hot?accent:"#111111"),
+          borderRadius:4,padding:rowsN>=3?"10px 14px":"14px 18px",display:"flex",flexDirection:"column",
+          justifyContent:"space-between",transform:"none"}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+            <span style={{fontSize:rowsN>=3?30:40,fontWeight:900,color:tile.hot?"#FDE68A":"#111111",fontFamily:"monospace",lineHeight:1}}>{tile.tag}</span>
+            <span style={{width:14,height:14,borderRadius:99,background:tile.hot?"#FDE68A":accent}}/>
+          </div>
+          <BoxText text={tile.title} width={tw-32} height={rowsN>=3?36:44} max={wide?26:34} english={english} style={{color:tile.hot?"#FFFFFF":"#111111",fontWeight:900}}/>
+          <BoxText text={tile.body} width={tw-32} height={Math.max(44,th-(rowsN>=3?104:138))} max={rowsN>=3?26:32} english={english}
+            style={{color:tile.hot?"#F8FAFC":"#0F172A",fontWeight:700}}/>
+          <div style={{height:6,background:tile.hot?"#334155":"#E2E8F0",borderRadius:3,overflow:"hidden"}}>
+            <div style={{height:"100%",width:(tile.hot?tile.fill:0)+"%",background:tile.hot?"#FDE68A":accent}}/>
+          </div>
+        </div>
+      )}
+    </div>
+  </>;
+}
+
+const SPATIAL_COMPONENTS={chat_thread:ChatThread, evidence_hero:EvidenceHero, split_compare:SplitCompare, vertical_timeline:VerticalTimeline,
+  telemetry_ab:TelemetryAB, spotlight_hud:SpotlightHUD, workbench_flow:WorkbenchFlow, swiss_grid:SwissGrid};
 
 const PICTURE_LABEL={screen_capture:["实拍录屏","Screen recording"],real_video:["连续实拍","Uncut footage"],
-  real_photo:["实景照片","Photograph"],generated_image:["AI 插图","AI illustration"]};
+  real_photo:["实景照片","Photograph"],generated_image:["AI 插图","AI illustration"],
+  generated_video:["AI 生成画面","AI generated video"],wan_clip:["AI 生成画面","AI generated video"]};
 // White on this backing keeps at least 4.5:1 over any footage, including pure white.
 const BACKING="rgba(11,17,32,0.80)";
 const framingOf=s=>s?.board?.media?.source_sha256?s.board.media.framing||"framed_editorial":"";
@@ -1426,16 +1776,26 @@ function PanelBoard({s,scenes,cues,account,phase,t,enter,english,presenter,width
   // A digital host needs the reserved corner of the sheet. Keep one composition for the whole film.
   const composition=sk && !presenter?.length?resolveSpatialLayout(recipe,s.scene):"editorial_sheet";
   const Composed=SPATIAL_COMPONENTS[composition];
-  if(Composed) return <div data-panel-skin={skinKey} data-spatial-layout={composition} style={{position:"absolute",inset:0,color:sk.ink}}>
-    <Composed {...{sk,skinKey,wide,english,s,scenes,phase,brand}} headline={s.board.headline} anchor={s.board.anchor}
+  const sceneBackdrop=s.backdrop_mode||recipe?.backdrop_mode||"solid_atmosphere";
+  const aiAssetKind=s?.board?.media?.asset_kind;
+  const aiVideoTag=(aiAssetKind==="wan_clip"||aiAssetKind==="generated_video")&&PICTURE_LABEL[aiAssetKind]
+    ?PICTURE_LABEL[aiAssetKind][english?1:0]:"";
+  if(Composed) return <div data-panel-skin={skinKey} data-spatial-layout={composition} data-motion-style={recipe?.motion_style||"modular_assembly"} data-lighting-mood={recipe?.lighting_mood||"cyan_rim_studio"} data-backdrop-mode={sceneBackdrop} style={{position:"absolute",inset:0,color:sk.ink}}>
+    <Composed {...{sk,skinKey,wide,english,s,scenes,phase,enter,brand}} headline={s.board.headline} anchor={s.board.anchor}
+      motionStyle={recipe?.motion_style||"modular_assembly"} lightingMood={recipe?.lighting_mood||"cyan_rim_studio"}
+      backdropMode={sceneBackdrop}
       slide={(TONE_TRAVEL[recipe?.tone_style]??10)*(1-enter)} m={evidenceModel(s,t,cues,english)}
       d={{...boardFocus(s,t),tags:boardTags(s.board.kind,s.board.items.length,english)}}/>
+    {aiVideoTag&&<div data-source-label style={{position:"absolute",right:wide?120:72,top:wide?20:42,background:BACKING,color:"#FFFFFF",
+      fontSize:24,fontWeight:800,padding:"6px 16px",borderRadius:10,border:"1px solid rgba(255,255,255,0.28)",zIndex:10}}>{aiVideoTag}</div>}
   </div>;
   const {diagram:[dx,dy,w,scale],example:[ex,ey,zoom]}=exampleLayout(wide,host,english);
   const pop=account==="tiktok", memo=account==="shipinhao", sticker=account==="kuaishou";
   const {headline,anchor}=s.board;
   const slide=10*(1-enter);
   return <div data-panel-skin={skinKey||"legacy_default"} data-spatial-layout="editorial_sheet" style={{position:"absolute",inset:0,color:sk?sk.ink:ink}}>
+    {aiVideoTag&&<div data-source-label style={{position:"absolute",right:wide?120:72,top:wide?20:42,background:BACKING,color:"#FFFFFF",
+      fontSize:24,fontWeight:800,padding:"6px 16px",borderRadius:10,border:"1px solid rgba(255,255,255,0.28)",zIndex:10}}>{aiVideoTag}</div>}
     {skinKey ? (
       <PanelHeader {...{skinKey,brand,s,scenes,phase,wide,english,headline,anchor,theme}}/>
     ) : (

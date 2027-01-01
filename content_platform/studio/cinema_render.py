@@ -17,18 +17,29 @@ from .cinema_script import ACCOUNTS
 from .comfy_client import WAN_FPS, WAN_FRAMES
 from .gates import AIComplianceGate, PlatformComplianceGate, WECHAT_ECOSYSTEM_CTA, WECHAT_ECOSYSTEM_TEXT
 from .recipes import (
+    BACKDROP_MODES,
     CAMERA_STYLES,
     CAPTION_THEMES,
     LIGHTING_MOODS,
+    MOTION_STYLES,
     NARRATIVE_ARCS,
     PLATFORM_SKIN_POOLS,
     TEMPLATES,
     TONE_STYLES,
+    VISUAL_MEDIUMS,
     VISUAL_SKINS,
     resolve_recipe,
 )
+
 from ..video_recipe import platform_safe_zone
 from .runtime import atomic_write_text
+
+_GLYPH_SAFE_MAP = str.maketrans({"✓": "√", "✔": "√", "−": "-", "→": "->", "←": "<-"})
+
+
+def sanitize_glyphs(text: str) -> str:
+    """Replace rare punctuation glyphs that may render as tofu boxes on minimal Linux fonts."""
+    return str(text or "").translate(_GLYPH_SAFE_MAP)
 
 FPS = 24
 # The last sample starts at 3 s, but its display interval ends at 49/16 s.
@@ -74,6 +85,9 @@ def validate_recipe(recipe, spec):
             raise ValueError("invalid_visual_recipe")
     for field, allowed in (
         ("caption_theme", CAPTION_THEMES),
+        ("motion_style", MOTION_STYLES),
+        ("primary_medium", VISUAL_MEDIUMS),
+        ("backdrop_mode", BACKDROP_MODES),
         ("narrative_arc", NARRATIVE_ARCS),
         ("tone_style", TONE_STYLES),
         ("lighting_mood", LIGHTING_MOODS),
@@ -314,7 +328,7 @@ def write_subtitles(root, data, enhanced):
 
     srt = []
     for i, cue in enumerate(data["cues"], 1):
-        start, end, text = cue["start"], cue["end"], cue["text"]
+        start, end, text = cue["start"], cue["end"], sanitize_glyphs(cue["text"])
         srt.append(f"{i}\n{_stamp(start, True)} --> {_stamp(end, True)}\n{text}\n")
         # Keep a single caption compositor. The AI disclosure is always burned on the master.
         if enhanced:
@@ -332,10 +346,11 @@ def write_subtitles(root, data, enhanced):
             a, b = s["start_s"], s["end_s"]
             header = f"{data['brand']}   /   {s['scene']:02}"
             add(a, b, rf"{{\an7\move({x-24},{y},{x},{y},0,350)\fad(140,180)\fs42\c{color}}}{header}")
-            fs = min(84, int(width*.84 / max(1, sum(.61 if ord(c)<256 else 1 for c in s["headline"]))))
-            add(a, b, rf"{{\an7\move({x},{y+94},{x},{y+62},0,280)\fad(230,180)\fs{fs}}}" + s["headline"])
+            headline_clean = sanitize_glyphs(s["headline"])
+            fs = min(84, int(width*.84 / max(1, sum(.61 if ord(c)<256 else 1 for c in headline_clean))))
+            add(a, b, rf"{{\an7\move({x},{y+94},{x},{y+62},0,280)\fad(230,180)\fs{fs}}}" + headline_clean)
             if s.get("detail"):
-                add(a, b, rf"{{\an7\pos({x},{y+176})\fs48\c{color}}}" + s["detail"])
+                add(a, b, rf"{{\an7\pos({x},{y+176})\fs48\c{color}}}" + sanitize_glyphs(s["detail"]))
     script = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {width}
@@ -469,24 +484,36 @@ def _mix(scenes, speech, music, scratch):
     n = len(scenes)
     total = round(scenes[-1]["end_s"] * 44100)
     fade_out = scenes[-1].get("outro_duration_s", .85)
-    args.extend(["-threads", "1", "-stream_loop", "-1", "-i", str(music)])
+    has_music = bool(music and Path(str(music)).is_file())
+    if has_music:
+        args.extend(["-threads", "1", "-stream_loop", "-1", "-i", str(music)])
     from .voice import transition_track
     ui = transition_track(scenes, scratch / "ui.wav", total)
     args.extend(["-threads", "1", "-i", str(scratch / "ui.wav")])
     voices = "".join(f"[voice{i}]" for i in range(n))
-    filters += [
-        f"{voices}concat=n={n}:v=0:a=1,loudnorm=I=-16:TP=-2:LRA=9,aresample=44100,"
-        f"apad,atrim=end_sample={total},asetpts=N/SR/TB,asplit=3[voice][key][voice_check]",
-        f"[{n}:a]aresample=44100,aformat=channel_layouts=stereo,atrim=end_sample={total},asetpts=N/SR/TB,"
-        f"loudnorm=I=-23:TP=-4:LRA=8,aresample=44100,afade=t=in:d=0.35,"
-        f"afade=t=out:st={total/44100-fade_out:.4f}:d={fade_out},apad,atrim=end_sample={total},asetpts=N/SR/TB[bed]",
-        "[bed][key]sidechaincompress=threshold=0.022:ratio=7:attack=10:release=350:link=maximum,"
-        "asplit=2[ducked][music_check]",
-        f"[voice][ducked][{n+1}:a]amix=inputs=3:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=9,"
-        f"aresample=44100,apad,atrim=end_sample={total},asetpts=N/SR/TB[mix]",
-    ]
+    if has_music:
+        filters += [
+            f"{voices}concat=n={n}:v=0:a=1,loudnorm=I=-16:TP=-2:LRA=9,aresample=44100,"
+            f"apad,atrim=end_sample={total},asetpts=N/SR/TB,asplit=3[voice][key][voice_check]",
+            f"[{n}:a]aresample=44100,aformat=channel_layouts=stereo,atrim=end_sample={total},asetpts=N/SR/TB,"
+            f"loudnorm=I=-23:TP=-4:LRA=8,aresample=44100,afade=t=in:d=0.35,"
+            f"afade=t=out:st={total/44100-fade_out:.4f}:d={fade_out},apad,atrim=end_sample={total},asetpts=N/SR/TB[bed]",
+            "[bed][key]sidechaincompress=threshold=0.022:ratio=7:attack=10:release=350:link=maximum,"
+            "asplit=2[ducked][music_check]",
+            f"[voice][ducked][{n+1}:a]amix=inputs=3:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=9,"
+            f"aresample=44100,apad,atrim=end_sample={total},asetpts=N/SR/TB[mix]",
+        ]
+        channels = ("mix", "voice_check", "music_check")
+    else:
+        filters += [
+            f"{voices}concat=n={n}:v=0:a=1,loudnorm=I=-16:TP=-2:LRA=9,aresample=44100,"
+            f"apad,atrim=end_sample={total},asetpts=N/SR/TB,asplit=2[voice][voice_check]",
+            f"[voice][{n}:a]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=9,"
+            f"aresample=44100,apad,atrim=end_sample={total},asetpts=N/SR/TB[mix]",
+        ]
+        channels = ("mix", "voice_check")
     args += ["-filter_complex_threads", "2", "-filter_complex", ";".join(filters)]
-    for channel in ("mix", "voice_check", "music_check"):
+    for channel in channels:
         args += ["-map", f"[{channel}]", "-c:a", "pcm_s16le", "-ar", "44100", "-ac", "2", str(scratch/f"{channel}.wav")]
     if subprocess.run(args, capture_output=True, timeout=120, check=False).returncode:
         raise RuntimeError("audio_mix_failed")
@@ -494,7 +521,8 @@ def _mix(scenes, speech, music, scratch):
     import wave
     import numpy as np
     levels = {}
-    for stem in ("voice_check", "music_check"):
+    stems = ("voice_check", "music_check") if has_music else ("voice_check",)
+    for stem in stems:
         with wave.open(str(scratch/f"{stem}.wav"), "rb") as wav:
             signal = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2").reshape(-1, 2)
         values = []
@@ -504,10 +532,11 @@ def _mix(scenes, speech, music, scratch):
                 raise ValueError("empty_stem")
             values.append(round(20 * math.log10(max(1e-8, float(np.sqrt((samples**2).mean())) / 32768)), 2))
         levels[stem] = values
-    if min(levels["voice_check"]) < -40 or min(levels["music_check"]) < -65:
+    if min(levels["voice_check"]) < -40 or (has_music and min(levels["music_check"]) < -65):
         raise ValueError("inaudible_stem")
     levels["mastering"] = master_mix(scratch / "mix.wav")
-    levels["sidechaincompress"] = True
+    levels["sidechaincompress"] = has_music
+    levels["voice_only"] = not has_music
     levels["ui_sfx"] = ui
     levels["speech"] = [s.get("speech_timing", {}) for s in scenes]
     return levels
@@ -775,12 +804,31 @@ def render(root, spec, account, scenes, inputs, speech, music, cues, *, recipe=N
     from . import scene_media
     scene_media.prepare(root, scenes, spec, recipe, inputs)
     overlay_scenes = [{k: v for k, v in scene.items() if not k.startswith(("motion_", "media_"))} for scene in scenes]
-    for scene, shown in zip(scenes, overlay_scenes):
+    recipe_backdrop = str(recipe.get("backdrop_mode") or "solid_atmosphere")
+    scrim_requested = recipe_backdrop in ("photo_scrim", "motion_broll", "gpu_wan22_hero")
+    in_list = list(inputs or ())
+    any_scene_media = False
+    for idx, (scene, shown) in enumerate(zip(scenes, overlay_scenes)):
+        if "headline" in shown:
+            shown["headline"] = sanitize_glyphs(shown["headline"])
+        if "anchor" in shown:
+            shown["anchor"] = sanitize_glyphs(shown["anchor"])
         if scene.get("media_file"):
             shown["picture_window"] = scene_media.picture_window(scene, spec["width"], spec["height"])
+        inp = in_list[idx] if idx < len(in_list) else None
+        scene_has_media = bool(
+            scene.get("motion_file") or scene.get("media_file") or scene.get("i2v")
+            or (inp and Path(str(inp)).is_file() and not Path(str(inp)).name.startswith("plate_"))
+        )
+        if scene_has_media:
+            any_scene_media = True
+        shown["backdrop_mode"] = recipe_backdrop if (scrim_requested and scene_has_media) else "solid_atmosphere"
+    effective_recipe = dict(recipe)
+    if scrim_requested and not any_scene_media:
+        effective_recipe["backdrop_mode"] = "solid_atmosphere"
     data = {"width": spec["width"], "height": spec["height"], "english": english, "frames": frames,
-            "brand": ACCOUNTS[account][int(english)], "accent": recipe["accent"], "account": account, "recipe": recipe,
-            "scenes": overlay_scenes, "cues": cues, "fade_s": _PACE[recipe.get("pacing", "steady")][0]}
+            "brand": ACCOUNTS[account][int(english)], "accent": effective_recipe["accent"], "account": account, "recipe": effective_recipe,
+            "scenes": overlay_scenes, "cues": cues, "fade_s": _PACE[effective_recipe.get("pacing", "steady")][0]}
     if recipe.get("visual_skin"):
         data["visual_skin"] = recipe["visual_skin"]
     if recipe.get("caption_theme"):
@@ -830,6 +878,8 @@ def render(root, spec, account, scenes, inputs, speech, music, cues, *, recipe=N
             raise RuntimeError("video_encode_failed")
         if overlay and data.get("caption_band"):
             for name in ("clean.mp4", "voice_check.wav", "music_check.wav", "ui.wav"):
+                if name == "music_check.wav" and audio.get("voice_only"):
+                    continue
                 os.replace(scratch / name, root / name)
         os.replace(scratch / "mix.wav", root / "mix.wav")
     return {"path": str(dest), "width": spec["width"], "height": spec["height"], "duration_s": scenes[-1]["end_s"],

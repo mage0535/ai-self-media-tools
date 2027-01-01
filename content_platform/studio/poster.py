@@ -895,9 +895,94 @@ def _wide_cover(platform, bg, headline, deck, attempt, w, h):
     </style><aside></aside><main><h1>{html.escape(headline)}</h1><p>{html.escape(deck)}</p></main>"""
 
 
-def _html(platform, bg, headline, deck, attempt, label_override="", example=None):
+_COVER_ART_DIRECTIONS: dict[str, str] = {
+    "hud_telemetry_cover": "cinematic dark tech advertising campaign photography, dramatic cyan and amber anamorphic rim lighting, deep obsidian studio shadows, volumetric light beam, clean dark upper negative space",
+    "editorial_magazine_cover": "luxury Vogue and Kinfolk editorial magazine campaign photography, warm architectural golden-hour window shadows, tactile natural materials, shallow depth of field, airy upper negative space",
+    "swiss_typo_poster": "Apple-campaign surreal-metaphor-miniature macro photography on dark wet slate, dramatic chiaroscuro volumetric spotlight, luminous glass and brass accents, clean atmospheric upper negative space",
+    "lookbook_portrait_cover": "high-fashion commercial lookbook campaign photography, 35mm anamorphic portrait framing, natural rim light, crisp garment drape, unobstructed face and silhouette, cinematic bokeh",
+    "split_before_after_cover": "dramatic split-lit commercial movie-poster photography, bold warm-vs-cool contrast lighting, sharp focal hero subject, clean theatrical negative space",
+}
+
+
+def cover_art_direction(recipe: dict | None) -> str:
+    """Build a non-locked 35mm advertising/movie-poster text-free art-direction directive from recipe."""
+    if not isinstance(recipe, dict):
+        return ""
+    from .recipes import CAMERA_STYLES, LIGHTING_MOODS
+    parts = []
+    archetype = str(recipe.get("cover_archetype") or "").strip()
+    if archetype in _COVER_ART_DIRECTIONS:
+        parts.append(_COVER_ART_DIRECTIONS[archetype])
+    light = LIGHTING_MOODS.get(str(recipe.get("lighting_mood") or "").strip())
+    if light:
+        parts.append(light["en_prompt"])
+    cam = CAMERA_STYLES.get(str(recipe.get("camera_style") or "").strip())
+    if cam:
+        parts.append(cam["en_prompt"])
+    return ", ".join(parts)
+
+
+def _cinematic_poster_html(bg, headline, deck, w, h, *, cover_archetype: str, lighting_mood: str = "", label: str = ""):
+    """Full-bleed advertising-campaign / movie-poster typography over real photographic hero art."""
+    encoded = base64.b64encode(bg.read_bytes()).decode()
+    ext = bg.suffix.lower().lstrip(".")
+    mime = "image/jpeg" if ext in ("jpg", "jpeg") else "image/webp" if ext == "webp" else "image/png"
+    photo = f"url(data:{mime};base64,{encoded})"
+    portrait = h >= w
+    palettes = {
+        "hud_telemetry_cover": ("#22D3EE", "#F59E0B", "top", "linear-gradient(180deg,rgba(4,8,18,0.68) 0%,rgba(4,8,18,0.28) 38%,rgba(4,8,18,0.0) 64%,rgba(4,8,18,0.42) 100%)"),
+        "editorial_magazine_cover": ("#FDE68A", "#FFFFFF", "top", "linear-gradient(180deg,rgba(18,14,10,0.64) 0%,rgba(18,14,10,0.28) 36%,rgba(18,14,10,0.0) 62%,rgba(18,14,10,0.36) 100%)"),
+        "swiss_typo_poster": ("#FBBF24", "#2DD4BF", "top", "linear-gradient(180deg,rgba(8,10,16,0.70) 0%,rgba(8,10,16,0.30) 38%,rgba(8,10,16,0.0) 66%,rgba(8,10,16,0.44) 100%)"),
+        "lookbook_portrait_cover": ("#FDE68A", "#F59E0B", "bottom", "linear-gradient(180deg,rgba(10,12,18,0.34) 0%,rgba(10,12,18,0.0) 30%,rgba(10,12,18,0.12) 60%,rgba(10,12,18,0.88) 100%)"),
+        "split_before_after_cover": ("#2DD4BF", "#F59E0B", "bottom", "linear-gradient(180deg,rgba(8,15,28,0.44) 0%,rgba(8,15,28,0.0) 34%,rgba(8,15,28,0.16) 60%,rgba(8,15,28,0.88) 100%)"),
+    }
+    accent, accent2, anchor, scrim = palettes.get(cover_archetype, palettes["hud_telemetry_cover"])
+    if lighting_mood == "cyan_rim_studio":
+        accent = "#38BDF8"
+    elif lighting_mood == "golden_afternoon":
+        accent = "#FBBF24"
+    elif lighting_mood == "warm_morning_window":
+        accent = "#FDE68A"
+    max_w = int(w * (0.86 if portrait else 0.56))
+    units = sum(1 if ord(c) > 255 else 0.65 for c in headline)
+    h1_size = int(min(w * (0.128 if portrait else 0.095), max_w * (1.85 if len(headline) >= 8 else 1.0) / max(units, 1)))
+    p_size = int(min(w * (0.044 if portrait else 0.032), max_w * 1.15 / max(len(deck), 1)))
+    pos_css = "top:10.5%;" if anchor == "top" else "bottom:7.5%;"
+    bg_pos = "center 12%" if anchor == "bottom" else "center center"
+    eyebrow = html.escape(label or "特刊")
+    return f"""<!doctype html><meta charset="utf-8"><style>
+    *{{box-sizing:border-box;margin:0}}
+    body{{width:{w}px;height:{h}px;overflow:hidden;position:relative;color:#FFFFFF;
+      font-family:'Noto Sans CJK SC','Source Han Sans SC',Arial,sans-serif;
+      background:{scrim},{photo} {bg_pos}/cover no-repeat;}}
+    body::after{{content:"";position:absolute;inset:0;pointer-events:none;
+      box-shadow:inset 0 0 {int(w*0.14)}px rgba(0,0,0,0.45);}}
+    header{{position:absolute;top:4.5%;left:7%;right:7%;display:flex;justify-content:space-between;align-items:center;
+      font-size:{int(w*0.025)}px;font-weight:800;letter-spacing:.14em;color:#F8FAFC;
+      background:rgba(6,10,18,0.82);padding:10px 18px;border-radius:10px;border-left:6px solid {accent};z-index:2;}}
+    main{{position:absolute;left:7%;width:{max_w}px;{pos_css}z-index:2;
+      background:rgba(6,10,18,0.84);padding:{int(h*0.022)}px {int(w*0.032)}px;border-radius:18px;}}
+    .rule{{display:flex;gap:12px;margin-bottom:{int(h*0.014)}px;}}
+    .rule i{{display:block;height:7px;border-radius:4px;}}
+    h1{{font-size:{h1_size}px;font-weight:900;line-height:1.14;letter-spacing:-.01em;text-wrap:balance;color:#FFFFFF;}}
+    p{{margin-top:{int(h*0.016)}px;font-size:{p_size}px;font-weight:700;line-height:1.32;color:#FDE68A;}}
+    </style>
+    <header><span>{eyebrow}</span></header>
+    <main>
+      <div class="rule"><i style="width:76px;background:{accent}"></i><i style="width:28px;background:{accent2}"></i></div>
+      <h1>{html.escape(headline)}</h1>
+      <p>{html.escape(deck)}</p>
+    </main>"""
+
+
+def _html(platform, bg, headline, deck, attempt, label_override="", example=None, *, cover_archetype="", lighting_mood=""):
     spec = get_playbook(platform)
     w, h = spec["width"], spec["height"]
+    if cover_archetype and attempt == 0 and not example and platform not in ENGLISH:
+        return _cinematic_poster_html(
+            bg, headline, deck, w, h,
+            cover_archetype=cover_archetype, lighting_mood=lighting_mood, label=label_override,
+        )
     if platform in ENGLISH:
         if example:
             return _worked_short(platform, bg, headline, deck, w, h, example)
@@ -1022,7 +1107,9 @@ def _layout(platform, art, headline, deck, output, attempt, *, spaced=False):
         page = browser.new_page(viewport={"width": w, "height": h}, device_scale_factor=scale)
         try:
             page.set_content(_html(platform, bg, headline, deck, attempt, art.get("label",""),
-                                   art.get("worked_example")), wait_until="load")
+                                   art.get("worked_example"),
+                                   cover_archetype=str(art.get("cover_archetype") or ""),
+                                   lighting_mood=str(art.get("lighting_mood") or "")), wait_until="load")
             page.evaluate("document.fonts.ready")
             if spaced:
                 page.locator("h1").evaluate("""(el, magazine) => {
@@ -1164,7 +1251,7 @@ def check_cover_claims(platform, lines, approved):
         raise ValueError("unsupported_cover_claim")
 
 
-def create_poster(config, platform, title, subtitle, topic, output: Path, *, previous=None, cover_scenes=None) -> dict:
+def create_poster(config, platform, title, subtitle, topic, output: Path, *, previous=None, cover_scenes=None, recipe=None) -> dict:
     output = assert_in_workspace(output, config)
     book = get_playbook(platform)
     if not EnterprisePIIGate(config.pii_blocklist_file).audit(" ".join((topic, title, subtitle))).passed:
@@ -1261,8 +1348,12 @@ def create_poster(config, platform, title, subtitle, topic, output: Path, *, pre
         if platform == "wechat":
             context.append({"article_title": title})
         context = check_context(json.dumps(context, ensure_ascii=False), "cover_brief_oversize")
-        art = background(config, platform, topic, subject + ". " + advice + " Never print words, signs or lettering.", output.with_suffix(f".art{attempt}.png"),
+        cinematic_dir = cover_art_direction(recipe)
+        prompt_body = f"{subject}. {cinematic_dir}. {advice}" if cinematic_dir else f"{subject}. {advice}"
+        art = background(config, platform, topic, prompt_body + " Never print words, signs or lettering.", output.with_suffix(f".art{attempt}.png"),
                          skip_stock=bool(case) or bool(attempt) or platform in ENGLISH)
+        if isinstance(recipe, dict):
+            art = dict(art, cover_archetype=recipe.get("cover_archetype", ""), lighting_mood=recipe.get("lighting_mood", ""))
         if case:
             try:
                 _clean_hero(art["path"])
