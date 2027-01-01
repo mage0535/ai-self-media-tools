@@ -8,7 +8,7 @@ Each workspace reserves the final cover SHA-256 before review. A timeout cannot 
 
 ### Start here (2026-12-31)
 
-**Status**: 0A and 0B are committed on the local branch. Nothing is pushed or deployed, and `main` is unchanged. 1A has not
+**Status**: 0A, 0B and Step 2 (stock footage and lane feeds) are committed on the local branch. Nothing is pushed or deployed, and `main` is unchanged. 1A has not
 started and needs the owner's separate approval. Scope and limits are in the [production plan](STUDIO_UNIFIED_PRODUCTION_PLAN.md).
 
 | Commit | Content |
@@ -16,18 +16,20 @@ started and needs the owner's separate approval. Scope and limits are in the [pr
 | `8c7d03c` | 0A: pilot budget gate, fact binding, review votes, GPU limit, external topic approval |
 | `d9ec1a5` | 0B: hot lists blocked, scene evidence, stock rights, outside pack, Xiaohongshu 5-7 cards |
 | `576c698` | 0B fix: two uncut takes can fill five scenes; a pilot pet film without footage waits |
+| `282ef02` | Step 2: pet films find free uncut stock footage; login-free feeds added for all four lanes |
 
-**Tests**: the whole repository gives 3037 passed, 197 failed, 18 skipped and 8 expected failures. The 197 are identical to
-the starting point `acefd24`. Only one is in Studio:
-`test_speech110.py::EdgeRecovery::test_only_failed_segment_is_resumed_in_fresh_take`. After a change, run
-`pytest tests/studio`, then compare the whole-repository failure list with `acefd24`. Nothing new may appear.
+**Tests**: `pytest -q tests/studio/` gives 1033 passed, 0 failed and 12 skipped (no Playwright here). The whole repository gives
+3061 passed, 196 failed, 18 skipped and 8 expected failures. All 196 are in the failure list of the starting point `acefd24`, and
+none is in Studio. After a change, run `pytest tests/studio`, then compare the whole-repository list. Nothing new may appear.
 
 **Verified**: three films (vertical with mixed media, uncut pet footage, landscape Bilibili) were really rendered and passed the
-local checks. Both Xiaohongshu layouts were laid out in a real browser. Scripts, worked examples, cover, music and AI review
+local checks. Another pet film went the whole way from search through
+two takes, five scenes and a finished film to the outside pack, with synthetic search results and pictures. Both Xiaohongshu
+layouts were laid out in a real browser. Scripts, worked examples, cover, music and AI review
 were stand-ins, and every picture except the screen recording was a placeholder.
 
-**Not verified**: real scripts, cover scoring, AI review, licensed music, settling a real paid request, and a complete film
-with two takes across five scenes. The plan names scenarios `01-41` and `P01-P06` but never lists them. Tests follow C1-C8, so
+**Not verified**: real scripts, cover scoring, AI review, licensed music, settling a real paid request, and searching
+or downloading stock footage with a real key. The plan names scenarios `01-41` and `P01-P06` but never lists them. Tests follow C1-C8, so
 do not report all 41 as passed.
 
 **Before 1A**
@@ -40,12 +42,17 @@ do not report all 41 as passed.
    gets only the browser check and `missing_contrast` is always a rejection.
 5. Try one call to see whether the vision service accepts `max_output_tokens`, and test the speech connection. About half the
    connections failed on the development machine.
-6. Prepare media: two licensed uncut takes for a pet film, about 40 seconds or more in total, and 3-5 photograph pairs for the
-   diptych. Without them, start with Douyin AI and the Xiaohongshu question list.
+6. Set `PEXELS_API_KEY`, and preferably `PIXABAY_API_KEY` too (both are free). Try one pet topic first and have a person check
+   that the footage fits the narration. The diptych still needs 3-5 photograph pairs of your own.
 
 **Known limits**
-- On 2026-12-31 every lane had 0 fresh topics and 48-52 evergreen ones. Reddit and Jiqizhixin need approval, YouTube is not
-  configured, Bilibili's technology board refused access and GitHub could not be reached.
+- One scan on 2026-12-31 gave these fresh topics: office 2, open source 6, digital life 3, pets 4. Three scans merged gave 5, 6, 6
+  and 4, with 48-52 evergreen ones. The numbers move with the day and the network. Plain RSS without counts never makes a topic
+  fresh. Reddit and Jiqizhixin need approval, YouTube is not configured, Bilibili's technology board refused access, and its
+  animal board stopped in 2025.
+- Stock searches use a fixed word list that knows only cats, dogs and a few common actions. The picture may not match each line,
+  and review then rejects it. Pexels has no AI-generated flag, so only its page titles can reveal one.
+- Downloaded takes stay in the workspace, at most 80 MB each, with no automatic clean-up.
 - `scene_media.capture_screen` and `jianying.export_external_pack` are Python functions only, with no CLI or MCP entry.
 - The old offline generator `composer.py` still makes exactly five cards. Long WeChat, Zhihu and Juejin articles still need a
   flowchart.
@@ -110,6 +117,22 @@ do not report all 41 as passed.
   on 5-7 cards, never split or shrunk. Flowchart and cover strip are no longer required. Cut text or anything over the
   bottom-right labels stops the pack. Local OCR reads the cards again; without it the gate records `browser_only`. Old
   five-card packs still replay.
+
+**Step 2 implemented: stock footage and lane feeds**
+- **When it runs**: `scene_media.source`. A pet film with no supplied media, outside a preview and with a key set, searches Pexels,
+  then Pixabay if five scenes are not filled. Searches are kept for 24 hours. One film downloads at most 8 takes within 240 seconds.
+- **Safety**: only the libraries' fixed HTTPS hosts are contacted, after the private-address and hot-list checks. Redirects are not
+  followed, and size and time are limited. Errors contain no address or key.
+- **What is accepted**: a short side of at least 360, preferably 720 or more and portrait. Footage without an author, number,
+  address, licence or retrieval time is not used, nor is anything marked as AI or animation. Each take passes `continuity` and the
+  stillness check, then is cut into stretches that do not overlap. Footage used in another film is not used again.
+- **Without footage**: a pilot always stops with `blocked_missing_continuous_footage`. Otherwise an enabled GPU is used under the
+  old rules and takes one of the two nightly places. With the GPU off, a topic that needs a moving animal stops, and a checklist
+  topic keeps its native tables. With no key and the GPU off, the entry point still reports `wan_motion_required`.
+- **Your own media comes first**: an existing folder under `scene_media` is neither searched for nor changed.
+- **Lane feeds**: `vertical_feeds.py` has 38 sources. New ones are Lemmy, Stack Exchange, DEV, the OpenAI forum, new GitHub projects
+  and subscriptions with comment counts. None needs a login, and one failing does not affect the rest. Undated items are not used
+  and items older than 7 days are not fresh. The hot-list block is unchanged.
 
 **Accounts and compute**
 - `studio/accounts.py` is the only source of account attributes: niche, language, frame, skins, layouts,
