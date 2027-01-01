@@ -326,3 +326,59 @@ def _roundtrip(picture, master, media, probes, fps, duration, outro):
         raise ValueError("draft_caption_not_separate")
     return dict(method="ffmpeg_timeline_keyframes", frames=probes, mean_errors=errors,
                 caption_differences=separated, picture=digest(picture), master=digest(master), passed=True)
+
+
+def export_external_pack(config, pack_root, output):
+    """A copy for an outside editor: finished picture, licensed sound and captions, and nothing else.
+
+    The delivery keeps its own draft, `sources.json` and every original. This only reads from it.
+    """
+    from .cinema_review import digest
+    from .gates import DISCLOSURE_STANDARD, AIComplianceGate, EnterprisePIIGate
+    from .runtime import assert_in_workspace
+
+    root, output = assert_in_workspace(pack_root, config), assert_in_workspace(output, config)
+    if root.is_symlink() or output.exists() or output.is_symlink() or output == root or root in output.parents:
+        raise ValueError("external_pack_target")
+    assets = root / "jianying_draft/assets"
+    record = json.loads((root / "cinema_evidence.json").read_bytes())
+    music = record["bgm"]
+    if not all(isinstance(music.get(k), str) and music[k].strip() for k in ("source", "license")):
+        raise ValueError("external_music_license")
+    sound = {name + ".wav": ({k: music[k] for k in ("source", "license")} if name == "music"
+                             else dict(source="produced for this film", license="own")) for _, name, _ in STEMS}
+    for name in ("picture.mp4", *sound):
+        path = assets / name
+        # Only bytes that passed the final review may leave.
+        if path.is_symlink() or not path.is_file() or digest(path) != record["files"]["jianying_draft/assets/" + name]:
+            raise ValueError("external_pack_source")
+    privacy = EnterprisePIIGate(config.pii_blocklist_file)
+    cues = [dict(cue, text=privacy.redact(cue["text"])) for cue in
+            parse_srt_cues((root / "captions.srt").read_text(encoding="utf-8"))]
+    if not cues or not privacy.audit("\n".join(c["text"] for c in cues)).passed:
+        raise ValueError("external_captions")
+
+    output.mkdir(parents=True)
+    try:
+        # Write the label again, then read it back from the new file. A copy or re-encode can lose it.
+        subprocess.run(
+            ["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file", "-i", str(assets / "picture.mp4"),
+             "-map", "0:v:0", "-c", "copy",
+             *AIComplianceGate.preserve_metadata_ffmpeg_args(ai_tag="AI-Assisted visuals (GB 45438-2025)"),
+             str(output / "picture.mp4")], check=True, capture_output=True, timeout=120)
+        tags = AIComplianceGate.verify_media_metadata_preserved(output / "picture.mp4").get("tags") or {}
+        if tags.get("ai_disclosure") != DISCLOSURE_STANDARD or "GB 45438-2025" not in tags.get("comment", ""):
+            raise ValueError("external_disclosure_missing")
+        for name in sound:
+            shutil.copyfile(assets / name, output / name)
+        atomic_write_text(output / "captions.json", json.dumps(cues, ensure_ascii=False, indent=2))
+        files = {p.name: digest(p) for p in sorted(output.iterdir())}
+        atomic_write_text(output / "pack.json", json.dumps(dict(
+            schema_version=1, disclosure="GB 45438-2025", files=files, audio=sound), ensure_ascii=False, indent=2))
+        if (any(p.is_symlink() or not p.is_file() for p in output.iterdir())
+                or {p.name for p in output.iterdir()} != {"picture.mp4", "captions.json", "pack.json", *sound}):
+            raise ValueError("external_pack_contents")
+    except BaseException:
+        shutil.rmtree(output)
+        raise
+    return dict(path=str(output), files=sorted(files))

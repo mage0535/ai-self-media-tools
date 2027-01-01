@@ -9,6 +9,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from .accounts import VIDEO, is_pet
 from .gates import AIComplianceGate, DISCLOSURE_STANDARD, EnterprisePIIGate, PetSafetyGate, PlatformComplianceGate
 from .playbooks import CJK, ENGLISH
 from .runtime import atomic_write_bytes
@@ -17,6 +18,23 @@ from .runtime import atomic_write_bytes
 def disclosure_text(platform):
     mark = "AI-assisted visuals and narration" if platform in ENGLISH else "AI 辅助画面与配音"
     return f"{mark} ({DISCLOSURE_STANDARD})"
+
+
+def comment_starter(platform, title):
+    """A neutral first comment that asks about the viewer's own case. No reward, no off-platform call."""
+    if platform in ENGLISH:
+        return f'Which part of "{title}" would you check first?'
+    if is_pet(platform):
+        return "你家的小家伙也有过类似表现吗？欢迎说说当时周围的环境。"
+    return f"关于「{title}」，你遇到过哪种情况？欢迎说说当时是怎么核对的。"
+
+
+def paste_card(platform, paste):
+    """The exact handoff text. Packs made before the first comment existed keep their old card."""
+    card = f"# {paste['title']}\n\n{paste['body']}\n\n{' '.join(paste['tags'])}\n"
+    if paste.get("comment"):
+        card += f"\n## {'First comment' if platform in ENGLISH else '首评'}\n\n{paste['comment']}\n"
+    return card
 
 
 def _metadata_ok(report):
@@ -33,13 +51,13 @@ def _copy_ok(config, pack, script, card):
     disclosure = disclosure_text(platform)
     if (pack.get("disclosure") != disclosure or disclosure not in body.splitlines()
             or script != f"# {title}\n\n{pack['script']}\n\n{disclosure}\n"
-            or card != f"# {title}\n\n{body}\n\n{' '.join(paste['tags'])}\n"):
+            or card != paste_card(platform, paste)):
         return False
     text = script + "\n" + card
     if (not EnterprisePIIGate(config.pii_blocklist_file).audit(text).passed
             or not PlatformComplianceGate().audit(text, platform=platform).passed):
         return False
-    if platform == "douyin_pet":
+    if is_pet(platform):
         return ("持续异常请咨询执业兽医" in body and PetSafetyGate().audit(text).passed)
     return platform not in ENGLISH or not CJK.search(text)
 
@@ -262,8 +280,10 @@ def _verify_action_clips(root, pack, record, draft):
     scenes = pack["scenes"]
     mode = pack.get("motion_mode", "acceptance")
     indices = motion_indices(platform, scenes, mode=mode)
-    from . import visual_sync
+    from . import scene_media, visual_sync
     demo = record.get("render_backend") == visual_sync.DEMO
+    # Supplied footage also moves. It has its own proof and is never counted as a Wan shot.
+    moving = indices | scene_media.framed(scenes)
     if demo or any("board" in s for s in scenes):
         from .jianying import verify_timeline
         result = verify_timeline(root, draft, scenes, pack["video"]["path"],
@@ -272,12 +292,13 @@ def _verify_action_clips(root, pack, record, draft):
             return False
         # Preserve the old proof chain for each approved original as well.
         draft = json.loads((root / "jianying_draft/sources.json").read_bytes())
-        if not _verified_board_track(scenes, record["scene_manifest"]["scenes"], indices, draft,
+        if not _verified_board_track(scenes, record["scene_manifest"]["scenes"], moving, draft,
                                      record["files"], platform == "shipinhao"):
             return False
         if (record["files"] != pack["visual_inventory"] or record["presenter"] != pack["video"]["presenter"]
                 or not visual_sync.verified(platform, record) or not visual_sync.verified(platform, pack)
                 or record["visual_sync"] != pack["visual_sync"] or record["retention"] != pack["retention"]
+                or any(record.get(k) != pack.get(k) for k in ("schema_version", "scene_media"))
                 or demo and not visual_sync.demo_metrics(platform, pack)):
             return False
     if (record.get("motion_mode", "acceptance") != mode
@@ -287,7 +308,7 @@ def _verify_action_clips(root, pack, record, draft):
     materials = draft["materials"]["videos"]
     segments = next(t["segments"] for t in draft["tracks"] if t["type"] == "video")
     if ({i for i, shot in enumerate(shots) if shot["motion"].get("clips")} != indices
-            or {i for i, m in enumerate(materials) if m["type"] == "video"} != indices):
+            or {i for i, m in enumerate(materials) if m["type"] == "video"} != moving):
         return False
     expected = len(scenes) + int(platform == "shipinhao")
     if not indices:
@@ -303,7 +324,7 @@ def _verify_action_clips(root, pack, record, draft):
                 or keyframe.resolve() != keyframe or not keyframe.is_file()
                 or digest(keyframe) != scene.get("start_frame_sha256")):
             return False
-        sources = approved_clips(root, scene, platform == "bilibili")
+        sources = approved_clips(root, scene, VIDEO[platform].landscape)
         duration = motion_seconds(scenes, record["visual_recipe"], i)
         if (len(sources) != 1 or shot["narration"] != scene["narration"]
                 or scene["motion_window"] != motion_window(scene, record["visual_recipe"], i)
@@ -337,7 +358,7 @@ def review(platform, spec, scenes, visuals, movie, bgm, title):
     from ..video_qc_prescreen import prescreen_video
 
     platform_name = "youtube" if platform == "youtube_shorts" else platform
-    visuals = [Path(s["motion_edit"]) if s.get("motion_edit") else p
+    visuals = [Path(s.get("motion_edit") or s.get("media_edit") or p)
                for s, p in zip(scenes, visuals, strict=True)]
     shots = [dict(tts=s["narration"], txt=s["headline"], visual_asset=src.name) for src, s in zip(visuals, scenes)]
     visual_recipe = {"scene_asset_match": [dict(visual_source=p.name, match_reason=s["prompt"]) for p,s in zip(visuals, scenes)]}
@@ -347,9 +368,11 @@ def review(platform, spec, scenes, visuals, movie, bgm, title):
         row["motion"].update(background=shot["movement"], subject=shot["movement"],
                              transition=movie["transitions"][i-1] if i else "opening")
         row["asset"].update(sha256=digest(path), provider=shot["source"])
+        if shot.get("media_edit"):
+            row["asset"]["kind"] = "video"
         if shot.get("motion_edit"):
             from .motion_review import approved_clips
-            source, = approved_clips(Path(movie["path"]).parent, shot, platform == "bilibili")
+            source, = approved_clips(Path(movie["path"]).parent, shot, VIDEO[platform].landscape)
             tail = _visible_tail(movie["path"], source, shot, platform)
             row["motion"].update(subject="wan22_action", clips=_action_evidence(shot, i),
                                  window=shot["motion_window"], tail=tail)
@@ -526,7 +549,7 @@ def final_video_check(config, pack):
         root = assert_in_workspace(pack["pack_dir"], config)
         if root.is_symlink() or root.parent != (config.video_dir / platform).resolve():
             raise ValueError("invalid_pack_directory")
-        target = root / ("feature_16x9.mp4" if platform == "bilibili" else "short_9x16.mp4")
+        target = root / ("feature_16x9.mp4" if VIDEO[platform].landscape else "short_9x16.mp4")
         evidence_path = root/"cinema_evidence.json"
         if evidence_path.is_symlink() or digest(evidence_path) != pack["evidence_sha256"]:
             raise ValueError("invalid_evidence")

@@ -11,6 +11,7 @@ import urllib.error
 from dataclasses import dataclass
 from typing import Any
 
+from . import budget
 from .config import StudioConfig
 from .runtime import get_logger, http_fetch
 
@@ -99,6 +100,8 @@ def _parse_responses_body(raw_text: str) -> tuple[str, int, int]:
 class StudioLLMClient:
     """Ordered fallback client supporting /chat/completions and /v1/responses endpoints."""
 
+    config: StudioConfig | None = None
+
     def __init__(self, config: StudioConfig) -> None:
         self.config = config
         self.routes = self._build_routes(config)
@@ -157,24 +160,31 @@ class StudioLLMClient:
             if route.get("disable_thinking"):
                 payload["thinking"] = {"type": "disabled"}
 
+        responses = prov == "openai-responses" or url.rstrip("/").endswith("/responses")
         started = time.perf_counter()
-        raw = http_fetch(
-            url,
-            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {route['api_key']}"},
-            method="POST",
-            timeout=float(route.get("timeout") or 90),
-            allow_loopback=True, bound_stream=True,
-        ).decode("utf-8", errors="replace")
-        latency_ms = int((time.perf_counter() - started) * 1000)
+        with budget.outbound(self.config, f"{route.get('provider')}:{route['model']}",
+                             text=json.dumps(payload, ensure_ascii=False)) as hold:
+            if hold:  # The reserved worst case is only an upper bound if the reply is capped too.
+                payload["max_output_tokens" if responses else "max_tokens"] = hold.max_output_tokens
+            raw = http_fetch(
+                url,
+                data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                headers={"Content-Type": "application/json", "Authorization": f"Bearer {route['api_key']}"},
+                method="POST",
+                timeout=float(route.get("timeout") or 90),
+                allow_loopback=True, bound_stream=True,
+            ).decode("utf-8", errors="replace")
+            latency_ms = int((time.perf_counter() - started) * 1000)
 
-        if prov == "openai-responses" or url.rstrip("/").endswith("/responses"):
-            text, in_tok, out_tok = _parse_responses_body(raw)
-        else:
-            data = json.loads(raw)
-            text = str((((data.get("choices") or [{}])[0]).get("message") or {}).get("content") or "").strip()
-            usage = data.get("usage") or {}
-            in_tok, out_tok = int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)
+            if responses:
+                text, in_tok, out_tok = _parse_responses_body(raw)
+            else:
+                data = json.loads(raw)
+                text = str((((data.get("choices") or [{}])[0]).get("message") or {}).get("content") or "").strip()
+                usage = data.get("usage") or {}
+                in_tok, out_tok = int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)
+            if hold:
+                hold.settle(in_tok, out_tok)
 
         if not text:
             raise ValueError(f"empty LLM text from {route['model']}")
@@ -202,7 +212,7 @@ class StudioLLMClient:
         try:
             return self._call_single(route, **kwargs)
         except urllib.error.HTTPError as exc:
-            if (exc.code != 429 or route is not self.routes[0]
+            if (exc.code != 429 or route is not self.routes[0] or budget.enabled(self.config)
                     or not getattr(self, "_structured_writer", False)):
                 raise
             delay = (exc.headers or {}).get("Retry-After", "4").strip()
@@ -219,7 +229,8 @@ class StudioLLMClient:
     def _complete(self, *, system_prompt, user_prompt, expect_json, temperature):
         now = time.monotonic()
         failed: list[str] = []
-        for route in self.routes:
+        # A pilot never fails over to another paid model on its own.
+        for route in self.routes[:1] if budget.enabled(self.config) else self.routes:
             key = f"{route['base_url']}::{route['model']}"
             with _BREAKER_LOCK:
                 if _CIRCUIT_OPEN_UNTIL.get(key, 0.0) > now:

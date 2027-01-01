@@ -50,27 +50,6 @@ def _section_map_valid(section_map):
     return True
 
 
-def _mapped_public_urls(section_map, artifacts):
-    lookup = {}
-    for item in artifacts:
-        url = _public_url(item)
-        if not url:
-            continue
-        keys = {str(item.get("url") or ""), str(item.get("public_url") or ""), str(item.get("path") or "")}
-        keys.add(Path(str(item.get("path") or url)).name)
-        for key in keys:
-            if key:
-                lookup[key] = url
-    urls = []
-    for row in section_map:
-        image = str(row.get("image") or "")
-        url = lookup.get(image) or lookup.get(Path(image).name)
-        if not url:
-            return []
-        urls.append(url)
-    return urls
-
-
 def _mapped_sources(section_map, artifacts):
     lookup = {}
     for item in artifacts:
@@ -202,15 +181,6 @@ def _article_guard(job, title, body_text, platform_payload):
     if not isinstance(template, dict) or not template.get("selected"):
         missing.append("visual_template_selection")
     return missing
-
-
-def _read_setting(name, env_file, default=""):
-    if env_file and Path(env_file).is_file():
-        for line in Path(env_file).read_text(encoding="utf-8").splitlines():
-            k, _, v = line.strip().partition("=")
-            if k.strip() == name:
-                return v.strip().strip("'\"")
-    return default
 
 
 class JuejinPublisher:

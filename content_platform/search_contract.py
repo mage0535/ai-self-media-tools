@@ -62,16 +62,6 @@ def build_search_spec(
     }
 
 
-def _aspect_ratio(value: str | None) -> float | None:
-    if not value or ":" not in value:
-        return None
-    left, right = value.split(":", 1)
-    try:
-        return float(left) / float(right)
-    except (TypeError, ValueError, ZeroDivisionError):
-        return None
-
-
 def score_candidate(candidate: dict[str, Any], search: dict[str, Any]) -> dict[str, Any]:
     """Apply hard gates first, then return an explainable soft score."""
     hard_failures: list[str] = []

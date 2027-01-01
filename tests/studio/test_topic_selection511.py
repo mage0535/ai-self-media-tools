@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+from content_platform import image_provider
 from content_platform.studio import jobs, mcp_server, operations, production, strategy, topic_selection
 from content_platform.studio.config import load_studio_config
 from content_platform.studio.delivery import CST, DRAFTS
@@ -106,8 +107,9 @@ class SelectionTests(TestCase):
             for i in range(20, 41):
                 self.insert(i, age=0)
             self.assertEqual(len(self.preview()["options"]), 20)
-            self.assertEqual(self.submit(params)["error"], "topic_not_authorized")
             submit.assert_not_called()
+            # Twenty newer cards hide this one from the menu. They do not withdraw its approval.
+            self.assertIsNone(self.submit(params).get("error"))
 
     def test_file_database_and_official_sources_must_agree(self):
         params = self.request()
@@ -599,7 +601,9 @@ class SelectionTests(TestCase):
         self.stages()
         with patch.object(jobs._POOL, "submit") as submit:
             self.assertEqual(self.submit(dict(args, schedule_gpu=[]))["error"], "plan_changed")
-            self.assertEqual(self.submit(dict(args, schedule_gpu=["tiktok"]))["error"], "invalid_schedule")
+            # Any video account may need the GPU, but only the accounts the plan chose.
+            self.assertEqual(self.submit(dict(args, schedule_gpu=["tiktok"]))["error"], "plan_changed")
+            self.assertEqual(self.submit(dict(args, schedule_gpu=["wechat"]))["error"], "invalid_schedule")
             submit.assert_not_called()
         day = self.run_job(args)
         self.assertEqual(set(self.seen), set(routes) - set(needed))
@@ -698,6 +702,18 @@ class SelectionTests(TestCase):
                 self.assertEqual(isolated, {"zhihu": "zhihu_evidence_required"})
                 self.assertEqual(preflight(self.cfg, {"zhihu", "douyin_ai"}, isolated={}, external=True),
                                  "zhihu_evidence_required")
+
+    def test_card_disabled_daily_prepares_a_pet_film_when_a_footage_library_is_set(self):
+        from dataclasses import replace
+
+        self.cfg = replace(self.cfg, gpu_mode="off", require_wan_motion=True)
+        self.stages()
+        planned = self.preview()["slots"]
+        self.assertIn("douyin_pet", wan := {row["platform"] for row in planned if row["compute"] == "gpu"})
+        with patch.object(image_provider, "stock_video_providers", return_value=["pexels"]):
+            self.run_job(self.request())
+        self.assertEqual(set(self.seen) & wan, {"douyin_pet"})
+        self.assertEqual(operations._preflight.call_args.kwargs["wan_accounts"], set())
 
     def test_card_disabled_daily_continues_demo_and_article_without_wan(self):
         from dataclasses import replace

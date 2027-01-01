@@ -184,10 +184,10 @@ def stage_key(kind, *inputs):
     return _sha(_encode([kind, *inputs]).encode())
 
 
-def partial(stage, story, *, demonstrations=None, assets=()):
+def partial(stage, story, *, demonstrations=None, recipe=None, assets=()):
     """Keep independently reviewed inputs on a failed take, never mark them ready."""
     if _SLOT.get() and control.workflow_id():
-        save(dict(story=story, demonstrations=demonstrations, stage=stage, passed=False),
+        save(dict(story=story, demonstrations=demonstrations, recipe=recipe, stage=stage, passed=False),
              assets=assets)
 
 

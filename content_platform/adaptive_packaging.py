@@ -1,4 +1,8 @@
-"""Adaptive HTML/CSS 3:4 carousels, whiteboard infographics, PREP longform, and claim_ledger derivation."""
+"""Adaptive HTML/CSS 3:4 carousels, whiteboard infographics, PREP longform, and claim_ledger derivation.
+
+Experimental and not connected to production. Studio must not import this module; its film looks
+come from ``studio/recipes.py`` and its handoff metadata from ``studio/cinema_review.paste_card``.
+"""
 from __future__ import annotations
 
 import html

@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from . import budget
 from .config import PILLAR_LABELS, StudioConfig
 from .diagrams import render_excalidraw_diagram
 from .gates import run_all_gates
@@ -224,6 +225,8 @@ def compose_master_and_adaptations(
         raise ValueError("offline_only must be a boolean")
     if not str(topic).strip():
         raise ValueError("topic is required")
+    account = platforms[0] if platforms and len(platforms) == 1 else "articles"
+    config = budget.for_item(config, account, topic, topic_version)
     config.ensure_workspace()
     store = ledger or StudioLedger(config.db_path)
     voice = load_voice_profile(config)

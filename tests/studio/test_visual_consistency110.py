@@ -21,7 +21,8 @@ def _config(support=None):
 
 def _reply(score=.98, **overrides):
     verdict = dict.fromkeys(sync.REQUIRED, True)
-    verdict.update(score=score, observations=["private reviewer comment"], **overrides)
+    verdict.update(score=score, observations=["private reviewer comment"], diagnostic="none", subcause="none")
+    verdict.update(overrides)
     return json.dumps(dict(output_text=json.dumps(verdict))).encode()
 
 
@@ -153,7 +154,7 @@ def test_tiebreak_2_of_3_filters_nondeterministic_single_flip_and_keeps_true_def
 
     # Case 1: Nondeterministic route (temperature=1.0), single subjective flip -> 2/3 passes conservatively.
     seq_noise = [
-        _reply(score=.70, specific_visual=False, diagnostic="evidence", subcause="missing_contrast"),
+        _reply(score=.70, specific_visual=False, diagnostic="layout", subcause="unclear_hierarchy"),
         _reply(score=.94),
         _reply(score=.90),
     ]
@@ -167,8 +168,8 @@ def test_tiebreak_2_of_3_filters_nondeterministic_single_flip_and_keeps_true_def
 
     # Case 2: True defect fails 2/3 votes -> stays rejected.
     seq_defect = [
-        _reply(score=.70, specific_visual=False, diagnostic="evidence", subcause="missing_contrast"),
-        _reply(score=.72, specific_visual=False, diagnostic="evidence", subcause="missing_contrast"),
+        _reply(score=.70, specific_visual=False, diagnostic="layout", subcause="unclear_hierarchy"),
+        _reply(score=.72, specific_visual=False, diagnostic="layout", subcause="unclear_hierarchy"),
         _reply(score=.92),
     ]
     with patch.object(poster, "http_fetch", side_effect=make_replay(seq_defect)) as send:
@@ -180,7 +181,7 @@ def test_tiebreak_2_of_3_filters_nondeterministic_single_flip_and_keeps_true_def
 
     # Case 3: Clearly low score (<0.65) or unreadable -> immediate 1-vote veto, no tiebreak.
     seq_hard = [
-        _reply(score=.58, specific_visual=False, diagnostic="evidence", subcause="missing_contrast"),
+        _reply(score=.58, specific_visual=False, diagnostic="layout", subcause="unclear_hierarchy"),
     ]
     with patch.object(poster, "http_fetch", side_effect=make_replay(seq_hard)) as send:
         res = sync.audit(_config(False), pack)

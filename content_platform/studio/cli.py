@@ -218,7 +218,6 @@ def dispatch_studio_cli(args: argparse.Namespace) -> dict[str, Any] | int:
         trends = fetch_public_trends(
             sources=("offline",) if args.offline else ("chinese_tech", "github_issues", "github", "hackernews"),
             rss_urls=tuple(args.rss or ()) or cfg.wechat_rss_urls,
-            dailyhot_base_url=cfg.dailyhot_base_url,
         )
         weights = StudioLedger(cfg.db_path).compute_pillar_weights()
         brief = generate_topic_brief(cfg, kmm_notes=notes, trends=trends["items"], pillar_focus=args.pillar, pillar_weights=weights, top_n=args.top_n)

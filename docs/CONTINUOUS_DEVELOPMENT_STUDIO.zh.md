@@ -4,6 +4,121 @@
 
 同一工作区的封面按最终图像 SHA-256 在送审前独占登记。超时不重复送图，重绘必须更换图像，旧回执中重复打分的摘要不得复用。输入输出表按画面中的同一主体核对前后值与方向，纠错行以更正后的值同步口播高亮。
 
+## 未发布：Studio 架构调整交接（2026-12-31，分支 `feat/studio-architecture-overhaul`）
+
+### 接手先看（2026-12-31）
+
+**状态**：0A、0B 和第二步（图库实拍与四赛道来源）已提交在本地分支，未推送、未部署，`main` 未改动。1A 尚未开始，须由业主另行批准。计划与边界见[统一落地方案](STUDIO_UNIFIED_PRODUCTION_PLAN.md)。
+
+| 提交 | 内容 |
+|---|---|
+| `8c7d03c` | 0A：试点预算闸门、事实绑定、审片投票、GPU 上限、外部选题批准 |
+| `d9ec1a5` | 0B：综合榜拦截、镜头证据、图库权利、外部素材包、小红书 5–7 张 |
+| `576c698` | 0B 修正：两段连续实拍可供五镜使用，试点期无实拍的宠物片挂起 |
+| `282ef02` | 第二步：宠物片自动取用免费图库连续实拍，四条赛道新增免登录来源 |
+| `35dee93` | 按文案逐镜选择三种构图，修正镜号滞后与字幕提前，放宽素材时长预留 |
+
+**测试**：`pytest -q tests/studio/` 为 1049 通过、0 失败、13 跳过（12 条缺 Playwright，1 条缺 Remotion 与 Chromium 变量，设置后通过）。全仓 3078 通过、196 失败、18 跳过、8 预期失败；这 196 条都在起点 `acefd24` 的失败清单内，且都不在 Studio。改动后先跑 `pytest tests/studio`，再对比全仓失败清单，不得新增。
+
+**已验证**：三部影片（竖屏混合素材、宠物连续实拍、横屏 B 站）经真实渲染通过本地检查；另有一部宠物片走完“搜索、两段素材、五镜、成片、外部素材包”全程，搜索结果和画面为合成替身，两种小红书版式经真实浏览器排版。文案、例表、封面、配乐和 AI 审片均为替身，除录屏外的画面为占位图。
+
+**尚未验证**：真实文案、封面评分、AI 审片、有许可的配乐、真实付费结算，以及用真实图库素材完整成片。搜索与下载已由业主在 NEW 沙盒用真实密钥试通（Pexels、Pixabay 各返回 20 条，业主反馈，未在本机复核）。三种构图的成片均用合成画面检查，真实宠物画面的裁切效果须由人看片确认。计划提到的场景 `01–41` 与 `P01–P06` 没有逐条清单，测试按 C1–C8 编写，不能视为 41 条全部通过。
+
+**启动 1A 前**
+1. 业主批准，并提供供应商侧限额不超过 ¥28 的独立密钥。密钥只放运行环境，不进仓库。
+2. 设置 `STUDIO_PILOT_ID` 和 `STUDIO_PILOT_PRICES_FILE`，填入真实单价。格式见下方“价格文件”和 `studio/budget.py`。两轮共六件使用同一个 `STUDIO_PILOT_ID`，更换会重新计算额度。
+3. 设置 `STUDIO_APPROVED_TOPICS_DB` 与 `STUDIO_APPROVED_TOPICS_DIR`，确认库中有 `verified_excerpts` 列。
+4. 在生产机安装 `.[studio-media]`、Chromium 与 tesseract（含 `chi_sim`）。没有 tesseract 时，小红书文字只有浏览器检查，`missing_contrast` 直接否决。
+5. 先试一次看图服务是否接受 `max_output_tokens`，并检查配音服务的连接。开发机约一半连接失败。
+6. 设置 `PEXELS_API_KEY`，建议同时设置 `PIXABAY_API_KEY`（均免费），先单独试一条宠物选题，由人核对素材与口播是否相符。双联版式仍需自备 3–5 组实拍。
+
+**已知限制**
+- 2026-12-31 单次实测新鲜选题：办公 2、开源 6、数码生活 3、萌宠 4；三次采集合并为 5、6、6、4；常青选题 48–52 条。数量随当天内容和网络变化。没有热度计数的普通 RSS 不计为新鲜选题。Reddit 与机器之心需授权，YouTube 未配置，B 站科技区拒绝访问，动物圈榜单停在 2025 年。
+- 图库按固定词表搜索，只认猫狗和少数常见动作，不保证画面与每句口播对应，不符时由审片否决。Pexels 不提供 AI 生成标记，只能从网页标题识别。
+- 下载的素材留在工作区，每段不超过 80 MB，没有自动清理。
+- `scene_media.capture_screen` 与 `jianying.export_external_pack` 目前只是 Python 函数，没有命令行或 MCP 入口。
+- 离线旧生成器 `composer.py` 仍固定五张卡，公众号、知乎和掘金长文仍要求流程图。
+- 公众号长文与小绿书的全自动撰稿冻结、整件最多退改两次，目前只有人工约束，代码不拦截。
+- 失败和超时的请求永久占用预算，GPU 重试也占每晚 2 条的名额。
+
+### 改动说明
+
+**0A 已实施：止漏与预算硬闸门**
+- **预算**：`studio/budget.py`。设置 `STUDIO_PILOT_ID` 与 `STUDIO_PILOT_PRICES_FILE` 后启用，不设置时行为不变。每次付费请求发出前，按最坏价格用写事务预留整数分：全试点不超过 3000，单件不超过 800。供应商报告用量后按实际结算，超时、拒绝和崩溃都永久占用全额。未定价的模型不发请求。试点内不重试、不切换模型，Codex 生图桥自带隐藏重试，故停用。
+- **价格文件**：键为 `"<provider>:<model>"`，值为 `input_fen_per_mtok`、`output_fen_per_mtok`、`max_output_tokens`，看图模型另需 `image_tokens`；生图键为 `"image:cloudflare"`，值为 `per_call_fen`。全部为整数。
+- **事实**：规则在 `claim_facts.py`。高风险断言须来自获批摘录，摘录、网址和批准版本共用一个 `quote_id`。口播在引号内逐字引用，引号外不得有数字或断言；标题、标签、卡片和封面只能删词，数字、单位、否定词和范围词不得变化。示例不得出现真实机构或产品。
+- **审片投票**：批准票却写了缺陷，判 `contradictory_verdict`，一票否决。只有 `unclear_hierarchy`，以及本机 OCR 证实双侧完整且不被最长字幕遮挡的 `missing_contrast`，才补投两票。本机没有 OCR 时直接否决。
+- **完播率**：库内统一为 0–100，只在评分时除以 100 一次。快照文件中不大于 1 且未写 `completion_rate_unit` 的值会被拒收。公众号回看 14 天，按消息编号加文章序号归属。
+- **GPU 上限**：同一批准批次、同一北京夜间窗口（18:00–06:00）各最多 2 条，包含日历、共享、人工批准、替补和重试，没有例外。同一工作流的同一条影片重放不重复计数。
+- **外部选题批准**：必须设置 `STUDIO_APPROVED_TOPICS_DB`。准入时批准不得超过 6 天 22 小时，执行中只拦撤销和改版。数据库的 `verified_excerpts` 列（JSON，含 `url` 与 `quote`）须与导出文件一致；缺少该列时，带摘录的选题会被拒。
+- **送审文本**：`visual_sync.check_briefs` 在配音、生图和渲染前生成全部审片文本，超过 1800 字符即停，不再截断。
+
+**0B 已实施：证据、素材与卡片契约**
+- **综合榜**：`sources.is_broad_list` 在连接前拦截知乎、微博、百度等综合榜及其聚合服务，跳转后再查一次。选题只来自四条赛道的定向来源，GitHub Trending 与 B 站分区榜属于赛道来源，予以保留。旧策略文件里的综合热度不再加分。`recommendations.lane_supply` 按赛道给出去重后的 `fresh`、`evergreen`、`own_history`。
+- **镜头证据**：`scene_media.py`。每镜写明 `schema_version=2`、`evidence_kind`（`worked_example`、`screen_recording`、`live_observation`、`illustration`、`story_motion`）和 `asset_kind`。`compute` 与 `render_backend` 含义不变，仍只表示由谁渲染。删掉任一新字段即失败，不退回旧规则；旧回执仍可重读，但新片缺契约不能归档。
+- **提供素材**：放在 `<workspace>/scene_media/<账号>/<选题 slug>/`，并写 `media.json`（格式见模块说明）。录屏须有动作框、结果框及先后时间，裁切保留两框的并集；连续实拍不得有硬切、倒退或缺失的时间戳；插图不得有文字。画面静止超过 3.5 秒的素材在合成时即停（`scene_media_too_still`）。宠物片用实拍时五镜都要填写，随后不再动用 GPU；同一段连续实拍可用 `start_s` 分给多镜，但画面不得重复。试点期没有实拍的宠物片以 `blocked_missing_continuous_footage` 挂起。没有素材的镜头沿用原生表格。`scene_media.capture_screen` 用 Playwright 录制真实页面。
+- **版式**：取消每镜强制进度条和强制表格，保留品牌名与步骤号，素材沿用本片皮肤。数量、连续次数只作参考，不设硬门槛。
+- **图库权利**：保存作者、编号、网址、许可和取得时间，缺一不用。标注 AI 生成的图片不能冒充实拍。实拍原图不再写入 AI 标签，合成封面仍保留 GB 45438-2025 标识。
+- **外部素材包**：`jianying.export_external_pack` 只输出无字幕成片画面、有许可的音轨、脱敏字幕 JSON 与清单，写入后用 `ffprobe` 复核标识。内部归档、`sources.json` 和图库原件原样保留，终审仍需要它们。
+- **小红书**：`xhs_pages.py` 提供 `qa_checklist`（默认）和 `diptych`（在 `scene_media/xiaohongshu/` 提供 3–5 组实拍时启用）两种骨架。字体就绪后测量每个完整内容块，排成 5–7 张，不拆块、不缩字。流程图与封面条不再强制。文字截断或压住右下角标识即停。本机有 OCR 时再次核读，没有则在门禁中记为 `browser_only`。旧五卡包仍可重放。
+
+**已实施：按文案逐镜构图**
+- **选择**：`framing.py` 按口播与标题用词、证据类型、画面比例、相邻镜头和导演配方打分，输入中没有账号。`full_bleed` 用于观察类画面，`split_focus` 用于步骤与对比，`framed_editorial` 用于解释与录屏。同一构图最多连用两镜。
+- **清单镜头**：第 2 镜起，纯清单或多个数量的口播改用原生表格，放弃自动搜到的实拍。人工提供的素材始终显示。
+- **限制**：录屏不用全屏，以免标题盖住界面；全屏裁切须保留一半以上画面；分屏只用于 2–3 条要点。
+- **轮换**：`recent_openings` 记录同平台 7 天内的“开场构图:皮肤”，开场优先避开。组合全部用过时允许重复。
+- **契约**：`board.media.framing` 可缺省，旧片按 `framed_editorial` 读取；未知值或全屏录屏即拒绝。
+- **镜号与字幕**：背景层不再画镜号，只保留与画面同步的页眉镜号。字幕不早于配音开始；两句间隔不足一帧时保留上一句，避免闪烁。
+- **素材时长**：自动搜索的每镜预留由 1.5 倍改为 1.4 倍，宠物号为 9.5 秒，实长 9.78 秒的“10 秒”素材可用。`check_lengths` 未改。
+- **渲染测试**：`tests/studio/test_framing.py` 的 `Rendered` 需设置 `STUDIO_REMOTION_DIR` 与 `STUDIO_CHROMIUM`，缺少时跳过。
+
+**第二步已实施：图库实拍与四赛道来源**
+- **取用条件**：`scene_media.source`。宠物片没有自备素材、不是预览且配置了密钥时，先搜 Pexels，不足五镜再搜 Pixabay。搜索结果缓存 24 小时，每片最多下载 8 段，整个过程限 240 秒。
+- **安全**：只连图库的固定 HTTPS 域名，连接前查内网地址和综合榜，不跟随跳转，限制大小和时间。报错不含网址和密钥。
+- **素材要求**：短边至少 360，优先 720 以上和竖屏。缺少作者、编号、网址、许可或取得时间的不用；标为 AI 或动画的不用。每段都经 `continuity` 和静止检查，再切成不重叠的区间；已用于其他影片的素材不再使用。
+- **没有素材时**：试点一律以 `blocked_missing_continuous_footage` 停止。非试点时，GPU 已开启则按原规则走 GPU 并占每晚 2 条名额；GPU 关闭时，需要动物动作的选题停止，清单类选题继续用原生表格。未配置密钥且 GPU 关闭时，入口仍报 `wan_motion_required`。
+- **自备素材优先**：`scene_media` 下已有文件夹时不搜索，也不改动。
+- **四赛道来源**：`vertical_feeds.py` 共 38 个，新增 Lemmy、Stack Exchange、DEV、OpenAI 论坛、GitHub 新项目和带评论数的订阅。均免登录，单个失败不影响其他来源。没有发布日期的条目不用，超过 7 天的不算新鲜。综合榜拦截不变。
+
+**账号与算力**
+- `studio/accounts.py` 是账号属性的唯一来源：赛道、语言、画幅、皮肤、版式、配乐、人设、语速和算力倾向。新增账号先改这里。
+- `accounts.decide(平台, 选题, 切入角度与钩子)` 决定零 GPU 或 GPU。清单、表格、软件、对比类内容走图解；GPU 影片必须有可见的肢体动作，再加场景或情绪等第二个理由，单个词不会触发；宠物除外。计分和正则都在该文件。
+- 每批最多 2 条 GPU 影片，宠物优先。人工为单个账号批准的选题同样占用此上限。`gpu_mode` 不是 `auto` 时，除宠物外自动改走零 GPU；宠物故事片保持阻断。
+- 决定写入 `retention.compute` 并封存。旧检查点没有该字段时按旧规则重放。
+- 确认计划时完整口播尚未生成，所以“文案”指切入角度和钩子。
+
+**渲染速度与删除的代码**
+- 图解渲染使用一半可用核心，即 4 到 8 个浏览器标签页，同一时间只有一条影片用高并发，重叠的渲染仍用 4。16 核机器上，45 秒叠加层从 22.1 秒降到 12.5 秒，画面逐帧相同。
+- 从旧包删除了 8 个无人引用的私有函数。无人引用的恢复入口保留：可能有人手动调用，且恢复凭证会按哈希锁定部分文件。
+
+**版式**
+- `<Panel>` 有五种版式：`editorial_sheet`、`chat_thread`、`evidence_hero`、`split_compare`、`vertical_timeline`。7 天内按账号轮换。
+- **每种皮肤是一套独立的舞台**，在 `StageArt`、`SURFACE`、`ChapterBar` 中定义：底图、标题样式、表格外形和卡片形态都不同，不只是换色。新增皮肤时四处都要补齐。
+- **导演成套联动**：`narrative_arc` 通过 `_ARC_STAGING` 决定优先版式和开场运镜，并带出语气与镜头；皮肤带出光影和字幕样式。选题用词再做微调，同账号 7 天避重优先级最高。
+- `partner_layout` 是副版式，用于第 2、4 场，同一条影片不再五场一个样。旧配方没有该字段时全片用主版式。
+- 零 GPU 画面同样体现光影（`STAGE_LIGHT`）、镜头（`STAGE_LENS`）和语气（`TONE_TRAVEL`，控制入场幅度）。它们只作用于底图和入场，不影响文字对比度。
+- 表格的朗读填充色必须与底色有明显差别。`prescreen` 要求静止比例低于 0.45，浅色填充曾让 `minimal_glass` 和 `warm_journal` 被拒。改配色后必须用整条影片复测，单帧检查发现不了。
+- 有数字主播的影片固定用 `editorial_sheet`。Wan 影片不计入版式历史。
+- `narrative_arc` 只在已选 `archetype` 允许的范围内轮换，分镜提示不再收到两套互相矛盾的结构。
+- 配方存入检查点，续跑时沿用，已过审封面可以复用。
+
+**封面、失败恢复与交付**
+- 封面提示词要求主体来自选题本身，并在代码中检查场景开头。审核意见会进入重绘，涉及排字的句子除外。“缺失”“Not stated”等值用高对比色块显示。
+- 例表审核回复格式错误时重问一次。五场中只剩一两场未过、且不涉及安全或事实问题时，多给一次定向修改。门禁不变。
+- 批次结果新增 `failures`，每个失败账号一张卡片：错误码、场景、原因、下一步、能否单独重试。管理台会显示。
+- 粘贴卡新增“首评”。旧作品的粘贴卡格式不变。
+
+**同赛道信号**
+- 趋势分析的痛点、情绪和节奏以固定短语 `audience_note` 进入写作提示。抓取到的标题和自由文本仍不会进入。
+
+**尚未处理**
+- 非宠物账号的 GPU 路线目前只能让主持人做六种手势，不能拍出选题里的具体动作。
+- `viral_breakdown.py`、`performance_aggregate.py`、`prompt_compiler.py`、`compliance.py`、`claim_ledger.py`、`adaptive_packaging.py` 未接入 Studio。
+- 视频平台没有自动数据采集，仍靠手工导入或工作区快照。
+- 旧宿主若只读取 `kuaishou_compute`，遇到其他账号需要 GPU 时会得到 `plan_changed`。升级宿主后改读 `compute`。
+- BGM 避重依赖已授权曲库的曲目数量。同一情绪只有一首时必然重复。
+- 上线前须用真实模型、真实 GPU 和完整成片复验，本分支只做过离线测试与本地 Chromium 画面检查。
+
 ## 未发布：v1.2.0 审计修复交接（2026-12-30，分支 `fix/v1.2.0-audit`）
 
 - 自适应模板层为**实验性功能，需显式开启，生产未启用**。默认配方与 `v1.1.1` 相同。边界见[架构说明](ADAPTIVE_TEMPLATE_CONTENT_PLAN.md)。
@@ -156,7 +271,7 @@ Z-Image 与 Wan 2.2 只拍人物或宠物的自然动作。柱状图、排序、
 | 类型 | 采集范围和限制 |
 | --- | --- |
 | A · Reddit | 仅在取得[官方批准和注册 OAuth 授权](https://support.reddithelp.com/hc/en-us/articles/16160319875092-Reddit-Data-API-Wiki)后，通过专用只读环境设置 `STUDIO_REDDIT_APPROVED`、`STUDIO_REDDIT_ACCESS_TOKEN` 和 `STUDIO_REDDIT_USER_AGENT`，批准标记取 `1`。未获批准记为 `approval_required`，不改用匿名抓取。查询七个社区最近 7 天周榜中的提问，帖子净分至少 50 或评论至少 20。保留原帖、观测时间、赞成比例及评论数与正净分之比。不得把净分当成点赞数。 |
-| B · 公开榜单和订阅 | B 站知识、科技、动物圈，少数派、量子位、机器之心、36氪 AI，GitHub Trending 周榜、Hacker News 及 UAPI 知乎与微博。过滤娱乐八卦和融资通稿，单独记录限流、过期榜单及缺失的指标。B 站明确拒绝访问时，跳过该站剩余栏目。[机器之心](https://www.jiqizhixin.com/data-service)的免费阅读订阅不授权智能体接入，仅在具备相应权限时设置 `STUDIO_JIQIZHIXIN_RSS_URL`。 |
+| B · 公开榜单和订阅 | B 站知识、科技、动物圈，少数派、量子位、机器之心、36氪 AI，GitHub Trending 周榜及 Hacker News 定向搜索。不读取综合热榜。过滤娱乐八卦和融资通稿，单独记录限流、过期榜单及缺失的指标。B 站明确拒绝访问时，跳过该站剩余栏目。[机器之心](https://www.jiqizhixin.com/data-service)的免费阅读订阅不授权智能体接入，仅在具备相应权限时设置 `STUDIO_JIQIZHIXIN_RSS_URL`。 |
 | C · 本地常青库 | 按月份激活，保留可核验出处，注明常青或季节属性。离线可检查候选结构、评分和去重，不能证明当前外部访问正常。 |
 | D · YouTube | 使用 Data API v3。未设置 `STUDIO_YOUTUBE_API_KEY` 时标记 `not_configured`。接受[官方衍生指标条款](https://developers.google.com/youtube/terms/derived-metrics-policy)后再将 `STUDIO_YOUTUBE_DERIVED_METRICS_APPROVED` 设为 `1`。最近 7 天视频的播放量除以公开订阅数为 Studio 自算系数，达到 3 倍时标记供复核。订阅隐藏、缺失、为零或播放量缺失时不计算。 |
 
@@ -210,7 +325,7 @@ Z-Image 与 Wan 2.2 只拍人物或宠物的自然动作。柱状图、排序、
 
 自媒体制品只能由 Studio v5.3.1 正式工作流生成。严禁自行出图、调用旧版脚本、生成纯色文字图或用 HTML、组件、机器人文稿冒充公众号、知乎、掘金、小红书、视频制品。内部研究只能交建议或审稿意见，必须标记内部未验收。工具运行成功、预览可见、历史台账、单项勾选不等于本次审核通过。没有同一工作流、账号、作品版本的 Studio 正式回执和对应门禁证明，禁止声称审核通过、已完成或已交付。草稿须有原平台独立回读，人工包须有云盘清单回读。严禁自动公开发布。
 
-- 三个图文账号对封面、两张插图的原始底图和成图可见区域复核熵、对比度和分区纹理。只允许经过尺寸、节点、连线核验的受控流程图使用专门规则。小红书逐卡检查真实图带与流程图。照片检查属于必要条件，仍须通过语义审核、深度、隐私和可见的 AI 声明等门禁。
+- 三个图文账号对封面、两张插图的原始底图和成图可见区域复核熵、对比度和分区纹理。只允许经过尺寸、节点、连线核验的受控流程图使用专门规则。小红书逐页核对内容块与实拍图，旧五卡包仍检查图带与流程图。照片检查属于必要条件，仍须通过语义审核、深度、隐私和可见的 AI 声明等门禁。
 - 日常排期走统一工作流。使用 `studio_generate_bundle` 处理指定外部选题时传入 `topic_version` 和 `evidence_urls`，命令行 `generate` 对应 `--topic-version` 和可重复的 `--url`。单件工具不授权绕行。归档复用前逐件比对本次来源及审核记录。
 - 生产视频只接受四步推理，按模式和账号核对真实镜头数。六步对照仅用于离线测试。混音前复核曲目，终审核对账号文案、AI 标识、平台安全、音视频与素材清单。云盘交付须绑定本次终审证据，任一项缺失都需阻断。
 
@@ -311,13 +426,13 @@ v5.0.1 把共享显卡的排他准入、最长占用时间、可用磁盘与按�
 | `juejin` | 封面 1280 × 720，1800–2800 字 | 实用 AI 小工具、可执行短代码和结果核对，至少 3 幅正文图 |
 | `zhihu` | 封面 1280 × 720，1800–2800 字 | 从生活疑问入手、对比表和可核对引用，至少 3 幅正文图 |
 | `wechat` | 封面 900 × 383，1800–3200 字 | 职场小困扰、安全裁切和排查清单，至少 3 幅正文图 |
-| `xiaohongshu` | 1080 × 1440，5–7 张 | 摄影封面、每卡一步、流程图和对照核查 |
+| `xiaohongshu` | 1080 × 1440，5–7 张 | 摄影封面，问答清单或实景对比 |
 | `bilibili` | 1920 × 1080，60–120 秒 | `bili_explainer` · 横屏章节条，左侧大纲树，右侧实操 |
 | `douyin_ai` | 1080 × 1920，35–60 秒 | `ai_chat_demo` · 暗色聊天气泡演示 AI 改写与纠错 |
 | `douyin_pet` | 1080 × 1920，30–50 秒 | `warm_journal` · 暖光相纸与柔和溶解，保留兽医免责 |
 | `shipinhao` | 1080 × 1920，45–75 秒 | `light_magazine_split` · 米白职场杂志分屏对照误区与做法 |
 | `kuaishou` | 1080 × 1920，30–55 秒 | `street_bold_sticker` · 生活实景配黄黑步骤贴纸 |
-| `youtube_shorts` | 1080 × 1920，30–55 秒 | `yt_clean_tech` · 通透留白、英文关键词高亮和细进度条 |
+| `youtube_shorts` | 1080 × 1920，30–55 秒 | `yt_clean_tech` · 通透留白、英文关键词高亮 |
 | `tiktok` | 1080 × 1920，25–45 秒 | `tiktok_kinetic_pop` · 英文快切，逐词弹跳字幕落在画面下半部 |
 
 掘金面向愿意试用小工具的读者，示范几行可运行的代码、输出和局限。其他十个账号面向普通人，从通勤、办公、家庭或养宠中选一个问题。先示范，再带读者回查原始信息。保留各端的引用、图示、深度和合规要求。萌宠账号只做日常养宠题材。
@@ -368,12 +483,12 @@ v5.0.1 把共享显卡的排他准入、最长占用时间、可用磁盘与按�
 
 ### 选题、编排与追踪
 
-1. `trends.py` 读取公开热榜、DailyHot、RSSHub 和公开技术源，支持 `STUDIO_DAILYHOT_BASE_URL` 和 `STUDIO_WECHAT_RSS_URLS`。按赛道关键词去重，记录新增、上升、稳定或降温状态。知乎和微博优先使用已配置的 DailyHot，缺失或不可用时读取 [UAPI](https://uapis.cn/docs/api-reference/get-misc-hotboard) 两小时以内的同平台热榜，注明更新时间与观测时间。逐榜失败后只读 [DataXAPI 热榜历史归档](https://github.com/data-x-api/hot-search-archive) 的北京时间昨日数据。报告标明归属、数据日和访问日，不能当作实时榜。批量生产锁定策略版本，按字段统计本号近 30 日可证实的观测。缺少 Remotion 的预览不得归档为成片。仅 B 站使用弹幕、投币与三连引导，其他平台在分镜与终审时检查平台话术。
+1. `trends.py` 读取四条赛道的定向来源、RSSHub 和公开技术源，支持 `STUDIO_WECHAT_RSS_URLS`。按赛道关键词去重，记录新增、上升、稳定或降温状态。综合热榜一律在连接前拦截。批量生产锁定策略版本，按字段统计本号近 30 日可证实的观测。缺少 Remotion 的预览不得归档为成片。仅 B 站使用弹幕、投币与三连引导，其他平台在分镜与终审时检查平台话术。
 2. 公开同赛道视频研究使用不带发布账号会话的 yt-dlp，分析标题、标签和开场结构。B 站串行请求，遇到拒绝、限流或登录要求便停止本轮主动探测，尝试使用公开排行证据。禁止将主号 Cookie、登录态或私有浏览器配置用于竞品抓取。
 3. 可选 `viral-snapshot.json` 放在工作区根目录。顶层为 `source_statuses` 与 `samples`。只接受 `douyin`、`xiaohongshu` 样本，`published_at` 和 `observed_at` 均应带时区。发布时间不能晚于观测时间，观测应在最近七天内且不在未来。通过 `hot_viral_intelligence` 原生证据判定后才使用。缺失、过期、不足或异常的信号不得补造。
 4. 复盘综合近 30 日自有权重、同类样本结构和实时热度，在 `weekly_strategy.json` 的 `trend_intelligence.accounts` 保存各账号的选题、开场、长尾词、标签与互动引导。管理台按活动版本读取。人工复盘前可先调用 `studio_sync_metrics`。
 
-**核对热榜。** 对照 `pre_analysis_report.sources` 的 `status`、`count` 和 `matched`。逐榜抽查大众科普、手机与办公效率、生活妙招、AI 趣闻和萌宠日常。娱乐八卦与敏感内容继续过滤。采到样本但没有相关标题时保留零命中，单独记录限流和不可用来源。
+**核对来源。** 对照 `pre_analysis_report.sources` 的 `status`、`count` 和 `matched`。逐源抽查大众科普、手机与办公效率、生活妙招、AI 趣闻和萌宠日常。娱乐八卦与敏感内容继续过滤。采到样本但没有相关标题时保留零命中，单独记录限流和不可用来源。
 
 **复核前置分析。** 手动刷新指标后调用 `studio_review_week`，跟踪任务至完成。核对 SQLite 的活动策略与 `weekly_strategy.json`，在管理台“每周策略”查看 `pre_analysis_report`。检查观测时间、缓存命中、每个来源的状态、样本数、匹配数、`keywords`、`patterns` 和 `snapshot_status`。自有数据按北京时间近 30 个自然日统计，曝光、点赞、收藏分别求和，完播率取已观测作品均值。每项都看样本数，未测值保留为空。首次初始化和纯离线复盘不请求实时数据。
 
@@ -444,7 +559,7 @@ python -m content_platform.studio.cli serve
 | 平台 | 成功交付的内容 |
 | --- | --- |
 | `wechat`、`zhihu`、`juejin` | 仅存草稿，归档成稿、适用的 HTML 和配图、`receipt.json`。掘金和知乎可打开编辑链接。公众号后台需按草稿标识核查，后台入口不是文章链接。 |
-| `xiaohongshu` | 仅人工交付，五张 1080 × 1440 PNG、`发布粘贴卡.md` 和回执。 |
+| `xiaohongshu` | 仅人工交付，5–7 张 1080 × 1440 PNG、`发布粘贴卡.md` 和回执。 |
 | `douyin_ai`、`douyin_pet`、`shipinhao`、`kuaishou`、`bilibili`、`youtube_shorts`、`tiktok` | 仅人工交付，1080 × 1920 MP4、封面、SRT、粘贴卡、`jianying_draft/` 和回执。海外账号提供英文或双语文案。 |
 
 `STUDIO_RCLONE_REMOTE` 为空时不上传。仅填远端名和冒号会选用 `OneDrive/自媒体工坊/<platform>/<YYYY-MM-DD-主题>/`，也可指定独立根目录。`STUDIO_RCLONE_CONFIG` 指向私有配置。同日同名的不同任务追加短编号。`sync.py` 使用 `rclone copy --immutable`，随后以 `lsjson` 递归比对每个预期文件的路径和字节数。`verified` 需要非空清单、`missing_files=[]`、`size_mismatch=[]`。该校验不等同于文件内容哈希或平台草稿回读。`pending`、`local` 和旧回执的 `unverified` 都不能当作已验证。
@@ -584,7 +699,7 @@ flowchart LR
 | `content_platform/studio/gates.py` | 407 | 五重安全/合规门禁与严格化 `_EVIDENCE_PATTERNS`（适配小红书 `1️⃣`/明确文档引用，继续拒绝“对比”空话） |
 | `content_platform/studio/ledger.py` | 464 | SQLite WAL + 二级索引、`(platform, title)` 唯一约束 `UPSERT` 指标去重、`persistent` 持久连接模式与 `.close()`、只读解析 `STUDIO_COOKIE_STATUS_FILE`（禁任意子进程命令） |
 | `content_platform/studio/llm.py` | 202 | 基于 `runtime.http_fetch(..., allow_loopback=True)` 的多模型回退链、Responses SSE 解析与 60s 熔断器 |
-| `content_platform/studio/sources.py` | 413 | 只读 KMM 扫描、8 路并发痛点/热榜抓取、10 分钟 TTL 缓存（`clear_trend_cache`）、单条 HN 请求异常容错 |
+| `content_platform/studio/sources.py` | 413 | 只读 KMM 扫描、并发抓取痛点与赛道来源、10 分钟 TTL 缓存（`clear_trend_cache`）、单条 HN 请求异常容错 |
 | `content_platform/studio/templates.py` | 193 | 人设语气读取、精确长度预算词边界 `smart_xhs_title()`、行政脱敏 SOP、含 GFM Alert 调色表的公众号内联 HTML 渲染器 |
 | `content_platform/studio/diagrams.py` | 121 | Excalidraw 手绘 SVG 渲染与 `render_html_batch` 2x PNG 导出 |
 | `content_platform/studio/cards.py` | 234 | CSS 变量驱动 4 主题 × 5 版式统一模板，通过单次 `render_html_batch` 批量出图并加锁原子写盘 |

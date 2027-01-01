@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from .claim_facts import _scope, same_numbers
+
 
 NUMERIC_CLAIM = re.compile(
     r"(?:\d+(?:\.\d+)?\s*(?:%|小时|分钟|秒|天|周|个月|年|元|万|亿|ms|s\b|seconds?|minutes?|hours?|days?|weeks?|months?|years?))",
@@ -39,7 +41,9 @@ def _covered(sentence: str, ledger: list[dict[str, Any]], *, first_person: bool)
     normalized = re.sub(r"\s+", "", sentence).casefold()
     for row in ledger:
         claim = re.sub(r"\s+", "", str(row.get("claim") or "")).casefold()
-        if claim and (claim in normalized or normalized in claim) and _valid_evidence(row, first_person=first_person):
+        # An excerpt cut out of its sentence can lose a negation, and a longer sentence can add a second number.
+        if (claim and (claim in normalized or normalized in claim) and _scope(claim) == _scope(normalized)
+                and same_numbers(normalized, claim) and _valid_evidence(row, first_person=first_person)):
             return True
     return False
 

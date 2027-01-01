@@ -35,7 +35,22 @@ _ALIASES = {
 _ALLOWED_HOSTS = {"api.juejin.cn", "www.zhihu.com", "api.weixin.qq.com"}
 
 
-def _counters(row: dict[str, Any]) -> dict[str, Any]:
+def _completion(value, unit, *, undeclared) -> float:
+    """Return 0-100. The size of a number never decides its unit."""
+    text = str(value).strip()
+    unit = unit or ("percent_string" if text.endswith("%") else "percent")
+    if unit not in ("ratio", "percent", "percent_string") or text.endswith("%") != (unit == "percent_string"):
+        raise ValueError("invalid_completion_rate_unit")
+    number = float(text.removesuffix("%"))
+    if undeclared and number <= 1:
+        raise ValueError("completion_rate_unit_required")
+    number = round(number * 100, 4) if unit == "ratio" else number
+    if not math.isfinite(number) or not 0 <= number <= 100:
+        raise ValueError("invalid_completion_rate")
+    return number
+
+
+def _counters(row: dict[str, Any], source: str = "") -> dict[str, Any]:
     result = {}
     for name, aliases in _ALIASES.items():
         value = next((row[k] for k in aliases if row.get(k) not in (None, "")), None)
@@ -45,10 +60,9 @@ def _counters(row: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("invalid_counter")
         text = str(value).strip()
         if name == "completion_rate":
-            number = float(text.removesuffix("%"))
-            if not math.isfinite(number) or not 0 <= number <= 100:
-                raise ValueError("invalid_completion_rate")
-            result[name] = number
+            unit = row.get("completion_rate_unit")
+            # Forms and MCP document 0-100. A collector export has no such contract, so 0.8 needs a unit.
+            result[name] = _completion(value, unit, undeclared=source == "snapshot" and not unit and not text.endswith("%"))
         else:
             if not re.fullmatch(r"\d{1,18}|\d{1,3}(,\d{3}){1,5}", text):
                 raise ValueError("invalid_counter")
@@ -79,7 +93,7 @@ def _record(ledger: StudioLedger, row: dict[str, Any], source: str) -> dict[str,
     if not isinstance(at, str) or (at and metric_time(at) > metric_time() + timedelta(minutes=10)):
         raise ValueError("invalid_date")
     return ledger.record_metrics(platform=platform, recorded_at=at, source=source,
-                                 external_id=identifier, **fields, **_counters(data))
+                                 external_id=identifier, **fields, **_counters(data, source))
 
 
 def import_metrics(ledger: StudioLedger, records: list[dict[str, Any]], *, source: str = "manual") -> dict[str, Any]:
@@ -215,6 +229,17 @@ def _articles(config: StudioConfig, platform: str) -> tuple[str, list[dict]]:
     return ("ok" if rows else "no_reported_counters"), rows
 
 
+_WECHAT_DAYS = 14  # Most reading happens in the first two weeks.
+
+
+def _wechat_identity(entry) -> str:
+    """msg_data_id plus article index, for example 12003_3."""
+    message, index = str(entry.get("msg_data_id") or entry.get("msgid") or ""), entry.get("idx", entry.get("index"))
+    if re.fullmatch(r"\d+_\d+", message):
+        return message
+    return f"{message}_{index}" if message.isdigit() and re.fullmatch(r"\d+", str(index)) else ""
+
+
 def _wechat(config: StudioConfig) -> tuple[str, list[dict]]:
     creds = load_env_key_values(config.wechat_env_file)
     aid = creds.get("WECHAT_APP_ID") or creds.get("WECHAT_APPID")
@@ -227,9 +252,9 @@ def _wechat(config: StudioConfig) -> tuple[str, list[dict]]:
         return ("whitelist_required" if token.get("errcode") == 40164 else "authorization_unavailable"), []
     # This endpoint takes a single publication date, up to yesterday. Each detail is cumulative.
     rows = []
-    delayed = False
-    deadline = time.monotonic() + 6
-    for offset in range(1, 8):
+    delayed = unidentified = False
+    deadline = time.monotonic() + 11
+    for offset in range(1, _WECHAT_DAYS + 1):
         if time.monotonic() >= deadline:
             return "partial_timeout", rows
         day = (datetime.now(_CST).date() - timedelta(days=offset)).isoformat()
@@ -253,13 +278,18 @@ def _wechat(config: StudioConfig) -> tuple[str, list[dict]]:
             ) if details.get(field) is not None}
             if details.get("read_finish_rate") is not None:
                 try:
-                    counts["completion_rate"] = round(float(details["read_finish_rate"]) * 100, 4)
+                    counts["completion_rate"] = _completion(details["read_finish_rate"], "ratio", undeclared=False)
                 except (ValueError, TypeError):
                     continue
             if entry.get("title") and counts:
-                rows.append({"platform": "wechat", "title": entry["title"], "external_id": str(entry.get("msgid") or ""),
-                             "recorded_at": latest.get("stat_date") or day, **counts})
-    return ("delayed" if delayed else "ok" if rows else "no_reported_counters"), rows
+                identity = _wechat_identity(entry)
+                if not identity:
+                    unidentified = True  # One message can hold eight articles. Never guess which.
+                    continue
+                rows.append({"platform": "wechat", "title": entry["title"], "external_id": identity,
+                             "recorded_at": latest.get("stat_date") or day, "completion_rate_unit": "percent", **counts})
+    return ("delayed" if delayed else "ok" if rows else
+            "article_identity_missing" if unidentified else "no_reported_counters"), rows
 
 
 def _snapshot(config: StudioConfig) -> tuple[str, list[dict]]:
@@ -305,6 +335,9 @@ def sync_metrics(config: StudioConfig, ledger: StudioLedger) -> dict[str, Any]:
             if key == "snapshot" and status != "ok":
                 result["note"] = status
             details = result["collectors"][key] = {"status": status, "records_seen": len(rows)}
+            if key == "wechat":
+                # An export saying "wechat" is not the official statistics interface.
+                details["verified"] = status in ("ok", "delayed", "no_reported_counters")
             if rows:
                 if len(rows) > 5000:
                     details["status"] = "too_many_records"

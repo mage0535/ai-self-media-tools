@@ -301,6 +301,8 @@ def render_xhs_carousel(
         xhs_spec = json.loads(spec.read_text(encoding="utf-8"))
     if not isinstance(xhs_spec, dict):
         raise ValueError("xiaohongshu_spec missing from bundle")
+    if offline_only and "skeleton" in xhs_spec:
+        raise PolicyViolationError("unapproved_carousel")
 
     pack_dir = assert_in_workspace(config.xhs_handoff_dir / f"{bundle.get('date', '2026-01-01')}-{bundle.get('slug', 'topic')}", config)
     diag_png = assert_in_workspace(bundle.get("diagram_png") or (bundle_dir / "diagram.png"), config)
@@ -314,11 +316,16 @@ def render_xhs_carousel(
         assets = bundle["assets"]["xiaohongshu"]
         cover = assert_in_workspace(cover_path or bundle_dir / "xiaohongshu/cover.png", config)
         approval = assets["cover"]
-        if (cover != bundle_dir / "xiaohongshu/cover.png" or diag_png != bundle_dir / "xiaohongshu/diagram.png"
+        if "skeleton" in xhs_spec:
+            flow_changed = any(hashlib.sha256((bundle_dir / "xiaohongshu" / row["file"]).read_bytes()).hexdigest()
+                               != row["sha256"] for row in assets["illustrations"])
+        else:
+            flow_changed = (diag_png != bundle_dir / "xiaohongshu/diagram.png"
+                            or hashlib.sha256(diag_png.read_bytes()).hexdigest() != assets["illustrations"][0]["sha256"])
+        if (cover != bundle_dir / "xiaohongshu/cover.png" or flow_changed
                 or approval.get("passed") is not True or not 8.5 <= float(approval.get("score", 0)) <= 10
                 or cover.with_suffix(".review.json").is_symlink() or not cover.with_suffix(".review.json").is_file()
                 or hashlib.sha256(cover.read_bytes()).hexdigest() != approval.get("sha256")
-                or hashlib.sha256(diag_png.read_bytes()).hexdigest() != assets["illustrations"][0]["sha256"]
                 or hashlib.sha256(spec.read_bytes()).hexdigest() != assets["body_sha256"]
                 or json.loads(spec.read_bytes()) != xhs_spec
                 or not book["min_images"] <= len(xhs_spec["cards"]) <= book["max_images"]):
@@ -337,7 +344,18 @@ def render_xhs_carousel(
         pack_dir.mkdir(parents=True, exist_ok=True)
         backend, degraded_reason, rendered = "playwright", "", False
         offset = 0 if offline_only else 1
-        if prefer_playwright:
+        if prefer_playwright and "skeleton" in xhs_spec:
+            from . import xhs_pages
+            try:
+                photos = {row["file"]: (bundle_dir / "xiaohongshu" / row["file"]).read_bytes()
+                          for row in assets["illustrations"]}
+                for raw, op in zip(xhs_pages.render(xhs_spec, theme_name, photos), out_paths[1:], strict=True):
+                    atomic_write_bytes(op, inject_png_text_metadata(raw, meta))
+                rendered = True
+            except Exception as exc:
+                degraded_reason = f"playwright_err:{type(exc).__name__}"
+                _LOG.warning("XHS rendering failed (%s)", str(exc)[:80] if isinstance(exc, ValueError) else degraded_reason)
+        elif prefer_playwright:
             try:
                 html_specs = [
                     (_card_html(

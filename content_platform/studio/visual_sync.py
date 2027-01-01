@@ -8,10 +8,12 @@ import math
 import re
 
 from . import control, progress, exposition
+from .accounts import VIDEO, is_pet, legacy_compute
 from .retention import ARCHETYPES, HOOKS
 
 DEMO = "remotion_demo"
-KNOWLEDGE = {"douyin_ai", "shipinhao", "bilibili", "youtube_shorts", "tiktok"}
+# Accounts whose plans always were diagrams before compute became a per-topic decision.
+KNOWLEDGE = {name for name, account in VIDEO.items() if not account.legacy_story}
 KINDS = exposition.KINDS
 REQUIRED = ("image_observed", "meaning_matches", "specific_visual", "readable", "new_information")
 _SUBJECTIVE = frozenset(("meaning_matches", "specific_visual", "new_information"))
@@ -20,11 +22,13 @@ _SUBJECTIVE = frozenset(("meaning_matches", "specific_visual", "new_information"
 def route(platform, choice):
     if choice["archetype"] not in ARCHETYPES or choice["hook"] not in HOOKS:
         raise ValueError("unknown_creative_brief")
-    if platform == "douyin_pet" or (platform == "kuaishou" and choice["archetype"] in {"postmortem", "reversal"}):
-        return "story"
-    if platform not in KNOWLEDGE | {"kuaishou"}:
+    if platform not in VIDEO:
         raise ValueError("unknown_account")
-    return DEMO
+    # The confirmed plan seals its compute decision. Older seals replay their original rule.
+    compute = choice.get("compute") or legacy_compute(platform, choice["archetype"])
+    if compute not in ("cpu", "gpu"):
+        raise ValueError("unknown_creative_brief")
+    return DEMO if compute == "cpu" else "story"
 
 
 def binding(scene, platform, choice):
@@ -47,7 +51,7 @@ _EXPOSURE = re.compile(
 
 
 def _safe_setting(platform, *parts):
-    if platform == "douyin_pet" and any(_EXPOSURE.search(str(value)) for value in parts):
+    if is_pet(platform) and any(_EXPOSURE.search(str(value)) for value in parts):
         raise ValueError("ungrounded_action:unsafe_exposure")
 
 
@@ -253,8 +257,61 @@ def _nondeterministic(trace):
     return requested is None or requested > 0
 
 
-def _needs_tiebreak(fields, trace):
+def _contradictory(verdict):
+    """Passing every check while naming a defect is not an approval, and not a close call either."""
+    return approved(verdict) and any(verdict.get(k) != "none" for k in ("diagnostic", "subcause"))
+
+
+def _located(words, texts):
+    """Boxes of each text, in order of appearance, or None when any one cannot be read in full."""
+    from ..cover_quality import _normalize_text
+    chars = [(c, w) for w in words if w["confidence"] >= 45 for c in _normalize_text(w["text"])]
+    flat, boxes, used = "".join(c for c, _ in chars), [], set()
+    for text in texts:
+        target = _normalize_text(text)
+        at = flat.find(target) if target else -1
+        while at >= 0 and used.intersection(range(at, at + len(target))):
+            at = flat.find(target, at + 1)
+        if at < 0:
+            return None
+        used.update(range(at, at + len(target)))
+        hit = [w for _, w in chars[at:at + len(target)]]
+        boxes.append((min(w["left"] for w in hit), min(w["top"] for w in hit),
+                      max(w["left"] + w["width"] for w in hit), max(w["top"] + w["height"] for w in hit)))
+    return boxes
+
+
+def _contrast_visible(frame, peak, scene):
+    """Prove from pixels that both sides are complete and clear of the longest subtitle."""
+    import cv2
+    from PIL import Image
+    from ..cover_quality import _run_ocr
+    board = scene["board"]
+    matrix = (board.get("example") or {}).get("matrix")
+    cells = ([v for row in matrix["rows"] for v in row["values"]] if matrix else list(board.get("items") or ()))
+    if len(cells) < 2:
+        return False
+
+    def read(image, texts):
+        ocr = _run_ocr(Image.fromarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB)), expected_text=" ".join(texts))
+        return _located(ocr["words"], texts) if ocr["available"] else None
+
+    sides = read(frame, cells)
+    if not sides:
+        return False
+    if not scene["beats"]:
+        return True
+    captions = read(peak, [max((b["text"] for b in scene["beats"]), key=len)])
+    return bool(captions) and not any(
+        a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3] for a in sides for b in captions)
+
+
+def _needs_tiebreak(fields, trace, contrast_visible=lambda: False):
+    """Re-vote only a judgement call. A named factual or data defect is final on the first vote."""
     if not _nondeterministic(trace):
+        return False
+    cause = fields.get("subcause")
+    if cause != "unclear_hierarchy" and not (cause == "missing_contrast" and contrast_visible()):
         return False
     failed_bools = [k for k in REQUIRED if fields.get(k) is not True]
     score = fields.get("score")
@@ -281,7 +338,10 @@ def _review_fields(verdict):
     score = verdict.get("score")
     fields["score"] = score if type(score) in (int, float) and 0 <= score <= 1 else None
     fields["diagnostic"] = _diagnostic(verdict)
-    if fields["diagnostic"]:
+    if _contradictory(verdict):
+        # Checked on the raw reply: normalising first would hide the named defect.
+        fields.update(score=None, diagnostic="other", failed_dimensions=["verdict"], subcause="contradictory_verdict")
+    elif fields["diagnostic"]:
         failed = [k for k in REQUIRED if fields[k] is not True]
         if not _score_passed(fields["score"]):
             failed.append("score")
@@ -351,6 +411,41 @@ def _review_test(board):
         row[0] for row in example["rows"])
 
 
+def review_context(scenes, i):
+    """The exact text the final reviewer receives for one scene."""
+    from .poster import check_context
+    scene = scenes[i]
+    board = dict(scene["board"])
+    # Excerpts and lines are exact duplicates of items. Keep room for evidence
+    # from the opening, especially when a hypothetical example spans several scenes.
+    for key in ("excerpts", "lines"):
+        board.pop(key, None)
+    test = _review_test(board)
+    board.pop("check", None)
+    media = board.pop("media", None) or {}
+    if "source_sha256" in media:
+        board["supplied_picture"] = {k: media[k] for k in ("evidence_kind", "asset_kind", "shows")}
+    context = {"is_opening": not i, "live_action": bool(scene.get("i2v")), "this_scene": board,
+               "previous_spoken_lines": [s["narration"] for s in scenes[:i]],
+               "independent_test_for_reviewer": test}
+    return check_context(json.dumps(context, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
+
+
+def check_briefs(scenes, topic, *, demo):
+    """Build every later review brief now, before voice, pictures or rendering are paid for."""
+    from . import director, motion_review, poster
+    for i, scene in enumerate(scenes):
+        review_context(scenes, i)
+        if demo:
+            continue
+        if scene.get("i2v"):
+            poster.keyframe_context(director.frame_brief(scene), scene["narration"], topic)
+            poster.check_context(director.pose_context(scene), "pose_brief_oversize")
+            motion_review.review_context(scene)
+        else:
+            poster.check_context(topic + "\n" + scene["prompt"], "background_brief_oversize")
+
+
 def audit(config, pack):
     from .poster import _visual
     import cv2
@@ -364,6 +459,7 @@ def audit(config, pack):
         raise ValueError("visual_beat_gap")
 
     def check(i):
+        from . import scene_media
         control.check()
         sample = master.parent / "evidence" / f"shot_{i+1:02d}.png"
         scene = scenes[i]
@@ -393,20 +489,22 @@ def audit(config, pack):
             raise ValueError("frame_export_failed")
         plate = sample.with_suffix(".sync.png")
         atomic_write_bytes(plate, encoded.tobytes())
-        board = dict(scene["board"])
-        # Excerpts and lines are exact duplicates of items. Keep room for evidence
-        # from the opening, especially when a hypothetical example spans several scenes.
-        for key in ("excerpts", "lines"):
-            board.pop(key, None)
-        test = _review_test(board)
-        board.pop("check", None)
-        context = {"is_opening": not i, "live_action": scene["i2v"], "this_scene": board,
-                   "previous_spoken_lines": [s["narration"] for s in scenes[:i]],
-                   "independent_test_for_reviewer": test}
-        payload = json.dumps(context, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-        if len(payload) > 1800:
-            raise ValueError("incomplete_sync_context")
+        payload = review_context(scenes, i)
         trace = dict(later_frame=frame_no)
+
+        def peak_frame():
+            if not scene["beats"]:
+                return None
+            beat = max(scene["beats"], key=lambda b: len(b["text"]))
+            video = cv2.VideoCapture(str(master))
+            try:
+                video.set(cv2.CAP_PROP_POS_FRAMES, round((beat["at"] + beat["end"]) / 2 * fps))
+                ok, image = video.read()
+            finally:
+                video.release()
+            if not ok:
+                raise ValueError("frame_decode_failed")
+            return image
         order = "top then bottom" if right.shape[1] > right.shape[0] else "left then right"
         instructions = (
             f"Two frames from the actual master show earlier and later substeps ({order}). "
@@ -466,9 +564,17 @@ def audit(config, pack):
             "demonstrates this line), readable (legible without collisions), new_information (meaning advances "
             "beyond previous lines), all booleans. Include score (0..1 semantic fit)."
         )
+        if scene_media.kind(scene) in scene_media.SUPPLIED and "source_sha256" in scene["board"]["media"]:
+            instructions += (
+                " This scene has supplied_picture instead of a worksheet, so do not ask for a table, cells or "
+                "operands. For screen_recording both frames must show the same real interface, the action and "
+                "its visible result. For live_observation both frames must belong to one uninterrupted view of the "
+                "same subject behaving as the line says. For illustration the picture must contain no writing and "
+                "show the thing the line is about. Judge against the pixels; shows is only the operator's claim. "
+                "Reject a picture that merely decorates the line.")
         v = _visual(config, plate, instructions, payload, audit_trace=trace)
         fields = _review_fields(v)
-        if _needs_tiebreak(fields, trace):
+        if _needs_tiebreak(fields, trace, lambda: _contrast_visible(right, peak_frame(), scene)):
             votes = [(fields, dict(trace))]
             for _ in range(2):
                 control.check()
@@ -492,7 +598,7 @@ def audit(config, pack):
 
 
 def demo_metrics(platform, item):
-    return (item.get("render_backend") == DEMO and platform in KNOWLEDGE | {"kuaishou"}
+    return (item.get("render_backend") == DEMO and platform in VIDEO
             and item.get("motion_mode") in ("daily", "acceptance")
             and type(item.get("i2v_shots_count")) is int and item["i2v_shots_count"] == 0
             and item.get("vlm_motion_score") is None and not item.get("gpu_fallback_reason")
@@ -528,8 +634,14 @@ def verified(platform, evidence, *, initial=False):
         files = evidence["files"]
         if isinstance(files, list) and "scenes" in evidence:
             files = evidence["visual_inventory"]
-        name = "feature_16x9.mp4" if platform == "bilibili" else "short_9x16.mp4"
+        name = "feature_16x9.mp4" if VIDEO[platform].landscape else "short_9x16.mp4"
         if not isinstance(files, dict) or proof["master"] != files[name]:
+            return False
+        from . import scene_media
+        # A record with any current field must carry them all. Deleting one never reopens the old rules.
+        current = scene_media.has_contract(evidence)
+        if current and (evidence["schema_version"] != scene_media.SCHEMA
+                        or evidence["scene_media"] != [r["board"]["media"] for r in rows]):
             return False
         for i, (row, shot) in enumerate(zip(rows, shots)):
             b = row["board"]
@@ -539,11 +651,14 @@ def verified(platform, evidence, *, initial=False):
                     or row["pair"] != files[f"evidence/shot_{i+1:02d}.sync.png"]
                     or row["frame"] != files[f"evidence/shot_{i+1:02d}.png"]):
                 return False
-            if expected == DEMO and (shot["motion"].get("clips") or shot["asset"]["provider"] != DEMO):
+            if expected == DEMO and (shot["motion"].get("clips") or not current and shot["asset"]["provider"] != DEMO):
+                return False
+            if current and (not scene_media.valid_row(b["media"], shot["asset"]["provider"], demo=expected == DEMO)
+                            or (b["media"]["evidence_kind"] == scene_media.WAN and "source_sha256" not in b["media"]) != bool(shot["motion"].get("clips"))):
                 return False
             if "scenes" in evidence:
                 scene = evidence["scenes"][i]
-                if expected == DEMO and scene.get("component"):
+                if expected == DEMO and scene.get("component") and scene_media.kind(scene) in ("", scene_media.TABLE):
                     exposition.validate_example(b["example"], platform, scene)
                 if b != scene["board"] or scene["beats"] != row["beats"] or scene["narration"] != b["speech"]:
                     return False

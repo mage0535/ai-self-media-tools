@@ -20,8 +20,9 @@ from .delivery import (
     remember,
 )
 from .metrics import import_metrics
-from .preparation import fallback_reason
-from . import checkpoints, control, gates, gpu_worker, production, progress, topic_selection
+from .preparation import fallback_reason, with_failure_cards
+from . import accounts as registry, checkpoints, control, gates, gpu_worker, production, progress, topic_selection
+from .accounts import is_pet
 from .runtime import assert_in_workspace, get_logger
 
 _LOG = get_logger("studio.operations")
@@ -127,6 +128,13 @@ def mark_published(config, ledger, job_id, platform, metrics=None) -> dict:
     return {"ok": True, "published": True, "local_only": True}
 
 
+def _footage_instead(config, platform, topic):
+    """Where the GPU is off or not allowed, a pet film can still be made from real footage."""
+    from . import budget, scene_media
+    return ((config.gpu_mode != "auto" or budget.enabled(config))
+            and scene_media.obtainable(config, platform, " ".join(topic.split())))
+
+
 def video_delivery(config, ledger, *, topic, platform="douyin_pet", sync_onedrive=True, **kwargs) -> dict:
     from dataclasses import replace
     preview = kwargs.get("offline_only") or not all(kwargs.get(key, True) for key in (
@@ -134,7 +142,8 @@ def video_delivery(config, ledger, *, topic, platform="douyin_pet", sync_onedriv
     problem = ""
     if not preview:
         config = replace(config, require_wan_motion=True)
-        needs_wan = topic_selection.compute(config, platform, " ".join(topic.split())) == "gpu"
+        kwargs["compute"] = kwargs.get("compute") or topic_selection.compute(config, platform, " ".join(topic.split()), kwargs.get("guidance", ""))
+        needs_wan = kwargs["compute"] == "gpu" and not _footage_instead(config, platform, topic)
         if needs_wan and config.gpu_mode != "auto":
             problem = "wan_motion_required"
         elif sync_onedrive:
@@ -175,7 +184,7 @@ def _deliver_video(config, ledger, pack, topic, platform, sync_onedrive, *, _def
             pack.update(ok=False, gate_passed=False, status="blocked", error="video_final_review", final=verdict)
     score = gate_summary(pack.get("gates", {}))
     jid = ledger.record_job(topic=topic if pack.get("gate_passed") else "内容拦截",
-                            pillar="douyin_pet" if platform == "douyin_pet" else "opensource_automation",
+                            pillar=registry.pillar(platform),
                             status=pack["status"], bundle_dir=pack.get("pack_dir", ""),
                             gate_passed=pack["gate_passed"], gate_score=pack.get("gate_score", 0))
     pack["job_id"] = jid
@@ -271,9 +280,9 @@ def _preflight(config, platforms, *, zhihu_topic=None, evidence_urls=(), topic_v
         except Exception:
             problems[platform] = unavailable or reason
 
-    # Without a resolved storyboard, check both accounts which can need Wan.
+    # Without a resolved plan, check every account whose policy can require Wan.
     if wan_accounts is None:
-        wan_accounts = platforms & {"douyin_pet", "kuaishou"}
+        wan_accounts = {p for p in platforms if p in registry.VIDEO and registry.VIDEO[p].legacy_story}
     if wan_accounts:
         try:
             wan_steps(production=True)
@@ -291,7 +300,8 @@ def _preflight(config, platforms, *, zhihu_topic=None, evidence_urls=(), topic_v
             return "zhihu_evidence_required"
     else:
         account_check("zhihu", lambda: zhihu_source_ready(config, zhihu_topic or "", evidence_urls,
-                                                           topic_version), "zhihu_evidence_required")
+                                                           topic_version, admission=not config.confirmed_plan),
+                      "zhihu_evidence_required")
     if problems and (isolated is None or platforms <= problems.keys()):
         return next(iter(problems.values()))
     if not config.workspace_dir.is_dir() or not os.access(config.workspace_dir, os.W_OK):
@@ -336,13 +346,14 @@ def _preflight(config, platforms, *, zhihu_topic=None, evidence_urls=(), topic_v
 
 
 def _prepare_account(config, ledger, slot, strategy, *, deferred, use_llm, external=False,
-                     topic="", sources=(), topic_version="", mode="acceptance"):
+                     topic="", sources=(), topic_version="", mode="acceptance", compute=None):
     """Shared preparation boundary. Deferred callers own and must close the returned stages."""
     platform = slot["platform"]
-    override = external and platform != "douyin_pet"
+    override = external and not is_pet(platform)
     subject = (topic if override else slot["topic"]).strip()
     prompt = "" if override else " ".join([slot.get("hook", ""), *slot.get("keywords", []),
-                                            *slot.get("tags", []), slot.get("cta", "")])
+                                            *slot.get("tags", []), slot.get("cta", ""),
+                                            slot.get("audience_note", "")]).strip()
     item = {"platform": platform, "time": slot["time"], "ok": False}
     if override:
         item["topic_version"] = topic_version
@@ -353,6 +364,8 @@ def _prepare_account(config, ledger, slot, strategy, *, deferred, use_llm, exter
                 prompt = "Approved references, do not invent claims or display URLs: " + " ".join(sources)
             kwargs = dict(platform=platform, topic=subject, use_llm=use_llm,
                           guidance=prompt, _strategy_snapshot=strategy, _motion_mode=mode)
+            if compute:
+                kwargs["compute"] = compute
             if override and sources:
                 kwargs.update(evidence_sources=tuple(sources), topic_version=topic_version)
             work = (build_video_pack(config, **kwargs, _defer=True) if deferred
@@ -384,6 +397,7 @@ def _prepare_account(config, ledger, slot, strategy, *, deferred, use_llm, exter
         item.update(status="failed", error=type(exc).__name__)
         return (item, slot, subject, None), False, {"error": item["error"]}
 
+@with_failure_cards
 def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evidence_urls=(), topic_version="",
                  mode=None, resume_from=None, accounts=None, plan_digest=None, account_overrides=None,
                  production_part=None, plan_date=None, schedule_id=None,
@@ -437,7 +451,9 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
                 account_overrides = {k: v for k, v in account_overrides.items() if k in names}
             overrides = topic_selection.resolve(config, strategy, confirmed, scope, mode, plan_digest,
                                                 account_overrides, repair=accounts if resume_from else None,
-                                                started_on=started_on if production_part else None)
+                                                started_on=started_on if production_part else None,
+                                                # A scheduled batch was admitted when it was submitted.
+                                                admission=not production_part)
             if production_part:
                 eligible = topic_selection.scheduled_accounts(config, slots, overrides)
                 nightly.verify_history(config, eligible, overrides)
@@ -454,19 +470,18 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
     progress.emit("preflight", state="started")
     problem = ""
     isolated = {}
-    wan = set()
+    wan, routes = set(), {}
     if not slots:
         problem = "no_scheduled_work"
     elif deferred:
         from dataclasses import replace
-        config = replace(config, require_wan_motion=True)
+        config = replace(config, require_wan_motion=True, confirmed_plan=plan_digest or "")
         zhihu_topic = topic if external else next(
             (s.get("topic", "") for s in slots if s["platform"] == "zhihu"), "")
         zhihu_topic, proof, version = overrides.get("zhihu", (zhihu_topic, evidence_urls, topic_version))
         targets = set(accounts) if mode == "daily" and resume_from and accounts else {s["platform"] for s in slots}
-        wan = {s["platform"] for s in slots if s["platform"] in targets and s["platform"] in VIDEO_PLATFORMS
-               and topic_selection.compute(config, s["platform"], overrides.get(
-                   s["platform"], (topic or s.get("topic", ""),))[0]) == "gpu"}
+        routes = topic_selection.routes(config, slots, overrides, topic)
+        wan = {name for name, need in routes.items() if need == "gpu" and name in targets}
         if schedule_policy:
             for name in (targets & set(schedule_gpu)) ^ wan:
                 isolated[name] = "plan_changed"
@@ -475,6 +490,8 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
                 if s.get("blocked") and s["platform"] in targets and s["platform"] not in overrides:
                     isolated[s["platform"]] = s["reason"]
         wan.difference_update(isolated)
+        subjects = {s["platform"]: s.get("topic", "") for s in slots}
+        wan -= {n for n in wan if _footage_instead(config, n, subjects[n])}
         if config.gpu_mode != "auto" and wan:
             if mode == "daily":
                 isolated.update(dict.fromkeys(wan, "wan_motion_required"))
@@ -540,9 +557,13 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
             with (checkpoints.bind(name, cached, fallback=index) if scope == "all" and deferred else nullcontext()):
                 entry, accepted, details = _prepare_account(
                     config, ledger, slot, strategy, deferred=deferred, use_llm=use_llm,
-                    external=fixed, topic=subject, sources=proof, topic_version=version, mode=mode)
+                    external=fixed, topic=subject, sources=proof, topic_version=version, mode=mode,
+                    compute=routes.get(name))
             item, _, _, work = entry
-            if accepted and deferred and ((schedule_policy and isinstance(work.request, production.Film) != (name in schedule_gpu))
+            # An approved GPU film may turn out not to need the GPU, because real footage was found.
+            spared = name in (schedule_gpu or ()) and scene_media.supplied(config, name, slot.get("topic", ""))
+            if accepted and deferred and ((schedule_policy and not spared
+                                           and isinstance(work.request, production.Film) != (name in schedule_gpu))
                                           or (config.gpu_mode != "auto" and isinstance(work.request, production.Film))):
                 work.close()
                 item.update(ok=False, status="blocked", error="plan_changed")
@@ -555,7 +576,7 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
                 # crossed the CPU/GPU boundary since the plan was approved.
                 if reason and name in VIDEO_PLATFORMS:
                     candidate = next((i for i in range(index, len(backups)) if
-                                      (topic_selection.compute(config, name, backups[i]["topic"]) == "gpu")
+                                      (topic_selection.slot_compute(config, backups[i]) == "gpu")
                                       == (name in wan)), None)
                     if candidate is None:
                         reason = ""
@@ -617,14 +638,14 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
                 expected = {p: data for p, data in overrides.items() if platform in (None, p)}
                 requested = {p: account_overrides[p] for p in expected}
                 checked = topic_selection.resolve(config, latest, confirmed, scope, mode, plan_digest,
-                                                  requested, started_on=started_on)
+                                                  requested, started_on=started_on, admission=False)
                 return checked == expected
             except topic_selection.SelectionError:
                 return False
         if not external:
             return True
         from .articles import zhihu_source_ready
-        return zhihu_source_ready(config, topic, sources, topic_version, external=True)
+        return zhihu_source_ready(config, topic, sources, topic_version, external=True, admission=False)
 
     if deferred and not authorization_current():
         for _, _, _, work in jobs:
@@ -661,7 +682,7 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
                 raw_backups, used_idx = slot_backups.get(platform, ((), 0))
                 candidate = next(
                     (i for i in range(used_idx, len(raw_backups))
-                     if topic_selection.compute(config, platform, raw_backups[i]["topic"]) != "gpu"),
+                     if topic_selection.slot_compute(config, raw_backups[i]) != "gpu"),
                     None,
                 )
                 if candidate is None or not authorization_current(platform):
@@ -674,7 +695,8 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
                 with (checkpoints.bind(platform, {}, fallback=candidate + 1) if scope == "all" else nullcontext()):
                     rebuilt_entry, accepted, _ = _prepare_account(
                         config, ledger, backup_slot, strategy, deferred=True, use_llm=use_llm,
-                        external=False, topic=None, sources=sources, topic_version=topic_version, mode=mode)
+                        external=False, topic=None, sources=sources, topic_version=topic_version, mode=mode,
+                        compute="cpu")
                 new_item, new_slot, new_subject, new_work = rebuilt_entry
                 if (accepted and new_work is not None
                         and not isinstance(new_work.request, production.Film)):

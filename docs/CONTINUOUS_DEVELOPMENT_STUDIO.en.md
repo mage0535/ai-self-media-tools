@@ -4,6 +4,219 @@
 
 Each workspace reserves the final cover SHA-256 before review. A timeout cannot resubmit the same image. Redraws require a new digest and repeated scores invalidate cached evidence. Input/output checks compare the subject, both values and their order. Correction highlights follow the spoken replacement value.
 
+## Unreleased: Studio architecture handover (2026-12-31, branch `feat/studio-architecture-overhaul`)
+
+### Start here (2026-12-31)
+
+**Status**: 0A, 0B and Step 2 (stock footage and lane feeds) are committed on the local branch. Nothing is pushed or deployed, and `main` is unchanged. 1A has not
+started and needs the owner's separate approval. Scope and limits are in the [production plan](STUDIO_UNIFIED_PRODUCTION_PLAN.md).
+
+| Commit | Content |
+|---|---|
+| `8c7d03c` | 0A: pilot budget gate, fact binding, review votes, GPU limit, external topic approval |
+| `d9ec1a5` | 0B: hot lists blocked, scene evidence, stock rights, outside pack, Xiaohongshu 5-7 cards |
+| `576c698` | 0B fix: two uncut takes can fill five scenes; a pilot pet film without footage waits |
+| `282ef02` | Step 2: pet films find free uncut stock footage; login-free feeds added for all four lanes |
+| `35dee93` | Three framings chosen scene by scene from the copy; late scene number and early caption fixed; shorter footage reserve |
+
+**Tests**: `pytest -q tests/studio/` gives 1049 passed, 0 failed and 13 skipped (12 need Playwright, 1 needs the Remotion and Chromium variables and passes with them). The whole repository gives
+3078 passed, 196 failed, 18 skipped and 8 expected failures. All 196 are in the failure list of the starting point `acefd24`, and
+none is in Studio. After a change, run `pytest tests/studio`, then compare the whole-repository list. Nothing new may appear.
+
+**Verified**: three films (vertical with mixed media, uncut pet footage, landscape Bilibili) were really rendered and passed the
+local checks. Another pet film went the whole way from search through
+two takes, five scenes and a finished film to the outside pack, with synthetic search results and pictures. Both Xiaohongshu
+layouts were laid out in a real browser. Scripts, worked examples, cover, music and AI review
+were stand-ins, and every picture except the screen recording was a placeholder.
+
+**Not verified**: real scripts, cover scoring, AI review, licensed music, settling a real paid request, and a whole
+film on real stock footage. The owner reports that search and download worked with real keys on the NEW sandbox (20 results each from
+Pexels and Pixabay); this was not repeated here. All three framings were checked on synthetic pictures, so a person must still
+judge how real pet footage is cropped. The plan names scenarios `01-41` and `P01-P06` but never lists them. Tests follow C1-C8, so
+do not report all 41 as passed.
+
+**Before 1A**
+1. Get the owner's approval and a separate key capped by the provider at no more than CNY 28. Keep it in the runtime
+   environment, never in the repository.
+2. Set `STUDIO_PILOT_ID` and `STUDIO_PILOT_PRICES_FILE` with real prices. See "Price file" below and `studio/budget.py`. Use one
+   `STUDIO_PILOT_ID` for all six works in both rounds, because a new one starts a new allowance.
+3. Set `STUDIO_APPROVED_TOPICS_DB` and `STUDIO_APPROVED_TOPICS_DIR`, and confirm that the database has `verified_excerpts`.
+4. Install `.[studio-media]`, Chromium and tesseract with `chi_sim` on the production host. Without tesseract, Xiaohongshu text
+   gets only the browser check and `missing_contrast` is always a rejection.
+5. Try one call to see whether the vision service accepts `max_output_tokens`, and test the speech connection. About half the
+   connections failed on the development machine.
+6. Set `PEXELS_API_KEY`, and preferably `PIXABAY_API_KEY` too (both are free). Try one pet topic first and have a person check
+   that the footage fits the narration. The diptych still needs 3-5 photograph pairs of your own.
+
+**Known limits**
+- One scan on 2026-12-31 gave these fresh topics: office 2, open source 6, digital life 3, pets 4. Three scans merged gave 5, 6, 6
+  and 4, with 48-52 evergreen ones. The numbers move with the day and the network. Plain RSS without counts never makes a topic
+  fresh. Reddit and Jiqizhixin need approval, YouTube is not configured, Bilibili's technology board refused access, and its
+  animal board stopped in 2025.
+- Stock searches use a fixed word list that knows only cats, dogs and a few common actions. The picture may not match each line,
+  and review then rejects it. Pexels has no AI-generated flag, so only its page titles can reveal one.
+- Downloaded takes stay in the workspace, at most 80 MB each, with no automatic clean-up.
+- `scene_media.capture_screen` and `jianying.export_external_pack` are Python functions only, with no CLI or MCP entry.
+- The old offline generator `composer.py` still makes exactly five cards. Long WeChat, Zhihu and Juejin articles still need a
+  flowchart.
+- The freeze on fully automatic WeChat articles and image posts, and the limit of two whole-piece returns, are rules for
+  people. The code does not enforce them.
+- A failed or timed-out request keeps its budget forever, and a GPU retry uses one of the two nightly places.
+
+### What changed
+
+**0A implemented: leak-stop and hard budget gate**
+- **Budget**: `studio/budget.py`, on only when `STUDIO_PILOT_ID` and `STUDIO_PILOT_PRICES_FILE` are set. Each paid
+  request first reserves its worst price in whole fen inside a write transaction: at most 3000 per pilot and 800 per
+  item. Reported usage settles the real price. A timeout, refusal or crash keeps the full hold forever. An unpriced
+  model sends nothing. A pilot never retries or changes model, and does not use the Codex image bridge because that
+  process retries out of sight.
+- **Price file**: `"<provider>:<model>"` maps to `input_fen_per_mtok`, `output_fen_per_mtok`, `max_output_tokens`, plus
+  `image_tokens` for a vision model. `"image:cloudflare"` maps to `per_call_fen`. Whole numbers only.
+- **Facts**: the rules are in `claim_facts.py`. A high-risk claim needs an approved excerpt. The excerpt, its address and
+  the approved version share one `quote_id`. Narration quotes it word for word inside quotation marks, with no number or
+  claim outside. Titles, tags, cards and covers may drop words but never change a number, unit, negation or scope word.
+  An example may not name a real organisation or product.
+- **Review votes**: an approval that names a defect is a `contradictory_verdict` and final. Only `unclear_hierarchy`, or a
+  `missing_contrast` where local OCR proves both sides complete and clear of the longest subtitle, gets two more votes.
+  Without local OCR it is rejected.
+- **Completion rate**: stored as 0-100 and divided by 100 once, when scoring. A snapshot value of 1 or less without
+  `completion_rate_unit` is refused. WeChat looks back 14 days and identifies a work by message id plus article index.
+- **GPU limit**: 2 films per approved batch and 2 per Beijing night (18:00-06:00), counting calendar, shared, individually
+  approved, reserve and retried films, with no exception. Replaying the same film of the same workflow is not counted again.
+- **External approvals**: `STUDIO_APPROVED_TOPICS_DB` is required. An approval may be at most 6 days 22 hours old at
+  admission; later checks stop only revoked or superseded cards. The database column `verified_excerpts` (JSON with `url`
+  and `quote`) must equal the exported file. Without that column, topics that carry excerpts are refused.
+- **Review briefs**: `visual_sync.check_briefs` builds every video review brief before voice, pictures and rendering, and
+  stops above 1800 characters. Nothing is cut any more.
+
+**0B implemented: evidence, media and card contracts**
+- **General hot lists**: `sources.is_broad_list` blocks Zhihu, Weibo, Baidu and similar lists, and services that collect
+  them, before connecting and again after a redirect. Topics come only from sources for the four lanes. GitHub Trending
+  and Bilibili category boards are lane sources and stay. Broad heat in an old strategy file earns no score.
+  `recommendations.lane_supply` counts `fresh`, `evergreen` and `own_history` per lane after removing duplicates.
+- **Scene evidence**: `scene_media.py`. Each scene states `schema_version=2`, `evidence_kind` (`worked_example`,
+  `screen_recording`, `live_observation`, `illustration` or `story_motion`) and `asset_kind`. `compute` and
+  `render_backend` still only say who renders. Deleting a new field fails and never reopens the old rules. Old receipts
+  stay readable, but a new film without the contract cannot be archived.
+- **Supplying media**: use `<workspace>/scene_media/<account>/<topic slug>/` with a `media.json` (format in the module).
+  A recording needs the action box, the result box and their times, and the crop keeps both. Uncut footage may have no
+  hard cut and no backward or missing timestamp. An illustration may hold no writing. Media that rests
+  for more than 3.5 seconds stops when it is cut (`scene_media_too_still`). A pet film on real footage fills
+  all five scenes and then uses no GPU. One uncut take may serve several scenes through `start_s`, but no stretch may
+  show twice. In a pilot, a pet film without footage waits as
+  `blocked_missing_continuous_footage`. Other scenes keep the native table. `scene_media.capture_screen` records a real page
+  with Playwright.
+- **Layout**: the forced progress bar and forced table are gone. Brand and step number stay, and media sits in the film's
+  own skin. Counts and repeats are guidance, never a gate.
+- **Stock rights**: author, id, address, licence and time of retrieval are kept, and a picture missing one is not used. An
+  upload marked as AI-made cannot pass as real. An original photograph carries no AI label; a composed cover keeps the
+  GB 45438-2025 label.
+- **Outside pack**: `jianying.export_external_pack` writes only the finished picture without subtitles, licensed sound,
+  de-identified caption JSON and a manifest, then reads the label back with `ffprobe`. The internal archive,
+  `sources.json` and stock originals stay as they are because the final review needs them.
+- **Xiaohongshu**: `xhs_pages.py` has two skeletons, `qa_checklist` (default) and `diptych` (used when
+  `scene_media/xiaohongshu/` holds 3-5 pairs of photographs). Whole blocks are measured once fonts are ready and laid out
+  on 5-7 cards, never split or shrunk. Flowchart and cover strip are no longer required. Cut text or anything over the
+  bottom-right labels stops the pack. Local OCR reads the cards again; without it the gate records `browser_only`. Old
+  five-card packs still replay.
+
+**Implemented: framing chosen from the copy**
+- **Choice**: `framing.py` scores the words of the narration and headline, the evidence kind, the picture's shape, the neighbouring
+  scenes and the director recipe. The account is not an input. `full_bleed` suits observation, `split_focus` suits steps and
+  comparisons, and `framed_editorial` suits explanation and screen recordings. One framing runs for two scenes at most.
+- **Lists**: from scene 2 on, a pure list or set of amounts uses its native table instead of footage we searched for. Media that a
+  person supplied is always shown.
+- **Limits**: a screen recording is never full screen, because a title could hide the interface. Full screen must keep at least half
+  of the picture. Split needs 2-3 points.
+- **Rotation**: `recent_openings` lists each "opening framing:skin" used on the platform in 7 days, and the opening avoids them. A
+  repeat is allowed only when every pair has been used.
+- **Contract**: `board.media.framing` is optional and older films read as `framed_editorial`. An unknown value or a full-screen
+  recording is refused.
+- **Scene number and captions**: backgrounds no longer draw a scene number, so only the synchronised header shows it. A caption never
+  starts before its voice. When two are less than one frame apart, the first stays up so that it does not flicker.
+- **Footage length**: the automatic search reserves 1.4 times the planned scene, down from 1.5. That is 9.5 s for the pet account, so
+  a "10 s" clip that lasts 9.78 s qualifies. `check_lengths` is unchanged.
+- **Render test**: `Rendered` in `tests/studio/test_framing.py` needs `STUDIO_REMOTION_DIR` and `STUDIO_CHROMIUM`, and skips without them.
+
+**Step 2 implemented: stock footage and lane feeds**
+- **When it runs**: `scene_media.source`. A pet film with no supplied media, outside a preview and with a key set, searches Pexels,
+  then Pixabay if five scenes are not filled. Searches are kept for 24 hours. One film downloads at most 8 takes within 240 seconds.
+- **Safety**: only the libraries' fixed HTTPS hosts are contacted, after the private-address and hot-list checks. Redirects are not
+  followed, and size and time are limited. Errors contain no address or key.
+- **What is accepted**: a short side of at least 360, preferably 720 or more and portrait. Footage without an author, number,
+  address, licence or retrieval time is not used, nor is anything marked as AI or animation. Each take passes `continuity` and the
+  stillness check, then is cut into stretches that do not overlap. Footage used in another film is not used again.
+- **Without footage**: a pilot always stops with `blocked_missing_continuous_footage`. Otherwise an enabled GPU is used under the
+  old rules and takes one of the two nightly places. With the GPU off, a topic that needs a moving animal stops, and a checklist
+  topic keeps its native tables. With no key and the GPU off, the entry point still reports `wan_motion_required`.
+- **Your own media comes first**: an existing folder under `scene_media` is neither searched for nor changed.
+- **Lane feeds**: `vertical_feeds.py` has 38 sources. New ones are Lemmy, Stack Exchange, DEV, the OpenAI forum, new GitHub projects
+  and subscriptions with comment counts. None needs a login, and one failing does not affect the rest. Undated items are not used
+  and items older than 7 days are not fresh. The hot-list block is unchanged.
+
+**Accounts and compute**
+- `studio/accounts.py` is the only source of account attributes: niche, language, frame, skins, layouts,
+  music, persona, speaking rate and compute lean. Add or change an account there first.
+- `accounts.decide(platform, topic, angle and hook)` picks zero-GPU or GPU. Lists, tables, software and
+  comparisons become diagrams. A GPU film needs a visible physical movement
+  plus a second reason such as a setting or an emotion; one stray word is never enough. Pets are exempt.
+- A batch films at most 2 accounts on the GPU, pets first. A topic a person approved for one account
+  counts too. When `gpu_mode` is not `auto`, every account except pets falls
+  back to zero-GPU. A pet story stays blocked.
+- The decision is sealed as `retention.compute`. Older checkpoints without it replay the old rule.
+- The full narration does not exist when a plan is confirmed, so "copy" means the angle and hook.
+
+**Render speed and removed code**
+- The panel render uses half the usable cores, 4 to 8 browser tabs, for one film at a time. Overlapping
+  renders keep 4. On a 16-core machine a 45-second overlay went from 22.1 s to 12.5 s with identical frames.
+- Eight unreferenced private helpers were removed from the legacy package. Unreferenced recovery entry
+  points stay: people may call them by hand, and recovery proofs pin some files by hash.
+
+**Layouts**
+- `<Panel>` has five compositions: `editorial_sheet`, `chat_thread`, `evidence_hero`, `split_compare` and
+  `vertical_timeline`. They rotate per account over 7 days.
+- **Each skin is its own stage**, defined in `StageArt`, `SURFACE` and `ChapterBar`: background, title, table
+  and card shapes all differ, not only colour. A new skin needs all of them.
+- **The director package moves as one set.** `narrative_arc` picks the preferred layouts and opening camera
+  move through `_ARC_STAGING`, and brings its tone and lens. The skin brings light and caption style. The
+  topic's words refine the choice, and the 7-day rotation of the same account always wins.
+- `partner_layout` carries scenes 2 and 4, so one film is not five copies of the same screen. Recipes
+  without it use the lead layout throughout.
+- Zero-GPU pictures also show light (`STAGE_LIGHT`), lens (`STAGE_LENS`) and tone (`TONE_TRAVEL`, the
+  entrance distance). They affect the background and entrances only, never text contrast.
+- The read-through fill must differ clearly from the cell colour. `prescreen` needs a frozen ratio below
+  0.45, and pale fills once got `minimal_glass` and `warm_journal` rejected. After a colour change, retest
+  a whole film. Single frames cannot show this.
+- Films with a digital host always use `editorial_sheet`. Wan films do not count towards layout history.
+- `narrative_arc` rotates only within the arcs its `archetype` allows, so the storyboard brief no longer
+  receives two conflicting structures.
+- The recipe is stored in the checkpoint and reused on resume, so an approved cover can be reused.
+
+**Covers, recovery and handoff**
+- The cover subject must come from the topic, and code checks that the scene opens on it. Reviewer notes
+  reach the redraw, except sentences about typesetting. Values such as "Missing" get a high-contrast block.
+- A malformed example review is asked once more. When only one or two of five panels still fail, and not
+  for safety or facts, they get one extra targeted pass. The gates are unchanged.
+- Batch results include `failures`, one card per failed account: code, scenes, cause, next step and whether
+  a retry of that account alone can help. The dashboard shows them.
+- The paste card has a first comment. Existing works keep their old card format.
+
+**Same-niche signals**
+- The viewer problem, mood and pacing from trend analysis reach the writer as fixed phrases in
+  `audience_note`. Scraped titles and free text still never do.
+
+**Still open**
+- For non-pet accounts the GPU route can only animate one of six presenter gestures, not the action in the topic.
+- `viral_breakdown.py`, `performance_aggregate.py`, `prompt_compiler.py`, `compliance.py`, `claim_ledger.py`
+  and `adaptive_packaging.py` are not connected to Studio.
+- Video platforms have no automatic metrics collector. They rely on manual import or a workspace snapshot.
+- A host that only reads `kuaishou_compute` gets `plan_changed` when another account needs the GPU. Update
+  it to read `compute`.
+- Music rotation depends on how many licensed tracks are installed. One track per mood must repeat.
+- Verify with real models, a real GPU and complete films before release. This branch has only had offline
+  tests and local Chromium frame checks.
+
 ## Unreleased: v1.2.0 audit handover (2026-12-30, branch `fix/v1.2.0-audit`)
 
 - The adaptive template layer is **experimental, opt-in and not enabled in production**. Default
@@ -195,7 +408,7 @@ A 20-idea pool targets 6 timely topics, 10 seasonal or evergreen needs and 4 fol
 | Group | Access and interpretation |
 | --- | --- |
 | A · Reddit | Requires [approved access and registered OAuth](https://support.reddithelp.com/hc/en-us/articles/16160319875092-Reddit-Data-API-Wiki). Set `STUDIO_REDDIT_APPROVED` to `1` only after approval. Supply a dedicated read-only `STUDIO_REDDIT_ACCESS_TOKEN` and `STUDIO_REDDIT_USER_AGENT`. Otherwise report `approval_required` and skip anonymous access. Check seven communities for questions from the past seven days with a score of at least 50 or at least 20 comments. Preserve the permalink, observation time, upvote ratio and comments per positive score. Scores do not represent exact upvote counts. |
-| B · Public feeds | Bilibili knowledge, technology and animal rankings, SSPAI, QbitAI, Jiqizhixin, 36Kr AI, weekly GitHub Trending, Hacker News, Zhihu and Weibo via UAPI. Filter gossip and funding announcements. Report throttling, stale boards and missing metrics separately. When Bilibili refuses access, skip that provider’s remaining boards. The [Jiqizhixin](https://www.jiqizhixin.com/data-service) free reader plan excludes agent integration. Use `STUDIO_JIQIZHIXIN_RSS_URL` only under an appropriate license. |
+| B · Public feeds | Bilibili knowledge, technology and animal rankings, SSPAI, QbitAI, Jiqizhixin, 36Kr AI, weekly GitHub Trending and topical Hacker News search. General hot lists are never read. Filter gossip and funding announcements. Report throttling, stale boards and missing metrics separately. When Bilibili refuses access, skip that provider’s remaining boards. The [Jiqizhixin](https://www.jiqizhixin.com/data-service) free reader plan excludes agent integration. Use `STUDIO_JIQIZHIXIN_RSS_URL` only under an appropriate license. |
 | C · Local evergreen library | Select by month, retain public references and label seasonal topics. Offline checks cover shape, scoring and deduplication. They cannot establish current network access. |
 | D · YouTube | Data API v3 returns no samples when `STUDIO_YOUTUBE_API_KEY` is absent. Studio reports `not_configured`. Set `STUDIO_YOUTUBE_DERIVED_METRICS_APPROVED` to `1` only after accepting the [derived metrics terms](https://developers.google.com/youtube/terms/derived-metrics-policy). For videos from the past seven days, Studio divides views by public subscribers. Flag ratios of at least 3 for review. Leave ratios unknown for missing views or hidden, missing or zero subscribers. |
 
@@ -355,7 +568,7 @@ Generation and acceptance both use `playbooks.get_playbook(platform)`. Juejin, Z
 | `douyin_pet` | 1080 × 1920, 30–50 seconds | `warm_journal` · Warm photo frames, soft dissolves and a veterinary disclaimer |
 | `shipinhao` | 1080 × 1920, 45–75 seconds | `light_magazine_split` · Light editorial split comparing a workplace mistake with its fix |
 | `kuaishou` | 1080 × 1920, 30–55 seconds | `street_bold_sticker` · Everyday scenes with bold yellow and black step stickers |
-| `youtube_shorts` | 1080 × 1920, 30–55 seconds | `yt_clean_tech` · Airy layout, highlighted English keywords and a fine progress bar |
+| `youtube_shorts` | 1080 × 1920, 30–55 seconds | `yt_clean_tech` · Airy layout, highlighted English keywords |
 | `tiktok` | 1080 × 1920, 25–45 seconds | `tiktok_kinetic_pop` · Fast English cuts and bouncing words in the lower half |
 
 Juejin shows readers how to use a practical tool with a short runnable example, expected output and limits. The other ten accounts serve beginners. Choose one question from work or everyday life, demonstrate a solution and show how to check the source. Keep citations, figures, depth and compliance checks. Reserve the pet account for everyday pet care.
@@ -406,7 +619,7 @@ In the private configuration identified by `STUDIO_LEGACY_CONFIG`, set `sources`
 
 ### Topic selection, orchestration and tracking
 
-1. `trends.py` reads public rankings, DailyHot, RSSHub and public technical sources, with optional `STUDIO_DAILYHOT_BASE_URL` and `STUDIO_WECHAT_RSS_URLS` settings. It filters and deduplicates by lane and records new, rising, steady or cooling signals. For Zhihu and Weibo, the configured DailyHot feed takes priority. [UAPI](https://uapis.cn/docs/api-reference/get-misc-hotboard) supplies attributed updates at most two hours old for the requested board. If both fail, the fallback reads the previous Beijing day from [DataXAPI](https://github.com/data-x-api/hot-search-archive) and records attribution, sample date and access date. This is historical data. A batch keeps its strategy version. Each account metric tracks its own observation date. Preview renders without Remotion cannot enter final delivery. Only Bilibili uses on-screen comment and coin invitations. Other accounts check for misplaced calls to action at storyboard and final review.
+1. `trends.py` reads sources for the four lanes, RSSHub and public technical sources, with the optional `STUDIO_WECHAT_RSS_URLS` setting. It filters and deduplicates by lane and records new, rising, steady or cooling signals. General hot lists are blocked before connecting. A batch keeps its strategy version. Each account metric tracks its own observation date. Preview renders without Remotion cannot enter final delivery. Only Bilibili uses on-screen comment and coin invitations. Other accounts check for misplaced calls to action at storyboard and final review.
 2. Public video research uses yt-dlp without publishing account sessions to analyze title patterns, tags and opening structures. Bilibili probes run serially. On rejection, throttling or a login requirement, further active probes stop for that run and Studio checks public ranking evidence. Never attach publisher cookies, sign-in state or private browser profiles to competitor research.
 3. Optional `viral-snapshot.json` belongs in the workspace root. It contains `source_statuses` and `samples`. Eligible `douyin` and `xiaohongshu` samples have timezone-aware `published_at` and `observed_at` timestamps. Publication cannot follow observation. Observations must be less than seven days old and cannot be in the future. Only native evidence accepted by `hot_viral_intelligence` contributes to ranking. Leave missing, stale, insufficient or failed sources unmeasured.
 4. The weekly review combines 30-day first-party weights, comparable content structures and current heat. `trend_intelligence.accounts` in `weekly_strategy.json` holds each account’s topic, hook, long-tail terms, tags and engagement prompt. The dashboard reads the active version. Refresh counters with `studio_sync_metrics` before a manual review when needed.

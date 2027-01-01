@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from tests.studio.approvals import approve
 from content_platform.studio import articles, delivery, gates, mcp_server, production, publishers
 from content_platform.studio.config import PolicyViolationError, load_studio_config
 from content_platform.studio.ledger import StudioLedger
@@ -44,9 +45,11 @@ class ArticleBoundaries(unittest.TestCase):
     def test_approved_revision_is_bound_to_original_production_manifest(self):
         approval = self.root / "topic-8.json"
         req = dict(topic_version="topic-8-v1", evidence_urls=[self.url])
-        approval.write_text(json.dumps(dict(req, id=8, status="approved_for_media", title=self.topic,
-                                            approved_at_cst=datetime.now(UTC).isoformat(),
-                                            production_authorized=True, source_verified=True)))
+        card = dict(req, id=8, status="approved_for_media", title=self.topic,
+                    approved_at_cst=datetime.now(UTC).isoformat(), production_authorized=True, source_verified=True)
+        approval.write_text(json.dumps(card))
+        approve(self.root / "cards.sqlite", card)
+        os.environ["STUDIO_APPROVED_TOPICS_DB"] = str(self.root / "cards.sqlite")
         bundle = dict(req, job_id="a" * 12, bundle_dir=str(self.root), topic=self.topic,
                       platforms=["zhihu"], calendar=False)
         manifest = self.root / "bundle.json"

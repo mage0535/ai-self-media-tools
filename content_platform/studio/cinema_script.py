@@ -7,20 +7,13 @@ import re
 from copy import deepcopy
 
 from . import control, director, exposition, presenter, progress, retention, visual_sync
+from .accounts import VIDEO, is_pet
 from .gates import EnterprisePIIGate
 from .llm import StudioLLMClient
 from .playbooks import ACCOUNT_SEEDS, ENGLISH, check_invitation
 from .runtime import extract_json_object
 
-ACCOUNTS = {
-    "bilibili": ("生活实验桌", "TRY IT OUT", "#82E0FF", "landscape studio tutorial, eye-level demonstration on a blue workbench, crisp side light, subject in center"),
-    "douyin_ai": ("办公实验桌", "AI IN PRACTICE", "#45F5D2", "dark graphite technology studio, electric cyan rim lights, isometric product render, deep blacks"),
-    "douyin_pet": ("萌宠观察室", "PAW JOURNAL", "#FFC67B", "bright hand-painted storybook gouache, soft apricot watercolor washes, round silhouettes, sunny safe home"),
-    "shipinhao": ("职场手账", "WORK NOTES", "#B8E5C3", "high-key workplace editorial against an ivory backdrop, diffused window light, matte sage accents, centered subject"),
-    "kuaishou": ("手机就能拍", "HANDS ON", "#FFB256", "saturated street-market colors, real everyday home, candid mobile photography, golden daylight"),
-    "youtube_shorts": ("DAILY SHORTCUTS", "FIELD TEST", "#FFD676", "minimal clean tech product photography, airy white background, cool mint accents, generous negative space"),
-    "tiktok": ("TRY THIS", "FRAME BY FRAME", "#84F0F0", "playful ultra-wide action photography, punchy magenta and cobalt, flash-lit lifestyle, dynamic perspective"),
-}
+ACCOUNTS = {name: account.brand for name, account in VIDEO.items()}
 
 # Comparisons are part of the reviewed script, not arbitrary copy from a template.
 _COMPARISONS = {
@@ -466,7 +459,7 @@ def _merge_corrections(original, reply, errors, supplements=None):
 
 def _subject_stills(platform):
     """Director-owned, distinct frame-zero compositions. The action supplies orientation."""
-    if platform == "douyin_pet":
+    if is_pet(platform):
         return (
             "Calm animal resting on a soft rug in window light.",
             "Quiet animal beside a cushion in gentle morning light.",
@@ -567,14 +560,14 @@ def _inspect(data, platform, english, strict, comparison, budget=None, *, requir
                         errors.append(director.StoryboardError("component_rejected", prefix + ".component", reason))
                         if exposition.unsupported_label(head, platform, sources):
                             errors.append(director.StoryboardError("evidence_required", prefix + ".headline", reason))
-                        if reason in ("mark_hypothetical_in_speech", "unsupported_fact", "approved_verbatim_fact_required"):
+                        if reason in ("mark_hypothetical_in_speech", "fictional_example_required", "unsupported_fact", "approved_verbatim_fact_required"):
                             errors.append(director.StoryboardError("evidence_required", prefix + ".narration", reason))
                 # Only the narrative branch needs choreography. A second, isolated
                 # step grounds the physical context in this line before admission.
                 pose, action, motion = "", "", None
                 if not demo:
                     pose = _subject_stills(platform)[i]
-                    raw_action = dict(prop_id="pet" if platform == "douyin_pet" else "person",
+                    raw_action = dict(prop_id="pet" if is_pet(platform) else "person",
                                       action=director.subject_actions(platform)[i])
                     motion, action, reasons = director.compile_motion(raw_action, pose, platform, i)
                     errors.extend(reasons)
@@ -599,7 +592,7 @@ def _inspect(data, platform, english, strict, comparison, budget=None, *, requir
             if require_subject and i in (0, len(rows) - 2) and not director._subject(row["motion"]):
                 # Reject legacy prop choreography while field repair is still possible.
                 reasons = [director.StoryboardError("invalid_motion", prefix + ".motion", "use_subject_action")]
-                subject = "pet" if platform == "douyin_pet" else "person"
+                subject = "pet" if is_pet(platform) else "person"
                 natural = dict(prop_id=subject, action=director.subject_actions(platform)[i])
                 _, _, pose_errors = director.compile_motion(natural, row["prompt"], platform, i)
                 reasons.extend(pose_errors)
@@ -663,7 +656,7 @@ def _inspect(data, platform, english, strict, comparison, budget=None, *, requir
     missing = {f"scenes[{i}].narration" for i, line in enumerate(lines) if not line}
     title = data["title"] if isinstance(data.get("title"), str) else ""
     errors.extend(e for e in director.speech_issues(platform, title, lines) if e.field not in missing)
-    if platform == "douyin_pet" and "执业兽医" not in "".join(lines):
+    if is_pet(platform) and "执业兽医" not in "".join(lines):
         errors.append(director.StoryboardError("vet_disclaimer_missing",
                       f"scenes[{len(lines)-1}].narration", "include_vet_disclaimer"))
     if strict:
@@ -675,6 +668,7 @@ def _inspect(data, platform, english, strict, comparison, budget=None, *, requir
 
 _REPAIR_NOTES = {
     **exposition.REASONS,
+    "fictional_example_required": "Use an invented, unnamed tool or team. Never a real company, product or authority.",
     "pasted_label": "Write a grammatical sentence. Never paste a label before a clause. Punctuate every clause.",
     "repeated_sentence": "Replace this repeated thought with a new concrete check, result or exception.",
     "empty_filler": "Remove the generic greeting or sign-off. Add a useful detail and preserve the takeaway.",
@@ -690,7 +684,8 @@ _REPAIR_NOTES = {
     "use_eye_level_pose": "Remove camera directions. Use a relaxed pose in soft daylight.",
     "mark_hypothetical_in_speech": "Use demo for reproducible operations. For an invented example start it explicitly with 比如 or For example in the same spoken line.",
     "unsupported_fact": "Remove unsupported numbers, health, safety, benefits or policy claims. Avoid medical vocabulary like diagnosis, even as a troubleshooting metaphor. Show only verifiable steps.",
-    "approved_verbatim_fact_required": "Rewrite as a reproducible demonstration, no statistics, unsupported facts or policy claims.",
+    "approved_verbatim_fact_required": "Speak the approved quote word for word inside “…”, with no other number or claim around it, and keep every "
+                                       "number, unit, negation and scope word in labels. Otherwise rewrite as a reproducible demonstration.",
     "short_distinct_ordered_items": "Use two short distinct labels with DIFFERENT WORDS. For source use three. Punctuation and symbols alone are not a difference. Name the input and the observable result.",
     "use_plain_language": "Replace a vague lead: say what is 漏掉、找不到、走错、白跑、堵住、受惊 or lost, missing, wrong in the first short clause. When basis is example retain explicit 比如 or For example.",
     "clear_opening": "Lead with a concrete risk, contrast, gap or result under three seconds.",
@@ -736,12 +731,12 @@ def _correction_input(config, request, data, errors, supplements=None):
     for error in errors:
         if error.reason == "use_subject_action":
             idx = int(error.field.split("[")[1].split("]")[0])
-            subject = "pet" if platform == "douyin_pet" else "person"
+            subject = "pet" if is_pet(platform) else "person"
             notes[error.field] = f"Use prop_id={subject}, action={director.subject_actions(platform)[idx]} only."
         elif error.reason == "subject_at_rest":
             idx = int(error.field.split("[")[1].split("]")[0])
             notes[error.field] = "Use this stationary composition exactly: " + _subject_stills(platform)[idx]
-        elif error.reason == "remove_prop_choreography" and platform == "douyin_pet":
+        elif error.reason == "remove_prop_choreography" and is_pet(platform):
             notes[error.field] = "不移动任何物体，只观察动物自己是否靠近、朝向何处，留出安全退路，不强迫接触。"
         elif error.reason in _REPAIR_NOTES:
             notes[error.field] = (notes.get(error.field, "") + " " + _REPAIR_NOTES[error.reason]).strip()
@@ -781,14 +776,14 @@ def _correction_input(config, request, data, errors, supplements=None):
                 notes[opening] = "Preserve 比如 or For example in the same sentence."
             notes[opening] = (notes.get(opening, "") + " Lead with a concrete gap, risk or contrast. "
                               "Keep the first clause short (3 to 4 words or 4 to 7 Han), followed by punctuation.").strip()
-        if platform == "douyin_pet":
+        if is_pet(platform):
             for e in errors:
                 if e.reason == "position_conflicts_with_pose":
                     notes[e.field] += (" 只写宠物自然起姿和光线，主体统一用 animal，如 A relaxed animal in soft daylight. "
                                        "不写主人、道具或方位。")
         field = f"scenes[{last}].narration"
         if field in rejected and platform in ("douyin_pet", "bilibili"):
-            note = ("末场保留持续异常请咨询执业兽医，不能作诊断或暗示替代医疗。" if platform == "douyin_pet"
+            note = ("末场保留持续异常请咨询执业兽医，不能作诊断或暗示替代医疗。" if is_pet(platform)
                     else "末场口播必须保留弹幕、三连。")
             if platform == "bilibili":
                 missing = [k for k in ("弹幕", "三连") if k not in (_spoken_text(rows[last]) or "")]
@@ -828,21 +823,23 @@ def _correction_input(config, request, data, errors, supplements=None):
     return json.dumps(payload, ensure_ascii=False)
 
 
-def _sources(config, topic, sources, version):
+def _sources(config, topic, sources, version, *, admission=True, offline_only=False):
     verified = []
     if sources or version:
         from .articles import _approved_sources
         guard = EnterprisePIIGate(config.pii_blocklist_file)
-        if not _approved_sources(topic, sources, version, guard, verified_excerpts=verified):
+        if not _approved_sources(topic, sources, version, guard, verified_excerpts=verified, offline_only=offline_only,
+                                 # The confirmed batch was admitted before any script was written.
+                                 admission=admission and not getattr(config, "confirmed_plan", "")):
             raise ValueError("unverified_video_source")
     return verified
 
 
-def revalidate(config, platform, topic, spec, story, *, evidence_sources=(), topic_version=""):
+def revalidate(config, platform, topic, spec, story, *, evidence_sources=(), topic_version="", offline_only=False):
     """Recompile rather than trusting a stored pass flag or a self-consistent digest."""
     try:
         director.validate(story, platform)
-        evidence_sources = _sources(config, topic, evidence_sources, topic_version)
+        evidence_sources = _sources(config, topic, evidence_sources, topic_version, admission=False, offline_only=offline_only)
         semantic = any("component" in row for row in story["scenes"])
         if not semantic and story["mode"] == "llm" and hasattr(config, "gpu_mode"):
             raise ValueError
@@ -866,7 +863,7 @@ def revalidate(config, platform, topic, spec, story, *, evidence_sources=(), top
         reval_cam = next((k for k, v in director._DIRECTOR_CAMERA_EN.items() if v == stored_bible.get("camera")), "")
         result = _review_plan(config, platform, topic, english, story["title"], story["subtitle"],
                               story["tags"], *parts[:2], story["mode"], motions=parts[2], choice=choice,
-                              components=_components(story, evidence_sources) if semantic else (),
+                              components=_components(story, evidence_sources, sealed=True) if semantic else (),
                               intent=story["scenes"][0].get("presenter_intent", "none"),
                               lighting_mood=reval_light, camera_style=reval_cam)
         if semantic:
@@ -940,8 +937,8 @@ def _speech_only(errors):
     )
 
 
-def _components(data, sources):
-    return tuple(exposition.compile_component(row["component"], sources) for row in data["scenes"])
+def _components(data, sources, *, sealed=False):
+    return tuple(exposition.compile_component(row["component"], sources, sealed=sealed) for row in data["scenes"])
 
 
 def _seal(story, platform):
@@ -952,15 +949,17 @@ def _seal(story, platform):
 
 
 def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, finops: dict, guidance: str = "",
-         *, evidence_sources=(), topic_version="", lighting_mood: str = "", camera_style: str = "") -> dict:
-    evidence_sources = _sources(config, topic, evidence_sources, topic_version)
+         *, evidence_sources=(), topic_version="", lighting_mood: str = "", camera_style: str = "",
+         choice=None, offline_only=False) -> dict:
+    evidence_sources = _sources(config, topic, evidence_sources, topic_version, offline_only=offline_only)
     english = spec["language"] == "en"
     brief = _BRIEFS.get(topic)
     # Explicit production generation cannot be satisfied by a zero-call seed fixture.
     if use_llm is not True and brief and brief[0] == platform:
         _, title, subtitle, tags, shots = brief
         pairs = _COMPARISONS.get(platform, [])
-        return _review_plan(config, platform, topic, english, title, subtitle, tags, shots, pairs, "editorial")
+        return _review_plan(config, platform, topic, english, title, subtitle, tags, shots, pairs, "editorial",
+                            choice=choice)
 
     if use_llm is False:
         raise ValueError("storyboard_required")
@@ -968,7 +967,7 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
     if not llm.available:
         raise ValueError("model_unavailable")
     strict = getattr(config, "require_wan_motion", False)
-    choice = retention.choose(config, platform, topic)
+    choice = choice or retention.choose(config, platform, topic)
     demo = visual_sync.route(platform, choice) == visual_sync.DEMO
     intent = presenter.intent(config, platform, topic, choice) if demo else "none"
     target = _speech_target(spec, english, strict)
@@ -1007,7 +1006,7 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
                          "前一句说出具体风险或收益，比如漏掉、找不到、失败、看错、避免白跑等。"
                          "所有可按步骤核查的操作或可观察的情景，一律填 basis=demo，包括首尾场。"
                          "只有虚构人物或输入输出时使用 example，且必须在同一条 narration 明写「比如」或「假设」。")
-        if platform == "douyin_pet":
+        if is_pet(platform):
             instructions += (" 只写肉眼能观察的动作和安全环境，不用颜色、行为判断健康和残留物种类。不要安排喂食、"
                              "揉搓或强迫接触。每场都按可观察的自然表现写 demo，不虚构因果或健康建议。")
     else:
@@ -1057,6 +1056,10 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
             "Make diagram labels describe the role and outcome. Reserve literal search queries, names, and "
             "short values for the worksheet, never use them alone as diagram labels. "
             "Open with one concrete consequence in the first clause, not a general title or mere setup.")
+        if is_pet(platform):
+            instructions += (" 全片是图解清单，只比较肉眼可见的物品、位置和行为记录，不提 AI 或数码产品。"
+                             "首场口播明确说出动物种类（如猫或狗）。不诊断、不推断健康或内心，不写药物、疾病、喂食量或治疗。"
+                             "末场必须包含「持续异常请咨询执业兽医。」。")
     if not demo:
         params.update(bible=director.bible_for(platform, topic, lighting_mood=lighting_mood, camera_style=camera_style), reactions=director.subject_actions(platform))
         instructions += (" Write a scene-driven story. Let the opening and payoff each name a specific visible "
@@ -1066,7 +1069,7 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
                          "It must work as a close shot without text, electronics or other characters. Never say "
                          "reaction names or repeat any directing notes. Exact demonstrations belong on the graphics "
                          "layer. Never choreograph object contact.")
-        if platform == "douyin_pet":
+        if is_pet(platform):
             instructions += (" 纯萌宠自然反应，首场口播明确说出动物种类（如猫或狗），不提AI或数码产品。不要诊断、讨论疾病或治疗。"
                              "首场先短句交代具体风险或困难，再写宠物看向可见物的一个动作。前十二字要让人知道可能漏掉什么、怕什么、或为什么要留出空间，不要推断原因。若诱因是声音，需在同一句交代可见安全实景和方位，不单独拍抽象的声音。"
                              "第四场讲另一个能看清的头部动作及诱因。只能拍一只动物，不能拍人、舔咬、奔跑。\n"
@@ -1083,7 +1086,7 @@ def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, fi
     if not english:
         params["lead_contract"] = (
             "前十二字明确具体麻烦或收益，如堵住、躲开、受惊、不敢靠近、留出什么可避免什么；不诊断。"
-            if platform == "douyin_pet" else
+            if is_pet(platform) else
             "前十二字点出真实可核对的麻烦或收益，如漏掉、找不到、白跑、走错、看错、重复、卡住、避免、少花。"
             "可用直接反差或针对具体对象的短问句。")
     else:

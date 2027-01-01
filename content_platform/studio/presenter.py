@@ -20,6 +20,7 @@ import uuid
 import wave
 
 from . import control
+from .accounts import VIDEO
 from .voice import local_request
 
 _SOCKET = "STUDIO_PRESENTER_SOCKET"
@@ -27,7 +28,7 @@ _SOCKET = "STUDIO_PRESENTER_SOCKET"
 
 # Limit verified appearances in the latest ten deliveries, never reserve a slot
 # for a failed or unverified clip. English identities need a separate rollout.
-_LIMIT = {"douyin_ai": 4, "shipinhao": 6, "bilibili": 4, "kuaishou": 2}
+_LIMIT = {name: account.presenter_limit for name, account in VIDEO.items() if account.presenter_limit}
 
 
 def _recent(config, platform):

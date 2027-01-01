@@ -32,10 +32,6 @@ def _digest(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def _bytes_digest(value: bytes) -> str:
-    return hashlib.sha256(value).hexdigest()
-
-
 def _scope_values(scope: tuple[str, str, str, str]) -> tuple[str, str, str, str]:
     if len(scope) != 4 or not all(str(value).strip() for value in scope):
         raise ValueError("scope_invalid")

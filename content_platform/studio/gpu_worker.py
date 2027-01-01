@@ -27,7 +27,7 @@ CURRENT = ContextVar("studio_render_session", default=None)
 SHOT = ContextVar("studio_shot_timing", default=None)
 PHASES = ("gpu_inference_s", "gpu_transfer_s", "vlm_review_s")
 FIELDS = (*PHASES, "motion_mode", "render_backend", "i2v_shots_count", "vlm_motion_score", "gpu_elapsed_s",
-          "gpu_cost_cny", "gpu_fallback_reason", "gpu_images_count")
+          "gpu_cost_cny", "gpu_fallback_reason", "gpu_images_count", "schema_version")
 
 
 def telemetry(source):

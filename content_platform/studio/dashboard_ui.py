@@ -645,6 +645,8 @@ function audit(data){
     if(!node.open||node.childElementCount>1)return;
     if(events.length)node.append(...timeline(events));
     else if(live)node.append(empty('尚无已记录的进度事件'));
+    if(j.result?.failures?.length)node.append(table(['账号','原因','场景','下一步'],j.result.failures.map(f=>[
+      platforms[f.platform]||'—',f.what+' ('+f.code+')',(f.scenes||[]).map(s=>s.scene+':'+s.reason).join(' · ')||'—',f.next])));
     if(j.error||j.result)node.append(el('pre','',j.error||'',j.result?'\n'+JSON.stringify(j.result,null,2):''));
     const next=node.querySelector('.scroll');
     if(prior&&next){next.scrollTop=top;next.scrollLeft=left}

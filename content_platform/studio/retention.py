@@ -12,6 +12,8 @@ import random
 import re
 import sqlite3
 
+from .accounts import VIDEO, needs_interface
+
 
 ARCHETYPES = {
     "contrarian": "Start with a tempting assumption and expose its exception.",
@@ -60,8 +62,8 @@ def _history(config):
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='studio_metric_fields'").fetchone():
             for platform, job, field, count in db.execute("""
                 SELECT m.platform,m.job_id,f.field,f.value FROM studio_metrics m JOIN studio_metric_fields f
-                    ON m.id=f.metric_id AND m.recorded_at=f.recorded_at
-                 WHERE f.field IN ('views','saves','completion_rate','hook_retention_3s','save_rate')
+                    ON m.id=f.metric_id
+                 WHERE f.field IN ('views','saves','completion_rate')
                    AND m.job_id <> '' AND f.value >= 0
                    AND lower(m.source) NOT IN ('mock','test','demo','legacy','')
                    AND julianday(f.recorded_at) BETWEEN julianday('now','-30 days') AND julianday('now')
@@ -92,22 +94,12 @@ def _signal_score(entry):
     if isinstance(entry, (int, float)):
         return math.log1p(entry)
     views = entry.get("views")
-    has_retention = any(k in entry for k in ("completion_rate", "hook_retention_3s", "save_rate"))
-    if views is None and not has_retention:
+    if views is None and "completion_rate" not in entry:
         return None
     score = math.log1p(views) if views is not None else 0.0
-    # Normalize ratio metrics (accept 0..1 or 0..100 percentages) into bounded retention bonus.
-    def norm(val):
-        return min(1.0, max(0.0, val / 100.0 if val > 1.0 else val))
-    save_ratio = (
-        norm(entry["save_rate"]) if "save_rate" in entry
-        else (min(1.0, entry["saves"] / views) if "saves" in entry and views and views > 0 else 0.0)
-    )
-    bonus = (
-        (4.0 * norm(entry["completion_rate"]) if "completion_rate" in entry else 0.0)
-        + (3.0 * norm(entry["hook_retention_3s"]) if "hook_retention_3s" in entry else 0.0)
-        + 3.0 * save_ratio
-    )
+    save_ratio = min(1.0, entry["saves"] / views) if "saves" in entry and views else 0.0
+    # The ledger stores completion as 0-100. This is the only place that converts it.
+    bonus = 4.0 * entry.get("completion_rate", 0.0) / 100 + 3.0 * save_ratio
     return score + bonus
 
 
@@ -137,30 +129,31 @@ def report(config):
 
 
 def _needs_diagram(platform, topic):
-    # An instruction that depends on an exact interface cannot be filmed as a
-    # generic reaction. Keep its illustrative route consistent from preview on.
-    return platform == "kuaishou" and bool(re.search(
-        r"软件|表格|屏幕|录屏|备忘录|备注|日历|设置提醒|[改设加写]提醒|手机.{0,8}(?:设置|清单|提醒|操作|应用)|"
-        r"操作界面|快捷键|小程序|截屏|截图|[Aa][Pp][Pp]|电子账单|生成清单|[Aa][Ii].{0,12}(?:整理|核对|清单|分类)", topic))
+    """Only for choices without a compute decision, where the archetype still selects the route."""
+    legacy = VIDEO[platform].legacy_story if platform in VIDEO else ()
+    return bool(legacy) and set(legacy) != set(ARCHETYPES) and needs_interface(topic)
 
 
-def choose(config, platform, topic):
+def choose(config, platform, topic, compute=None):
+    """Rotate the narrative. A confirmed compute decision is sealed with it, never derived from it."""
     stats = report(config)[platform]
     recent = stats["recent_archetypes"]
     counts = Counter(recent)
     eligible = [k for k in ARCHETYPES if not recent or k != recent[0]]
-    if _needs_diagram(platform, topic):
-        eligible = [k for k in eligible if k not in ("postmortem", "reversal")]
+    if compute is None and _needs_diagram(platform, topic):
+        eligible = [k for k in eligible if k not in VIDEO[platform].legacy_story]
     least = min(counts[k] for k in eligible)
     rng = random.Random(json.dumps([platform, topic, recent]))
     archetype = rng.choice([k for k in eligible if counts[k] == least])
     hook = rng.choices(list(HOOKS), weights=list(stats["hook_weights"].values()))[0]
-    return {"archetype": archetype, "hook": hook}
+    choice = {"archetype": archetype, "hook": hook}
+    return choice if compute is None else {**choice, "compute": compute}
 
 
 def validate_choice(config, platform, choice):
     """A metrics refresh must not silently reassign the spoken hook of an approved checkpoint."""
-    if (not isinstance(choice, dict) or set(choice) != {"archetype", "hook"}
+    if (not isinstance(choice, dict) or set(choice) - {"compute"} != {"archetype", "hook"}
+            or choice.get("compute", "cpu") not in ("cpu", "gpu")
             or choice["archetype"] not in ARCHETYPES or choice["hook"] not in HOOKS
             or choice["archetype"] in report(config)[platform]["recent_archetypes"][:1]):
         raise ValueError("invalid_creative_choice")

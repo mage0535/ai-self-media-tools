@@ -210,6 +210,33 @@ class DirectorPresetTests(unittest.TestCase):
         self.assertEqual(len(set(chosen_bgm_ids[:4])), 4)
         self.assertGreaterEqual(len(set(chosen_motions)), 4)
 
+    def test_skins_follow_copy_genre_never_niche_or_account(self):
+        # A practical checklist about a puppy must pick minimal_glass, never warm_journal because of "幼犬/小狗".
+        checklist = recipes.resolve_recipe(
+            self.config, "douyin_pet", "幼犬到家第一周-5项用品清单",
+            script_copy="照这张用品清单逐项准备好，水碗、睡窝、尿垫逐项打勾。",
+        )
+        self.assertEqual(checklist["visual_skin"], "minimal_glass")
+        self.assertEqual(checklist["narrative_arc"], "step_checklist")
+
+        # A pitfall warning about a cat picks pop_sticker, not warm_journal.
+        pitfall = recipes.resolve_recipe(
+            self.config, "douyin_pet", "新手养猫避坑：千万别踩这3个误区",
+            script_copy="避坑窍门秒懂，先别急着买一堆用不上的东西防止翻车。",
+        )
+        self.assertEqual(pitfall["visual_skin"], "pop_sticker")
+
+        # A gentle companionship story picks warm_journal even on a non-pet account.
+        story = recipes.resolve_recipe(
+            self.config, "douyin_ai", "慢下来的周末日常随笔：给工作留白与温柔陪伴",
+            script_copy="记录真实感受与暖心故事，让焦虑的心情慢慢安心治愈。",
+        )
+        self.assertEqual(story["visual_skin"], "warm_journal")
+
+        # Every account exposes all 6 skins.
+        for platform in recipes.PLATFORM_SKIN_POOLS:
+            self.assertEqual(set(recipes.PLATFORM_SKIN_POOLS[platform]), set(recipes.VISUAL_SKINS))
+
     def test_recent_history_loader_is_fail_open_on_corrupt_or_expired_receipts(self):
         platform = "bilibili"
         deliveries = self.root / "deliveries" / platform
@@ -232,9 +259,8 @@ class DirectorPresetTests(unittest.TestCase):
         spec = get_playbook("douyin_pet")
         cinema_render.validate_recipe(recipe, spec)
 
-        # Cross-platform unauthorized skin (dark_terminal is not in douyin_pet's PLATFORM_SKIN_POOLS)
+        # Unknown or forged director fields are rejected; valid skins are allowed on every platform.
         for bad in (
-            {"visual_skin": "dark_terminal"},
             {"visual_skin": "injected_skin"},
             {"caption_theme": "evil_caption"},
             {"narrative_arc": "unknown_arc"},

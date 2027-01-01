@@ -14,6 +14,7 @@ from content_platform.studio import cinema_script, director, exposition, present
 from content_platform.studio.config import load_studio_config
 from content_platform.studio.llm import LLMResponse
 from content_platform.studio.playbooks import ACCOUNT_SEEDS, get_playbook, validate_script
+from tests.studio.approvals import approve
 
 
 def draft(account="douyin_ai"):
@@ -198,11 +199,12 @@ class Semantic531(TestCase):
         row["component"].update(source=1, basis="fact", quote=claim)
         with patch.dict(os.environ, {"STUDIO_TRUSTED_SOURCE_HOSTS": "docs.example.org",
                                      "STUDIO_APPROVED_TOPICS_DIR": str(self.root)}):
-            os.environ.pop("STUDIO_APPROVED_TOPICS_DB", None)
+            os.environ["STUDIO_APPROVED_TOPICS_DB"] = str(self.root / "cards.sqlite")
             for quote, approved in ((None, False), ("每月能领200元。", False), (claim, True)):
                 if quote:
                     record["verified_excerpts"] = [{"url": url, "quote": quote}]
                 path.write_text(json.dumps(record))
+                approve(self.root / "cards.sqlite", record)
                 references = cinema_script._sources(self.cfg, record["title"], [url], record["topic_version"])
                 self.assertEqual(not exposition.issue(row, "douyin_ai", claim, references), approved)
             record["production_authorized"] = False
@@ -290,8 +292,11 @@ class WorkedExampleTests(TestCase):
                 exposition.validate_example(dict(self.sample, **change), "douyin_ai", self.scene)
         with self.assertRaises(ValueError):
             exposition.validate_example(self.sample, "youtube_shorts", self.scene)
+        # A pet checklist may use the same worksheet. Medical content on it is still refused.
+        exposition.validate_example(self.sample, "douyin_pet", self.scene)
         with self.assertRaises(ValueError):
-            exposition.validate_example(self.sample, "douyin_pet", self.scene)
+            exposition.validate_example(dict(self.sample, rows=[["便血", "先喂消炎药"], ["次日", "再看看"]]),
+                                        "douyin_pet", self.scene)
 
     def test_contrast_requires_named_sources_and_explicit_distinct_values(self):
         rows = [["Task", "Send the draft"], ["Notes deadline", "Not stated"], ["AI deadline", "Added: Friday"]]
@@ -404,7 +409,7 @@ class WorkedExampleTests(TestCase):
             with self.assertRaisesRegex(ValueError, "example_rejected:1:fake_interface"):
                 exposition.examples(None, "douyin_ai", self.story)
             self.assertEqual(calls.call_count, 4)
-            calls.side_effect = [first, audit(0, 0)]
+            calls.side_effect = [first, audit(0, 0), audit(0, 0)]
             with self.assertRaisesRegex(ValueError, "invalid_example_review"):
                 exposition.examples(None, "douyin_ai", self.story)
 
@@ -429,7 +434,8 @@ class WorkedExampleTests(TestCase):
             self.assertIn("Keep the exact search phrase", work[2]["corrections"][0]["fix"])
             self.assertEqual(work[0]["script"][0]["quoted_labels"], ["空行未标红"])
             self.assertEqual([w["index"] for w in work[3]["exhibits"]], [0])
-            calls.side_effect = [short, audit(0, 1, samples=["合计: 30元", "车费: 周三"])]
+            phantom = audit(0, 1, samples=["合计: 30元", "车费: 周三"])
+            calls.side_effect = [short, phantom, phantom]
             with self.assertRaisesRegex(ValueError, "invalid_example_review"):
                 exposition.examples(None, "douyin_ai", self.story)
             one = dict(self.story, scenes=[self.scene])

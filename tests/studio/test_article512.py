@@ -20,7 +20,7 @@ from tests.studio.test_depth511 import draft
 
 
 class CondenseTests(TestCase):
-    cfg = SimpleNamespace(pii_blocklist_file=None)
+    cfg = SimpleNamespace(workspace_dir=Path("no-such-workspace"), pii_blocklist_file=None)
 
     def test_wechat_boundaries_are_separate_from_master_and_zhihu(self):
         for size in (1800, 2601, 3200):
@@ -119,7 +119,7 @@ class CondenseTests(TestCase):
 
 
 class RejectedEditorialTests(TestCase):
-    cfg = SimpleNamespace(pii_blocklist_file=None)
+    cfg = SimpleNamespace(workspace_dir=Path("no-such-workspace"), pii_blocklist_file=None)
 
     def test_exhausted_xhs_card_language_preserves_safety_veto(self):
         for unsafe in (False, True):

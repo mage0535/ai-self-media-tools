@@ -1,12 +1,15 @@
 """Day and night share one frozen, verified selection, never a second rolling preview."""
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from datetime import date, datetime, time, timedelta
 import json
 import re
+import sqlite3
+from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from . import topic_selection as topics
+from . import control, topic_selection as topics
+from .accounts import MAX_GPU_FILMS, VIDEO
 from .delivery import CST
 
 
@@ -62,6 +65,44 @@ def may_wake(budget=None):
     return (budget is None or budget >= minimum) and now + (budget or 2700) + 410 <= end
 
 
+def claim_film(config, platform, topic, *, commit=True):
+    """Count one GPU film against its batch and, from 18:00 to 06:00 Beijing time, against the night.
+
+    Every route ends here: calendar, shared brief, approved topic, reserve, retry and single film.
+    A claim is never returned. Only the same film of the same workflow may pass again.
+    """
+    workflow = control.workflow_id() or uuid4().hex
+    now = datetime.now(CST)
+    night = (now - timedelta(hours=6)).date().isoformat() if now.hour >= 18 or now.hour < 6 else ""
+    with closing(sqlite3.connect(str(config.db_path), timeout=15)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""CREATE TABLE IF NOT EXISTS studio_gpu_films (
+            id TEXT PRIMARY KEY, batch TEXT NOT NULL, night TEXT NOT NULL, platform TEXT NOT NULL, created_at TEXT NOT NULL)""")
+        batch = config.confirmed_plan or _first_workflow(db, workflow)
+        key = topics.digest([workflow, platform, topic])
+        if db.execute("SELECT 1 FROM studio_gpu_films WHERE id=?", (key,)).fetchone():
+            return True
+        for field, value in (("batch", batch), ("night", night)):
+            if value and db.execute(f"SELECT COUNT(*) FROM studio_gpu_films WHERE {field}=?",
+                                    (value,)).fetchone()[0] >= MAX_GPU_FILMS:
+                return False
+        if commit:
+            db.execute("INSERT INTO studio_gpu_films VALUES (?,?,?,?,?)",
+                       (key, batch, night, platform, now.isoformat(timespec="seconds")))
+        return True
+
+
+def _first_workflow(db, workflow):
+    """A resumed job belongs to the batch that it repairs."""
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='studio_workflow_jobs'").fetchone():
+        for _ in range(20):
+            row = db.execute("SELECT resume_from FROM studio_workflow_jobs WHERE job_id=?", (workflow,)).fetchone()
+            if not row or not row[0]:
+                break
+            workflow = row[0]
+    return workflow
+
+
 def normalize(request, params, mode):
     names = {"production_part", "plan_date", "schedule_id"}
     timing = {"schedule_due", "schedule_timezone"}
@@ -79,7 +120,7 @@ def normalize(request, params, mode):
     if split.intersection(params):
         gpu, policy = params.get("schedule_gpu"), params.get("schedule_policy")
         if (policy not in ("split", "night") or not timing <= params.keys() or not isinstance(gpu, list)
-                or any(p not in ("douyin_pet", "kuaishou") for p in gpu)
+                or any(p not in VIDEO for p in gpu)
                 or len(set(gpu)) != len(gpu) or (params["production_part"] == "videos" and not gpu)):
             raise topics.SelectionError("invalid_schedule")
         request.update(schedule_policy=policy, schedule_gpu=sorted(gpu))

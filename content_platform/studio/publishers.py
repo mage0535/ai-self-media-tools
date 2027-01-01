@@ -1094,7 +1094,8 @@ def push_platform_draft(
             recent_xhs = []
         theme = xhs_theme or select_card_theme(title=title, body=body, pillar=pillar, recent_themes=list(reversed(recent_xhs)))
         try:
-            diagram = bundle.get("diagram_png") if offline_only else str(checked_file(root, "xiaohongshu/diagram.png"))
+            diagram = (bundle.get("diagram_png") if offline_only or "skeleton" in spec
+                       else str(checked_file(root, "xiaohongshu/diagram.png")))
             pack = render_xhs_carousel(config, {**bundle, "xiaohongshu": spec, "bundle_dir": str(root),
                                                 "diagram_png": diagram},
                                        theme_name=theme, cover_path=cover, offline_only=offline_only)

@@ -13,6 +13,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .accounts import is_pet
+
 
 # Patterns avoid hardcoding sensitive user terms in public source; host-local blocklist extends this set.
 _PII_PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
@@ -317,6 +319,12 @@ class AIComplianceGate:
         return "-map_metadata" in args
 
     @staticmethod
+    def picture_labelled(path: Path | str) -> bool:
+        """AI-made or AI-composed art carries the AI label. An untouched photograph says that it is one."""
+        found = AIComplianceGate.verify_media_metadata_preserved(path)
+        return found["ok"] or (found.get("metadata") or {}).get("AssetKind") == "real_photo"
+
+    @staticmethod
     def verify_media_metadata_preserved(path: Path | str) -> dict[str, Any]:
         """Verify implicit PNG tEXt/iTXt chunks or video format metadata remain intact."""
         target = Path(path)
@@ -404,6 +412,38 @@ def unsupported_testimony(text: str) -> bool:
     return bool(_PERSONAL.search(re.sub(r"[\s*_>\x60]+", "", unicodedata.normalize("NFKC", text))))
 
 
+_FICTION = re.compile(r"假设|假如|虚构|模拟|示例|假想|样例|\b(?:hypothetical|fictional|sample)\b", re.I)
+_AUTHORITY = re.compile(r"统计|调查|研究|数据显示|实测|官方|普及率|成功率|患病率|据[^。，,]{0,8}(?:报告|报道|披露)|政策|法规|条例", re.I)
+_ASSERTS = re.compile(r"[0-9%％]|百分之|[一二三四五六七八九十百千万]+\s*(?:倍|成|元|人|万)|规定|必须|应当|可以|能够|有效|导致|"
+                      r"说明|意味|证明|证实|显示|发现|预防|治|有权|免费")
+
+
+def unsourced_claims(text: str, sources=(), *, platform: str = "") -> list[str]:
+    """High-risk statements that no approved excerpt covers. ``sources`` comes only from the approval record."""
+    from .. import claim_facts
+    from .exposition import _REAL_ENTITY, _bound, high_risk
+
+    def covered(sentence):
+        return any(_bound(s) and (claim_facts.embedded(sentence, s["quote"], lambda t: high_risk(t, platform))
+                                  or claim_facts.supported(sentence, s["quote"])) for s in sources)
+
+    prose = re.sub(r"```[\s\S]*?```|~~~[\s\S]*?~~~|https?://[^\s)）]+", "", _without_disclosure(text))
+    found, invented = [], False
+    for block in re.split(r"\n[ \t]*\n", prose):
+        # A table or list directly under an explicitly invented case belongs to that case.
+        invented = bool(_FICTION.search(block)) or invented and bool(re.match(r"\s*(?:[-*|]|\d+[.、)])", block))
+        for match in re.finditer(r"(?:“[^”\n]*”|「[^」\n]*」|『[^』\n]*』|[^。！？!?；;\n])+[。！？!?；;]*", block):
+            sentence = match[0].strip()
+            if (not high_risk(sentence, platform) or not _ASSERTS.search(sentence)
+                    or sentence.endswith(("?", "？")) and not re.search(r"[0-9%％]|百分之", sentence)):
+                continue
+            if invented and not _AUTHORITY.search(sentence) and not _REAL_ENTITY.search(sentence):
+                continue
+            if not covered(sentence):
+                found.append(sentence)
+    return found
+
+
 def opening_text(text: str) -> str:
     """Use exactly the same visible characters during generation, repair and review."""
     lead = re.sub(r"(?m)^#{1,6}[ \t]+.*$|!\[[^\]]*\]\([^)]+\)|https?://\S+", "", _without_disclosure(text))
@@ -478,7 +518,7 @@ class PlainLanguageGate:
 
     def audit_cards(self, spec: dict) -> GateResult:
         cards = spec["cards"]
-        lines = [str(value) for card in cards for value in card.values()]
+        lines = card_copy(spec) if "skeleton" in spec else [str(value) for card in cards for value in card.values()]
         lines.extend(spec.get("steps", []))
         return self.audit("\n".join(lines), platform="xiaohongshu", opening=spec["body"],
                           titles=[c.get("headline", "") for c in cards])
@@ -549,7 +589,7 @@ def run_all_gates(
         working = pii_gate.redact(working)
     if auto_fix_disclosures:
         working = compliance_gate.ensure_disclosure(working, platform)
-        if pillar == "douyin_pet" or platform == "douyin_pet":
+        if pillar == "douyin_pet" or is_pet(platform):
             working = pet_gate.ensure_disclaimer(working)
 
     prose = _without_disclosure(working) if platform in {"juejin", "zhihu", "wechat", "xiaohongshu"} else working
@@ -570,7 +610,7 @@ def run_all_gates(
                 "authenticity", False, 0, [{"kind": "unsupported_personal_claim"}],
                 ["删除无凭证的个人经历、亲测结果和耗时。请明确标为模拟案例并用第三人称说明。"],
             )
-    if pillar == "douyin_pet" or platform == "douyin_pet":
+    if pillar == "douyin_pet" or is_pet(platform):
         results["pet_safety"] = pet_gate.audit(working)
 
     passed = all(res.passed for res in results.values())
@@ -693,6 +733,22 @@ def _merge(report: GateReport, name, failures, **details):
         report.overall_score = 0
 
 
+def card_copy(spec) -> list[str]:
+    """Every string a reader sees on the cards, plus tags and the diagram nodes."""
+    from .xhs_pages import copy
+    blocks = [*spec.get("blocks", ()), *(b for card in spec["cards"] for b in card.get("blocks", ()))]
+    return [*spec.get("tags", ()), *spec.get("steps", ()), *(part for block in blocks for part in copy(block)),
+            *(part for card in spec["cards"] for value in card.values()
+              for part in (value if isinstance(value, list) else [value]) if isinstance(part, str))]
+
+
+def _facts(report, bundle, texts):
+    # Sealed bundles from before approved excerpts were recorded keep their original review.
+    if "claim_sources" in bundle:
+        claims = [c for text in texts for c in unsourced_claims(text, bundle["claim_sources"])]
+        _merge(report, "fact_evidence", ["unsourced_claim"] if claims else [])
+
+
 def _pixels(config, path, size=None, *, role="photo"):
     import hashlib
     from PIL import Image
@@ -700,7 +756,7 @@ def _pixels(config, path, size=None, *, role="photo"):
 
     if path.is_symlink() or not assert_in_workspace(path, config).is_file():
         raise ValueError("unsafe_image")
-    if not AIComplianceGate.verify_media_metadata_preserved(path)["ok"]:
+    if not AIComplianceGate.picture_labelled(path):
         raise ValueError("art_metadata")
     with Image.open(path) as im:
         if im.format != "PNG" or (size and im.size != size):
@@ -753,6 +809,7 @@ def audit_article_delivery(config, *, platform, title, body, cover, images, bund
     depth = check_depth(body, platform)
     _merge(report, "depth", depth["failures"], chars=depth["chars"], sections=depth["sections"])
     _merge(report, "language", [] if CJK.search(body) else ["chinese_required"])
+    _facts(report, bundle, [title, body])
     errors = []
     try:
         seen = {_cover(config, platform, cover)}
@@ -789,6 +846,52 @@ def audit_article_delivery(config, *, platform, title, body, cover, images, bund
     return report
 
 
+def _card_pages(config, bundle, spec, cards, seen, errors):
+    """A 5-7 card pack: whole readable pages, and the reviewed photographs really visible on them."""
+    import hashlib
+    from PIL import Image
+    from ..cover_quality import MIN_ENTROPY, MIN_GRAY_STD, _pixel_metrics
+    from . import xhs_pages
+    from .art_pixels import _opaque, _visible, photo
+
+    if "blocks" in spec or not xhs_pages.valid(spec):
+        raise ValueError("xhs_pages_invalid")
+    folder = Path(bundle["bundle_dir"]) / "xiaohongshu"
+    rows = {row["file"]: row for row in bundle["assets"]["xiaohongshu"]["illustrations"]}
+    used, read = [], True
+    for path, card in zip(cards[1:], spec["cards"][1:], strict=True):
+        seen.add(_pixels(config, path, (xhs_pages.WIDTH, xhs_pages.HEIGHT), role="card"))
+        with Image.open(path) as image:
+            _opaque(image)
+            metrics = _pixel_metrics(image)
+            if metrics["gray_std"] < MIN_GRAY_STD or metrics["entropy"] < MIN_ENTROPY:
+                errors.append("empty_card")
+            missing = xhs_pages.unread(image, card["blocks"])
+            read = read and missing is not None
+            if missing:
+                errors.append("card_text_truncated")
+            for block in card["blocks"]:
+                if block["type"] != "pair":
+                    continue
+                row, source = rows[block["photo"]], folder / block["photo"]
+                if (row["kind"] != "photo_pair" or row["asset_kind"] != "real_photo" or row["passed"] is not True
+                        or len(row["rights"]) != 2 or hashlib.sha256(source.read_bytes()).hexdigest() != row["sha256"]):
+                    raise ValueError("photo_pair_changed")
+                _pixels(config, source, xhs_pages.PHOTO)
+                with Image.open(source) as pair:
+                    for x in (0, 488):
+                        side = pair.crop((x, 0, x + 464, xhs_pages.PHOTO[1]))
+                        photo(side)
+                        _visible(image, side)
+                used.append(block["photo"])
+    if sorted(used) != sorted(rows):
+        raise ValueError("photo_pair_missing")
+    if len(seen) != len(cards):
+        errors.append("duplicate_card")
+    # The browser already refused cut text. Say so when the second, optical reading could not run.
+    return {"card_text_read": "ocr" if read else "browser_only"}
+
+
 def audit_xhs_delivery(config, *, bundle, spec, cards, offline_only=False):
     from .playbooks import get_playbook
     from ..cover_quality import _pixel_metrics, MIN_GRAY_STD, MIN_ENTROPY
@@ -803,12 +906,17 @@ def audit_xhs_delivery(config, *, bundle, spec, cards, offline_only=False):
         errors.append("unsupported_personal_claim")
     language = PlainLanguageGate().audit_cards(spec)
     _merge(report, "card_language", [i["kind"] for i in language.findings], hints=language.hints)
+    _facts(report, bundle, [*spec["titles"], spec["body"], *card_copy(spec)])
     if not book["min_images"] <= len(cards) == len(spec["cards"]) <= book["max_images"]:
         errors.append("card_count")
     try:
         import hashlib
         from .art_pixels import card_art
         seen = {_cover(config, platform, cards[0])}
+        if "skeleton" in spec:
+            details = _card_pages(config, bundle, spec, cards, seen, errors)
+            _merge(report, "art_and_cover", errors, **details)
+            return report
         flow_path = Path(bundle["bundle_dir"]) / platform / "diagram.png"
         flow_row, = bundle["assets"][platform]["illustrations"]
         _pixels(config, flow_path, role="diagram")

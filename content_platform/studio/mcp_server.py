@@ -188,8 +188,8 @@ def _tool_definitions() -> list[dict[str, Any]]:
             "plan_date": {"type": "string", "format": "date"},
             "schedule_policy": {"type": "string", "enum": ["split", "night"],
                                 "description": "Authorized scheduler only. Start CPU now or at the confirmed time."},
-            "schedule_gpu": {"type": "array", "items": {"enum": ["douyin_pet", "kuaishou"]},
-                             "uniqueItems": True, "maxItems": 2},
+            "schedule_gpu": {"type": "array", "items": {"enum": list(VIDEO_PLATFORMS)},
+                             "uniqueItems": True, "maxItems": len(VIDEO_PLATFORMS)},
             "schedule_due": {"type": "integer", "description": "Private scheduler only. Confirmed Unix seconds."},
             "schedule_timezone": {"type": "string", "enum": ["America/Los_Angeles", "Asia/Shanghai"]},
             "schedule_id": {"type": "string", "pattern": "^night-[0-9a-f]{32}$"},
@@ -283,7 +283,6 @@ def call_tool(
         trend_res = fetch_public_trends(
             sources=sources,
             rss_urls=tuple(args.get("rss_urls") or ()) or cfg.wechat_rss_urls,
-            dailyhot_base_url=cfg.dailyhot_base_url,
         )
         weights = store.compute_pillar_weights()
         brief = generate_topic_brief(

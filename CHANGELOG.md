@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased — Studio architecture
+
+- Add a pilot budget gate that reserves the worst price before each paid request: CNY 30 per pilot, 8 per work.
+- Bind high-risk claims to approved excerpts, and make an AI review that names a defect a rejection.
+- Block general hot lists on every entry point and count fresh and evergreen topics per lane.
+- Record the evidence and asset kind of every scene. Accept screen recordings, uncut footage and illustrations
+  beside worked examples, and remove the forced progress bar.
+- Keep stock author and licence details, stop labelling real photographs as AI, and export an outside pack
+  without originals.
+- Find uncut pet footage in Pexels and Pixabay (`PEXELS_API_KEY`, `PIXABAY_API_KEY`) with complete rights, and stop
+  when none passes the checks. Cut media now has an exact length, so the editing draft no longer refuses it.
+- Choose full-screen, split or framed footage scene by scene from the copy, evidence and director recipe, never the account.
+  Pure lists keep their native table, and openings rotate by framing and skin over 7 days.
+- Keep the scene number in step with its scene, never show a caption before its voice, and accept stock clips of about 9.8 s.
+- Add dated, login-free feeds for all four lanes, 38 sources in total. General hot lists stay blocked.
+- Lay out Xiaohongshu as 5-7 cards from whole blocks, without a mandatory flowchart.
+- Keep every account attribute in one registry, `studio/accounts.py`. Choose zero-GPU or GPU from the
+  topic and its angle instead of the account name, with a limit of 2 GPU films per batch.
+- Add four spatial layouts to the demonstration panel, five in total, and rotate layout, skin, narrative
+  arc, motion and music separately over 7 days.
+- Ground covers on the topic's own subject, pass photo notes into redraws and highlight missing values.
+- Report the failing scenes and reasons for each account, and give nearly finished example sets one extra
+  targeted repair. No quality gate changed.
+- Add a first comment to the paste card and fixed same-niche audience notes to the writing brief.
+- Require a visible movement and a second reason before an ordinary topic can use the GPU, and stop marking
+  names such as `不锈钢杯` or `No. 3` as missing values.
+- Give all six skins their own background, title, table and card shapes, and add a partner layout for scenes
+  2 and 4. Narrative, layout, camera, tone, light and captions now move as one linked set.
+- Strengthen the read-through fill. Films in `minimal_glass` and `warm_journal` failed the stillness check.
+- Render panels with up to 8 browser tabs, make the slow CLI test fully offline and remove 8 unused helpers.
+
 ## Unreleased — `7305cfc` audit fixes
 
 - Restore the `1.1.1` positional order of `RiskFilter`. `Pipeline` was passing its timeout as the

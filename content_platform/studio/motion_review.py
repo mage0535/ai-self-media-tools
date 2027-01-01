@@ -9,6 +9,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from .accounts import VIDEO
 from . import poster
 from .comfy_client import WAN_FPS, WAN_FRAMES, WAN_SIZE, wan_stream
 from .gates import EnterprisePIIGate
@@ -142,6 +143,18 @@ def _qualifies(data):
             and min(data["dimensions"][k] for k in _DIMENSIONS) >= 8.5)
 
 
+def review_context(scene):
+    direction, motion = scene["motion_prompt"].strip(), scene.get("motion") or {}
+    if motion.get("prop_id") in ("person", "pet"):
+        # The full generation prompt remains bound by _scene_hash. Its
+        # timing cues are not extra pose requirements for the reviewer.
+        direction = {k: motion[k] for k in ("prop_id", "action", "start_state", "end_state")}
+        if not all(isinstance(v, str) and v.strip() for v in direction.values()):
+            raise ValueError("motion_brief")
+    return poster.check_context(json.dumps({"spoken_line": scene["narration"].strip(), "direction": direction},
+                                           ensure_ascii=False), "motion_brief")
+
+
 def review_motion(config, path, scene):
     """Return a closed rejection on transport, decoding or scoring errors. The caller owns retries."""
     try:
@@ -157,17 +170,8 @@ def review_motion(config, path, scene):
         brief = _scene_hash(scene)
         pixels, info = _frames(path)
         strip = atomic_write_bytes(path.with_suffix(".triptych.png"), pixels)
-        motion = scene.get("motion") or {}
-        if motion.get("prop_id") in ("person", "pet"):
-            # The full generation prompt remains bound by _scene_hash. Its
-            # timing cues are not extra pose requirements for the reviewer.
-            direction = {k: motion[k] for k in ("prop_id", "action", "start_state", "end_state")}
-            if not all(isinstance(v, str) and v.strip() for v in direction.values()):
-                raise ValueError("motion_brief")
-        context = json.dumps({"spoken_line": line, "direction": direction}, ensure_ascii=False)
+        context = review_context(scene)
         if not pii.audit(context).passed:
-            raise ValueError("motion_brief")
-        if len(context) > 1800:
             raise ValueError("motion_brief")
         try:
             reply = poster._visual(config, strip, _instruction(scene), context)
@@ -252,9 +256,9 @@ def motion_indices(platform, scenes, *, mode=None):
     """A fallback contains no Wan clips. A partially rendered Wan plan must never pass as complete."""
     actual = {i for i, scene in enumerate(scenes)
               if any(scene.get(k) for k in ("motion_paths", "motion_path", "motion_reviews", "motion_edit"))}
-    from .visual_sync import DEMO, KNOWLEDGE
+    from .visual_sync import DEMO
     if any(s.get("board", {}).get("route") == DEMO for s in scenes):
-        if (platform not in KNOWLEDGE | {"kuaishou"} or actual
+        if (platform not in VIDEO or actual
                 or any(s.get("i2v") is not False or s.get("board", {}).get("route") != DEMO for s in scenes)):
             raise ValueError("motion_plan_incomplete")
         return set()
@@ -294,7 +298,7 @@ def valid_manifest(platform, evidence):
         for proof in clips:
             name = f"evidence/shot_{i+1:02d}_01.triptych.png"
             if (not verified_motion(proof) or proof.get("start_pose_verified") is not True
-                    or (proof["width"], proof["height"]) != (WAN_SIZE[::-1] if platform == "bilibili" else WAN_SIZE)
+                    or (proof["width"], proof["height"]) != (WAN_SIZE[::-1] if VIDEO[platform].landscape else WAN_SIZE)
                     or not re.fullmatch("[a-f0-9]{64}", proof["start_frame_sha256"])
                     or proof.get("strip") != name or evidence["files"].get(name) != proof["strip_sha256"]):
                 return False

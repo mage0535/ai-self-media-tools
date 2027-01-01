@@ -5,11 +5,12 @@ from __future__ import annotations
 import re
 
 from ..account_lane_gate import validate_account_lane
+from . import accounts
+from .accounts import ENGLISH, is_pet
 from ..generation_quality_contract import validate_generation_quality_contract
 
 CJK = re.compile(r"[\u2e80-\u9fff\uf900-\ufaff\U00020000-\U000323af]")
 ARTICLES = ("juejin", "zhihu", "wechat")
-ENGLISH = ("youtube_shorts", "tiktok")
 
 
 def _article(width, height, style, maximum=2800, minimum=1800):
@@ -17,10 +18,11 @@ def _article(width, height, style, maximum=2800, minimum=1800):
                 min_images=3, style=style, kind="article")
 
 
-def _video(start, end, voice, bgm, style, landscape=False):
-    return dict(width=1920 if landscape else 1080, height=1080 if landscape else 1920,
-                language=voice[:2], voice=voice, bgm=bgm, min_seconds=start, max_seconds=end,
-                style=style, kind="video")
+def _video(account):
+    start, end = account.seconds
+    return dict(width=1920 if account.landscape else 1080, height=1080 if account.landscape else 1920,
+                language=account.language, voice=account.voice, bgm=account.bgm, min_seconds=start,
+                max_seconds=end, style=account.style, kind="video")
 
 
 ACCOUNT_SEEDS = {
@@ -43,15 +45,7 @@ PLAYBOOKS = {
     "wechat": _article(900, 383, "杂志式排版，从职场里的一个小麻烦讲起，给出照做步骤和核对清单", 3200),
     "xiaohongshu": dict(width=1080, height=1440, language="zh", min_images=5, max_images=7,
                        style="给新手的日常省事笔记，摄影封面讲明好处，一张卡解决一个小问题", kind="cards"),
-    "bilibili": _video(60, 90, "zh-CN-YunyangNeural", "tech_pulse", "中文横屏科普，从常见误会出发，拆解可复做的生活小实验，三连与弹幕交流", True),
-    "douyin_ai": _video(35, 45, "zh-CN-YunxiNeural", "tech_pulse", "可直接照抄的 AI 用法与易错点，演示输入、对比结果、逐项核验"),
-    "douyin_pet": _video(30, 50, "zh-CN-XiaoxiaoNeural", "pet_warm", "新手养宠的日常观察与陪伴，暖光实景，温暖女声，执业兽医免责"),
-    "shipinhao": _video(45, 75, "zh-CN-YunyangNeural", "office_lofi", "上班族当天能照做的办公妙招，沉稳职场声线，办公摄影与易读大字幕"),
-    "kuaishou": _video(30, 45, "zh-CN-YunjianNeural", "tech_pulse", "用家里常见物品直接演示生活妙招，高对比摄影与明快转场"),
-    "youtube_shorts": _video(30, 55, "en-US-GuyNeural", "global_upbeat",
-                             "Everyday AI tips for first-time users, conversational US English and a simple visual test"),
-    "tiktok": _video(25, 45, "en-US-AriaNeural", "global_upbeat",
-                     "Quick everyday hacks for curious beginners, plain US English, kinetic cuts and vivid photography"),
+    **{name: _video(account) for name, account in accounts.VIDEO.items()},
 }
 
 
@@ -60,17 +54,14 @@ def get_playbook(platform: str) -> dict:
         return _article(1280, 720, "零基础读者能跟做的完整科普母稿，事实可复核，明确示例与实测的区别", 3000, 2200)
     if platform not in PLAYBOOKS:
         raise ValueError("unknown_studio_account")
-    return dict(PLAYBOOKS[platform], platform=platform, audience=(
-        "AI 工具实操初学者" if platform == "juejin" else
-        "Curious beginners with no technical background" if platform in ENGLISH else
-        "初次养宠的普通家庭" if platform == "douyin_pet" else
-        "没有技术背景的普通读者和上班族"
-    ))
+    audience = (accounts.VIDEO[platform].audience if platform in accounts.VIDEO else
+                "AI 工具实操初学者" if platform == "juejin" else "没有技术背景的普通读者和上班族")
+    return dict(PLAYBOOKS[platform], platform=platform, audience=audience)
 
 
 def check_lane(platform: str, topic: str) -> dict:
     get_playbook(platform)
-    if platform == "douyin_pet":
+    if is_pet(platform):
         if not re.search(r"猫|狗|萌宠|宠物|幼犬|犬只|柯基|金毛犬|柴犬|拉布拉多犬|兔子|仓鼠|鹦鹉|\b(?:cats?|dogs?|pets?|kitten|puppy)\b", topic, re.I) or re.search(
             r"办公|会议纪要|报表|数据库|提效|自动化|工作流|[Ee]xcel|SQL|\bAI\b", topic, re.I
         ):
@@ -111,7 +102,7 @@ def validate_script(platform: str, topic: str, lines: list[str], *, scenes=None,
         raise ValueError("english_script_required")
     if book["language"] == "zh" and any(not re.search(r"[\u3400-\u9fff]", line) for line in lines):
         raise ValueError("chinese_script_required")
-    if platform == "douyin_pet":
+    if is_pet(platform):
         check_lane(platform, " ".join(lines))
         if "执业兽医" not in "".join(lines):
             raise ValueError("vet_disclaimer_missing")

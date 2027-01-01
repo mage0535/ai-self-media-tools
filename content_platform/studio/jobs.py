@@ -456,8 +456,8 @@ def enqueue(config: StudioConfig, ledger: StudioLedger, action: str,
             if scheduled:
                 # A resource declaration is not trusted just because it came from the host.
                 eligible = topic_selection.scheduled_accounts(config, slots, approved)
-                needed = sorted(s["platform"] for s in eligible if topic_selection.compute(
-                    config, s["platform"], approved.get(s["platform"], (s["topic"],))[0]) == "gpu")
+                needed = sorted(name for name, need in topic_selection.routes(config, eligible, approved).items()
+                                if need == "gpu")
                 if params["schedule_gpu"] != needed:
                     raise topic_selection.SelectionError("plan_changed")
                 nightly.verify_history(config, eligible, approved)

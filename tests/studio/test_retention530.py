@@ -65,7 +65,7 @@ class RetentionTests(TestCase):
                               created_at=(now - timedelta(days=1)).isoformat()))
         ledger.record_metrics(platform=platform, job_id="j1", views=1000)
         ledger.record_metrics(platform=platform, job_id="j2", views=1000,
-                              saves=120, completion_rate=0.65)
+                              saves=120, completion_rate=65)
         weights = retention.report(config)[platform]["hook_weights"]
         self.assertGreater(weights[h_ret], weights[h_views])
         self.assertGreater(weights[h_views], 1.0)
