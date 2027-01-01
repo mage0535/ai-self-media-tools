@@ -510,7 +510,7 @@ def _video_stages(
             demo = visual_sync.route(platform, story["retention"]) == visual_sync.DEMO
             if not preview:
                 stage = "scene_media"
-                scene_media.attach(story, platform, media)
+                scene_media.attach(story, platform, media, recipe)
             if demo and not preview:
                 stage = "demonstrations"
                 demonstrations = _attach_examples(config, platform, story, saved)

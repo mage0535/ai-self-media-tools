@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .accounts import VIDEO, is_pet
+from .framing import FRAMED, FRAMINGS
 from .playbooks import get_playbook
 from .runtime import assert_in_workspace
 
@@ -280,7 +281,9 @@ def _energy(signal):
 def _editorial_copy(text: str) -> str:
     """Signals come from the story, never from source URLs or the instructions wrapped around them."""
     text = re.sub(r"https?://\S+", " ", str(text or ""))
-    return re.sub(r"Approved references, do not invent claims or display URLs:", " ", text).strip()
+    text = re.sub(r"Approved references, do not invent claims or display URLs:", " ", text)
+    # Our own note to the writer describes the pictures, not the story.
+    return re.sub(r"Scene \d shows this real picture: |A scene that only lists items or amounts shows its own table instead\.", " ", text).strip()
 
 
 def _signal_scores(pool, signals, text) -> dict[str, float]:
@@ -297,6 +300,14 @@ def _shown_layout(payload: dict[str, Any], recipe: dict[str, Any]) -> str:
     if "verified" in (host.get("state"), qc.get("presenter_state")) or not recipe.get("spatial_layout"):
         return "editorial_sheet" if recipe.get("visual_skin") else ""
     return str(recipe["spatial_layout"]).strip()
+
+
+def _shown_opening(payload: dict[str, Any]) -> str:
+    """How the first scene showed its supplied picture. Empty when it opened on a native board."""
+    rows = payload.get("scene_media")
+    first = rows[0] if isinstance(rows, list) and rows and isinstance(rows[0], dict) else {}
+    name = first.get("framing", FRAMED) if first.get("source_sha256") else ""
+    return name if name in FRAMINGS else ""
 
 
 def _parse_record_timestamp(folder_name: str, payload: dict[str, Any], fallback_mtime: float) -> datetime:
@@ -381,6 +392,7 @@ def load_recent_platform_history(config, platform: str, days: int = 7) -> list[d
             "bgm_id": str(bgm.get("id") or "").strip(),
             "bgm_sha256": str(bgm.get("sha256") or "").strip(),
             "motion_signature": motion_sig,
+            "opening_framing": _shown_opening(payload),
         }
         if any(entry[k] for k in ("visual_skin", "narrative_arc", "bgm_id", "bgm_sha256", "motion_signature")):
             records.append((ts, folder.name, entry))
@@ -520,6 +532,9 @@ def _select_director_bundle(
         "director_preset_id": preset_id,
         "bgm_avoid_ids": bgm_avoid,
         "avoided_recent_skins": avoided_skins,
+        # Oldest first. The opening scene avoids these pairs of framing and skin.
+        "recent_openings": [f"{r['opening_framing']}:{r['visual_skin']}" for r in recent
+                            if r.get("opening_framing") and r.get("visual_skin")],
     }
 
 

@@ -166,7 +166,7 @@ class Sourcing(unittest.TestCase):
         self.library["pexels"] = [self.take("long.mp4", 9.5)]
         found = self.source()
         self.assertEqual(sorted(found), [1, 2, 3, 4, 5])
-        self.assertEqual([found[n]["start_s"] for n in range(1, 6)], [0, 1.8, 3.6, 5.4, 7.2])
+        self.assertEqual([found[n]["start_s"] for n in range(1, 6)], [0, 1.7, 3.4, 5.1, 6.8])
         self.assertEqual({m["continuity"]["hard_cuts"] for m in found.values()}, {0})
         self.assertEqual(found[1]["shows"], "猫玩耍，地点在室内，网络图库实拍")
         self.assertNotEqual(found[1]["rights"]["retrieved_at"], "2026-12-30T10:00:00+00:00")
@@ -226,6 +226,27 @@ class Sourcing(unittest.TestCase):
         (folder / "mine.mp4").write_bytes(b"unfinished")
         self.assertEqual(self.source(), {})
         self.assertEqual([p.name for p in folder.iterdir()], ["mine.mp4"])
+
+    def test_a_ten_second_clip_that_really_lasts_a_little_less_still_fills_one_scene(self):
+        account = replace(scene_media.VIDEO["douyin_pet"], seconds=(30, 45))     # The real length of this account.
+        cuts = []
+        with patch.dict(scene_media.VIDEO, douyin_pet=account), patch.object(scene_media, "continuity"), \
+                patch.object(scene_media, "prepare", side_effect=lambda root, scenes, *a: cuts.append(scenes[0]["duration_s"])), \
+                patch.object(scene_media, "load", return_value="loaded"):
+            for real, found in ((9.78, "loaded"), (9.4, {})):
+                shutil.rmtree(self.root / "scene_media", ignore_errors=True)
+                shutil.rmtree(self.root / ".stock-search", ignore_errors=True)
+                self.library["pexels"] = [self.take(f"{n}.mp4", 10.0) for n in range(2, 7)]
+                with self.subTest(real=real), patch.object(scene_media, "_stream", return_value=(1080, 1920, real, 30.0)):
+                    self.assertEqual(self.source(), found)
+        slot = cuts[0]
+        self.assertEqual(slot, 9.5)
+        self.assertGreater(slot, 8.5)
+        # The measured narration still decides.
+        item = dict(evidence_kind=scene_media.LIVE, source_sha256="a", start_s=0, duration_s=9.78)
+        scene_media.check_lengths([dict(duration_s=8.5, media_file="x", board=dict(media=item))])
+        with self.assertRaisesRegex(ValueError, "scene_media_too_short"):
+            scene_media.check_lengths([dict(duration_s=9.9, media_file="x", board=dict(media=item))])
 
     def test_queries_come_from_a_fixed_list_and_other_accounts_never_search(self):
         self.source("幼犬喝水太快怎么办")

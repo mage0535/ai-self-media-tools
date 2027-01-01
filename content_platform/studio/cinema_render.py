@@ -83,7 +83,7 @@ def validate_recipe(recipe, spec):
             val = recipe[field]
             if not isinstance(val, str) or val not in allowed:
                 raise ValueError("invalid_visual_recipe")
-    for list_field in ("bgm_avoid_ids", "avoided_recent_skins"):
+    for list_field in ("bgm_avoid_ids", "avoided_recent_skins", "recent_openings"):
         if list_field in recipe:
             items = recipe[list_field]
             if not isinstance(items, list) or len(items) > 400 or any(
@@ -775,9 +775,12 @@ def render(root, spec, account, scenes, inputs, speech, music, cues, *, recipe=N
     from . import scene_media
     scene_media.prepare(root, scenes, spec, recipe, inputs)
     overlay_scenes = [{k: v for k, v in scene.items() if not k.startswith(("motion_", "media_"))} for scene in scenes]
+    for scene, shown in zip(scenes, overlay_scenes):
+        if scene.get("media_file"):
+            shown["picture_window"] = scene_media.picture_window(scene, spec["width"], spec["height"])
     data = {"width": spec["width"], "height": spec["height"], "english": english, "frames": frames,
             "brand": ACCOUNTS[account][int(english)], "accent": recipe["accent"], "account": account, "recipe": recipe,
-            "scenes": overlay_scenes, "cues": cues, "picture_window": scene_media.aperture(spec["width"], spec["height"])}
+            "scenes": overlay_scenes, "cues": cues, "fade_s": _PACE[recipe.get("pacing", "steady")][0]}
     if recipe.get("visual_skin"):
         data["visual_skin"] = recipe["visual_skin"]
     if recipe.get("caption_theme"):

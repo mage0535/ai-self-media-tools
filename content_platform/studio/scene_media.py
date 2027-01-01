@@ -28,6 +28,7 @@ from pathlib import Path
 
 from .. import image_provider
 from ..image_provider import ai_tagged
+from . import framing as framings
 from .accounts import VIDEO, is_pet
 from .runtime import assert_in_workspace, atomic_write_text, get_logger, slugify
 
@@ -162,6 +163,9 @@ def load(config, platform, topic):
         raise ValueError("scene_media_invalid") from None
     found, seen, proofs = {}, set(), {}
     for number, row in rows.items():
+        fits = row.get("framings")
+        if fits is not None and (not isinstance(fits, list) or not fits or not set(fits) <= set(framings.FRAMINGS)):
+            raise ValueError("scene_media_invalid")
         kind, asset, name = (row.get(k) for k in ("evidence_kind", "asset_kind", "file"))
         if (not re.fullmatch("[1-6]", number) or kind not in SUPPLIED or asset not in ASSETS[kind]
                 or not isinstance(name, str) or Path(name).name != name
@@ -178,7 +182,7 @@ def load(config, platform, topic):
             raise ValueError("scene_media_repeated")
         seen.add(item["source_sha256"])
         if kind == ART:
-            _textless(path)
+            item["size"] = _textless(path)
         else:
             width, height, duration, _ = _stream(path)
             start = row.get("start_s", 0)
@@ -196,6 +200,8 @@ def load(config, platform, topic):
                 _, _, w, h = aperture(1920, 1080) if VIDEO[platform].landscape else aperture(1080, 1920)
                 crop_for(box, (width, height), w / h)
                 item.update(union_box=box, action_at=acted, result_at=shown)
+        # Notes for choosing a framing. They are not part of the sealed evidence.
+        item.update(**({"framings": fits} if fits else {}), **({"optional": True} if row.get("optional") is True else {}))
         found[int(number)] = dict(item, path=str(path))
     return found
 
@@ -225,6 +231,7 @@ _ACTIONS = (("猫砂", "litter box", r"litter", "在猫砂盆旁"), ("纸袋|袋
 _PLACES = ((r"grass|parks?|gardens?|outdoors?|beach|street|field|forest|snow", "户外"),
            (r"sofa|couch|bed|home|house|indoors?|room|floor|kitchen|carpet|rug", "室内"))
 _UNFIT = r"cartoon|animation|animated|3d|render(?:ed|ing)?|cgi|drawing|illustration|injured|sick|dead|cruelty|surgery|collage|compilation"
+LISTED_NOTE = " A scene that only lists items or amounts shows its own table instead."
 SOURCE_SECONDS = 240
 SOURCE_DOWNLOADS = 8
 
@@ -246,8 +253,9 @@ def source(config, platform, topic):
     action = next((query for zh, query, _, _ in _ACTIONS if re.search(zh, topic)), "")
     queries = [f"{animal} {action}", f"{animal} at home"] if action else [f"{animal} at home"]
     account = VIDEO[platform]
-    # Planned scene length with half as much again in reserve. `check_lengths` measures the real narration.
-    slot = round(1.5 * (account.seconds[0] + 4) / 5, 1)
+    # Planned scene length with 40% in reserve. Libraries round up, so a "10 s" clip often lasts 9.8 s and
+    # still has to fit once. `check_lengths` measures the real narration.
+    slot = round(1.4 * (account.seconds[0] + 4) / 5, 1)
     end, used, chosen, tried = time.monotonic() + SOURCE_SECONDS, _used(config), [], 0
     parent = assert_in_workspace(folder.parent, config)
     parent.mkdir(parents=True, exist_ok=True)
@@ -357,13 +365,17 @@ def _stretches(row, path, slot, wanted, platform, end, name):
             if len(found) == wanted or time.monotonic() >= end:
                 break
             item = dict(evidence_kind=LIVE, start_s=round(n * slot, 3), duration_s=duration, source_sha256=sha, asset_kind="real_video")
-            try:
-                prepare(Path(tmp), [dict(media_file=str(path), duration_s=slot, board=dict(media=item))],
-                        dict(width=shape[0], height=shape[1]), dict(pacing="steady"), [plate])
-            except ValueError:
-                continue     # This stretch rests too long. Another one may not.
-            found.append(dict(evidence_kind=LIVE, asset_kind="real_video", file=path.name, start_s=item["start_s"],
-                              shows=shows, rights=record))
+            fits = []
+            for framing in framings.FRAMINGS:
+                try:
+                    prepare(Path(tmp), [dict(media_file=str(path), duration_s=slot, board=dict(media=dict(item, framing=framing)))],
+                            dict(width=shape[0], height=shape[1]), dict(pacing="steady"), [plate])
+                    fits.append(framing)
+                except ValueError:
+                    continue     # Too still when cut this way. Another framing or stretch may move enough.
+            if fits:
+                found.append(dict(evidence_kind=LIVE, asset_kind="real_video", file=path.name, start_s=item["start_s"],
+                                  shows=shows, rights=record, framings=fits, optional=True))
     return found
 
 
@@ -378,28 +390,34 @@ def _textless(path):
         seen = cover_quality._run_ocr(picture.convert("RGB"))
     if seen["available"] and any(w["confidence"] >= 60 and len(re.sub(r"\W", "", w["text"])) >= 2 for w in seen["words"]):
         raise ValueError("illustration_contains_text")
+    return list(picture.size)
 
 
 def note(media):
     """What the writer must describe. Only the operator's own short description goes in."""
-    return "\n".join(f"Scene {n} shows this real picture: {row['shows']}" for n, row in sorted(media.items()))
+    return "\n".join(f"Scene {n} shows this real picture: {row['shows']}" + (
+        LISTED_NOTE if row.get("optional") and n > 1 else "")
+        for n, row in sorted(media.items()))
 
 
-def attach(story, platform, media):
-    """Give every scene an explicit kind of evidence, sealed with the director's digest."""
+def attach(story, platform, media, recipe=None):
+    """Give every scene an explicit kind of evidence and framing, sealed with the director's digest."""
     from . import director
     from .visual_sync import DEMO
     if set(media) - {s["scene"] for s in story["scenes"]}:
         raise ValueError("scene_media_invalid")
+    size = (1920, 1080) if VIDEO[platform].landscape else (1080, 1920)
+    shown = framings.plan([s for s in story["scenes"] if s.get("board")], media, recipe or {}, size)
     for scene in story["scenes"]:
         if not scene.get("board"):
             continue
-        item = media.get(scene["scene"])
+        item = media.get(scene["scene"]) if shown.get(scene["scene"]) else None
         if item and scene["i2v"]:
             raise ValueError("scene_media_conflict")
         if item:
             scene["media_file"] = item["path"]
-            scene["board"]["media"] = {k: v for k, v in item.items() if k != "path"}
+            scene["board"]["media"] = dict({k: v for k, v in item.items() if k not in ("path", "framings", "optional")},
+                                           framing=shown[scene["scene"]])
         elif scene["board"]["route"] == DEMO:
             scene["board"]["media"] = dict(schema_version=SCHEMA, evidence_kind=TABLE, asset_kind="native_table")
         else:
@@ -423,9 +441,13 @@ def framed(scenes):
     return {i for i, s in enumerate(scenes) if s.get("media_edit")}
 
 
-def aperture(width, height):
-    """Left, top, width and height of the picture window. The renderer draws its border around this."""
-    return (480, 176, 960, 540) if width > height else (91, 408, 898, 838)
+def aperture(width, height, framing=None):
+    """Left, top, width and height of the picture window. The renderer composes the scene around this."""
+    return framings.window(width, height, framing)
+
+
+def picture_window(scene, width, height):
+    return aperture(width, height, scene["board"]["media"].get("framing"))
 
 
 def check_lengths(scenes):
@@ -448,18 +470,18 @@ def check_lengths(scenes):
 
 
 def prepare(root, scenes, spec, recipe, plates):
-    """Cut each supplied asset to its scene, inside the frame, over the film's own background."""
+    """Cut each supplied asset to its scene and framing, over the film's own background."""
     from .cinema_render import FPS, motion_seconds
     from .cinema_review import digest
     from .visual_sync import _cadence
 
     width, height = spec["width"], spec["height"]
-    x, y, w, h = aperture(width, height)
     check_lengths(scenes)
     for i, scene in enumerate(scenes):
         if not scene.get("media_file"):
             continue
         plate = plates[i]
+        x, y, w, h = picture_window(scene, width, height)
         item, source = scene["board"]["media"], Path(scene["media_file"])
         if source.is_symlink() or digest(source) != item["source_sha256"]:
             raise ValueError("scene_media_changed")
@@ -527,6 +549,10 @@ def valid_row(media, provider, *, demo):
         return not demo and evidence == ART and (asset != "real_photo" or bool(rights(asset, media["rights"])))
     if (not re.fullmatch("[a-f0-9]{64}", media["source_sha256"]) or provider != asset or not demo
             or not rights(asset, media["rights"])):
+        return False
+    # Older films carry no framing. A present one must be known, and nothing may be written over an interface.
+    if "framing" in media and (media["framing"] not in framings.FRAMINGS
+                               or evidence == SCREEN and media["framing"] == framings.FULL):
         return False
     if evidence == LIVE:
         proof = media["continuity"]

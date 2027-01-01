@@ -76,9 +76,11 @@ function resolveActiveCue(cues, t, scene, fps=12) {
   const inScene = cue => cue && Number.isFinite(cue.start) && Number.isFinite(cue.end) && cue.end > sStart + 1e-4 && cue.start < sEnd - 1e-4;
   const exact = cues.find(x => inScene(x) && t >= x.start && t < x.end);
   if (exact) return exact;
-  // Prevent 1-frame subtitle flicker across tiny sub-frame gaps between adjacent cues inside the same scene.
-  const gapGuard = 0.5 / Math.max(1, fps);
-  return cues.find(x => inScene(x) && t >= x.start - gapGuard && t <= x.end + gapGuard && t >= sStart && t < sEnd);
+  // Hold a phrase across a gap of up to one frame before the next one, so it does not flicker.
+  // Never show a phrase before its voice starts.
+  const frame = 1 / Math.max(1, fps);
+  return cues.find(x => inScene(x) && t >= x.end
+    && cues.some(next => inScene(next) && next.start > t && next.start - x.end <= frame + 1e-4));
 }
 
 function Subtitle({cue, y=72, size=78, font=sans, width=814, style, fitOptions, children}) {
@@ -388,8 +390,12 @@ const STAGE_LENS={dynamic_wide_candid:1,steady_eye_level:1.03,clean_desk_demo:1.
 function Plate(props) {
   const {recipe}=props, light=STAGE_LIGHT[recipe?.lighting_mood], lens=STAGE_LENS[recipe?.camera_style]||1;
   if(!resolveVisualSkin(recipe,props.visual_skin)) return <StageArt {...props}/>;
+  const {width,height,s}=props;
   return <AbsoluteFill style={{overflow:"hidden"}}>
     <AbsoluteFill style={{transform:`scale(${lens})`,transformOrigin:"50% 62%"}}><StageArt {...props}/></AbsoluteFill>
+    {/* One soft spot per scene keeps backgrounds distinct. Plates cross-fade, so the scene number stays in the header. */}
+    <div style={{position:"absolute",width:420,height:420,borderRadius:"50%",left:width*(.1+.37*s.scene%.8)-210,top:height*.9-210,
+      background:VISUAL_SKIN_PALETTES[resolveVisualSkin(recipe,props.visual_skin)].lime,opacity:.16}}/>
     {light&&<AbsoluteFill style={{background:light}}/>}
   </AbsoluteFill>;
 }
@@ -409,11 +415,6 @@ function StageArt({s,account,width,height,recipe,visual_skin:explicitSkin}) {
         <circle r={wide?570:430} cx={wide?1380:735} cy={wide?272:440} fill={accent} opacity=".1"/>
         <path d={"M-80 "+(height*.93)+"q"+width*.39+" -210 "+width*1.25+" -12"} stroke={lime} strokeWidth={24+n*2} fill="none" opacity=".8"/>
       </svg>
-      <div style={{position:"absolute",top:wide?"55%":"66%",left:"-3%",color:accent,fontWeight:900,lineHeight:1,
-        fontSize:wide?480:550,opacity:.24,transform:"rotate("+tilt+"deg)"}}>{number(n)}</div>
-      <div style={{position:"absolute",bottom:"5%",left:"10%",color:paper,display:"flex",gap:12}}>
-        {Array.from({length:n},(_,i)=><div key={i} style={{background:lime,width:52,height:6}}/>)}
-      </div>
     </AbsoluteFill>;
   }
   const sk = VISUAL_SKIN_PALETTES[skinKey];
@@ -426,8 +427,6 @@ function StageArt({s,account,width,height,recipe,visual_skin:explicitSkin}) {
         <rect x="0" y="0" width={wide?92:72} height={height} fill="#9A3412"/>
         <rect x={wide?1330:560} y={wide?760:1500} width={width} height={height} fill="#FBBF24"/>
       </svg>
-      <div style={{position:"absolute",right:"14%",bottom:wide?"5%":"8%",color:"#18181B",fontWeight:900,fontSize:wide?200:320,lineHeight:1,opacity:.9}}>
-        {number(n)}</div>
     </AbsoluteFill>;
   }
   if (skinKey === "dark_terminal") {
@@ -447,8 +446,6 @@ function StageArt({s,account,width,height,recipe,visual_skin:explicitSkin}) {
         {Array.from({length:wide?44:24},(_,i)=>{ const h=40+((i*67+n*41)%(wide?120:230));
           return <rect key={i} x={84+i*(wide?40:39)} y={height-70-h} width="24" height={h} fill={i%5===n%5?"#4ADE80":"#22D3EE"} opacity={i%5===n%5?.8:.34}/>;})}
       </svg>
-      <div style={{position:"absolute",right:"7%",bottom:wide?"4%":"14%",color:"#38BDF8",fontFamily:latin,fontWeight:900,fontSize:wide?120:190,lineHeight:1,opacity:.5}}>
-        #{number(n)}</div>
     </AbsoluteFill>;
   }
   if (skinKey === "minimal_glass") {
@@ -459,8 +456,6 @@ function StageArt({s,account,width,height,recipe,visual_skin:explicitSkin}) {
         <circle cx={width*(n%2?.86:.2)} cy={height*(wide?1.04:.95)} r={wide?330:400} fill="#38BDF8" opacity=".62"/>
         <circle cx={width*(n%2?.34:.72)} cy={height*(wide?1.08:1.01)} r={wide?250:300} fill="#0369A1" opacity=".5"/>
       </svg>
-      <div style={{position:"absolute",right:"15%",bottom:wide?"8%":"9%",color:"#FFFFFF",fontWeight:900,fontSize:wide?130:210,lineHeight:1,opacity:.9}}>
-        {number(n)}</div>
     </AbsoluteFill>;
   }
   if (skinKey === "blueprint_grid") {
@@ -487,8 +482,6 @@ function StageArt({s,account,width,height,recipe,visual_skin:explicitSkin}) {
         <path d={`M ${wide?160:30} ${height-(wide?150:290)} H ${wide?500:550} M ${wide?330:290} ${height-(wide?310:550)} V ${height-40}`} stroke="#67E8F9" strokeWidth="2" opacity=".6"/>
         <path d={`M ${width-(wide?620:560)} ${height-(wide?90:150)} V ${height-(wide?200:330)} H ${width-(wide?150:110)} V ${height-(wide?90:150)} Z`} fill="none" stroke="#67E8F9" strokeWidth="3" opacity=".75"/>
       </svg>
-      <div style={{position:"absolute",right:"14%",bottom:wide?100:170,color:"#67E8F9",fontFamily:latin,fontWeight:900,fontSize:wide?66:92,lineHeight:1.1,opacity:.85}}>
-        SEC-{number(n)}</div>
     </AbsoluteFill>;
   }
   if (skinKey === "pop_sticker") {
@@ -500,8 +493,6 @@ function StageArt({s,account,width,height,recipe,visual_skin:explicitSkin}) {
         <polygon points={wide?"0,830 1920,710 1920,1080 0,1080":"0,1340 1080,1250 1080,1920 0,1920"} fill="#111111"/>
         <rect x={wide?1540:760} y={wide?740:1290} width="260" height="58" rx="16" fill="#FACC15" stroke="#111111" strokeWidth="5" opacity=".88" transform={`rotate(${tilt} ${wide?1670:890} ${wide?769:1319})`}/>
       </svg>
-      <div style={{position:"absolute",left:"-2%",top:wide?"54%":"64%",color:"#F59E0B",fontWeight:900,fontSize:wide?440:500,opacity:.26,transform:`rotate(${tilt}deg)`}}>
-        {number(n)}</div>
     </AbsoluteFill>;
   }
   // warm_journal
@@ -515,8 +506,6 @@ function StageArt({s,account,width,height,recipe,visual_skin:explicitSkin}) {
       <path d={"M0 "+(height-(wide?130:250))+Array.from({length:19},(_,i)=>" L"+Math.round((i+1)*width/19)+" "+(height-(wide?130:250)+(i%2?0:26))).join("")+" V"+height+" H0Z"} fill="#9C5B34"/>
       {Array.from({length:wide?9:15},(_,i)=><circle key={i} cx={wide?50:38} cy={90+i*118} r="17" fill="#9C5B34"/>)}
     </svg>
-    <div style={{position:"absolute",right:"15%",bottom:wide?80:180,transform:`rotate(${tilt/2}deg)`,background:"#FBD38D",color:"#432818",padding:"10px 40px",fontWeight:900,fontSize:wide?80:130,lineHeight:1.15}}>
-      {number(n)}</div>
   </AbsoluteFill>;
 }
 // Break only at natural word boundaries. Never hide a qualifier or silently elide a number.
@@ -1335,12 +1324,66 @@ const SPATIAL_COMPONENTS={chat_thread:ChatThread, evidence_hero:EvidenceHero, sp
 
 const PICTURE_LABEL={screen_capture:["实拍录屏","Screen recording"],real_video:["连续实拍","Uncut footage"],
   real_photo:["实景照片","Photograph"],generated_image:["AI 插图","AI illustration"]};
-// The picture itself is composited underneath. This only draws the skin's border, heading and source label.
-function PictureFrame({s,sk,skinKey,theme,brand,scenes,wide,english,width,height,picture_window:[x,y,w,h],enter,tone}) {
+// White on this backing keeps at least 4.5:1 over any footage, including pure white.
+const BACKING="rgba(11,17,32,0.80)";
+const framingOf=s=>s?.board?.media?.source_sha256?s.board.media.framing||"framed_editorial":"";
+const overPicture=s=>["full_bleed","split_focus"].includes(framingOf(s));
+function PictureTags({s,brand,scenes,label,wide,lime}) {
+  const pill={background:BACKING,color:"#FFFFFF",padding:"7px 20px",borderRadius:14};
+  return <div style={{position:"absolute",left:wide?110:91,top:wide?52:92,display:"flex",gap:14,alignItems:"center"}}>
+    <div style={{...pill,borderLeft:"8px solid "+lime}}><Line text={brand} width={290} size={30}/></div>
+    <div style={pill}><Line text={number(s.scene)+" / "+number(scenes.length)} width={140} size={28}/></div>
+    <div data-source-label style={pill}><Line text={label} width={250} size={26}/></div>
+  </div>;
+}
+// The footage is the stage. Two tight labels name the point and leave the rest of the picture free.
+function FullBleed({s,sk,skinKey,brand,scenes,label,wide,lime,english,slide}) {
+  const w=wide?1300:800;
+  return <>
+    <AbsoluteFill style={{background:"linear-gradient(180deg,#0B112066 0%,#0B112000 24%,#0B112000 66%,#0B112059 100%)"}}/>
+    <PictureTags {...{s,brand,scenes,label,wide,lime}}/>
+    <div style={{position:"absolute",left:wide?110:91,top:(wide?122:172)+slide,display:"flex",flexDirection:"column",gap:12}}>
+      {/* The headline is the skin's own card: print slip, terminal line, glass pill, drawing tag, sticker or note. */}
+      <div style={{boxSizing:"border-box",width:"fit-content",padding:wide?"10px 34px":"14px 36px",background:sk.cardBg,color:sk.cardInk,
+        border:sk.cardBorder,borderRadius:sk.radius,boxShadow:skinKey==="pop_sticker"?"9px 9px 0 #111111":sk.cardShadow,...SURFACE[skinKey].card,
+        ...(skinKey==="pop_sticker"?{background:sk.lime,transform:"rotate(-1.2deg)"}:{})}}>
+        <BoxText text={s.board.headline} width={w} height={wide?92:english?170:116} max={wide?66:86} english={english}/></div>
+      <div style={{background:BACKING,color:"#FFFFFF",width:"fit-content",borderRadius:Math.min(sk.radius,22),padding:"8px 24px"}}><Line text={s.board.anchor} width={w-40} size={wide?36:42}/></div>
+    </div>
+  </>;
+}
+// Footage against the top (or left) edge, and the reviewed takeaway on its own sheet beside it.
+function SplitFocus({s,t,sk,skinKey,brand,scenes,label,wide,lime,english,slide,window:[,,pw,ph]}) {
+  const d={...boardFocus(s,t),tags:boardTags(s.board.kind,s.board.items.length,english)};
+  const box=wide?{left:pw+40,top:86,width:1920-pw-150,height:ph-100}:{left:60,top:ph-28,width:960,height:366};
+  const inner=box.width-56, head=wide?190:128, rows=d.items.length, gap=12, edge=skinKey==="dark_terminal"?34:12;
+  const h=Math.min(wide?170:100,(box.height-head-30-edge-gap*(rows-1))/rows);
+  return <>
+    <PictureTags {...{s,brand,scenes,label,wide,lime}}/>
+    <div data-takeaway style={{...shellStyle(sk,skinKey),position:"absolute",...box,top:box.top+slide,padding:"14px 28px",color:sk.exTitle}}>
+      <div style={{height:head-14,display:"flex",flexDirection:"column",justifyContent:"center",gap:6}}>
+        <BoxText text={s.board.headline} width={inner-12} height={wide?120:74} max={wide?56:54} english={english}/>
+        <Line text={s.board.anchor} width={inner-12} size={30}/></div>
+      <div style={{display:"flex",flexDirection:"column",gap}}>
+        {d.items.map((_,i)=><BoardItem key={i} {...{d,sk,skinKey,i,h,english}} w={inner-6}/>)}</div>
+    </div>
+  </>;
+}
+// The picture itself is composited underneath. This only draws what the framing puts around it.
+function PictureFrame({s,t,sk,skinKey,theme,brand,scenes,wide,english,width,enter,tone}) {
+  const [x,y,w,h]=s.picture_window, framing=framingOf(s);
+  if(framing!=="framed_editorial") {
+    const Composed=framing==="full_bleed"?FullBleed:SplitFocus, face=skinKey||"editorial_magazine";
+    return <div data-panel-skin={skinKey||"legacy_default"} data-framing={framing} data-evidence={s.board.media.evidence_kind} style={{position:"absolute",inset:0}}>
+      <Composed {...{s,t,brand,scenes,wide,english}} skinKey={face} sk={VISUAL_SKIN_PALETTES[face]} window={s.picture_window}
+        lime={sk?sk.lime:theme[2]} slide={(TONE_TRAVEL[tone]??10)*(1-enter)}
+        label={PICTURE_LABEL[s.board.media.asset_kind][english?1:0]}/>
+    </div>;
+  }
   const ink=sk?sk.ink:theme[0], accent=sk?sk.accent:theme[1], lime=sk?sk.lime:theme[2];
   const label=PICTURE_LABEL[s.board.media.asset_kind][english?1:0], left=wide?110:x, slide=(TONE_TRAVEL[tone]??10)*(1-enter);
   const round=skinKey==="minimal_glass"||skinKey==="pop_sticker"?26:skinKey==="warm_journal"?8:0;
-  return <div data-panel-skin={skinKey||"legacy_default"} data-evidence={s.board.media.evidence_kind} style={{position:"absolute",inset:0,color:ink}}>
+  return <div data-panel-skin={skinKey||"legacy_default"} data-framing={framing} data-evidence={s.board.media.evidence_kind} style={{position:"absolute",inset:0,color:ink}}>
     <div style={{position:"absolute",left,top:wide?58:96,display:"flex",gap:22,alignItems:"center"}}>
       <Line text={brand} width={300} size={30} style={{color:accent}}/>
       <Line text={number(s.scene)+" / "+number(scenes.length)} width={140} size={28}/>
@@ -1356,7 +1399,21 @@ function PictureFrame({s,sk,skinKey,theme,brand,scenes,wide,english,width,height
   </div>;
 }
 
-function Panel({s,scenes,cues,account,phase,t,enter,english,presenter,width,height,recipe,visual_skin:explicitSkin,brand:propBrand,picture_window}) {
+// Everything that changes exactly at the scene boundary. The background below it is still cross-fading.
+function Panel(props) {
+  const {s,scenes,t,account,width,height,recipe,fade_s:fade=.5}=props;
+  const skinKey=resolveVisualSkin(recipe,props.visual_skin), theme=themes[account];
+  const before=scenes[scenes.findIndex(x=>x.scene===s.scene)-1], p=clamp((t-s.start_s)/fade);
+  // The last picture may still be fading under this scene's heading or board. Cover it with the paper colour.
+  const now=framingOf(s), veil=p<1&&(now?overPicture(before)&&!overPicture(s):framingOf(before));
+  const paper=skinKey?VISUAL_SKIN_PALETTES[skinKey].paper:theme[3];
+  return <>
+    {veil&&<div style={{position:"absolute",left:0,top:0,width,height:now?s.picture_window[1]-9:height,opacity:1-p*p,
+      background:now?`linear-gradient(180deg,${paper} 86%,${paper}00 100%)`:paper}}/>}
+    <PanelBoard {...props}/>
+  </>;
+}
+function PanelBoard({s,scenes,cues,account,phase,t,enter,english,presenter,width,height,recipe,visual_skin:explicitSkin,brand:propBrand}) {
   const theme=themes[account], [ink,accent,lime,,themeBrand]=theme;
   const skinKey=resolveVisualSkin(recipe, explicitSkin);
   const sk=skinKey?VISUAL_SKIN_PALETTES[skinKey]:null;
@@ -1364,7 +1421,7 @@ function Panel({s,scenes,cues,account,phase,t,enter,english,presenter,width,heig
   const wide=width>height;
   // Each 12 fps graphic spans two output frames. Reserve the safe area on both.
   const host=presenter?.some(x=>t+1/12>x.start && t<x.end);
-  if(s.board.media?.source_sha256) return <PictureFrame {...{s,sk,skinKey,theme,brand,scenes,wide,english,width,height,picture_window,enter,tone:recipe?.tone_style}}/>;
+  if(s.board.media?.source_sha256) return <PictureFrame {...{s,t,sk,skinKey,theme,brand,scenes,wide,english,width,enter,tone:recipe?.tone_style}}/>;
   if(!s.board.example) throw new Error("missing_demonstration");
   // A digital host needs the reserved corner of the sheet. Keep one composition for the whole film.
   const composition=sk && !presenter?.length?resolveSpatialLayout(recipe,s.scene):"editorial_sheet";
