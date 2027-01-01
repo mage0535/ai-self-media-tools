@@ -6,14 +6,39 @@ Each workspace reserves the final cover SHA-256 before review. A timeout cannot 
 
 ## Unreleased: Studio architecture handover (2026-12-31, branch `feat/studio-architecture-overhaul`)
 
+**0A implemented: leak-stop and hard budget gate**
+- **Budget**: `studio/budget.py`, on only when `STUDIO_PILOT_ID` and `STUDIO_PILOT_PRICES_FILE` are set. Each paid
+  request first reserves its worst price in whole fen inside a write transaction: at most 3000 per pilot and 800 per
+  item. Reported usage settles the real price. A timeout, refusal or crash keeps the full hold forever. An unpriced
+  model sends nothing. A pilot never retries or changes model, and does not use the Codex image bridge because that
+  process retries out of sight.
+- **Price file**: `"<provider>:<model>"` maps to `input_fen_per_mtok`, `output_fen_per_mtok`, `max_output_tokens`, plus
+  `image_tokens` for a vision model. `"image:cloudflare"` maps to `per_call_fen`. Whole numbers only.
+- **Facts**: the rules are in `claim_facts.py`. A high-risk claim needs an approved excerpt. The excerpt, its address and
+  the approved version share one `quote_id`. Narration quotes it word for word inside quotation marks, with no number or
+  claim outside. Titles, tags, cards and covers may drop words but never change a number, unit, negation or scope word.
+  An example may not name a real organisation or product.
+- **Review votes**: an approval that names a defect is a `contradictory_verdict` and final. Only `unclear_hierarchy`, or a
+  `missing_contrast` where local OCR proves both sides complete and clear of the longest subtitle, gets two more votes.
+  Without local OCR it is rejected.
+- **Completion rate**: stored as 0-100 and divided by 100 once, when scoring. A snapshot value of 1 or less without
+  `completion_rate_unit` is refused. WeChat looks back 14 days and identifies a work by message id plus article index.
+- **GPU limit**: 2 films per approved batch and 2 per Beijing night (18:00-06:00), counting calendar, shared, individually
+  approved, reserve and retried films, with no exception. Replaying the same film of the same workflow is not counted again.
+- **External approvals**: `STUDIO_APPROVED_TOPICS_DB` is required. An approval may be at most 6 days 22 hours old at
+  admission; later checks stop only revoked or superseded cards. The database column `verified_excerpts` (JSON with `url`
+  and `quote`) must equal the exported file. Without that column, topics that carry excerpts are refused.
+- **Review briefs**: `visual_sync.check_briefs` builds every video review brief before voice, pictures and rendering, and
+  stops above 1800 characters. Nothing is cut any more.
+
 **Accounts and compute**
 - `studio/accounts.py` is the only source of account attributes: niche, language, frame, skins, layouts,
   music, persona, speaking rate and compute lean. Add or change an account there first.
 - `accounts.decide(platform, topic, angle and hook)` picks zero-GPU or GPU. Lists, tables, software and
   comparisons become diagrams. A GPU film needs a visible physical movement
   plus a second reason such as a setting or an emotion; one stray word is never enough. Pets are exempt.
-- A batch films at most 2 accounts on the GPU, pets first. A topic a person approved for one account is
-  exempt and limited only by the lease. When `gpu_mode` is not `auto`, every account except pets falls
+- A batch films at most 2 accounts on the GPU, pets first. A topic a person approved for one account
+  counts too. When `gpu_mode` is not `auto`, every account except pets falls
   back to zero-GPU. A pet story stays blocked.
 - The decision is sealed as `retention.compute`. Older checkpoints without it replay the old rule.
 - The full narration does not exist when a plan is confirmed, so "copy" means the angle and hook.

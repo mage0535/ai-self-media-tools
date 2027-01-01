@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.studio.approvals import approve
 from content_platform.studio import articles, audit_download, delivery, jobs, operations, production, sync
 from content_platform.studio.cli import build_studio_parser, dispatch_studio_cli
 from content_platform.studio.config import load_studio_config
@@ -34,11 +35,14 @@ class TopicHandoff(unittest.TestCase):
                              evidence_urls=self.request["evidence_urls"])
         self.enterContext(patch.dict(os.environ, STUDIO_APPROVED_TOPICS_DIR=str(root),
                                      STUDIO_TRUSTED_SOURCE_HOSTS="docs.example.org"))
-        os.environ.pop("STUDIO_APPROVED_TOPICS_DB", None)
+        self.cards = root / "cards.sqlite"
+        os.environ["STUDIO_APPROVED_TOPICS_DB"] = str(self.cards)
         self.write()
 
     def write(self, **overrides):
-        self.handoff.write_text(json.dumps({**self.approval, **overrides}), encoding="utf-8")
+        record = {**self.approval, **overrides}
+        self.handoff.write_text(json.dumps(record), encoding="utf-8")
+        approve(self.cards, record)
 
     def test_require_matching_authorized_current_record(self):
         def ready(**change):

@@ -162,6 +162,7 @@ def _semantic(config, path, topic, context, seen, *, role="panel"):
 def _prepare_diagram(request, config, folder, topic, steps, section, seen):
     path = folder / "diagram.png"
     context = "手绘架构图，应包含与小节相关、可辨认的中文流程节点和箭头。\n" + section["heading"] + "\n" + section["excerpt"]
+    poster.check_context(topic + "\n" + context, "diagram_brief_oversize")
     for attempt in range(2):
         render_excalidraw_diagram(steps, topic, path.with_suffix(".svg"), png_path=path)
         try:
@@ -223,6 +224,8 @@ def illustrate(request, config, root, platform, title, topic, body, *, previous=
         rows = article_panels.select(entry, picture.get("evidence"), i == 2)
         path = folder / f"section-{i:02}.png"
         photo = folder / f"section-{i:02}.art.png"
+        brief = context + "\n需逐项核对图中的原文摘录及其可读性、内容关联与底图。原文：" + json.dumps(rows, ensure_ascii=False)
+        poster.check_context(topic + "\n" + brief, "illustration_brief_oversize")
         for attempt in range(2):
             try:
                 cached, source = _background(config, platform, topic, entry["heading"], prompt, photo, not attempt)
@@ -233,7 +236,6 @@ def illustrate(request, config, root, platform, title, topic, body, *, previous=
                 article_panels.render_panel(photo, path, entry["heading"], rows, i == 2)
                 if _DIGEST(photo.read_bytes()) != original:
                     raise ValueError("changed_background")
-                brief = context + "\n需逐项核对图中的原文摘录及其可读性、内容关联与底图。原文：" + json.dumps(rows, ensure_ascii=False)
                 review = _semantic(config, path, topic, brief, seen)
                 photos.add(pixels)
                 reviewed[picture["section"]] = dict(review, kind="section" if i == 1 else "comparison",

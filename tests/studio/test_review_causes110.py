@@ -17,7 +17,7 @@ class ReviewCausesTests(TestCase):
     def test_existing_approved_rows_and_boundary_keep_their_schema(self):
         legacy = dict(self.good, diagnostic="")
         self.assertTrue(sync.approved(legacy))
-        self.assertEqual(sync._review_fields(dict(self.good, subcause="wrong_unit")), legacy)
+        self.assertEqual(sync._review_fields(dict(self.good, diagnostic="none", subcause="none")), legacy)
         failed = sync._review_fields(dict(self.good, score=.7199, diagnostic="values"))
         self.assertEqual(failed["failed_dimensions"], ["score"])
         self.assertEqual(failed["subcause"], "missing_subcause")

@@ -8,7 +8,7 @@ import os
 import re
 import shutil
 import tempfile
-from . import checkpoints, control, director, gpu_worker, production, progress, retention
+from . import budget, checkpoints, control, director, gpu_worker, production, progress, retention
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -417,6 +417,7 @@ def _video_stages(
     topic = " ".join(topic.split())
     if not topic:
         raise ValueError("topic is required")
+    config = budget.for_item(config, platform, topic, topic_version)
     pack = dict(platform=platform, mode="manual-handoff", ok=False, status="blocked", gate_passed=False,
                 gate_score=0, finops={}, qc={}, files=[], offline_only=offline_only)
     preview = offline_only or not all((render_video, use_edge_tts, export_jianying, run_qc))
@@ -442,6 +443,11 @@ def _video_stages(
         choice = ((saved or {}).get("story") or {}).get("retention") or retention.choose(
             config, platform, topic,
             compute or decide(platform, topic, guidance, gpu_available=config.gpu_mode == "auto").compute)
+        # A cheap look before any text or voice is bought. The binding claim happens at the camera.
+        from . import nightly, visual_sync
+        if visual_sync.route(platform, choice) != visual_sync.DEMO and not preview and not nightly.claim_film(
+                config, platform, topic, commit=False):
+            return _stop(pack, "gpu_film_cap")
         recipe = _recipe(config, platform, topic, spec, saved, _strategy_snapshot=_strategy_snapshot,
                          script_copy=guidance, archetype=choice["archetype"])
         if _strategy_snapshot is not None:
@@ -453,7 +459,8 @@ def _video_stages(
             return _stop(pack, "input_rejected")
         stage = "storyboard"
         control.check()
-        refs = dict(evidence_sources=evidence_sources, topic_version=topic_version) if evidence_sources else {}
+        refs = dict(evidence_sources=evidence_sources, topic_version=topic_version,
+                    **({"offline_only": True} if offline_only else {})) if evidence_sources else {}
         if saved is None:
             story = plan(
                 config, platform, topic, spec, False if offline_only else use_llm, pack["finops"], merged_guidance,
@@ -540,6 +547,8 @@ def _video_stages(
         elif not saved or not saved.get("demonstrations"):
             checkpoints.partial("demonstrations", approved_story, demonstrations=demonstrations,
                                 recipe=recipe, assets=(script_path, card))
+        stage = "review_brief"
+        visual_sync.check_briefs(scenes, topic, demo=demo)
         stage = "narration"
         from . import voice
         pace = VIDEO[platform].pace
@@ -610,6 +619,8 @@ def _video_stages(
                 yield None
                 pack.update(dict(gpu_worker.metrics(), render_backend=visual_sync.DEMO))
             else:
+                if not preview and not nightly.claim_film(config, platform, topic):
+                    return _stop(pack, "gpu_film_cap")
                 film = Film(pack, draw)
                 from .wave_receipts import bind
                 bind(film)
@@ -669,7 +680,9 @@ def _video_stages(
                 sync_rows = pack["visual_sync"].get("rows") or []
                 failed_idx = [i for i, row in enumerate(sync_rows)
                               if i < len(scenes) and (row.get("passed") is False or row.get("diagnostic"))]
-                if not (1 <= len(failed_idx) <= 3):
+                if (not 1 <= len(failed_idx) <= 3
+                        # A self-contradicting review says nothing about the picture to repair.
+                        or any(sync_rows[i].get("subcause") == "contradictory_verdict" for i in failed_idx)):
                     break
                 try:
                     from . import exposition
@@ -696,6 +709,7 @@ def _video_stages(
                                 changed_any = True
                     if not changed_any:
                         break
+                    visual_sync.check_briefs(scenes, topic, demo=demo)
                     story["director_digest"] = director._digest(story, platform)
                     if "director_digest" in pack:
                         pack["director_digest"] = director._digest(pack, platform)
@@ -713,7 +727,7 @@ def _video_stages(
         return result
     except Exception as exc:
         # Fixed codes only. Per-scene example codes carry an index and a reason, never model text.
-        code = str(exc) if isinstance(exc, ValueError) and re.fullmatch(
+        code = str(exc) if isinstance(exc, budget.BudgetBlocked) or isinstance(exc, ValueError) and re.fullmatch(
             r"[a-z_]{4,48}|example_(?:rejected|count):[a-z0-9_:,;=+]{1,240}", str(exc)) else type(exc).__name__
         if isinstance(exc, director.StoryboardError):
             code = str(exc)

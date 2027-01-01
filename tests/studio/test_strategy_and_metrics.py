@@ -160,7 +160,7 @@ class FlywheelTests(unittest.TestCase):
                 return {"access_token": object()}
             if kw["payload"]["begin_date"] != str(self.today - timedelta(days=1)):
                 return {"list": []}
-            return {"list": [{"msgid": "2", "title": "办公",
+            return {"list": [{"msgid": "2_1", "title": "办公",
                               "detail_list": [{"stat_date": str(self.today - timedelta(days=2)), "read_user": 8},
                                               {"stat_date": str(self.today - timedelta(days=1)),
                                                "read_user": 10, "read_finish_rate": 0.321, "comment_count": 4}]}]}

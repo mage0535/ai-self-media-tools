@@ -13,6 +13,7 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from .. import claim_facts
 from ..content_depth import claims_continuation
 from . import checkpoints, control, gates, gpu_worker, production, progress
 from .articles_visuals import illustrate
@@ -155,13 +156,19 @@ def _draft_fields(raw, *, master=False):
     return title, text, gates.article_opening_issue(_split_lead(text)[0])
 
 
-def _review(config, platform, pillar, text, titles):
+def _check_facts(report, texts, sources):
+    claims = [c for text in texts for c in gates.unsourced_claims(text, sources)]
+    _check(report, "fact_evidence", [f"删除或改写无获批来源的断言，只能用引号逐字引用获批摘录：{c[:60]}" for c in claims[:5]])
+
+
+def _review(config, platform, pillar, text, titles, sources=()):
     report = gates.run_all_gates(
         text, platform="wechat" if platform == "master" else platform, pillar=pillar,
         blocklist_file=config.pii_blocklist_file, auto_redact_pii=True,
         auto_fix_disclosures=True, min_chars=30 if platform == XHS else 80, titles=titles,
     ).to_dict()
     _check(report, "written_retention", retention.written_issues(report["redacted_text"]))
+    _check_facts(report, [*titles, report["redacted_text"]], sources)
     if platform != XHS:
         book = get_playbook(platform)
         depth = gates.check_depth(report["redacted_text"], platform)
@@ -442,25 +449,45 @@ def _official_document(value: str, privacy) -> bool:
     return host.endswith(".gov.cn") or host == "gov.cn" or host in approved
 
 
-def _approval_is_current(record: dict) -> bool:
-    """A stale export must never resurrect a revoked or superseded authorization."""
+# An approval lasts seven days. Work admitted in the last two hours could outlive it.
+ADMISSION_AGE = timedelta(days=6, hours=22)
+
+
+def _excerpts_digest(excerpts):
+    return _digest(json.dumps([[e["url"], e["quote"]] for e in excerpts], ensure_ascii=False))
+
+
+def _approval_is_current(record: dict, *, offline_only=False) -> bool:
+    """A stale export must never resurrect a revoked or superseded authorization.
+
+    Without the live database nothing external is approved. Only a local preview may go without it.
+    """
     name = os.environ.get("STUDIO_APPROVED_TOPICS_DB")
-    if name is None:
-        return True
+    if not name:
+        return offline_only is True
     path = Path(name)
     if not path.is_absolute() or not path.is_file() or path.resolve(strict=True) != path:
         return False
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
         db.execute("PRAGMA query_only=ON")
-        row = db.execute("""SELECT title, topic_version, approved_at_cst, evidence_urls
-                           FROM selfmedia_topic_cards WHERE id=? AND status='approved_for_media'
-                           AND production_authorized=1 AND source_verified=1""", (record["id"],)).fetchone()
-    return (row is not None and row[:3] == (record["title"], record["topic_version"], record["approved_at_cst"])
-            and json.loads(row[3]) == record["evidence_urls"])
+        bound = "verified_excerpts" in {row[1] for row in db.execute("PRAGMA table_info(selfmedia_topic_cards)")}
+        row = db.execute(f"""SELECT title, approved_at_cst, evidence_urls, {'verified_excerpts' if bound else 'NULL'}
+                           FROM selfmedia_topic_cards WHERE id=? AND topic_version=? AND status='approved_for_media'
+                           AND production_authorized=1 AND source_verified=1""",
+                         (record["id"], record["topic_version"])).fetchone()
+    if (row is None or row[:2] != (record["title"], record["approved_at_cst"])
+            or json.loads(row[2]) != record["evidence_urls"]):
+        return False
+    # An exported quotation counts only when the live record holds exactly the same ones.
+    return (_excerpts_digest(json.loads(row[3] or "[]")) == _excerpts_digest(record.get("verified_excerpts") or []))
 
 
-def _approved_sources(topic, evidence_urls, topic_version, privacy, *, verified_excerpts=None) -> bool:
-    """Require the exact, recent, production-authorized revision. Never trust caller flags."""
+def _approved_sources(topic, evidence_urls, topic_version, privacy, *, verified_excerpts=None,
+                      admission=True, offline_only=False) -> bool:
+    """Require the exact, production-authorized revision. Never trust caller flags.
+
+    Age matters when work is admitted. Work already in progress stops only for a revoked or superseded card.
+    """
     if not isinstance(topic_version, str) or not isinstance(topic, str):
         return False
     version = re.fullmatch(r"topic-([1-9][0-9]{0,17})-v[1-9][0-9]{0,17}", topic_version)
@@ -485,12 +512,13 @@ def _approved_sources(topic, evidence_urls, topic_version, privacy, *, verified_
         if not isinstance(record, dict):
             return False
         age = datetime.now(timezone.utc) - datetime.fromisoformat(record["approved_at_cst"])
-        approved = (timedelta(0) <= age <= timedelta(days=7)
+        approved = (timedelta(0) <= age and (not admission or age <= ADMISSION_AGE)
                 and type(record.get("id")) is int and record["id"] == int(version[1])
                 and record.get("topic_version") == topic_version and record.get("title") == topic
                 and record.get("status") == "approved_for_media"
                 and record.get("production_authorized") is True and record.get("source_verified") is True
-                and record.get("evidence_urls") == list(evidence_urls) and _approval_is_current(record))
+                and record.get("evidence_urls") == list(evidence_urls)
+                and _approval_is_current(record, offline_only=offline_only))
         # Only this authenticated, version-bound handoff can carry external
         # factual support. A title, a URL or a model's own citation is insufficient.
         if approved and verified_excerpts is not None:
@@ -503,17 +531,20 @@ def _approved_sources(topic, evidence_urls, topic_version, privacy, *, verified_
                     if (isinstance(quote, str) and 6 <= len(quote.strip()) <= 160
                             and not re.search(r"[\x00-\x1f{}<>]|https?://", quote)
                             and privacy.audit(quote).passed):
-                        verified_excerpts.append({"url": item["url"], "quote": quote.strip()})
+                        quote = quote.strip()
+                        verified_excerpts.append({
+                            "url": item["url"], "quote": quote, "topic_version": topic_version,
+                            "quote_id": claim_facts.quote_id(topic_version, item["url"], quote)})
         return approved
     except (KeyError, OSError, RuntimeError, TypeError, ValueError, OverflowError, sqlite3.Error):
         return False
 
 
-def zhihu_source_ready(config, topic: str, evidence_urls=(), topic_version="", *, external=False) -> bool:
+def zhihu_source_ready(config, topic: str, evidence_urls=(), topic_version="", *, external=False, admission=True) -> bool:
     """Keep calendar sources separate from the explicit approved-topic path."""
     privacy = gates.EnterprisePIIGate(config.pii_blocklist_file)
     if external or topic_version or evidence_urls:
-        return _approved_sources(topic, evidence_urls, topic_version, privacy)
+        return _approved_sources(topic, evidence_urls, topic_version, privacy, admission=admission)
     sources, _ = _zhihu_material(privacy.redact(topic), [], privacy)
     return bool(sources)
 
@@ -546,7 +577,8 @@ def delivery_authorized(config, store, root, bundle, platform, body):
             expected = _zhihu_material(topic, [], gates.EnterprisePIIGate(config.pii_blocklist_file))[0]
             if platform == "zhihu" and (not expected or expected != urls):
                 return False
-        elif not zhihu_source_ready(config, topic, urls, original["topic_version"], external=True):
+        elif not zhihu_source_ready(config, topic, urls, original["topic_version"], external=True,
+                                    admission=False):
             return False
         if platform == "zhihu":
             citations = _citation_urls(body)
@@ -556,8 +588,16 @@ def delivery_authorized(config, store, root, bundle, platform, body):
         return False
 
 
-def _rewrite(request, config, platform, pillar, topic, material, previous_bodies, evidence_urls=(), *, replay=None):
+def _quotable(sources):
+    if not sources:
+        return ""
+    return ("\n获批摘录（统计、幅度、收益、健康、政策和实测类断言只能来自这里，须用中文引号逐字引用，"
+            "引号外不得再加数字或结论）\n" + "\n".join(f"“{s['quote']}” {s['url']}" for s in sources))
+
+
+def _rewrite(request, config, platform, pillar, topic, material, previous_bodies, evidence_urls=(), *, replay=None, sources=()):
     book = get_playbook(platform)
+    material += _quotable(sources)
     minimum, maximum = book["min_chars"], book["max_chars"]
     comparison = "提供三项具体排查操作，每项单独占一行，依次以 1. 2. 3. 和空格开头，写出检查对象、动作及判断依据。"
     schema = "只返回 JSON 对象，三个字符串字段 title（单行标题）、opening_hook（只写首句）、body"
@@ -616,7 +656,7 @@ def _rewrite(request, config, platform, pillar, topic, material, previous_bodies
                                        hook_issue=hook_issue, retry=retry, series=series)
         else:
             title, text, hook_issue = _draft_fields(request(prompt + feedback, structured=True), master=platform == "master")
-        report = _review(config, platform, pillar, text, [title])
+        report = _review(config, platform, pillar, text, [title], sources)
         body = report["redacted_text"]
         failures = []
         hook_issue = hook_issue or gates.article_opening_issue(_split_lead(body)[0])
@@ -743,7 +783,8 @@ def _check_xhs(data):
     return True
 
 
-def _xhs(request, config, pillar, topic, master, *, replay=None):
+def _xhs(request, config, pillar, topic, master, *, replay=None, sources=()):
+    master += _quotable(sources)
     brief = f"围绕「{topic}」制作小红书图文。{get_playbook(XHS)['style']}。{_XHS_FORMAT}\n母稿：\n{master}"
     feedback = ""
     slots, repair, field_issue = {}, None, ""
@@ -807,7 +848,7 @@ def _xhs(request, config, pillar, topic, master, *, replay=None):
             data = _assemble_cards(slots)
             if not _check_xhs(data):
                 raise ValueError("xhs_card_format_invalid")
-        report = _review(config, XHS, pillar, data["body"], data["titles"])
+        report = _review(config, XHS, pillar, data["body"], data["titles"], sources)
         lead, rest = _split_lead(data["body"])
         hook_issue = field_issue or gates.article_opening_issue(lead)
         if hook_issue:
@@ -816,6 +857,7 @@ def _xhs(request, config, pillar, topic, master, *, replay=None):
         if not cards_review.passed:
             _check(report, "card_language", cards_review.hints)
         data["body"] = report["redacted_text"]
+        _check_facts(report, [*data["titles"], data["body"], *gates.card_copy(data)], sources)
         visual = json.dumps(data, ensure_ascii=False)
         if (not gates.EnterprisePIIGate(config.pii_blocklist_file).audit(visual).passed
                 or not gates.PlatformComplianceGate().audit(visual).passed
@@ -858,8 +900,12 @@ def _article_stages(config, store, bundle_dir: Path, *, topic, pillar, summary, 
     if calendar is True:
         authorized = not evidence_urls and not topic_version
     else:
-        authorized = zhihu_source_ready(config, topic, evidence_urls, topic_version, external=True)
+        admission = not config.confirmed_plan
+        authorized = zhihu_source_ready(config, topic, evidence_urls, topic_version, external=True, admission=admission)
     urls = list(evidence_urls) if authorized else []
+    quotes = []
+    if authorized and urls:
+        _approved_sources(topic, evidence_urls, topic_version, privacy, verified_excerpts=quotes, admission=admission)
     evidence = "\n".join([privacy.redact(summary), *urls, privacy.redact(note_text[:6500])])
     if include_admin_template:
         evidence += "\n包含可复制的脱敏 Prompt 模板与人工审批边界。"
@@ -873,6 +919,7 @@ def _article_stages(config, store, bundle_dir: Path, *, topic, pillar, summary, 
         "generation_mode": "native_editorial", "offline_only": False, "platforms": list(selected),
         "calendar": calendar is True, "topic_version": topic_version if authorized else "",
         "bundle_dir": str(bundle_dir), "evidence_urls": urls, "kmm_note_ref": kmm_note_ref,
+        "claim_sources": quotes,
         "gates": reports, "assets": assets, "diagram_png": "", "diagram_svg": "",
     }
 
@@ -905,6 +952,7 @@ def _article_stages(config, store, bundle_dir: Path, *, topic, pillar, summary, 
     manifest["retention"] = choices
     source = [clean_topic, pillar, selected, evidence, urls, zhihu_note, topic_version]
     source_digest = _manifest_hash([*source, editor])
+    cited = {"sources": quotes} if quotes else {}
     # Only the lead instruction changed. Keep checking every other source and re-audit the copy below.
     if isinstance(restored, dict) and restored.get("source_digest") != source_digest:
         source_digest = _manifest_hash([*source, editor.replace(_OPENING, _OPENING_505, 1)])
@@ -912,7 +960,8 @@ def _article_stages(config, store, bundle_dir: Path, *, topic, pillar, summary, 
             or restored.get("source_digest") != source_digest or restored.get("passed") is not True
             or not isinstance(restored.get("approved"), dict) or set(restored["approved"]) != set(selected)
             or not isinstance(restored.get("master"), list) or len(restored["master"]) != 2
-            or not isinstance(restored.get("approved", {}).get(XHS, {}), dict)):
+            or not isinstance(restored.get("approved", {}).get(XHS, {}), dict)
+            or restored.get("claim_sources", quotes) != quotes):
         raise ValueError("checkpoint_invalid")
 
     if not authorized or ("zhihu" in selected and not urls):
@@ -923,7 +972,7 @@ def _article_stages(config, store, bundle_dir: Path, *, topic, pillar, summary, 
         try:
             master_title, master, reports["master_draft"] = _rewrite(
                 request, config, "master", pillar, clean_topic, evidence + ("\n" + retention.written_brief(selected[0], choices[selected[0]]) if len(selected) == 1 else ""), [],
-                **({"replay": restored["master"]} if restored else {}),
+                **({"replay": restored["master"]} if restored else {}), **cited,
             )
             if restored and restored["master"] != [master_title, master]:
                 raise ValueError("checkpoint_invalid")
@@ -948,12 +997,12 @@ def _article_stages(config, store, bundle_dir: Path, *, topic, pillar, summary, 
                 replay["replay"] = content if platform == XHS else (restored["titles"][platform], content)
             brief = retention.written_brief(platform, choices[platform]) + "\n" + material
             if platform == XHS:
-                return _xhs(request, config, pillar, clean_topic, brief, **replay)
+                return _xhs(request, config, pillar, clean_topic, brief, **replay, **cited)
             if platform == "zhihu":
                 sources = "知乎可引用资料（仅限下列网址）\n" + zhihu_note + "\n".join(urls)
                 return _rewrite(request, config, platform, pillar, clean_topic, sources + "\n" + brief,
-                                [master], urls, **replay)
-            return _rewrite(request, config, platform, pillar, clean_topic, brief, [master], **replay)
+                                [master], urls, **replay, **cited)
+            return _rewrite(request, config, platform, pillar, clean_topic, brief, [master], **replay, **cited)
 
         approved = {}
         with ThreadPoolExecutor(max_workers=min(3, len(selected))) as pool:
@@ -993,6 +1042,8 @@ def _article_stages(config, store, bundle_dir: Path, *, topic, pillar, summary, 
                             titles=titles, passed=True, reviews={k: r.get("overall_score") for k, r in reports.items()})
             if not restored or "retention" in restored:
                 snapshot["retention"] = choices
+            if not restored or "claim_sources" in restored:
+                snapshot["claim_sources"] = quotes
             if restored and _manifest_hash(snapshot) != _manifest_hash(restored):
                 raise ValueError("checkpoint_invalid")
             checkpoints.save(snapshot, assets=(bundle_dir / "master_draft.md",))

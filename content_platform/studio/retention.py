@@ -62,8 +62,8 @@ def _history(config):
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='studio_metric_fields'").fetchone():
             for platform, job, field, count in db.execute("""
                 SELECT m.platform,m.job_id,f.field,f.value FROM studio_metrics m JOIN studio_metric_fields f
-                    ON m.id=f.metric_id AND m.recorded_at=f.recorded_at
-                 WHERE f.field IN ('views','saves','completion_rate','hook_retention_3s','save_rate')
+                    ON m.id=f.metric_id
+                 WHERE f.field IN ('views','saves','completion_rate')
                    AND m.job_id <> '' AND f.value >= 0
                    AND lower(m.source) NOT IN ('mock','test','demo','legacy','')
                    AND julianday(f.recorded_at) BETWEEN julianday('now','-30 days') AND julianday('now')
@@ -94,22 +94,12 @@ def _signal_score(entry):
     if isinstance(entry, (int, float)):
         return math.log1p(entry)
     views = entry.get("views")
-    has_retention = any(k in entry for k in ("completion_rate", "hook_retention_3s", "save_rate"))
-    if views is None and not has_retention:
+    if views is None and "completion_rate" not in entry:
         return None
     score = math.log1p(views) if views is not None else 0.0
-    # Normalize ratio metrics (accept 0..1 or 0..100 percentages) into bounded retention bonus.
-    def norm(val):
-        return min(1.0, max(0.0, val / 100.0 if val > 1.0 else val))
-    save_ratio = (
-        norm(entry["save_rate"]) if "save_rate" in entry
-        else (min(1.0, entry["saves"] / views) if "saves" in entry and views and views > 0 else 0.0)
-    )
-    bonus = (
-        (4.0 * norm(entry["completion_rate"]) if "completion_rate" in entry else 0.0)
-        + (3.0 * norm(entry["hook_retention_3s"]) if "hook_retention_3s" in entry else 0.0)
-        + 3.0 * save_ratio
-    )
+    save_ratio = min(1.0, entry["saves"] / views) if "saves" in entry and views else 0.0
+    # The ledger stores completion as 0-100. This is the only place that converts it.
+    bonus = 4.0 * entry.get("completion_rate", 0.0) / 100 + 3.0 * save_ratio
     return score + bonus
 
 

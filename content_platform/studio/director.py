@@ -825,6 +825,13 @@ def frame_brief(scene):
                 next_action=scene.get("action") or scene["motion_prompt"])
 
 
+def pose_context(scene):
+    frame = (scene["keyframe_prompt"] if _subject(scene.get("motion"))
+             else _initial_pose(scene["prompt"], scene.get("motion")))
+    return json.dumps({"frame_0": frame, "framing": _CAMERA.get(scene.get("act"), "") + " eye-level 35mm",
+                       "action": scene["action"]}, ensure_ascii=False)
+
+
 def check_start_pose(config, scene: dict, path: Path, *, evidence=None) -> bool:
     """Only a valid negative verdict merits redrawing. Audit failures propagate."""
     from . import poster
@@ -862,9 +869,7 @@ def check_start_pose(config, scene: dict, path: Path, *, evidence=None) -> bool:
         "Do not invent finger positions. If pose_matches is false, include pose_reason with exactly "
         f"one value from {', '.join(POSE_REASONS)}. "
         "Reject unclear or contradictory evidence. Judge only the start, not whether motion is already visible."
-    ), json.dumps({"frame_0": scene["keyframe_prompt"] if subject else _initial_pose(scene["prompt"], scene.get("motion")),
-                   "framing": _CAMERA.get(scene.get("act"), "") + " eye-level 35mm",
-                   "action": scene["action"]}, ensure_ascii=False))
+    ), pose_context(scene))
     fields = ("pose_matches", "prop_matches", "room_to_move", "target_pending")
     if (not isinstance(reply, dict) or reply.get("image_observed") is not True
             or any(type(reply.get(k)) is not bool for k in fields) or poster._sha(path) != original):

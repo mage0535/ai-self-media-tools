@@ -14,6 +14,7 @@ from content_platform.studio import cinema_script, director, exposition, present
 from content_platform.studio.config import load_studio_config
 from content_platform.studio.llm import LLMResponse
 from content_platform.studio.playbooks import ACCOUNT_SEEDS, get_playbook, validate_script
+from tests.studio.approvals import approve
 
 
 def draft(account="douyin_ai"):
@@ -198,11 +199,12 @@ class Semantic531(TestCase):
         row["component"].update(source=1, basis="fact", quote=claim)
         with patch.dict(os.environ, {"STUDIO_TRUSTED_SOURCE_HOSTS": "docs.example.org",
                                      "STUDIO_APPROVED_TOPICS_DIR": str(self.root)}):
-            os.environ.pop("STUDIO_APPROVED_TOPICS_DB", None)
+            os.environ["STUDIO_APPROVED_TOPICS_DB"] = str(self.root / "cards.sqlite")
             for quote, approved in ((None, False), ("每月能领200元。", False), (claim, True)):
                 if quote:
                     record["verified_excerpts"] = [{"url": url, "quote": quote}]
                 path.write_text(json.dumps(record))
+                approve(self.root / "cards.sqlite", record)
                 references = cinema_script._sources(self.cfg, record["title"], [url], record["topic_version"])
                 self.assertEqual(not exposition.issue(row, "douyin_ai", claim, references), approved)
             record["production_authorized"] = False

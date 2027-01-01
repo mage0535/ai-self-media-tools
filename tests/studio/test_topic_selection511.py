@@ -106,8 +106,9 @@ class SelectionTests(TestCase):
             for i in range(20, 41):
                 self.insert(i, age=0)
             self.assertEqual(len(self.preview()["options"]), 20)
-            self.assertEqual(self.submit(params)["error"], "topic_not_authorized")
             submit.assert_not_called()
+            # Twenty newer cards hide this one from the menu. They do not withdraw its approval.
+            self.assertIsNone(self.submit(params).get("error"))
 
     def test_file_database_and_official_sources_must_agree(self):
         params = self.request()

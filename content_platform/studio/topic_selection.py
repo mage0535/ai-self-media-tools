@@ -92,17 +92,20 @@ def _safe(title, gate):
             and not re.search(r"https?://|[<>]", title, re.I))
 
 
-def _cards(config, now, requested=None):
-    """Read at most the twenty most recent approved cards."""
+def _cards(config, now, requested=None, *, admission=True):
+    """The twenty most recent approved cards, or exactly the requested versions however old the list is."""
+    wanted = sorted(requested) if requested is not None else []
+    exact = f" AND topic_version IN ({','.join('?' * len(wanted))})" if requested is not None else ""
     gate = EnterprisePIIGate(config.pii_blocklist_file)
+    oldest = articles.ADMISSION_AGE if admission else timedelta(days=3650)
     try:
         with closing(_read_db(os.environ.get("STUDIO_APPROVED_TOPICS_DB", ""))) as db:
-            rows = db.execute("""SELECT id,title,topic_version,approved_at_cst,evidence_urls,
+            rows = db.execute(f"""SELECT id,title,topic_version,approved_at_cst,evidence_urls,
                                  source_verified,production_authorized FROM selfmedia_topic_cards
                                  WHERE status='approved_for_media' AND
-                                 julianday(approved_at_cst) BETWEEN julianday(?) AND julianday(?)
+                                 julianday(approved_at_cst) BETWEEN julianday(?) AND julianday(?){exact}
                                  ORDER BY julianday(approved_at_cst) DESC,id DESC LIMIT 20""",
-                              ((now - timedelta(days=7)).isoformat(), now.isoformat())).fetchall()
+                              ((now - oldest).isoformat(), now.isoformat(), *wanted)).fetchall()
     except (OSError, sqlite3.Error, RuntimeError):
         return
     for row in rows:
@@ -112,7 +115,7 @@ def _cards(config, now, requested=None):
                 or requested is not None and version not in requested):
             continue
         try:
-            if not timedelta(0) <= now - datetime.fromisoformat(row["approved_at_cst"]) <= timedelta(days=7):
+            if not timedelta(0) <= now - datetime.fromisoformat(row["approved_at_cst"]) <= oldest:
                 continue
             urls = json.loads(row["evidence_urls"] or "[]")
         except (TypeError, ValueError, OverflowError):
@@ -121,7 +124,7 @@ def _cards(config, now, requested=None):
                     and all(articles._official_document(u, gate) for u in urls) and len(set(urls)) == len(urls))
         authorized = (verified and row["production_authorized"] == 1)
         if authorized:
-            authorized = articles.zhihu_source_ready(config, title, urls, version, external=True)
+            authorized = articles.zhihu_source_ready(config, title, urls, version, external=True, admission=admission)
         yield (dict(id=row["id"], title=title, topic_version=version, source_verified=verified,
                     production_authorized=authorized), urls)
 
@@ -214,23 +217,22 @@ def slot_compute(config, slot):
 def routes(config, slots, overrides=None, topic=""):
     """Compute per video account. Shared by the scheduler check, preflight and production.
 
-    One brief sent to every account shares the batch limit. A topic that a person approved for one
-    account is a deliberate choice, so only the lease window limits it.
+    Calendar slots, one brief sent to every account and topics approved for a single account all
+    share one batch limit.
     """
-    overrides, shared, result = overrides or {}, {}, {}
+    overrides, decisions = overrides or {}, {}
     for slot in slots:
         name = slot["platform"]
         if name not in VIDEO_PLATFORMS:
             continue
         if name in overrides:
-            result[name] = compute(config, name, overrides[name][0])
+            decisions[name] = _decide(config, name, overrides[name][0])
         elif topic and not is_pet(name):
-            shared[name] = _decide(config, name, topic)
+            decisions[name] = _decide(config, name, topic)
         else:
-            result[name] = slot_compute(config, slot)
-    room = max(0, accounts.MAX_GPU_FILMS - sum(value == "gpu" for value in result.values()))
-    result.update((name, d.compute) for name, d in accounts.within_budget(shared, room).items())
-    return result
+            fresh = _decide(config, name, slot.get("topic", ""), _copy(slot))
+            decisions[name] = fresh._replace(compute=slot_compute(config, slot))
+    return {name: d.compute for name, d in accounts.within_budget(decisions).items()}
 
 
 def _choices(config, plan, scope, day):
@@ -365,7 +367,7 @@ def preview(config, scope, mode):
                 slots=shown, options=[_card_routes(config, card) for card, _ in _cards(config, now)])
 
 
-def resolve(config, plan, slots, scope, mode, plan_digest, overrides, *, started_on=None, repair=None):
+def resolve(config, plan, slots, scope, mode, plan_digest, overrides, *, started_on=None, repair=None, admission=True):
     """Only the approved private records supply actual titles and URLs to production."""
     now = datetime.now(CST)
     if plan_digest != _binding(plan, scope, mode, started_on or now.date(), slots):
@@ -385,7 +387,7 @@ def resolve(config, plan, slots, scope, mode, plan_digest, overrides, *, started
         raise SelectionError("invalid_account_overrides")
     versions = set(overrides.values())
     approved = {c["topic_version"]: (c["title"], tuple(urls), c["topic_version"])
-                for c, urls in _cards(config, now, versions) if c["production_authorized"]}
+                for c, urls in _cards(config, now, versions, admission=admission) if c["production_authorized"]}
     if versions != approved.keys():
         raise SelectionError("topic_not_authorized")
     if started_on is None:

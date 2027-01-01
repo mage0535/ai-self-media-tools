@@ -118,6 +118,12 @@ class StudioConfig:
     shipinhao_qr_version: str = field(default="", repr=False)
     shipinhao_qr_box: str = field(default="", repr=False)
     shipinhao_qr_confirmation: str = field(default="", repr=False)
+    # A non-empty pilot id turns on the spending gate in budget.py.
+    pilot_id: str = ""
+    pilot_prices_file: Path | None = None
+    pilot_item: str = ""
+    # The confirmed plan this work belongs to. Empty means the workflow itself is the batch.
+    confirmed_plan: str = ""
 
     @property
     def topics_dir(self) -> Path:
@@ -310,6 +316,8 @@ def load_studio_config(
         extra_bind_host=str(src.get("STUDIO_EXTRA_BIND_HOST", "") or "").strip(),
         auth_token_file=_opt_path(str(src.get("STUDIO_AUTH_TOKEN_FILE", ""))),
         max_concurrent=max_conc,
+        pilot_id=str(src.get("STUDIO_PILOT_ID", "")).strip(),
+        pilot_prices_file=_opt_path(str(src.get("STUDIO_PILOT_PRICES_FILE", ""))),
         draft_only=_env_bool(src, "STUDIO_DRAFT_ONLY", True),
         xiaohongshu_publish_mode=XIAOHONGSHU_PUBLISH_MODE,
     )

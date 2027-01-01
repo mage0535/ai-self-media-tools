@@ -185,6 +185,11 @@ _ON_CAMERA = tuple(re.compile(p, re.I) for p in (
     r"\b(?:knead\w*|stretch(?:es|ing)?|squats?|cycl(?:e|ing)|hik(?:e|ing)|scrub\w*|stir[- ]fr\w+)\b",
 ))
 _MOVEMENT = (_ON_CAMERA[0], _ON_CAMERA[-1])
+# Running a script is not running. Here the action word has software as its object or subject.
+_COMPUTING = re.compile(
+    r"脚本|程序|代码|服务器|数据库|大?模型|算法|爬虫|线程|进程|终端|命令行|自动化|批处理|流水线|"
+    r"跑(?:个|一个|一下|完|通)?\s*(?:[A-Za-z]|数据|测试|任务|分析|报表)|"
+    r"\b(?:python|java(?:script)?|shell|bash|sql|docker|scripts?|servers?|databases?|workflows?|pipelines?|automation|models?)\b", re.I)
 
 
 class Decision(NamedTuple):
@@ -209,6 +214,8 @@ def decide(platform, topic, copy="", *, gpu_available=True) -> Decision:
     account = VIDEO[platform]
     text = f"{topic}\n{copy}"
     shown = sum(bool(p.search(text)) for p in _ON_SCREEN)
+    if _COMPUTING.search(text):
+        return Decision("cpu", account.gpu_lean - 2 * max(1, shown), "structured_evidence")
     filmed = sum(bool(p.search(text)) for p in _ON_CAMERA)
     score = account.gpu_lean + filmed - 2 * shown
     # One stray word must never buy a render: "剩菜别紧张" names a mood, not a scene. Outside a niche that
@@ -222,10 +229,10 @@ def decide(platform, topic, copy="", *, gpu_available=True) -> Decision:
 
 
 def within_budget(decisions, limit=MAX_GPU_FILMS) -> dict:
-    """Keep the strongest stories. Films that must be shot go first, elective ones yield."""
+    """Keep the strongest stories. Films that must be shot go first. The limit has no exceptions."""
     films = [name for name, d in decisions.items() if d.compute == "gpu"]
     films.sort(key=lambda name: (not VIDEO[name].gpu_required, -decisions[name].score))
-    drop = {name for name in films[limit:] if not VIDEO[name].gpu_required}
+    drop = set(films[limit:])
     return {name: Decision("cpu", d.score, "gpu_budget") if name in drop else d for name, d in decisions.items()}
 
 

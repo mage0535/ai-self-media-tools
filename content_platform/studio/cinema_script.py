@@ -560,7 +560,7 @@ def _inspect(data, platform, english, strict, comparison, budget=None, *, requir
                         errors.append(director.StoryboardError("component_rejected", prefix + ".component", reason))
                         if exposition.unsupported_label(head, platform, sources):
                             errors.append(director.StoryboardError("evidence_required", prefix + ".headline", reason))
-                        if reason in ("mark_hypothetical_in_speech", "unsupported_fact", "approved_verbatim_fact_required"):
+                        if reason in ("mark_hypothetical_in_speech", "fictional_example_required", "unsupported_fact", "approved_verbatim_fact_required"):
                             errors.append(director.StoryboardError("evidence_required", prefix + ".narration", reason))
                 # Only the narrative branch needs choreography. A second, isolated
                 # step grounds the physical context in this line before admission.
@@ -668,6 +668,7 @@ def _inspect(data, platform, english, strict, comparison, budget=None, *, requir
 
 _REPAIR_NOTES = {
     **exposition.REASONS,
+    "fictional_example_required": "Use an invented, unnamed tool or team. Never a real company, product or authority.",
     "pasted_label": "Write a grammatical sentence. Never paste a label before a clause. Punctuate every clause.",
     "repeated_sentence": "Replace this repeated thought with a new concrete check, result or exception.",
     "empty_filler": "Remove the generic greeting or sign-off. Add a useful detail and preserve the takeaway.",
@@ -683,7 +684,8 @@ _REPAIR_NOTES = {
     "use_eye_level_pose": "Remove camera directions. Use a relaxed pose in soft daylight.",
     "mark_hypothetical_in_speech": "Use demo for reproducible operations. For an invented example start it explicitly with 比如 or For example in the same spoken line.",
     "unsupported_fact": "Remove unsupported numbers, health, safety, benefits or policy claims. Avoid medical vocabulary like diagnosis, even as a troubleshooting metaphor. Show only verifiable steps.",
-    "approved_verbatim_fact_required": "Rewrite as a reproducible demonstration, no statistics, unsupported facts or policy claims.",
+    "approved_verbatim_fact_required": "Speak the approved quote word for word inside “…”, with no other number or claim around it, and keep every "
+                                       "number, unit, negation and scope word in labels. Otherwise rewrite as a reproducible demonstration.",
     "short_distinct_ordered_items": "Use two short distinct labels with DIFFERENT WORDS. For source use three. Punctuation and symbols alone are not a difference. Name the input and the observable result.",
     "use_plain_language": "Replace a vague lead: say what is 漏掉、找不到、走错、白跑、堵住、受惊 or lost, missing, wrong in the first short clause. When basis is example retain explicit 比如 or For example.",
     "clear_opening": "Lead with a concrete risk, contrast, gap or result under three seconds.",
@@ -821,21 +823,23 @@ def _correction_input(config, request, data, errors, supplements=None):
     return json.dumps(payload, ensure_ascii=False)
 
 
-def _sources(config, topic, sources, version):
+def _sources(config, topic, sources, version, *, admission=True, offline_only=False):
     verified = []
     if sources or version:
         from .articles import _approved_sources
         guard = EnterprisePIIGate(config.pii_blocklist_file)
-        if not _approved_sources(topic, sources, version, guard, verified_excerpts=verified):
+        if not _approved_sources(topic, sources, version, guard, verified_excerpts=verified, offline_only=offline_only,
+                                 # The confirmed batch was admitted before any script was written.
+                                 admission=admission and not getattr(config, "confirmed_plan", "")):
             raise ValueError("unverified_video_source")
     return verified
 
 
-def revalidate(config, platform, topic, spec, story, *, evidence_sources=(), topic_version=""):
+def revalidate(config, platform, topic, spec, story, *, evidence_sources=(), topic_version="", offline_only=False):
     """Recompile rather than trusting a stored pass flag or a self-consistent digest."""
     try:
         director.validate(story, platform)
-        evidence_sources = _sources(config, topic, evidence_sources, topic_version)
+        evidence_sources = _sources(config, topic, evidence_sources, topic_version, admission=False, offline_only=offline_only)
         semantic = any("component" in row for row in story["scenes"])
         if not semantic and story["mode"] == "llm" and hasattr(config, "gpu_mode"):
             raise ValueError
@@ -859,7 +863,7 @@ def revalidate(config, platform, topic, spec, story, *, evidence_sources=(), top
         reval_cam = next((k for k, v in director._DIRECTOR_CAMERA_EN.items() if v == stored_bible.get("camera")), "")
         result = _review_plan(config, platform, topic, english, story["title"], story["subtitle"],
                               story["tags"], *parts[:2], story["mode"], motions=parts[2], choice=choice,
-                              components=_components(story, evidence_sources) if semantic else (),
+                              components=_components(story, evidence_sources, sealed=True) if semantic else (),
                               intent=story["scenes"][0].get("presenter_intent", "none"),
                               lighting_mood=reval_light, camera_style=reval_cam)
         if semantic:
@@ -933,8 +937,8 @@ def _speech_only(errors):
     )
 
 
-def _components(data, sources):
-    return tuple(exposition.compile_component(row["component"], sources) for row in data["scenes"])
+def _components(data, sources, *, sealed=False):
+    return tuple(exposition.compile_component(row["component"], sources, sealed=sealed) for row in data["scenes"])
 
 
 def _seal(story, platform):
@@ -946,8 +950,8 @@ def _seal(story, platform):
 
 def plan(config, platform: str, topic: str, spec: dict, use_llm: bool | None, finops: dict, guidance: str = "",
          *, evidence_sources=(), topic_version="", lighting_mood: str = "", camera_style: str = "",
-         choice=None) -> dict:
-    evidence_sources = _sources(config, topic, evidence_sources, topic_version)
+         choice=None, offline_only=False) -> dict:
+    evidence_sources = _sources(config, topic, evidence_sources, topic_version, offline_only=offline_only)
     english = spec["language"] == "en"
     brief = _BRIEFS.get(topic)
     # Explicit production generation cannot be satisfied by a zero-call seed fixture.

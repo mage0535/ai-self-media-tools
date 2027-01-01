@@ -293,7 +293,8 @@ def _preflight(config, platforms, *, zhihu_topic=None, evidence_urls=(), topic_v
             return "zhihu_evidence_required"
     else:
         account_check("zhihu", lambda: zhihu_source_ready(config, zhihu_topic or "", evidence_urls,
-                                                           topic_version), "zhihu_evidence_required")
+                                                           topic_version, admission=not config.confirmed_plan),
+                      "zhihu_evidence_required")
     if problems and (isolated is None or platforms <= problems.keys()):
         return next(iter(problems.values()))
     if not config.workspace_dir.is_dir() or not os.access(config.workspace_dir, os.W_OK):
@@ -443,7 +444,9 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
                 account_overrides = {k: v for k, v in account_overrides.items() if k in names}
             overrides = topic_selection.resolve(config, strategy, confirmed, scope, mode, plan_digest,
                                                 account_overrides, repair=accounts if resume_from else None,
-                                                started_on=started_on if production_part else None)
+                                                started_on=started_on if production_part else None,
+                                                # A scheduled batch was admitted when it was submitted.
+                                                admission=not production_part)
             if production_part:
                 eligible = topic_selection.scheduled_accounts(config, slots, overrides)
                 nightly.verify_history(config, eligible, overrides)
@@ -465,7 +468,7 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
         problem = "no_scheduled_work"
     elif deferred:
         from dataclasses import replace
-        config = replace(config, require_wan_motion=True)
+        config = replace(config, require_wan_motion=True, confirmed_plan=plan_digest or "")
         zhihu_topic = topic if external else next(
             (s.get("topic", "") for s in slots if s["platform"] == "zhihu"), "")
         zhihu_topic, proof, version = overrides.get("zhihu", (zhihu_topic, evidence_urls, topic_version))
@@ -623,14 +626,14 @@ def run_workflow(config, ledger, scope="today", *, topic="", use_llm=True, evide
                 expected = {p: data for p, data in overrides.items() if platform in (None, p)}
                 requested = {p: account_overrides[p] for p in expected}
                 checked = topic_selection.resolve(config, latest, confirmed, scope, mode, plan_digest,
-                                                  requested, started_on=started_on)
+                                                  requested, started_on=started_on, admission=False)
                 return checked == expected
             except topic_selection.SelectionError:
                 return False
         if not external:
             return True
         from .articles import zhihu_source_ready
-        return zhihu_source_ready(config, topic, sources, topic_version, external=True)
+        return zhihu_source_ready(config, topic, sources, topic_version, external=True, admission=False)
 
     if deferred and not authorization_current():
         for _, _, _, work in jobs:

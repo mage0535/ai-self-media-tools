@@ -7,6 +7,7 @@ import re
 import unicodedata
 from decimal import Decimal
 
+from .. import claim_facts
 from . import control
 from .accounts import is_pet
 from .llm import StudioLLMClient
@@ -47,6 +48,13 @@ _RESULT_REQUEST = re.compile(
     r"(?:(?:你|你们|自己)的)?实测结果(?:发|写|贴|留|打)(?:到|在|进)"
     r"(?:弹幕|评论区|留言区)(?:里|中)?(?=[，,。！？；;!?]|$)")
 _EXAMPLE = re.compile(r"假如|假设|比如|模拟|举例|示例|打个比方|例如|虚构|假想|\b(?:suppose|imagine|example|sample|say|hypothetical|mock)\b", re.I)
+# An invented case may not borrow the name of a real company, product, model or authority.
+_REAL_ENTITY = re.compile(
+    r"微信|支付宝|淘宝|天猫|京东|拼多多|抖音|快手|小红书|微博|知乎|哔哩哔哩|美团|滴滴|钉钉|飞书|腾讯|阿里巴巴|阿里云|百度|字节跳动|"
+    r"华为|小米|苹果公司|谷歌|微软|特斯拉|通义|千问|豆包|文心一言|混元|星火大模型|"
+    r"国务院|卫健委|疾控中心|统计局|税务局|(?:国家|中国|美国)[\u4e00-\u9fff]{1,8}(?:局|部|委|院|协会)|"
+    r"\b(?:openai|chatgpt|gpt-?\d\S*|claude|gemini|deepseek|qwen|kimi|copilot|llama|microsoft|google|apple inc|"
+    r"amazon|meta ai|tesla|nvidia|notion|wechat|tiktok|youtube|facebook|instagram)\b", re.I)
 _BAD = re.compile(r"https?://|[\x00-\x1f\x7f\\{}]|(?:^|\s)(?:placeholder|todo|tbd)(?:$|\s)", re.I)
 _CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]")
 
@@ -68,10 +76,14 @@ def instructions(english, references):
         "If a result changes, identify the input or operation causing that change. Never treat neutral "
         "operations as errors: a blank cell alone cannot change a sum, a skipped amount can. "
         "For basis=example explicitly mark the "
-        "case as hypothetical in that spoken line (比如/例如/假设/for example). No invented performance, "
+        "case as hypothetical in that spoken line (比如/例如/假设/for example). Never name a real company, product, "
+        "model or authority in an invented case. No invented performance, "
         "dates, prices, statistics, safety guarantees, policy, treatment or health claims. "
         + ("For basis=fact require an approved source (1-based integer source) and an exact quote "
-           "from that verified excerpt as the entire spoken claim. Use its exact wording and numbers. Never fabricate authority. "
+           "from that verified excerpt. Speak the quote once, word for word, inside quotation marks (“…”). The words "
+           "around it may only introduce or react to it: no further number, percentage or factual claim. Labels may "
+           "shorten the quote but must keep its numbers, units, negation and scope words (最多, 至少, 部分, up to). "
+           "Never fabricate authority. "
            if references else "No approved citations are available: stick to actionable demos and labelled examples. ")
     )
 
@@ -123,38 +135,63 @@ def issue(row, platform, topic, sources):
         return "evidence_type_required"
     if basis == "example" and not _EXAMPLE.search(speech):
         return "mark_hypothetical_in_speech"
+    if basis == "example" and _REAL_ENTITY.search(combined):
+        return "fictional_example_required"
     if basis == "fact":
         source, quote = part.get("source"), part.get("quote")
         if (type(source) is not int or not 1 <= source <= len(sources)
                 or not isinstance(sources[source-1], dict) or not sources[source-1].get("url")
                 or not _valid_text(quote, 160, english) or len(_lex(quote)) < 4
-                or quote != sources[source-1].get("quote") or speech.strip() != quote.strip()):
+                or quote != sources[source-1].get("quote") or not _bound(sources[source-1])):
+            return "approved_verbatim_fact_required"
+        def risky(text):
+            return high_risk(text, platform)
+        # Either the whole line is the quotation, or it sits in quotation marks inside ordinary narration.
+        if speech.strip() != quote.strip() and not claim_facts.embedded(speech, quote, risky):
             return "approved_verbatim_fact_required"
         # A legitimate citation cannot vouch for a second number or an unrelated claim.
-        if any(m[0] not in quote for m in _FACT.finditer(combined)):
+        for label in (row["headline"], *items):
+            if (risky(label) or claim_facts.adds_number(label)) and not claim_facts.supported(label, quote):
+                return "approved_verbatim_fact_required"
+        # The check is a reviewer instruction, never shown. It may only refer to the quoted figures.
+        if (not claim_facts.same_numbers(check, quote)
+                or any(m[0] not in quote for m in _FACT.finditer(check))
+                or is_pet(platform) and any(m[0] not in quote for m in _PET_MEDICAL.finditer(check))):
             return "approved_verbatim_fact_required"
-        if is_pet(platform) and any(m[0] not in quote for m in _PET_MEDICAL.finditer(combined)):
-            return "approved_verbatim_fact_required"
-        if any(n not in re.findall(r"\d+(?:\.\d+)?", quote) for n in re.findall(r"\d+(?:\.\d+)?", combined)):
-            return "approved_verbatim_fact_required"
-    elif (_FACT.search("\n".join([row["headline"], _claim_text(speech), *items, check]))
+    elif (claims_fact("\n".join([row["headline"], _claim_text(speech), *items, check]))
           or is_pet(platform) and _PET_MEDICAL.search(combined)
           or "source" in part or "quote" in part):
         return "unsupported_fact"
     return ""
 
 
+def claims_fact(text):
+    return bool(_FACT.search(text) or claim_facts.RISK.search(text))
+
+
+def high_risk(text, platform=""):
+    return claims_fact(_claim_text(text)) or is_pet(platform) and bool(_PET_MEDICAL.search(text))
+
+
+def _bound(record):
+    """The excerpt, its address and the approved revision are one identity."""
+    return record.get("quote_id") == claim_facts.quote_id(
+        record.get("topic_version") or "", record["url"], record["quote"])
+
+
 def unsupported_label(text, platform, sources):
-    if not isinstance(text, str):
-        return False
-    return (bool(_FACT.search(_claim_text(text)) or (is_pet(platform) and _PET_MEDICAL.search(text)))
-            and not any(text in record["quote"] for record in sources))
+    return (isinstance(text, str) and high_risk(text, platform)
+            and not any(_bound(record) and claim_facts.supported(text, record["quote"]) for record in sources))
 
 
-def compile_component(raw, sources):
+def compile_component(raw, sources, *, sealed=False):
+    """``sealed`` recompiles an approved scene. One from before quote ids keeps its original shape."""
     obj = {k: raw[k] for k in ("kind", "items", "basis", "check")}
     if raw["basis"] == "fact":
-        obj.update(source=raw["source"], quote=raw["quote"], url=sources[raw["source"]-1]["url"])
+        record = sources[raw["source"]-1]
+        obj.update(source=raw["source"], quote=raw["quote"], url=record["url"])
+        if not sealed or "quote_id" in raw:
+            obj.update(quote_id=record["quote_id"], topic_version=record["topic_version"])
     return obj
 
 
