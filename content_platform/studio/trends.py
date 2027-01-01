@@ -106,6 +106,13 @@ def _matches(text: str, lane: str) -> list[str]:
     return [word for word in _KEYWORDS[lane] if hit(word)]
 
 
+def lanes_of(title: str, lane: str = "") -> list[str]:
+    """The lanes a title belongs to. A lane search vouches for its own lane, never for an excluded subject."""
+    if excluded(title):
+        return []
+    return [name for name in _QUERIES if name == lane or _matches(title, name)]
+
+
 def _formula(text: str) -> str:
     if re.search(r"[?？]|如何|为什么|\b(?:how|why)\b", text, re.IGNORECASE):
         return "question"
@@ -243,27 +250,6 @@ def _profile(lane, title, duration):
             "kinetic_pop" if pace == "fast" else "bili_explainer" if pace == "steady" else "bold_headline"}
 
 
-def _ranked_video(rows, lane, failed):
-    """Only use already-fetched rankings. Never retry a rejected video request."""
-    best = None
-    for item in rows:
-        if item.get("board") != "bilibili" or not (url := _video_url("bilibili", item)):
-            continue
-        title = item["title"]
-        terms = _matches(title, lane)
-        try:
-            views = int(item.get("view_count") or 0)
-            if not terms or views < 10_000 or (best and views <= best["views"]):
-                continue
-            best = {"status": "no_caption", "origin": "public_ranking", "video": url, "views": views,
-                    "terms": terms, "tags": [], "formula": _formula(title), "opening": "",
-                    "fallback_reason": failed.get("reason", failed["status"]),
-                    **_profile(lane, title, item.get("duration"))}
-        except (ValueError, TypeError, OverflowError):
-            continue
-    return best or failed
-
-
 def _video(site: str, lane: str) -> dict:
     en, zh, tag = _QUERIES[lane]
     query = {"youtube": f"ytsearch5:{en}", "bilibili": f"bilisearch5:{zh}",
@@ -347,6 +333,15 @@ def _snapshot(config, now: datetime) -> tuple[dict, str]:
     return signals, "ready" if signals else "insufficient"
 
 
+_BROAD_ORIGINS = {"dailyhot", "uapi", "dataxapi"}
+HEAT_SCOPE = "lane_feeds"
+
+
+def lane_heat(intelligence) -> list[dict]:
+    """Signals saved before site-wide lists were blocked carry no scope and never count again."""
+    return intelligence.get("heat", []) if (intelligence or {}).get("heat_scope") == HEAT_SCOPE else []
+
+
 def _heat(rows: list[dict], history: list[dict]) -> list[dict]:
     previous = {row["id"]: row for row in history}
     found = {}
@@ -357,7 +352,7 @@ def _heat(rows: list[dict], history: list[dict]) -> list[dict]:
             continue
         for lane in _QUERIES:
             terms = _matches(title, lane)
-            if not terms:
+            if not terms or source.split(":")[0] in _BROAD_ORIGINS:
                 continue
             identity = hashlib.sha256((lane + re.sub(r"\W", "", title).casefold()).encode()).hexdigest()[:20]
             try:
@@ -379,35 +374,26 @@ def _heat(rows: list[dict], history: list[dict]) -> list[dict]:
 
 def collect(config, previous=None, *, offline_only=False) -> dict:
     now = datetime.now(UTC)
-    radar = {"observed_at": now.isoformat(timespec="seconds"), "heat": [], "sources": [],
+    radar = {"observed_at": now.isoformat(timespec="seconds"), "heat": [], "heat_scope": HEAT_SCOPE, "sources": [],
              "videos": {}, "snapshot": {}, "snapshot_status": "offline" if offline_only else "missing"}
     if offline_only:
         return radar
-    rss = (*config.wechat_rss_urls[:4], "https://rsshub.app/juejin/trending/all/weekly", "https://hnrss.org/frontpage")
-    feeds = ["hotboards", "github", "github_issues", "hackernews"]
-    if not config.dailyhot_base_url:
-        feeds.append("chinese_tech")
+    rss = config.wechat_rss_urls[:4]
+    feeds = ["chinese_tech", "github", "github_issues", "hackernews"]
     rows = []
     with ThreadPoolExecutor(max_workers=6) as pool:
-        public = pool.submit(sources.fetch_public_trends, sources=feeds, dailyhot_base_url=config.dailyhot_base_url,
+        public = pool.submit(sources.fetch_public_trends, sources=feeds,
                              timeout=5, rss_urls=rss, limit_per_source=10)
         probes = {f"{site}/{lane}": pool.submit(_video, site, lane)
                   for site in ("youtube", "tiktok") for lane in _QUERIES}
         try:
             public_data = public.result()
             rows = public_data["items"]
-            radar["heat"] = _heat(rows, (previous or {}).get("heat", []))
+            radar["heat"] = _heat(rows, lane_heat(previous))
             radar["cache_hit"] = public_data.get("cache_hit", False)
             for status in public_data["source_status"]:
                 related = sum(any(_matches(item["title"], lane) for lane in _QUERIES)
                               for item in rows if item.get("feed") == status["source"])
-                if status.get("provider") == "dataxapi":
-                    label = (f"DataXAPI 昨日归档 {status['as_of']} · 访问 {status['accessed']} · "
-                             f"{status['attribution']}")
-                    status = {**status, "provider": label, "freshness": "previous_day"}
-                elif status.get("provider") == "uapi":
-                    label = f"UAPI · 更新 {status['as_of']} · 观测 {status['observed_at']}"
-                    status = {**status, "provider": label, "freshness": "within_two_hours"}
                 radar["sources"].append({**status, "matched": related})
         except (OSError, ValueError, TypeError, AttributeError, KeyError):
             radar["sources"] = [{"source": "public", "status": "unavailable", "count": 0}]
@@ -419,8 +405,6 @@ def collect(config, previous=None, *, offline_only=False) -> dict:
             sample = rejected or _video("bilibili", lane)
             if sample.get("reason") in ("source_rejected", "rate_limited", "auth_required"):
                 rejected = {"status": "unavailable", "reason": sample["reason"], "skipped": True}
-            if not sample.get("views"):
-                sample = _ranked_video(rows, lane, sample)
             radar["videos"][f"bilibili/{lane}"] = sample
         for key, future in probes.items():
             radar["videos"][key] = future.result()

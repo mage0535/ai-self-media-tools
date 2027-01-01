@@ -8,7 +8,7 @@ from pathlib import Path
 from PIL import Image, ImageStat
 
 from content_platform import article_illustrator, asset_cache, asset_semantic_review
-from . import article_panels, art_pixels, poster
+from . import article_panels, art_pixels, poster, xhs_pages
 from .diagrams import render_excalidraw_diagram
 from .gates import AIComplianceGate, EnterprisePIIGate, PlatformComplianceGate
 from .playbooks import get_playbook
@@ -149,7 +149,7 @@ def _semantic(config, path, topic, context, seen, *, role="panel"):
     if (review.get("model") != "gpt-6.2-sol" or review.get("passed") is not True
             or judgment["score"] < 0.72 or _DIGEST(path.read_bytes()) != digest):
         raise _Rejected(EnterprisePIIGate(config.pii_blocklist_file).redact(judgment["reason"][:450]))
-    if not AIComplianceGate.verify_media_metadata_preserved(path)["ok"]:
+    if not AIComplianceGate.picture_labelled(path):
         raise ValueError("missing_art_disclosure")
     seen.add(pixels)
     pii = EnterprisePIIGate(config.pii_blocklist_file)
@@ -188,7 +188,10 @@ def illustrate(request, config, root, platform, title, topic, body, *, previous=
     folder.mkdir(exist_ok=False)
     book = get_playbook(platform)
     xhs = platform == "xiaohongshu"
-    if xhs:
+    pages = xhs and "skeleton" in body
+    if pages:
+        headline, subtitle = body["cards"][0]["headline"], body["cards"][0]["subtitle"]
+    elif xhs:
         steps = body["steps"]
         section = {"heading": body["cards"][2]["headline"], "excerpt": body["body"]}
         headline, subtitle = body["cards"][0]["headline"], body["cards"][0]["subtitle"]
@@ -209,6 +212,21 @@ def illustrate(request, config, root, platform, title, topic, body, *, previous=
         raise ValueError("zhihu_cover_review_changed")
     seen = {_pixels(cover, (book["width"], book["height"]), role="cover")}
     evidence = {"cover": dict(receipt, path=str(cover), sha256=_DIGEST(cover.read_bytes())), "illustrations": []}
+    if pages:
+        pairs = xhs_pages.load_pairs(config, topic) if body["skeleton"] == xhs_pages.DIPTYCH else []
+        blocks = [b for b in body["blocks"] if b["type"] == "pair"]
+        for block, pair in zip(blocks, pairs, strict=True):
+            path = folder / block["photo"]
+            xhs_pages.compose_pair(pair, path)
+            context = (f"左右两张真实照片。左：{block['left']}，右：{block['right']}。{pair['shows']}\n"
+                       f"{block['title']}\n{block['note']}")
+            poster.check_context(topic + "\n" + context, "illustration_brief_oversize")
+            evidence["illustrations"].append(dict(
+                _semantic(config, path, topic, context, seen, role="photo"), kind="photo_pair", file=path.name,
+                section=block["title"], source="real_photo", asset_kind="real_photo",
+                rights=[p["rights"] for p in pair["photos"]]))
+        body = xhs_pages.paginate(body, {b["photo"]: (folder / b["photo"]).read_bytes() for b in blocks})
+        return json.dumps(body, ensure_ascii=False, indent=2), evidence
     diagram = _prepare_diagram(request, config, folder, topic, steps, section, seen)
     if xhs:
         evidence["illustrations"].append(diagram)

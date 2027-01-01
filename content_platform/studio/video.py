@@ -65,6 +65,10 @@ def _backgrounds(config, root, account, topic, scenes):
                 raise ValueError("unrelated_stock")
             scene["relevance"] = relevance["score"]
         scene["source"] = str(result["source"]).split("?")[0].split("/")[-1][:60]
+        if scene.get("board", {}).get("media"):
+            # Which route answered is only known now. Record the real asset and its rights.
+            scene["board"]["media"].update(asset_kind=result.get("asset_kind", "generated_image"),
+                                           **({"rights": result["rights"]} if result.get("rights") else {}))
         return target, fingerprint
 
     with ThreadPoolExecutor(max_workers=2) as workers:
@@ -260,7 +264,12 @@ def _attach_examples(config, platform, story, saved, *, proposed_rows=None):
     """Bind the independently checked examples to the same scene and checkpoint."""
     from . import exposition
     previous = (saved or {}).get("demonstrations")
-    scenes = story["scenes"]
+    from .scene_media import tables
+    film, scenes = story, tables(story["scenes"])
+    if not scenes:
+        return []
+    if len(scenes) < len(film["scenes"]):
+        story = dict(film, scenes=scenes)
     if proposed_rows is not None:
         if previous is not None:
             raise ValueError("demonstration_changed")
@@ -294,8 +303,8 @@ def _attach_examples(config, platform, story, saved, *, proposed_rows=None):
         if example["kind"] in exposition.MATRIX_KINDS and "matrix" not in example:
             raise ValueError("explicit_table_required")
         scene["board"]["example"] = dict(example, empty_rows=exposition.blank_rows(example["rows"]))
-    story["director_digest"] = director._digest(story, platform)
-    director.validate(story, platform)
+    film["director_digest"] = director._digest(film, platform)
+    director.validate(film, platform)
     return records
 
 
@@ -437,6 +446,15 @@ def _video_stages(
     try:
         check_lane(platform, topic)
         saved = checkpoints.restore()
+        stage = "scene_media"
+        from . import scene_media
+        media = scene_media.load(config, platform, topic)
+        if media:
+            if is_pet(platform) and not {1, 2, 3, 4, 5} <= media.keys():
+                return _stop(pack, "continuous_footage_required")
+            # Supplied pictures replace the film's own motion, so nothing is left for the GPU to make.
+            compute = "cpu"
+            guidance = "\n".join(part for part in (guidance.strip(), scene_media.note(media)) if part)
         stage = "visual_recipe"
         # Choose the narrative once, before the look. The director preset then supports it instead of
         # adding a second, contradictory structure to the same brief.
@@ -483,6 +501,9 @@ def _video_stages(
         if story.get("retention"):
             pack["retention"] = story["retention"]
             demo = visual_sync.route(platform, story["retention"]) == visual_sync.DEMO
+            if not preview:
+                stage = "scene_media"
+                scene_media.attach(story, platform, media)
             if demo and not preview:
                 stage = "demonstrations"
                 demonstrations = _attach_examples(config, platform, story, saved)
@@ -638,7 +659,8 @@ def _video_stages(
             stage = "poster"
             cover = root / "cover.png"
             poster = create_poster(config, platform, title, story["subtitle"], topic, cover,
-                                   **({"cover_scenes": scenes} if demo else {}),
+                                   **({"cover_scenes": scene_media.tables(scenes)}
+                                      if demo and scene_media.tables(scenes[:1]) else {}),
                                    **({"previous": previous_cover} if previous_cover else {}))
             pack.update(poster=poster, cover_path=str(cover))
             if (not poster.get("passed") or not float(poster["score"]) >= 8.5 or not cover.is_file()
@@ -653,6 +675,8 @@ def _video_stages(
                 stills = render_plates(root, scenes, platform, spec, recipe)
             else:
                 stills = _backgrounds(config, root, platform, topic, [scenes[i] for i in other])
+                if any(s.get("board", {}).get("media") for s in scenes):
+                    pack["director_digest"] = story["director_digest"] = director._digest(story, platform)
             chosen.update(zip(other, stills, strict=True))
             visuals = [chosen[i] for i in range(len(scenes))]
             if len({digest(p) for p in visuals}) != len(visuals):
@@ -678,30 +702,37 @@ def _video_stages(
                         and isinstance(pack.get("visual_sync"), dict)):
                     break
                 sync_rows = pack["visual_sync"].get("rows") or []
+                worked = scene_media.tables(scenes)
                 failed_idx = [i for i, row in enumerate(sync_rows)
                               if i < len(scenes) and (row.get("passed") is False or row.get("diagnostic"))]
                 if (not 1 <= len(failed_idx) <= 3
+                        # Only a worked example can be rewritten. Supplied footage needs a person.
+                        or any(scenes[i] not in worked for i in failed_idx)
                         # A self-contradicting review says nothing about the picture to repair.
                         or any(sync_rows[i].get("subcause") == "contradictory_verdict" for i in failed_idx)):
                     break
                 try:
                     from . import exposition
                     existing_examples = [
-                        (s.get("board") or {}).get("example") for s in scenes
+                        (s.get("board") or {}).get("example") for s in worked
                     ]
+                    place = {i: worked.index(scenes[i]) for i in failed_idx}
                     repair_feedback = {
-                        i: (sync_rows[i].get("diagnostic") or "evidence")
+                        place[i]: (sync_rows[i].get("diagnostic") or "evidence")
                         for i in failed_idx
                     }
+                    numbers = {s["scene"] for s in worked}
                     rebuilt = exposition.examples(
-                        config, platform, approved_story, require_matrix=True,
+                        config, platform,
+                        dict(approved_story, scenes=[s for s in approved_story["scenes"] if s["scene"] in numbers]),
+                        require_matrix=True,
                         repair_feedback=repair_feedback,
                         existing_examples=existing_examples if all(isinstance(x, dict) for x in existing_examples) else None,
                     )
                     changed_any = False
                     for i in failed_idx:
-                        if i < len(rebuilt) and isinstance(scenes[i].get("board"), dict):
-                            ex = rebuilt[i]
+                        if place[i] < len(rebuilt) and isinstance(scenes[i].get("board"), dict):
+                            ex = rebuilt[place[i]]
                             old_ex = scenes[i]["board"].get("example")
                             new_ex = dict(ex, empty_rows=exposition.blank_rows(ex["rows"]))
                             if old_ex != new_ex:
@@ -760,13 +791,20 @@ def _finish_pack(pack, caption_count, *, config=None):
     outro = capture_outro(movie) if platform == "shipinhao" else {}
     if "director_digest" in pack:
         director.validate(pack, platform)
-    editable = [Path(s["motion_edit"]) if s.get("motion_edit") else p
+    editable = [Path(s.get("motion_edit") or s.get("media_edit") or p)
                 for s, p in zip(scenes, visuals, strict=True)]
     if outro:
         editable.append(root / outro["outro_evidence"])
         durations[-1] -= outro["outro_duration_s"]
         durations.append(outro["outro_duration_s"])
     layered = "retention" in pack
+    from . import scene_media
+    if layered:
+        media = [(s.get("board") or {}).get("media") for s in scenes]
+        if not all(media):
+            # The old rules exist to re-read old films, never to finish a new one.
+            return _stop(pack, "scene_evidence_required")
+        pack.update(schema_version=scene_media.SCHEMA, scene_media=media)
     draft = export_jianying_draft(
         root/"jianying_draft", draft_name=title, visual_paths=editable,
         durations_s=durations, audio_path=None if layered else mix,
@@ -794,7 +832,8 @@ def _finish_pack(pack, caption_count, *, config=None):
         # The public pack's files list is for the UI. Bind validation to actual file digests.
         pack["visual_inventory"] = inventory(root, Path(movie["path"]))
         pack["qc"]["visual_verbal_sync"] = visual_sync.verified(platform, pack, initial=True)
-        evidence.update(visual_sync=proof, retention=pack["retention"], presenter=movie["presenter"])
+        evidence.update(visual_sync=proof, retention=pack["retention"], presenter=movie["presenter"],
+                        scene_media=pack["scene_media"])
     evidence.update(outro)
     evidence.update(gpu_worker.telemetry(pack))
     if pack.get("bible"):

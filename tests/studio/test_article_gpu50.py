@@ -28,7 +28,7 @@ class ArticleGPUReceiptTests(TestCase):
                 articles, "illustrate", illustrate), patch.object(articles, "atomic_write_text"), patch.object(
                 articles, "render_wechat_html", return_value="<img ><img >"):
             task = articles.produce_articles(
-                SimpleNamespace(pii_blocklist_file=None, shipinhao_qr_file=None), store, Path("."), _defer=True,
+                SimpleNamespace(workspace_dir=Path("no-such-workspace"), pii_blocklist_file=None, shipinhao_qr_file=None), store, Path("."), _defer=True,
                 topic="怎样核对 AI 周报", pillar="opensource_automation", summary="", platforms=None, note_text="",
                 calendar=True, evidence_urls=[], kmm_note_ref="", include_admin_template=False, voice=SimpleNamespace(raw_guide=""),
                 date_str="2026-01-01", slug="test", client=None)

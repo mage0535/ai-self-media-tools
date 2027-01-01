@@ -679,8 +679,8 @@ def _picture(inputs, scenes, transitions, data, enhanced, root, scratch, target)
     # Keep each xfade on integer frame ticks. A 24 fps boundary rounded to
     # microseconds can miss the next transition and delay the 12 fps QR layer.
     for i, (scene, src) in enumerate(zip(scenes, inputs)):
-        if scene.get("motion_edit"):
-            args += ["-threads", "1", "-i", scene["motion_edit"]]
+        if scene.get("motion_edit") or scene.get("media_edit"):
+            args += ["-threads", "1", "-i", scene.get("motion_edit") or scene["media_edit"]]
             filters.append(f"[{i}:v]format=yuv444p,setsar=1,settb=1/{FPS},setpts=PTS-STARTPTS[v{i}]")
             continue
         args += ["-threads", "1", "-i", str(src)]
@@ -772,10 +772,12 @@ def render(root, spec, account, scenes, inputs, speech, music, cues, *, recipe=N
     transitions = recipe["transitions"]
     transitions = [transitions[i % len(transitions)] for i in range(len(scenes)-1)]
     _prepare_motion(root, scenes, spec, recipe)
-    overlay_scenes = [{k: v for k, v in scene.items() if not k.startswith("motion_")} for scene in scenes]
+    from . import scene_media
+    scene_media.prepare(root, scenes, spec, recipe, inputs)
+    overlay_scenes = [{k: v for k, v in scene.items() if not k.startswith(("motion_", "media_"))} for scene in scenes]
     data = {"width": spec["width"], "height": spec["height"], "english": english, "frames": frames,
             "brand": ACCOUNTS[account][int(english)], "accent": recipe["accent"], "account": account, "recipe": recipe,
-            "scenes": overlay_scenes, "cues": cues}
+            "scenes": overlay_scenes, "cues": cues, "picture_window": scene_media.aperture(spec["width"], spec["height"])}
     if recipe.get("visual_skin"):
         data["visual_skin"] = recipe["visual_skin"]
     if recipe.get("caption_theme"):

@@ -664,6 +664,9 @@ def resolve_recipe(
         if path.is_file():
             data = json.loads(path.read_bytes())
     accounts = (data or {}).get("pre_analysis_report", {}).get("accounts", {})
+    if (data or {}).get("trend_intelligence", {}).get("heat_scope") != "lane_feeds":
+        # Saved before site-wide lists were blocked. Keep the account's own results, drop the borrowed heat.
+        accounts = {name: {**row, "heat": 0} for name, row in accounts.items()}
     history = load_recent_platform_history(config, platform, days=7) if recent_history is None else list(recent_history)
     return make_recipe(platform, topic, accounts, script_copy=script_copy, archetype=archetype,
                        recent_history=history)

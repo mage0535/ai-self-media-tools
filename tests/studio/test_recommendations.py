@@ -159,24 +159,24 @@ class RecommendationTests(unittest.TestCase):
         feeds = self.feed(["DeepSeek 崩了", "为什么很少有人考虑台式电脑费不费电？",
                            "Check if Claude Desktop’s hidden device check ran",
                            "AI 办公里的钱、人和时间", "ＡＩ账单使用明细", "Gemini 数学能力测试"])
-        names = ["uapi_weibo", "uapi_zhihu", "hackernews", "36kr_ai", "sspai", "qbitai"]
+        names = ["bilibili_tech", "bilibili_knowledge", "hackernews", "36kr_ai", "sspai", "qbitai"]
         feeds["sources"] = [dict(group="B", source=name, status="ok", count=1) for name in names]
         for name, row in zip(names, feeds["items"]):
             row.update(source=name)
             for k in ("views", "likes", "rank"):
                 row.pop(k)
-            if name.startswith("uapi_"):
-                row.update(rank=17, as_of=row.pop("published_at"))
+            if name.startswith("bilibili_"):
+                row.update(rank=17)
             if name == "hackernews":
                 row.update(score=500, comments=70)
         result = rec.recommend(self.cfg, now=self.now.replace(month=12), feeds=feeds)
-        self.assertEqual(result["tiers"]["1"], 0)  # stale, including undated board observations
+        self.assertEqual(result["tiers"]["1"], 0)  # stale
         result = rec.recommend(self.cfg, now=self.now, feeds=feeds)
         daily = {r["source"]: r for r in result["daily"] if r["tier"] == 1}
         for name, lane in zip(names[:2], (rec.OFFICE, rec.LIFE)):
             item = daily[name]
             self.assertEqual(item["lane"], lane)
-            self.assertEqual(item["measures"], dict(rank=17, as_of=self.now.isoformat()))
+            self.assertEqual(item["measures"], dict(rank=17))
             self.assertTrue(item["plain_passed"])
             self.assertEqual(len(set(item["hooks"])), 2)
         self.assertTrue(any(r["source"] == "hackernews" for r in result["items"]))
@@ -185,7 +185,7 @@ class RecommendationTests(unittest.TestCase):
             self.assertEqual(sources[name]["matched"], 1)
             self.assertEqual(sources[name]["heat_qualified"], 0)
             self.assertEqual(sources[name]["selected"], 0)
-        recent = [daily["uapi_weibo"]["topic"], daily["uapi_zhihu"]["topic"]]
+        recent = [daily["bilibili_tech"]["topic"], daily["bilibili_knowledge"]["topic"]]
         following = rec.recommend(self.cfg, now=self.now, feeds=feeds, history=recent)
         self.assertFalse(set(recent).intersection(x["topic"] for x in following["items"]))
 

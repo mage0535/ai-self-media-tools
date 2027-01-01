@@ -280,8 +280,10 @@ def _verify_action_clips(root, pack, record, draft):
     scenes = pack["scenes"]
     mode = pack.get("motion_mode", "acceptance")
     indices = motion_indices(platform, scenes, mode=mode)
-    from . import visual_sync
+    from . import scene_media, visual_sync
     demo = record.get("render_backend") == visual_sync.DEMO
+    # Supplied footage also moves. It has its own proof and is never counted as a Wan shot.
+    moving = indices | scene_media.framed(scenes)
     if demo or any("board" in s for s in scenes):
         from .jianying import verify_timeline
         result = verify_timeline(root, draft, scenes, pack["video"]["path"],
@@ -290,12 +292,13 @@ def _verify_action_clips(root, pack, record, draft):
             return False
         # Preserve the old proof chain for each approved original as well.
         draft = json.loads((root / "jianying_draft/sources.json").read_bytes())
-        if not _verified_board_track(scenes, record["scene_manifest"]["scenes"], indices, draft,
+        if not _verified_board_track(scenes, record["scene_manifest"]["scenes"], moving, draft,
                                      record["files"], platform == "shipinhao"):
             return False
         if (record["files"] != pack["visual_inventory"] or record["presenter"] != pack["video"]["presenter"]
                 or not visual_sync.verified(platform, record) or not visual_sync.verified(platform, pack)
                 or record["visual_sync"] != pack["visual_sync"] or record["retention"] != pack["retention"]
+                or any(record.get(k) != pack.get(k) for k in ("schema_version", "scene_media"))
                 or demo and not visual_sync.demo_metrics(platform, pack)):
             return False
     if (record.get("motion_mode", "acceptance") != mode
@@ -305,7 +308,7 @@ def _verify_action_clips(root, pack, record, draft):
     materials = draft["materials"]["videos"]
     segments = next(t["segments"] for t in draft["tracks"] if t["type"] == "video")
     if ({i for i, shot in enumerate(shots) if shot["motion"].get("clips")} != indices
-            or {i for i, m in enumerate(materials) if m["type"] == "video"} != indices):
+            or {i for i, m in enumerate(materials) if m["type"] == "video"} != moving):
         return False
     expected = len(scenes) + int(platform == "shipinhao")
     if not indices:
@@ -355,7 +358,7 @@ def review(platform, spec, scenes, visuals, movie, bgm, title):
     from ..video_qc_prescreen import prescreen_video
 
     platform_name = "youtube" if platform == "youtube_shorts" else platform
-    visuals = [Path(s["motion_edit"]) if s.get("motion_edit") else p
+    visuals = [Path(s.get("motion_edit") or s.get("media_edit") or p)
                for s, p in zip(scenes, visuals, strict=True)]
     shots = [dict(tts=s["narration"], txt=s["headline"], visual_asset=src.name) for src, s in zip(visuals, scenes)]
     visual_recipe = {"scene_asset_match": [dict(visual_source=p.name, match_reason=s["prompt"]) for p,s in zip(visuals, scenes)]}
@@ -365,6 +368,8 @@ def review(platform, spec, scenes, visuals, movie, bgm, title):
         row["motion"].update(background=shot["movement"], subject=shot["movement"],
                              transition=movie["transitions"][i-1] if i else "opening")
         row["asset"].update(sha256=digest(path), provider=shot["source"])
+        if shot.get("media_edit"):
+            row["asset"]["kind"] = "video"
         if shot.get("motion_edit"):
             from .motion_review import approved_clips
             source, = approved_clips(Path(movie["path"]).parent, shot, VIDEO[platform].landscape)

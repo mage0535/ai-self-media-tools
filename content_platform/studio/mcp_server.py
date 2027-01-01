@@ -283,7 +283,6 @@ def call_tool(
         trend_res = fetch_public_trends(
             sources=sources,
             rss_urls=tuple(args.get("rss_urls") or ()) or cfg.wechat_rss_urls,
-            dailyhot_base_url=cfg.dailyhot_base_url,
         )
         weights = store.compute_pillar_weights()
         brief = generate_topic_brief(

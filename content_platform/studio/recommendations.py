@@ -15,7 +15,7 @@ import sqlite3
 import unicodedata
 from urllib.parse import unquote_plus, urlsplit
 
-from . import evergreen, sources, trends, vertical_feeds
+from . import evergreen, trends, vertical_feeds
 from .articles import zhihu_source_ready
 from .gates import EnterprisePIIGate, PlainLanguageGate, unsupported_testimony
 from .ledger import _CST, metric_score
@@ -197,8 +197,8 @@ def _heat(record):
 def _live(items, now, matched):
     for item in items:
         stamp = item.get("published_at")
-        if item["source"] in ("uapi_zhihu", "uapi_weibo") and not sources._uapi_fresh(item.get("as_of"), now):
-            continue  # Replayed snapshots must still satisfy the live board freshness check.
+        if item["source"].startswith("uapi_"):
+            continue  # A replayed snapshot cannot bring a site-wide list back.
         if not stamp and item["source"] in vertical_feeds._RSS:
             continue  # An undated feed item cannot establish a seven-day signal.
         if stamp:
@@ -368,7 +368,7 @@ def _pool(rows, history, config, now, reserves=None):
         choose(LIFE, lambda r: bool(r.get("topic_en")))
     # A seasonal item must not hide the only evidenced local news question
     # behind both English slots. Keep the verified Zhihu slot and both English slots.
-    local = {"uapi_zhihu", "uapi_weibo", *vertical_feeds._RSS}
+    local = set(vertical_feeds._RSS)
     for lane in (OFFICE, LIFE):
         if not any(r["lane"] == lane and r["tier"] == 1 for r in selected):
             local_available = any(r["lane"] == lane and r["tier"] == 1 and r["source"] in local for r in candidates)
@@ -424,7 +424,10 @@ def recommend(config, *, now=None, history=(), offline_only=False, feeds=None, _
         dict(group="history", source="own_metrics", count=len(metrics), status="local",
              matched=sum(r["tier"] == 3 for r in checked)),
     ])
-    selected, daily, removed = _pool(checked, [*previous, *history], config, now, _reserves)
+    spare = [] if _reserves is None else _reserves
+    before = len(spare)
+    selected, daily, removed = _pool(checked, [*previous, *history], config, now, spare)
+    usable = Counter((r["lane"], r["tier"]) for r in [*selected, *spare[before:]])
     counts = Counter(r["lane"] for r in selected)
     for source in board:
         source["selected"] = sum(x["source"] == source["source"] or
@@ -433,6 +436,9 @@ def recommend(config, *, now=None, history=(), offline_only=False, feeds=None, _
     return dict(ok=all(counts[lane] >= 3 for lane in LANES), observed_at=now.isoformat(timespec="seconds"),
                 offline_only=offline_only, items=selected, daily=daily, tiers=distribution,
                 target={str(t): n for t, n in TARGET.items()}, sources=board, lane_counts=dict(counts),
+                # Distinct topics left after every filter. Zero fresh means the lane runs on evergreen questions.
+                lane_supply={lane: dict(fresh=usable[lane, 1], evergreen=usable[lane, 2], own_history=usable[lane, 3],
+                                        evergreen_only=not usable[lane, 1]) for lane in LANES},
                 excluded_recent=removed, history_days=14, history_titles=len(set(previous) | set(history)))
 
 

@@ -1000,7 +1000,6 @@ function PanelHeader({skinKey,brand,s,scenes,phase,wide,english,headline,anchor,
         borderBottom:"3px solid #18181B",display:"flex",alignItems:"center",gap:24}}>
         <div style={{background:"#18181B",color:"#FAF7F0",padding:"5px 18px",fontWeight:900,fontSize:29,letterSpacing:2}}>{label}</div>
         <div style={{fontFamily:latin,fontWeight:800,fontSize:27,color:"#9A3412"}}>ISSUE · {stepTag}</div>
-        <div style={{flex:1,height:6,background:"#18181B1F"}}><div style={{height:"100%",width:100*phase+"%",background:"#9A3412"}}/></div>
       </div>
       <div style={{position:"absolute",left:wide?110:91,top:wide?118:182,display:wide?"flex":"block",alignItems:"center",gap:44,
         borderLeft:"10px solid #9A3412",paddingLeft:18}}>
@@ -1018,9 +1017,6 @@ function PanelHeader({skinKey,brand,s,scenes,phase,wide,english,headline,anchor,
         <span style={{width:13,height:13,borderRadius:99,background:"#F59E0B"}}/>
         <span style={{width:13,height:13,borderRadius:99,background:"#22C55E"}}/>
         <Line text={label + "  //  STEP_" + number(s.scene)} width={420} size={27} style={{color:"#67E8F9",marginLeft:10,fontFamily:latin}}/>
-        <div style={{marginLeft:"auto",width:wide?440:200,height:8,borderRadius:6,background:"#0F172A",overflow:"hidden"}}>
-          <div style={{height:"100%",width:100*phase+"%",background:"#4ADE80"}}/>
-        </div>
       </div>
       <div style={{position:"absolute",left:wide?110:91,top:wide?120:184,display:wide?"flex":"block",alignItems:"center",gap:44}}>
         {english?<Copy text={headline} width={770} size={54} english style={{color:"#F8FAFC"}}/>:
@@ -1036,9 +1032,6 @@ function PanelHeader({skinKey,brand,s,scenes,phase,wide,english,headline,anchor,
         display:"flex",alignItems:"center",gap:22}}>
         <Line text={label} width={290} size={29} style={{color:"#0369A1"}}/>
         <Line text={stepTag} width={130} size={26} style={{color:"#334155"}}/>
-        <div style={{flex:1,height:7,borderRadius:99,background:"#E2E8F0",overflow:"hidden"}}>
-          <div style={{height:"100%",width:100*phase+"%",background:"#0284C7"}}/>
-        </div>
       </div>
       <div style={{position:"absolute",left:wide?110:91,top:wide?122:186,display:wide?"flex":"block",alignItems:"center",gap:46}}>
         {english?<Copy text={headline} width={774} size={55} english style={{color:"#0F172A"}}/>:
@@ -1053,9 +1046,6 @@ function PanelHeader({skinKey,brand,s,scenes,phase,wide,english,headline,anchor,
         <div style={{width:52,height:52,borderRadius:"50%",border:"3px solid #67E8F9",background:"#0F294D",
           display:"grid",placeItems:"center",fontFamily:latin,fontWeight:900,fontSize:25,color:"#67E8F9"}}>{number(s.scene)}</div>
         <Line text={label + " · SPEC " + stepTag} width={440} size={30} style={{color:"#67E8F9"}}/>
-        <div style={{flex:1,height:8,border:"1.5px solid #38BDF8",background:"#07162C"}}>
-          <div style={{height:"100%",width:100*phase+"%",background:"#38BDF8"}}/>
-        </div>
       </div>
       <div style={{position:"absolute",left:wide?110:91,top:wide?120:184,display:wide?"flex":"block",alignItems:"center",gap:44,
         borderLeft:"6px solid #67E8F9",paddingLeft:16}}>
@@ -1073,9 +1063,6 @@ function PanelHeader({skinKey,brand,s,scenes,phase,wide,english,headline,anchor,
           <Line text={label} width={290} size={31} style={{color:"#111111"}}/>
         </div>
         <div style={{padding:"4px 16px",borderRadius:99,background:"#111111",color:"#FACC15",fontWeight:900,fontSize:27}}>{stepTag}</div>
-        <div style={{width:wide?840:230,height:12,borderRadius:99,border:"3px solid #111111",background:"#FFFFFF",overflow:"hidden"}}>
-          <div style={{height:"100%",width:100*phase+"%",background:"#EA580C"}}/>
-        </div>
       </div>
       <div style={{position:"absolute",left:wide?110:91,top:wide?122:186,display:wide?"flex":"block",alignItems:"center",gap:42}}>
         {english?<Copy text={headline} width={760} size={54} english style={{background:"#111111",color:"#FACC15",borderRadius:18,padding:"4px 18px"}}/>:
@@ -1091,9 +1078,6 @@ function PanelHeader({skinKey,brand,s,scenes,phase,wide,english,headline,anchor,
         <Line text={label} width={300} size={31} style={{color:"#432818"}}/>
       </div>
       <Line text={"手记 " + stepTag} width={170} size={28} style={{color:"#9C4221"}}/>
-      <div style={{flex:1,height:8,borderRadius:99,background:"#EBD8C0"}}>
-        <div style={{height:"100%",borderRadius:99,width:100*phase+"%",background:"#C05621"}}/>
-      </div>
     </div>
     <div style={{position:"absolute",left:wide?110:91,top:wide?120:186,display:wide?"flex":"block",alignItems:"center",gap:44}}>
       {english?<Copy text={headline} width={774} size={55} english style={{color:"#432818"}}/>:
@@ -1196,23 +1180,19 @@ function BoardItem({d,sk,skinKey,i,w,h,english,style,badge=true,stacked=false}) 
 }
 
 function ChapterBar({sk,skinKey,brand,s,scenes,phase,x,y,w}) {
-  const step=number(s.scene)+" / "+number(scenes.length), pct=100*phase+"%";
+  const step=number(s.scene)+" / "+number(scenes.length);
   const chip={editorial_magazine:{background:"#18181B",color:"#FAF7F0",borderRadius:0},
     dark_terminal:{background:"transparent",color:"#67E8F9",padding:0},
     minimal_glass:{background:"transparent",color:"#0369A1",padding:0},
     blueprint_grid:{background:"transparent",color:"#67E8F9",border:"2px solid #67E8F9",borderRadius:0},
     pop_sticker:{background:sk.lime,color:"#111111",border:"4px solid #111111",transform:"rotate(-2deg)"},
     warm_journal:{background:sk.lime,color:"#432818",borderRadius:2,transform:"rotate(-2deg)"}}[skinKey];
-  const pill=skinKey==="minimal_glass", term=skinKey==="dark_terminal", parts=skinKey==="editorial_magazine"||skinKey==="blueprint_grid";
+  const pill=skinKey==="minimal_glass", term=skinKey==="dark_terminal";
   return <div style={{position:"absolute",boxSizing:"border-box",left:x,top:y,width:w,height:50,display:"flex",alignItems:"center",gap:20,
     ...(pill||term?{padding:"0 24px",borderRadius:pill?99:10,background:pill?"#FFFFFF":"#1E293B",border:"2px solid "+(pill?"#CBD5E1":"#334155")}:{})}}>
     {term&&["#EF4444","#F59E0B","#22C55E"].map(c=><span key={c} style={{width:15,height:15,borderRadius:99,background:c,marginRight:-8,flexShrink:0}}/>)}
     <div style={{padding:"5px 18px",borderRadius:sk.badgeRadius,flexShrink:0,...chip}}><Line text={brand} width={250} size={30}/></div>
     <Line text={step} width={130} size={28} style={{color:sk.accent}}/>
-    {parts?scenes.map((_,i)=><div key={i} style={{flex:1,height:14,background:sk.ink+"2E"}}>
-        <div style={{height:"100%",width:i<s.scene-1?"100%":i===s.scene-1?pct:0,background:sk.accent}}/></div>)
-      :<div style={{flex:1,height:9,borderRadius:9,background:sk.ink+"2E"}}>
-        <div style={{height:"100%",borderRadius:9,width:pct,background:sk.accent}}/></div>}
   </div>;
 }
 
@@ -1260,7 +1240,6 @@ function EvidenceHero({m,d,sk,skinKey,wide,english,s,scenes,headline,anchor,slid
     <div style={{position:"absolute",left:x,top:y0,width:w,display:"flex",gap:12}}>
       {scenes.map((_,i)=><div key={i} style={{flex:1,height:46,borderRadius:99,overflow:"hidden",position:"relative",
         border:"3px solid "+sk.accent,boxSizing:"border-box",background:i<s.scene-1?sk.accent:sk.cardBg}}>
-        {i===s.scene-1&&<div style={{position:"absolute",left:0,bottom:0,height:8,width:100*phase+"%",background:sk.accent}}/>}
         <div style={{position:"relative",textAlign:"center",fontWeight:900,fontSize:27,lineHeight:"39px",
           color:i<s.scene-1?(sk.dark?"#08101D":"white"):sk.cardInk}}>{number(i+1)}</div>
       </div>)}
@@ -1354,7 +1333,30 @@ function VerticalTimeline({m,d,sk,skinKey,wide,english,s,scenes,phase,brand,head
 
 const SPATIAL_COMPONENTS={chat_thread:ChatThread, evidence_hero:EvidenceHero, split_compare:SplitCompare, vertical_timeline:VerticalTimeline};
 
-function Panel({s,scenes,cues,account,phase,t,enter,english,presenter,width,height,recipe,visual_skin:explicitSkin,brand:propBrand}) {
+const PICTURE_LABEL={screen_capture:["实拍录屏","Screen recording"],real_video:["连续实拍","Uncut footage"],
+  real_photo:["实景照片","Photograph"],generated_image:["AI 插图","AI illustration"]};
+// The picture itself is composited underneath. This only draws the skin's border, heading and source label.
+function PictureFrame({s,sk,skinKey,theme,brand,scenes,wide,english,width,height,picture_window:[x,y,w,h],enter,tone}) {
+  const ink=sk?sk.ink:theme[0], accent=sk?sk.accent:theme[1], lime=sk?sk.lime:theme[2];
+  const label=PICTURE_LABEL[s.board.media.asset_kind][english?1:0], left=wide?110:x, slide=(TONE_TRAVEL[tone]??10)*(1-enter);
+  const round=skinKey==="minimal_glass"||skinKey==="pop_sticker"?26:skinKey==="warm_journal"?8:0;
+  return <div data-panel-skin={skinKey||"legacy_default"} data-evidence={s.board.media.evidence_kind} style={{position:"absolute",inset:0,color:ink}}>
+    <div style={{position:"absolute",left,top:wide?58:96,display:"flex",gap:22,alignItems:"center"}}>
+      <Line text={brand} width={300} size={30} style={{color:accent}}/>
+      <Line text={number(s.scene)+" / "+number(scenes.length)} width={140} size={28}/>
+    </div>
+    {skinKey?<Heading {...{sk,skinKey,english}} text={s.board.headline} anchor={s.board.anchor} x={left} y={(wide?100:160)+slide}
+        w={wide?width-220:w} size={wide?46:76} h={wide?62:206} row={wide}/>
+      :<div style={{position:"absolute",left,top:(wide?102:176)+slide,borderLeft:"12px solid "+accent,paddingLeft:18}}>
+        <Line text={s.board.headline} width={wide?1500:w-40} size={wide?52:74}/>
+        {!wide&&<Line text={s.board.anchor} width={w-40} size={40} style={{color:accent,marginTop:10}}/>}</div>}
+    <div style={{position:"absolute",boxSizing:"border-box",left:x-9,top:y-9,width:w+18,height:h+18,border:"9px solid "+accent,borderRadius:round}}/>
+    <div style={{position:"absolute",left:x-9,top:y+h+20,background:lime,color:sk?(sk.onLime||"#111111"):theme[0],padding:"8px 20px",borderRadius:round/2}}>
+      <Line text={label} width={260} size={28}/></div>
+  </div>;
+}
+
+function Panel({s,scenes,cues,account,phase,t,enter,english,presenter,width,height,recipe,visual_skin:explicitSkin,brand:propBrand,picture_window}) {
   const theme=themes[account], [ink,accent,lime,,themeBrand]=theme;
   const skinKey=resolveVisualSkin(recipe, explicitSkin);
   const sk=skinKey?VISUAL_SKIN_PALETTES[skinKey]:null;
@@ -1362,6 +1364,7 @@ function Panel({s,scenes,cues,account,phase,t,enter,english,presenter,width,heig
   const wide=width>height;
   // Each 12 fps graphic spans two output frames. Reserve the safe area on both.
   const host=presenter?.some(x=>t+1/12>x.start && t<x.end);
+  if(s.board.media?.source_sha256) return <PictureFrame {...{s,sk,skinKey,theme,brand,scenes,wide,english,width,height,picture_window,enter,tone:recipe?.tone_style}}/>;
   if(!s.board.example) throw new Error("missing_demonstration");
   // A digital host needs the reserved corner of the sheet. Keep one composition for the whole film.
   const composition=sk && !presenter?.length?resolveSpatialLayout(recipe,s.scene):"editorial_sheet";
@@ -1385,9 +1388,6 @@ function Panel({s,scenes,cues,account,phase,t,enter,english,presenter,width,heig
           <Line text={themeBrand} width={317} size={33} style={{padding:"6px 23px",borderRadius:memo?0:pop?40:10,
             background:pop||memo?ink:lime,color:pop?lime:memo?"white":ink}}/>
           <Line text={number(s.scene)+" / "+number(scenes.length)} width={148} size={29}/>
-          <div style={{width:wide?959:270,height:8,background:ink+"24"}}>
-            <div style={{height:"100%",width:100*phase+"%",background:accent}}/>
-          </div>
         </div>
         <div style={{position:"absolute",left:wide?110:91,top:wide?119:186,display:wide?"flex":"block",
           alignItems:"center",gap:52,borderLeft:english?"12px solid "+accent:null,paddingLeft:english?17:0}}>

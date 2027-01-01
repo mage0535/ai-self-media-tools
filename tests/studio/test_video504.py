@@ -23,7 +23,7 @@ def archive_proof(platform, root, files, recipe):
     checks = dict(renderer="remotion+ffmpeg", fallback_reason="", bgm={"category": recipe["bgm_mood"]},
                   transitions=recipe["transitions"], render_backend="digital_24g_wan22",
                   i2v_shots_count=2, vlm_motion_score=9, motion_mode="acceptance",
-                  outro_qr_embedded=platform == "shipinhao")
+                  outro_qr_embedded=platform == "shipinhao", schema_version=2)
     rows = [dict(motion={}) for _ in range(5)]
     for i in (0, 3):
         name = f"evidence/shot_{i+1:02d}_01.triptych.png"
@@ -147,6 +147,30 @@ class HandoffTests(TestCase):
             with self.assertRaisesRegex(PolicyViolationError, "differs from final review"):
                 delivery.archive(self.cfg, self.ledger, **options)
             upload.assert_not_called()
+
+    def test_old_receipts_stay_readable_but_a_new_film_needs_the_scene_contract(self):
+        asset = self.root / "fixture"
+        asset.write_bytes(b"original")
+        names = ["short_9x16.mp4", "cover.png", "cover.review.json", "script.md", "captions.srt",
+                 "发布粘贴卡.md", "jianying_draft/draft_content.json"]
+        files = dict.fromkeys(names, asset)
+        bundle = archive_proof("tiktok", self.root, files, video.resolve_recipe(None, "tiktok"))
+        evidence = files["cinema_evidence.json"]
+        record = json.loads(evidence.read_bytes())
+        del record["schema_version"], bundle["checks"]["schema_version"]
+        evidence.write_text(json.dumps(record))
+        bundle["checks"]["evidence_sha256"] = video.digest(evidence)
+        options = dict(platform="tiktok", job_id="sample", topic="brief", title="sample", date="2026-01-01",
+                       status="manual_pack_ready", files=files, gates=[dict(name="cinema_final", passed=True)], **bundle)
+        with patch.object(delivery, "sync_to_onedrive", return_value=dict(synced=False)):
+            with self.assertRaisesRegex(PolicyViolationError, "scene evidence contract missing"):
+                delivery.archive(self.cfg, self.ledger, **options)
+            folder = self.cfg.workspace_dir / "deliveries/tiktok/2026-01-01-brief"
+            self.assertFalse((folder / "receipt.json").exists())
+            with patch("content_platform.studio.scene_media.SCHEMA", None):
+                delivery.archive(self.cfg, self.ledger, **options)   # As an earlier release stored it.
+            again = delivery.archive(self.cfg, self.ledger, **options)
+        self.assertTrue(Path(again["archive_dir"]).is_dir())
 
     def test_approved_music_is_bound_to_mix_input(self):
         path = self.root / "fixture"

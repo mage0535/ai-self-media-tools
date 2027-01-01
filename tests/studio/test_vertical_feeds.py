@@ -37,7 +37,7 @@ class VerticalFeeds(TestCase):
             raise OSError(429, "private error text")
 
         report = feeds.collect(now=NOW, fetch=read)
-        self.assertEqual(len(report["sources"]), 19)
+        self.assertEqual(len(report["sources"]), 17)
         self.assertFalse(report["items"])
         self.assertTrue(all(not headers for _, headers in urls))
         for host in ("reddit", "googleapis", "jiqizhixin"):
@@ -58,12 +58,6 @@ class VerticalFeeds(TestCase):
                      "stat": {"like": 87, "view": 433, "reply": 7}},
                     {"bvid": "BV1234567891", "title": "融资独角兽"},
                     {"bvid": "BV1234567892", "title": "明星恋情"}]}})
-            if "uapis.cn/" in url:
-                name = parse_qs(urlsplit(url).query)["type"][0]
-                stamp = NOW if name == "zhihu" else NOW - timedelta(hours=3)
-                return encoded({"type": name, "update_time": stamp.isoformat(), "list": [
-                    {"title": "待办如何整理？", "url": "https://www.zhihu.com/question/123", "hot_value": "400"},
-                    {"title": "伪造地址", "url": "https://zhihu.com.invalid/question/2"}]})
             raise TimeoutError
 
         result = feeds.collect(now=NOW, fetch=read)
@@ -71,8 +65,7 @@ class VerticalFeeds(TestCase):
             self.assertEqual(source(result, name)["count"], 3)
             entry, = rows(result, name)
             self.assertEqual([entry[k] for k in ("likes", "views", "comments", "rank")], [87, 433, 7, 1])
-        self.assertEqual(source(result, "uapi_weibo")["reason"], "stale_board")
-        self.assertEqual(rows(result, "uapi_zhihu")[0]["score"], 400)
+        self.assertFalse([r for r in result["sources"] if r["source"].startswith("uapi_")])
         self.assertEqual(source(result, "sspai")["reason"], "timeout")
 
     def test_rss_hackernews_and_weekly_repository_delta(self):

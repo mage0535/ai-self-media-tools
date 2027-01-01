@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .. import claim_facts
 from ..content_depth import claims_continuation
-from . import checkpoints, control, gates, gpu_worker, production, progress
+from . import checkpoints, control, gates, gpu_worker, production, progress, xhs_pages
 from .articles_visuals import illustrate
 from .playbooks import get_playbook
 from .runtime import atomic_write_text, extract_json_object, get_logger
@@ -46,45 +46,14 @@ _EDITOR = (
     "严禁捏造测试结果、统计、经历、商业信息、案例和链接。区分已验证、预期和未知。使用具体细节，"
     "不写广告承诺、导流、空泛套话、内部路径或隐私。"
 )
-_CARD_COUNTS = {"cover": 0, "steps": 3, "diagram": 2, "comparison": 4, "checklist": 3}
-_SLOT_LIMITS = {
-    "body": 650, "cover_subtitle": 22, "comparison_left_title": 16, "comparison_right_title": 16,
-    **{f"{key}_{i}": limit for key, limit in (("title", 20), ("tag", 30), ("node", 8)) for i in range(1, 4)},
-    **{f"{kind}_{key}": limit for kind in _CARD_COUNTS
-       for key, limit in (("headline", 16), ("kicker", 12), ("footer", 16))},
-    **{f"{kind}_bullet_{i}": 30 for kind, count in _CARD_COUNTS.items() for i in range(1, count+1)},
-}
+_CARD_COUNTS = {"cover": 0, "steps": 3, "diagram": 2, "comparison": 4, "checklist": 3}  # Approved packs of the old shape.
 _XHS_FORMAT = (
     "只输出一层 JSON，每个键填一条非空字符串，禁止对象或数组。"
     "title 为三个备选标题，tag 为话题。body 用150到260字，" + _OPENING +
     "在 body 正文中另起三行，分别以 1. 2. 3. 和空格开头，逐项写能亲手完成的核对步骤和判断标准。"
     "操作不能只出现在卡片上。卡片用口语短句。"
-    "node 是三个用于画图的中文流程节点，每个动宾短语不超过8个字。"
-    "五页分别是 cover 封面、steps 操作、diagram 读图、comparison 对照、checklist 核查。"
-    "headline 写核心标题，kicker 写栏目，footer 写简短提示。封面的 subtitle 补充具体价值。"
-    "每个 bullet 是一条独立要点。comparison 的前两条列误区，后两条写对应修正，left_title 和 right_title 写栏名。"
     "只用母稿中可支持的信息，不重复。下方键名后的数值是含标点及英文字符在内的长度上限。"
 )
-
-
-def _assemble_cards(slots):
-    def series(name, n):
-        return [slots[f"{name}_{i}"] for i in range(1, n + 1)]
-
-    cards = []
-    for kind, count in _CARD_COUNTS.items():
-        card = {key: slots[f"{kind}_{key}"] for key in ("headline", "kicker", "footer")}
-        card["kind"] = kind
-        if count:
-            card["bullets"] = series(f"{kind}_bullet", count)
-        else:
-            card["subtitle"] = slots["cover_subtitle"]
-        if kind == "comparison":
-            card.update(left_title=slots["comparison_left_title"], right_title=slots["comparison_right_title"])
-        cards.append(card)
-    return dict(titles=series("title", 3), body=slots["body"], tags=series("tag", 3),
-                steps=series("node", 3), cards=cards)
-
 
 
 def _digest(text: str) -> str:
@@ -762,7 +731,11 @@ def _check_xhs(data):
         return isinstance(seq, list) and low <= len(seq) <= high and all(valid(v, width) for v in seq)
     if not isinstance(data, dict) or not items(data.get("titles"), 3, 3, 20) or not valid(data.get("body"), 650):
         return False
-    if not items(data.get("tags"), 1, 8, 30) or not items(data.get("steps"), 3, 5, 8):
+    if not items(data.get("tags"), 1, 8, 30):
+        return False
+    if "skeleton" in data or "blocks" in data:
+        return xhs_pages.valid(data)
+    if not items(data.get("steps"), 3, 5, 8):
         return False
     cards = data.get("cards")
     if not isinstance(cards, list) or len(cards) != 5:
@@ -783,15 +756,17 @@ def _check_xhs(data):
     return True
 
 
-def _xhs(request, config, pillar, topic, master, *, replay=None, sources=()):
+def _xhs(request, config, pillar, topic, master, *, replay=None, sources=(), pairs=()):
     master += _quotable(sources)
-    brief = f"围绕「{topic}」制作小红书图文。{get_playbook(XHS)['style']}。{_XHS_FORMAT}\n母稿：\n{master}"
+    limits = xhs_pages.slots(pairs)
+    brief = (f"围绕「{topic}」制作小红书图文。{get_playbook(XHS)['style']}。{_XHS_FORMAT}{xhs_pages.brief(pairs)}"
+             f"\n母稿：\n{master}")
     feedback = ""
     slots, repair, field_issue = {}, None, ""
     report = None
     for attempt in range(1, 2 if replay is not None else 4):
         control.check()
-        pending = {k: n for k, n in _SLOT_LIMITS.items() if k not in slots}
+        pending = {k: n for k, n in limits.items() if k not in slots}
         if "body" in pending:
             pending["opening_hook"] = 30
         prompt = brief + feedback + "\nopening_hook 单独写开场句，body 从第二句开始。"
@@ -845,7 +820,7 @@ def _xhs(request, config, pillar, topic, master, *, replay=None, sources=()):
                 feedback = ("\n上轮需修正：" + json.dumps(problems, ensure_ascii=False)
                             + "\n以下已通过的文字只作衔接参考，不必重复：" + json.dumps(slots, ensure_ascii=False))
                 continue
-            data = _assemble_cards(slots)
+            data = xhs_pages.assemble(slots, pairs)
             if not _check_xhs(data):
                 raise ValueError("xhs_card_format_invalid")
         report = _review(config, XHS, pillar, data["body"], data["titles"], sources)
@@ -997,6 +972,8 @@ def _article_stages(config, store, bundle_dir: Path, *, topic, pillar, summary, 
                 replay["replay"] = content if platform == XHS else (restored["titles"][platform], content)
             brief = retention.written_brief(platform, choices[platform]) + "\n" + material
             if platform == XHS:
+                if not replay and (pairs := xhs_pages.load_pairs(config, clean_topic)):
+                    replay["pairs"] = pairs
                 return _xhs(request, config, pillar, clean_topic, brief, **replay, **cited)
             if platform == "zhihu":
                 sources = "知乎可引用资料（仅限下列网址）\n" + zhihu_note + "\n".join(urls)
@@ -1078,7 +1055,7 @@ def _article_stages(config, store, bundle_dir: Path, *, topic, pillar, summary, 
                         art["html_sha256"] = _digest(formatted)
                         atomic_write_text(bundle_dir / "wechat.html", formatted)
                 atomic_write_text(path, text)
-                if platform == XHS or not manifest["diagram_png"]:
+                if (bundle_dir / platform / "diagram.png").is_file() and (platform == XHS or not manifest["diagram_png"]):
                     for ext in ("png", "svg"):
                         manifest["diagram_" + ext] = str(bundle_dir / platform / ("diagram." + ext))
                 # Count accepted art only. Failed attempts still contribute to elapsed time.

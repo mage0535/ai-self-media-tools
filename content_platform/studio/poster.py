@@ -38,6 +38,14 @@ _LENS = ("35mm anamorphic lens, dramatic cinematic lighting, shallow depth of fi
 _TAG = {"Description": "AI-assisted visual | GB 45438-2025", "Software": "Studio 4"}
 
 
+def _picture_tag(asset_kind, credit=""):
+    """A photograph somebody took must not carry an AI label."""
+    if asset_kind != "real_photo":
+        return _TAG
+    return {"Description": "Photograph" + (" by " + credit.encode("ascii", "ignore").decode().strip() if credit else ""),
+            "Software": "Studio 4", "AssetKind": "real_photo"}
+
+
 def _sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -437,9 +445,18 @@ def background(config, platform, topic, prompt, output: Path, *, skip_stock=Fals
                         raise ValueError("flat_background")
                     buf = io.BytesIO()
                     clean.save(buf, "PNG")
-                atomic_write_bytes(output, inject_png_text_metadata(buf.getvalue(), _TAG))
+                asset_kind = "real_photo" if route == "stock" else "generated_image"
+                rights = {}
+                if asset_kind == "real_photo":
+                    from .scene_media import rights as check_rights
+                    rights = check_rights(asset_kind, dict(
+                        author=data.get("photographer"), asset_id=data.get("photo_id"), source_url=data.get("source_url"),
+                        license=data.get("license"), retrieved_at=data.get("downloaded_at"), tags=data.get("tags")))
+                atomic_write_bytes(output, inject_png_text_metadata(
+                    buf.getvalue(), _picture_tag(asset_kind, rights.get("author", ""))))
                 return dict(path=str(output), source=data.get("provider") or route,
-                            sha256=_sha(output), route=route,
+                            sha256=_sha(output), route=route, asset_kind=asset_kind,
+                            **({"rights": rights} if rights else {}),
                             **{k: data[k] for k in ("source_url", "license", "photographer", "photo_id") if k in data})
             except budget.BudgetBlocked:
                 raise

@@ -38,7 +38,7 @@ def _plan():
 
 
 class Content505Tests(TestCase):
-    cfg = SimpleNamespace(pii_blocklist_file=None, require_wan_motion=True)
+    cfg = SimpleNamespace(workspace_dir=Path("no-such-workspace"), pii_blocklist_file=None, require_wan_motion=True)
     platform, topic = "youtube_shorts", "Travel packing from a photo"
 
     def test_27_exact_missing_opening_position_and_local_repair(self):

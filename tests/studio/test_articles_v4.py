@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from content_platform.studio import article_panels, articles, articles_visuals, cards, composer, diagrams, draft_media, gates, poster
+from content_platform.studio import article_panels, articles, articles_visuals, cards, composer, diagrams, draft_media, gates, poster, xhs_pages
 from content_platform.studio.config import PolicyViolationError, load_studio_config
 from content_platform.studio.llm import LLMResponse
 from content_platform.studio.media import inject_png_text_metadata
@@ -263,26 +263,29 @@ class ArticleTests(TestCase):
         self.assertNotIn("<script>", rich)
         self.assertNotIn('href="javascript:', rich)
 
-    def test_xhs_slots_only_repair_missing_and_overlong_text(self):
-        slots = {key: f"核查{i}项" for i, key in enumerate(articles._SLOT_LIMITS)}
-        slots["body"] = _spec()["body"]
-        slots["comparison_bullet_4"] = "说明" * 18
-        del slots["diagram_footer"]
-        fix = {"comparison_bullet_4": "验证结果行数", "diagram_footer": "核对计划",
-               "cover_headline": "不要改动既有标题"}
-        result = self._compose("xiaohongshu", _article("母稿"), json.dumps(slots), json.dumps(fix))
-        self.assertTrue(result["gate_passed"])
-        spec = json.loads((Path(result["bundle_dir"]) / "xiaohongshu_spec.json").read_text())
-        self.assertEqual(spec["cards"][0]["headline"], slots["cover_headline"])
-        self.assertEqual(spec["cards"][2]["footer"], "核对计划")
-        self.assertEqual(spec["cards"][3]["bullets"][-1], "验证结果行数")
-        self.assertEqual([len(c.get("bullets", [])) for c in spec["cards"]], [0, 3, 2, 4, 3])
-        requested = self.complete.call_args.kwargs["user_prompt"].split("本轮只填写下列键：")[-1]
-        self.assertEqual(set(json.loads(requested)), {"comparison_bullet_4", "diagram_footer"})
+    def _slots(self, **changes):
+        filled = {key: f"核查{i}项" for i, key in enumerate(xhs_pages.slots())}
+        return dict(filled, body=_spec()["body"], **changes)
 
-    def test_xhs_does_not_pad_or_truncate_invalid_nodes(self):
-        slots = {key: "核对样本" for key in articles._SLOT_LIMITS}
-        slots.update(node_1="逐个对照多个字段再核查", body=_spec()["body"])
+    def test_xhs_slots_only_repair_missing_and_overlong_text(self):
+        slots = self._slots(qa_4_check="说明" * 18)
+        del slots["cover_footer"]
+        fix = {"qa_4_check": "对照原文", "cover_footer": "核对计划", "cover_headline": "不要改动既有标题"}
+        with patch.object(xhs_pages, "paginate", side_effect=lambda data, photos: data) as paginate:
+            result = self._compose("xiaohongshu", _article("母稿"), json.dumps(slots), json.dumps(fix))
+        self.assertTrue(result["gate_passed"])
+        paginate.assert_called_once()
+        spec = json.loads((Path(result["bundle_dir"]) / "xiaohongshu_spec.json").read_text())
+        self.assertEqual(spec["skeleton"], "qa_checklist")
+        self.assertNotIn("steps", spec)
+        self.assertEqual(spec["cards"][0]["headline"], slots["cover_headline"])
+        self.assertEqual(spec["cards"][0]["footer"], "核对计划")
+        self.assertEqual(spec["blocks"][3]["check"], "对照原文")
+        requested = self.complete.call_args.kwargs["user_prompt"].split("本轮只填写下列键：")[-1]
+        self.assertEqual(set(json.loads(requested)), {"qa_4_check", "cover_footer"})
+
+    def test_xhs_does_not_pad_or_truncate_overlong_answers(self):
+        slots = self._slots(qa_1_answer="逐个对照多个字段再核查" * 9)
         result = self._compose("xiaohongshu", _article("母稿"), *([json.dumps(slots)] * 3))
         self.assertFalse(result["gate_passed"])
         self.poster.assert_not_called()

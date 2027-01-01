@@ -21,7 +21,7 @@ def draft(lead, name="复核"):
 
 
 class Article506Tests(TestCase):
-    cfg = SimpleNamespace(pii_blocklist_file=None)
+    cfg = SimpleNamespace(workspace_dir=Path("no-such-workspace"), pii_blocklist_file=None)
 
     def write(self, platform, *replies):
         send = Mock(side_effect=replies)

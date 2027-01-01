@@ -77,14 +77,9 @@ def _link(value, domain):
     if p.scheme not in ("https", "http") or not re.fullmatch(
             r"(?:[a-zA-Z0-9-]+\.)*" + re.escape(domain), p.netloc, re.I):
         return ""
-    query = ""
-    if domain == "weibo.com":
-        q = re.search(r"(?:^|&)q=([^&]+)", p.query)
-        if q:
-            query = "q=" + q[1]
-    if not p.path.strip("/") and not query:
+    if not p.path.strip("/"):
         return ""
-    return urlunsplit(("https", p.netloc, p.path, query, ""))
+    return urlunsplit(("https", p.netloc, p.path, "", ""))
 
 
 def _row(title, url, *, date=None, lane="", views=None, likes=None, comments=None, score=None, rank=None, **extra):
@@ -195,24 +190,11 @@ def _github(get):
 
 
 def _hackernews(get):
-    data = json.loads(get("https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=40"))
+    data = json.loads(get(sources.HN_SEARCH))
     entries = data["hits"]
     rows = [_row(item.get("title"), "https://news.ycombinator.com/item?id=" + str(item["objectID"]),
-                 date=_time(item.get("created_at_i")), score=item.get("points"), comments=item.get("num_comments"))
+                 lane="opensource_automation", date=_time(item.get("created_at_i")), score=item.get("points"), comments=item.get("num_comments"))
             for item in entries[:40] if _count(item.get("objectID"))]
-    return len(entries), rows
-
-
-def _uapi(get, board, now):
-    data = json.loads(get("https://uapis.cn/api/v1/misc/hotboard?type=" + board))
-    if data["type"] != board:
-        raise _Skip("invalid_board")
-    entries = data["list"]
-    if not sources._uapi_fresh(data.get("update_time"), now):
-        raise _Skip("stale_board", len(entries))
-    rows = [_row(item.get("title"), _link(item.get("url"), board + ".com"),
-                 score=item.get("hot_value"), rank=item.get("index", rank), as_of=data["update_time"])
-            for rank, item in enumerate(entries[:100], 1)]
     return len(entries), rows
 
 
@@ -271,13 +253,14 @@ def collect(*, now: datetime, timeout=6, fetch=None):
     read = fetch or sources.http_fetch
 
     def get(url, **kwargs):
+        if sources.is_broad_list(url):
+            raise _Skip("broad_trending_blocked")
         kwargs.setdefault("timeout", timeout)
         return read(url, **kwargs)
 
     jobs = [("A", "reddit_" + sub.lower(), _reddit, (sub, now)) for sub in _REDDIT]
     jobs.extend(("B", name, _rss, (name,)) for name in _RSS)
     jobs.extend([("B", "github_trending", _github, ()), ("B", "hackernews", _hackernews, ())])
-    jobs.extend(("B", "uapi_" + name, _uapi, (name, now)) for name in ("zhihu", "weibo"))
     jobs.append(("D", "youtube", _youtube, (now,)))
 
     def probe(job):

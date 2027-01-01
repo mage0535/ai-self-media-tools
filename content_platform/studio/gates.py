@@ -319,6 +319,12 @@ class AIComplianceGate:
         return "-map_metadata" in args
 
     @staticmethod
+    def picture_labelled(path: Path | str) -> bool:
+        """AI-made or AI-composed art carries the AI label. An untouched photograph says that it is one."""
+        found = AIComplianceGate.verify_media_metadata_preserved(path)
+        return found["ok"] or (found.get("metadata") or {}).get("AssetKind") == "real_photo"
+
+    @staticmethod
     def verify_media_metadata_preserved(path: Path | str) -> dict[str, Any]:
         """Verify implicit PNG tEXt/iTXt chunks or video format metadata remain intact."""
         target = Path(path)
@@ -512,7 +518,7 @@ class PlainLanguageGate:
 
     def audit_cards(self, spec: dict) -> GateResult:
         cards = spec["cards"]
-        lines = [str(value) for card in cards for value in card.values()]
+        lines = card_copy(spec) if "skeleton" in spec else [str(value) for card in cards for value in card.values()]
         lines.extend(spec.get("steps", []))
         return self.audit("\n".join(lines), platform="xiaohongshu", opening=spec["body"],
                           titles=[c.get("headline", "") for c in cards])
@@ -729,7 +735,9 @@ def _merge(report: GateReport, name, failures, **details):
 
 def card_copy(spec) -> list[str]:
     """Every string a reader sees on the cards, plus tags and the diagram nodes."""
-    return [*spec.get("tags", ()), *spec.get("steps", ()),
+    from .xhs_pages import copy
+    blocks = [*spec.get("blocks", ()), *(b for card in spec["cards"] for b in card.get("blocks", ()))]
+    return [*spec.get("tags", ()), *spec.get("steps", ()), *(part for block in blocks for part in copy(block)),
             *(part for card in spec["cards"] for value in card.values()
               for part in (value if isinstance(value, list) else [value]) if isinstance(part, str))]
 
@@ -748,7 +756,7 @@ def _pixels(config, path, size=None, *, role="photo"):
 
     if path.is_symlink() or not assert_in_workspace(path, config).is_file():
         raise ValueError("unsafe_image")
-    if not AIComplianceGate.verify_media_metadata_preserved(path)["ok"]:
+    if not AIComplianceGate.picture_labelled(path):
         raise ValueError("art_metadata")
     with Image.open(path) as im:
         if im.format != "PNG" or (size and im.size != size):
@@ -838,6 +846,52 @@ def audit_article_delivery(config, *, platform, title, body, cover, images, bund
     return report
 
 
+def _card_pages(config, bundle, spec, cards, seen, errors):
+    """A 5-7 card pack: whole readable pages, and the reviewed photographs really visible on them."""
+    import hashlib
+    from PIL import Image
+    from ..cover_quality import MIN_ENTROPY, MIN_GRAY_STD, _pixel_metrics
+    from . import xhs_pages
+    from .art_pixels import _opaque, _visible, photo
+
+    if "blocks" in spec or not xhs_pages.valid(spec):
+        raise ValueError("xhs_pages_invalid")
+    folder = Path(bundle["bundle_dir"]) / "xiaohongshu"
+    rows = {row["file"]: row for row in bundle["assets"]["xiaohongshu"]["illustrations"]}
+    used, read = [], True
+    for path, card in zip(cards[1:], spec["cards"][1:], strict=True):
+        seen.add(_pixels(config, path, (xhs_pages.WIDTH, xhs_pages.HEIGHT), role="card"))
+        with Image.open(path) as image:
+            _opaque(image)
+            metrics = _pixel_metrics(image)
+            if metrics["gray_std"] < MIN_GRAY_STD or metrics["entropy"] < MIN_ENTROPY:
+                errors.append("empty_card")
+            missing = xhs_pages.unread(image, card["blocks"])
+            read = read and missing is not None
+            if missing:
+                errors.append("card_text_truncated")
+            for block in card["blocks"]:
+                if block["type"] != "pair":
+                    continue
+                row, source = rows[block["photo"]], folder / block["photo"]
+                if (row["kind"] != "photo_pair" or row["asset_kind"] != "real_photo" or row["passed"] is not True
+                        or len(row["rights"]) != 2 or hashlib.sha256(source.read_bytes()).hexdigest() != row["sha256"]):
+                    raise ValueError("photo_pair_changed")
+                _pixels(config, source, xhs_pages.PHOTO)
+                with Image.open(source) as pair:
+                    for x in (0, 488):
+                        side = pair.crop((x, 0, x + 464, xhs_pages.PHOTO[1]))
+                        photo(side)
+                        _visible(image, side)
+                used.append(block["photo"])
+    if sorted(used) != sorted(rows):
+        raise ValueError("photo_pair_missing")
+    if len(seen) != len(cards):
+        errors.append("duplicate_card")
+    # The browser already refused cut text. Say so when the second, optical reading could not run.
+    return {"card_text_read": "ocr" if read else "browser_only"}
+
+
 def audit_xhs_delivery(config, *, bundle, spec, cards, offline_only=False):
     from .playbooks import get_playbook
     from ..cover_quality import _pixel_metrics, MIN_GRAY_STD, MIN_ENTROPY
@@ -859,6 +913,10 @@ def audit_xhs_delivery(config, *, bundle, spec, cards, offline_only=False):
         import hashlib
         from .art_pixels import card_art
         seen = {_cover(config, platform, cards[0])}
+        if "skeleton" in spec:
+            details = _card_pages(config, bundle, spec, cards, seen, errors)
+            _merge(report, "art_and_cover", errors, **details)
+            return report
         flow_path = Path(bundle["bundle_dir"]) / platform / "diagram.png"
         flow_row, = bundle["assets"][platform]["illustrations"]
         _pixels(config, flow_path, role="diagram")

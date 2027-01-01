@@ -186,6 +186,11 @@ def archive(config: StudioConfig, ledger: StudioLedger, *, job_id: str, platform
         if not receipt_file.exists():
             if any(folder.iterdir()):
                 raise PolicyViolationError("incomplete prior archive")
+            if platform in VIDEO_PLATFORMS and sync:
+                from .scene_media import SCHEMA
+                # Old receipts stay readable. A new film without the contract never becomes one.
+                if (checks or {}).get("schema_version") != SCHEMA:
+                    raise PolicyViolationError("scene evidence contract missing")
 
             for rel, src in files.items():
                 dst = assert_in_workspace(folder / rel, config)

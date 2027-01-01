@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import csv
-import io
 import json
 import re
 import threading
@@ -13,7 +11,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +26,9 @@ _YAML_FRONTMATTER_RE = re.compile(r"\A\ufeff?\s*---\s*\r?\n.*?\r?\n---\s*(?:\r?\
 _TREND_CACHE_LOCK = threading.Lock()
 _TREND_CACHE: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
 _TREND_TTL_S = 600.0
+
+# A topical search, not the front page.
+HN_SEARCH = "https://hn.algolia.com/api/v1/search?tags=story&query=open%20source%20AI%20tool&hitsPerPage=40"
 
 _PILLAR_KEYWORDS: dict[str, tuple[str, ...]] = {
     "manufacturing_ai": ("生活", "拍照", "清单", "整理", "冰箱", "菜单", "扫码", "图片", "识别", "收纳", "旅行"),
@@ -48,12 +49,45 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+# Site-wide hot lists carry whatever is loud today. Only lane feeds and lane searches may be read.
+_BROAD_LISTS = (
+    ("uapis.cn", r"/api/v1/misc/hotboard"),
+    ("v2ex.com", r"/api/topics/(?:hot|latest)|/\?tab=hot"),
+    ("firebaseio.com", r"/v0/(?:top|best|new)stories"),
+    ("hn.algolia.com", r"[?&]tags=[^&]*front_page"),
+    ("news.ycombinator.com", r"/(?:news|best|newest|front)?(?:\?|$)"),
+    ("hnrss.org", r"/(?:frontpage|best|newest(?!\?q=))"),
+    ("raw.githubusercontent.com", r"/hot-search-archive/"),
+    ("iesdouyin.com", r"hotsearch|billboard"),
+    ("douyin.com", r"/hot|billboard|hotsearch"),
+    ("toutiao.com", r"/hot-event/|hot-board"),
+    ("weibo.com", r"/hot|hotsearch|hotband|/top/"),
+    ("zhihu.com", r"/hot|hot-list|topstory"),
+    ("baidu.com", r"/board"),
+    ("bilibili.com", r"/popular|/ranking/v2\?(?!.*\brid=[1-9])|/ranking/v2$"),
+    ("rsshub.app", r"/(?:juejin/trending/all|weibo/search/hot|zhihu/hot|douyin/hot|toutiao/hot|36kr/hot-list|v2ex/topics/hot"
+                   r"|hackernews(?:/|$)|baidu/top|bilibili/(?:popular|ranking/0))"),
+)
+
+
+def is_broad_list(url: str) -> bool:
+    parsed = urllib.parse.urlsplit(str(url))
+    host, path = (parsed.hostname or "").rstrip("."), urllib.parse.unquote(parsed.path)
+    path = re.sub("/{2,}", "/", path) + ("?" + urllib.parse.unquote(parsed.query) if parsed.query else "")
+    if re.search(r"daily-?hot", host):
+        return True
+    return any((host == domain or host.endswith("." + domain)) and re.search(pattern, path, re.I)
+               for domain, pattern in _BROAD_LISTS)
+
+
 def http_fetch(url: str, *, timeout: float, allow_loopback: bool = False,
                max_bytes: int = 2_000_000, headers: dict | None = None) -> bytes:
     """Only public GETs, without shared browser state, environment proxies or unchecked redirects."""
     parsed = urllib.parse.urlsplit(url)
     if parsed.username is not None or parsed.password is not None:
         raise ValueError("authenticated feed rejected")
+    if is_broad_list(url):
+        raise ValueError("broad_trending_blocked")
     safe = assert_public_http_url(url, allow_loopback=allow_loopback)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
     request = urllib.request.Request(safe, headers={"User-Agent": "StudioPublicReader/4", **(headers or {})})
@@ -153,35 +187,11 @@ def read_kmm_note_full(kmm_dir: Path | str | None, rel_path: str, *, max_chars: 
 
 
 def _fetch_hackernews(*, timeout: float, limit: int) -> list[dict[str, Any]]:
-    ids = json.loads(http_fetch("https://hacker-news.firebaseio.com/v0/topstories.json", timeout=timeout).decode("utf-8"))
-    story_ids = [int(sid) for sid in (ids or [])[: max(1, min(limit * 2, 12))]]
-    if not story_ids:
-        return []
-
-    def _get_story(sid: int) -> dict[str, Any] | None:
-        try:
-            raw = json.loads(http_fetch(f"https://hacker-news.firebaseio.com/v0/item/{sid}.json", timeout=timeout).decode("utf-8"))
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
-            return None
-        if not isinstance(raw, dict) or not raw.get("title"):
-            return None
-        return {
-            "title": str(raw["title"]).strip(),
-            "url": str(raw.get("url") or f"https://news.ycombinator.com/item?id={raw.get('id')}"),
-            "source": "public:hackernews",
-            "score": min(100, int(raw.get("score") or 50)),
-            "summary": f"HN 热度 {raw.get('score', 0)} 分，评论 {raw.get('descendants', 0)} 条。",
-            "tags": ["HackerNews", "工程技术"],
-        }
-
-    items: list[dict[str, Any]] = []
-    with ThreadPoolExecutor(max_workers=min(6, len(story_ids))) as pool:
-        for res in pool.map(_get_story, story_ids):
-            if res:
-                items.append(res)
-                if len(items) >= limit:
-                    break
-    return items
+    data = json.loads(http_fetch(HN_SEARCH, timeout=timeout))
+    return [{"title": str(row["title"]).strip(), "url": str(row.get("url") or f"https://news.ycombinator.com/item?id={row['objectID']}"),
+             "source": "public:hackernews", "score": min(100, int(row.get("points") or 50)), "lane": "opensource_automation",
+             "summary": f"HN {row.get('points', 0)} 分，评论 {row.get('num_comments', 0)} 条。", "tags": ["HackerNews"]}
+            for row in data["hits"] if isinstance(row, dict) and row.get("title") and row.get("objectID")][:limit]
 
 
 def _fetch_github_ai(*, timeout: float, limit: int, query: str = "ocr+OR+pdf+OR+productivity") -> list[dict[str, Any]]:
@@ -192,6 +202,7 @@ def _fetch_github_ai(*, timeout: float, limit: int, query: str = "ocr+OR+pdf+OR+
             "title": f"{repo['full_name']} — {str(repo.get('description') or 'GitHub 开源项目')[:70]}",
             "url": str(repo.get("html_url") or ""),
             "source": "public:github",
+            "lane": "opensource_automation",
             "score": min(98, 60 + int(repo.get("stargazers_count", 0) > 1000) * 20),
             "summary": str(repo.get("description") or "")[:180],
             "tags": ["GitHub", "开源工具"],
@@ -209,33 +220,13 @@ def fetch_github_pain_points(*, timeout: float = 15.0, limit: int = 5, query: st
             "title": f"痛点拆解｜{str(issue['title']).strip()[:75]}",
             "url": str(issue.get("html_url") or ""),
             "source": "pain_radar:github_issues",
+            "lane": "opensource_automation",
             "score": min(96, 65 + min(30, int(issue.get("comments") or 0))),
             "summary": f"GitHub Issue 热议（{int(issue.get('comments') or 0)} 条评论）：{' '.join(str(issue.get('body') or '').split())[:160] or '一线工程高频问题排查'}",
             "tags": ["痛点挖掘", "GitHubIssues"],
         }
         for issue in (payload.get("items") or [])
         if isinstance(issue, dict) and issue.get("title")
-    ][:limit]
-
-
-def fetch_dailyhot_chinese(*, timeout: float = 15.0, limit: int = 5, dailyhot_base_url: str = "") -> list[dict[str, Any]]:
-    items: list[dict[str, Any]] = []
-    if dailyhot_base_url:
-        for slug, label in (("zhihu", "知乎热榜"), ("juejin", "掘金热榜"), ("36kr", "36氪")):
-            try:
-                data = json.loads(http_fetch(f"{dailyhot_base_url.rstrip('/')}/{slug}", timeout=timeout, allow_loopback=True).decode("utf-8"))
-                for rank, row in enumerate((data.get("data") or [])[:limit], 1):
-                    if isinstance(row, dict) and row.get("title"):
-                        items.append({"title": str(row["title"]).strip()[:120], "url": str(row.get("url") or row.get("mobileUrl") or ""), "source": f"dailyhot:{slug}", "score": max(35, 100 - (rank - 1) * 5), "summary": f"{label} 实时热点：{str(row.get('desc') or row['title'])[:160]}", "tags": [label, "中文热点"]})
-            except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
-                _LOG.debug("dailyhot %s skipped: %s", slug, type(exc).__name__)
-        if items:
-            return sorted(items, key=lambda row: -row["score"])[:limit]
-    rows = json.loads(http_fetch("https://www.v2ex.com/api/topics/hot.json", timeout=timeout).decode("utf-8"))
-    return [
-        {"title": str(row["title"]).strip()[:120], "url": str(row.get("url") or ""), "source": "public:v2ex_hot", "score": min(92, 68 + min(24, int(row.get("replies") or 0) // 3)), "summary": re.sub(r"\s+", " ", str(row.get("content") or row["title"]))[:180], "tags": ["V2EX", "中文社区"]}
-        for row in (rows if isinstance(rows, list) else [])
-        if isinstance(row, dict) and row.get("title")
     ][:limit]
 
 
@@ -260,134 +251,13 @@ def _fetch_rss_feed(feed_url: str, *, timeout: float, limit: int) -> list[dict[s
     return items
 
 
-# These public feeds are independent. A failed site must never poison another site.
-_BOARDS = {
-    "zhihu": "https://raw.githubusercontent.com/data-x-api/hot-search-archive/main/data/zhihu/{month}.csv",
-    "bilibili": "https://api.bilibili.com/x/web-interface/ranking/v2?rid=0&type=all",
-    "douyin": "https://www.iesdouyin.com/web/api/v2/hotsearch/billboard/word/",
-    "weibo": "https://raw.githubusercontent.com/data-x-api/hot-search-archive/main/data/weibo/{month}.csv",
-    "toutiao": "https://www.toutiao.com/hot-event/hot-board/?origin=toutiao_pc",
-    "ithome": "https://www.ithome.com/rss/",
-}
-
-
-def _archived_board(name, timeout, reason=""):
-    """Only yesterday's Beijing-day archive, with required attribution. Never label it real time."""
-    today = datetime.now(timezone(timedelta(hours=8))).date()
-    day = today - timedelta(days=1)
-    url = _BOARDS[name].format(month=day.strftime("%Y-%m"))
-    text = http_fetch(url, timeout=timeout).decode("utf-8-sig")
-    records = []
-    try:
-        for row in csv.DictReader(io.StringIO(text)):
-            if row.get("date") != day.isoformat():
-                continue
-            rank, title = row.get("best_rank") or "", (row.get("topic") or "").strip()
-            if title and re.fullmatch(r"[1-9][0-9]{0,3}", rank):
-                records.append({"title": title[:150], "score": max(1, 101 - int(rank)),
-                                "source": f"dataxapi:{name}", "board": name,
-                                "as_of": day.isoformat(), "accessed": today.isoformat(),
-                                "fallback_reason": reason})
-    except csv.Error:
-        raise ValueError("invalid_board_archive") from None
-    return sorted(records, key=lambda r: -r["score"])
-
-
-_UAPI_BOARDS = {"zhihu", "weibo"}
-
-
-def _uapi_fresh(stamp, now):
-    try:
-        observed = datetime.fromisoformat(stamp)
-        return observed.tzinfo is not None and timedelta(0) <= now - observed <= timedelta(hours=2)
-    except (ValueError, TypeError, OverflowError):
-        return False
-
-
-def _uapi_or_archive(name, timeout, reason=""):
-    """Read a named public aggregate only. Never propagate free-form upstream diagnostics."""
-    if name not in _UAPI_BOARDS:
-        raise ValueError("unsupported_uapi_board")
-    try:
-        raw = http_fetch("https://uapis.cn/api/v1/misc/hotboard?type=" + name, timeout=timeout)
-        data = json.loads(raw)
-        now = datetime.now(UTC)
-        if data["type"] != name or not isinstance(data["list"], list):
-            issue = "uapi_invalid_board"
-        elif not _uapi_fresh(data.get("update_time"), now):
-            issue = "uapi_invalid_time"
-        else:
-            rows = []
-            for rank, entry in enumerate(data["list"][:100], 1):
-                title = entry.get("title") if isinstance(entry, dict) else None
-                if isinstance(title, str) and title.strip():
-                    rows.append({"title": title.strip()[:150], "score": 101 - rank,
-                                 "source": f"uapi:{name}", "board": name, "fallback_reason": reason,
-                                 "as_of": data["update_time"], "observed_at": now.isoformat(timespec="seconds")})
-            if rows:
-                return rows
-            issue = "uapi_empty"
-    except (OSError, ValueError, TypeError, KeyError, RecursionError):
-        issue = "uapi_unavailable"
-    return _archived_board(name, timeout, ", ".join(filter(None, (reason, issue))))
-
-
-def _board(name, timeout, dailyhot_base_url):
-    """Use configured DailyHot or approved public feeds. Never request login-restricted pages."""
-    if name in _UAPI_BOARDS and not dailyhot_base_url:
-        return _uapi_or_archive(name, timeout)
-    if dailyhot_base_url and name != "bilibili":
-        try:
-            data = json.loads(http_fetch(dailyhot_base_url.rstrip("/") + "/" + name,
-                                         timeout=timeout, allow_loopback=True))
-            rows = data["data"]
-            if not isinstance(rows, list) or not rows:
-                raise ValueError("dailyhot_empty")
-        except (OSError, ValueError, KeyError, TypeError):
-            if name in _UAPI_BOARDS:
-                return _uapi_or_archive(name, timeout, "dailyhot_unavailable")
-            raise
-        provider = "dailyhot"
-    elif name == "ithome":
-        rows = _fetch_rss_feed(_BOARDS[name], timeout=timeout, limit=100)
-        provider = "rss"
-    else:
-        data = json.loads(http_fetch(_BOARDS[name], timeout=timeout))
-        if name == "bilibili":
-            rows = data["data"]["list"]
-        elif name == "douyin":
-            rows = data["word_list"]
-        else:
-            rows = data["data"]
-        provider = "public"
-    if not isinstance(rows, list):
-        raise ValueError("invalid_board")
-    results = []
-    for rank, entry in enumerate(rows[:100], 1):
-        if not isinstance(entry, dict):
-            continue
-        target = entry.get("target")
-        title = (entry.get("title") or entry.get("Title") or entry.get("word")
-                 or (target.get("title") if isinstance(target, dict) else None))
-        if not isinstance(title, str) or not title.strip():
-            continue
-        item = {"title": title.strip()[:150], "score": max(20, 100 - rank + 1),
-                "source": f"{provider}:{name}", "board": name}
-        if name == "bilibili":
-            stat = entry.get("stat")
-            item.update(id=entry.get("bvid"), view_count=stat.get("view") if isinstance(stat, dict) else None,
-                        duration=entry.get("duration"))
-        results.append(item)
-    if not results and name in _UAPI_BOARDS:
-        return _uapi_or_archive(name, timeout, "dailyhot_unavailable")
-    return results
+_TECH_FEEDS = {"sspai": "https://sspai.com/feed", "qbitai": "https://www.qbitai.com/feed", "ithome": "https://www.ithome.com/rss/"}
 
 
 def fetch_public_trends(
     *,
     sources: list[str] | tuple[str, ...] = ("chinese_tech", "github_issues", "github", "hackernews"),
     rss_urls: list[str] | tuple[str, ...] = (),
-    dailyhot_base_url: str = "",
     timeout: float = 15.0,
     limit_per_source: int = 5,
     fixture_trends: list[dict[str, Any]] | None = None,
@@ -399,18 +269,13 @@ def fetch_public_trends(
     if "offline" in sources:
         return {"items": list(_DEFAULT_MOCK_TRENDS), "source_status": [{"source": "offline", "status": "ok", "count": len(_DEFAULT_MOCK_TRENDS)}], "cache_hit": False}
 
-    cache_key = (tuple(str(s).strip().casefold() for s in sources), tuple(rss_urls), dailyhot_base_url, int(limit_per_source))
+    cache_key = (tuple(str(s).strip().casefold() for s in sources), tuple(rss_urls), int(limit_per_source))
     now = time.monotonic()
     if use_cache:
         with _TREND_CACHE_LOCK:
             hit = _TREND_CACHE.get(cache_key)
             if hit and (now - hit[0]) < _TREND_TTL_S:
-                observed = datetime.now(UTC)
-                today = observed.astimezone(timezone(timedelta(hours=8))).date().isoformat()
-                if all(item.get("accessed", today) == today
-                       and (item.get("provider") != "uapi" or _uapi_fresh(item["as_of"], observed))
-                       for item in hit[1]["source_status"]):
-                    return {**hit[1], "cache_hit": True}
+                return {**hit[1], "cache_hit": True}
 
     # Validate RSS URLs upfront so SSRF attempts fail explicitly instead of silently degrading
     validated_rss = [assert_public_http_url(u, allow_loopback=False) for u in rss_urls]
@@ -419,13 +284,12 @@ def fetch_public_trends(
         "hackernews": lambda: _fetch_hackernews(timeout=timeout, limit=limit_per_source),
         "github": lambda: _fetch_github_ai(timeout=timeout, limit=limit_per_source),
         "github_issues": lambda: fetch_github_pain_points(timeout=timeout, limit=limit_per_source),
-        "chinese_tech": lambda: fetch_dailyhot_chinese(timeout=timeout, limit=limit_per_source, dailyhot_base_url=dailyhot_base_url),
     }
 
     raw_results: list[tuple[str, list[dict[str, Any]] | None, str]] = []
     tasks: list[tuple[str, Any]] = [(str(s).strip().casefold(), fetchers[str(s).strip().casefold()]) for s in sources if str(s).strip().casefold() in fetchers]
-    if "hotboards" in sources:
-        tasks.extend((name, lambda n=name: _board(n, timeout, dailyhot_base_url)) for name in _BOARDS)
+    if "chinese_tech" in sources:
+        tasks.extend((name, lambda u=u: _fetch_rss_feed(u, timeout=timeout, limit=limit_per_source)) for name, u in _TECH_FEEDS.items())
     tasks.extend((f"rss_{i}", (lambda u=u: _fetch_rss_feed(u, timeout=timeout, limit=limit_per_source)))
                  for i, u in enumerate(validated_rss, start=1))
 
@@ -439,8 +303,11 @@ def fetch_public_trends(
             except (OSError, ValueError, TypeError, KeyError, AttributeError, ET.ParseError) as exc:
                 _LOG.warning("trend source %s degraded: %s", name, type(exc).__name__)
                 code = getattr(exc, "errno", None)
-                reason = f"http_{code}" if code in (401, 403, 412, 429) else type(exc).__name__
+                reason = (f"http_{code}" if code in (401, 403, 412, 429)
+                          else "broad_trending_blocked" if str(exc) == "broad_trending_blocked" else type(exc).__name__)
                 raw_results.append((name, None, reason))
+
+    from .trends import lanes_of
 
     items: list[dict[str, Any]] = []
     seen_urls: set[str] = set()
@@ -451,29 +318,15 @@ def fetch_public_trends(
             continue
         added = 0
         for row in rows:
-            key = str(row.get("url") or "").strip() or row.get("title", "")
-            if key and (name in _BOARDS or key not in seen_urls):
+            # Keep only work that names something one of the four lanes is about.
+            lanes = lanes_of(row["title"], row.get("lane", ""))
+            key = str(row.get("url") or "").strip() or row["title"]
+            if lanes and key not in seen_urls:
                 seen_urls.add(key)
-                feed = name
-                if name == "chinese_tech":
-                    feed = "dailyhot" if row["source"].startswith("dailyhot:") else "v2ex"
-                items.append({**row, "feed": feed})
+                items.append({**row, "feed": name, "lanes": lanes})
                 added += 1
-        if name == "chinese_tech":
-            if dailyhot_base_url and not any(item.get("source", "").startswith("dailyhot:") for item in rows):
-                statuses.append({"source": "dailyhot", "status": "degraded", "count": 0})
-            name = "dailyhot" if any(item.get("source", "").startswith("dailyhot:") for item in rows) else "v2ex"
-        status = {"source": name, "status": "ok" if rows else "empty", "count": added,
-                  "provider": rows[0]["source"].split(":")[0] if rows else ""}
-        if rows and status["provider"] == "dataxapi":
-            status.update(as_of=rows[0]["as_of"], accessed=rows[0]["accessed"],
-                          attribution="https://github.com/data-x-api/hot-search-archive")
-        elif rows and status["provider"] == "uapi":
-            status.update(as_of=rows[0]["as_of"], observed_at=rows[0]["observed_at"],
-                          attribution="https://uapis.cn/docs/api-reference/get-misc-hotboard")
-        if rows and rows[0].get("fallback_reason"):
-            status["error"] = rows[0]["fallback_reason"]
-        statuses.append(status)
+        statuses.append({"source": name, "status": "ok" if added else "empty", "count": added, "read": len(rows),
+                         "provider": rows[0]["source"].split(":")[0] if rows else ""})
 
     out = {"items": items, "source_status": sorted(statuses, key=lambda row: row["source"]), "cache_hit": False}
     if use_cache and any(s["status"] == "ok" for s in statuses):
@@ -545,7 +398,8 @@ def generate_topic_brief(
         if not title or title.casefold() in seen_titles:
             continue
         seen_titles.add(title.casefold())
-        pillar = _infer_pillar(f"{title} {item.get('summary', '')}", pillar_focus)
+        lanes = item.get("lanes") or []
+        pillar = _infer_pillar(f"{title} {item.get('summary', '')}", pillar_focus or (lanes[0] if len(lanes) == 1 else ""))
         url = str(item.get("url") or "").strip()
         pool.append({
             "topic": title,
@@ -566,7 +420,7 @@ def generate_topic_brief(
     lines = [
         f"# 候选选题简报｜{date_str}",
         "",
-        "> 人工拍板工作流（HITL）：候选融合只读 KMM 知识库、中文热榜、GitHub Issues 痛点挖掘与历史数据权重；回复编号即可生成「1 篇母稿 + 4 端原生重构 + 个人数字花园 + 可选音频播客」。",
+        "> 人工拍板工作流（HITL）：候选融合只读 KMM 知识库、赛道订阅、GitHub Issues 痛点挖掘与历史数据权重；回复编号即可生成「1 篇母稿 + 4 端原生重构 + 个人数字花园 + 可选音频播客」。",
         "",
     ]
     for idx, c in enumerate(selected, 1):

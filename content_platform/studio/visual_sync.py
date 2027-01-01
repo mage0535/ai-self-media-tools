@@ -422,6 +422,9 @@ def review_context(scenes, i):
         board.pop(key, None)
     test = _review_test(board)
     board.pop("check", None)
+    media = board.pop("media", None) or {}
+    if "source_sha256" in media:
+        board["supplied_picture"] = {k: media[k] for k in ("evidence_kind", "asset_kind", "shows")}
     context = {"is_opening": not i, "live_action": bool(scene.get("i2v")), "this_scene": board,
                "previous_spoken_lines": [s["narration"] for s in scenes[:i]],
                "independent_test_for_reviewer": test}
@@ -456,6 +459,7 @@ def audit(config, pack):
         raise ValueError("visual_beat_gap")
 
     def check(i):
+        from . import scene_media
         control.check()
         sample = master.parent / "evidence" / f"shot_{i+1:02d}.png"
         scene = scenes[i]
@@ -560,6 +564,14 @@ def audit(config, pack):
             "demonstrates this line), readable (legible without collisions), new_information (meaning advances "
             "beyond previous lines), all booleans. Include score (0..1 semantic fit)."
         )
+        if scene_media.kind(scene) in scene_media.SUPPLIED and "source_sha256" in scene["board"]["media"]:
+            instructions += (
+                " This scene has supplied_picture instead of a worksheet, so do not ask for a table, cells or "
+                "operands. For screen_recording both frames must show the same real interface, the action and "
+                "its visible result. For live_observation both frames must belong to one uninterrupted view of the "
+                "same subject behaving as the line says. For illustration the picture must contain no writing and "
+                "show the thing the line is about. Judge against the pixels; shows is only the operator's claim. "
+                "Reject a picture that merely decorates the line.")
         v = _visual(config, plate, instructions, payload, audit_trace=trace)
         fields = _review_fields(v)
         if _needs_tiebreak(fields, trace, lambda: _contrast_visible(right, peak_frame(), scene)):
@@ -625,6 +637,12 @@ def verified(platform, evidence, *, initial=False):
         name = "feature_16x9.mp4" if VIDEO[platform].landscape else "short_9x16.mp4"
         if not isinstance(files, dict) or proof["master"] != files[name]:
             return False
+        from . import scene_media
+        # A record with any current field must carry them all. Deleting one never reopens the old rules.
+        current = scene_media.has_contract(evidence)
+        if current and (evidence["schema_version"] != scene_media.SCHEMA
+                        or evidence["scene_media"] != [r["board"]["media"] for r in rows]):
+            return False
         for i, (row, shot) in enumerate(zip(rows, shots)):
             b = row["board"]
             if (not approved(row) or not _clock(row, shot) or b["speech"] != shot["narration"] or b["route"] != expected
@@ -633,11 +651,14 @@ def verified(platform, evidence, *, initial=False):
                     or row["pair"] != files[f"evidence/shot_{i+1:02d}.sync.png"]
                     or row["frame"] != files[f"evidence/shot_{i+1:02d}.png"]):
                 return False
-            if expected == DEMO and (shot["motion"].get("clips") or shot["asset"]["provider"] != DEMO):
+            if expected == DEMO and (shot["motion"].get("clips") or not current and shot["asset"]["provider"] != DEMO):
+                return False
+            if current and (not scene_media.valid_row(b["media"], shot["asset"]["provider"], demo=expected == DEMO)
+                            or (b["media"]["evidence_kind"] == scene_media.WAN) != bool(shot["motion"].get("clips"))):
                 return False
             if "scenes" in evidence:
                 scene = evidence["scenes"][i]
-                if expected == DEMO and scene.get("component"):
+                if expected == DEMO and scene.get("component") and scene_media.kind(scene) in ("", scene_media.TABLE):
                     exposition.validate_example(b["example"], platform, scene)
                 if b != scene["board"] or scene["beats"] != row["beats"] or scene["narration"] != b["speech"]:
                     return False

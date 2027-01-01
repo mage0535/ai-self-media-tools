@@ -82,7 +82,6 @@ class StudioConfig:
     cookie_status_file: Path | None = None
     llm_enabled: bool = True
     llm_fallbacks_json: str = ""
-    dailyhot_base_url: str = ""
     wechat_rss_urls: tuple[str, ...] = ()
     pexels_env_file: Path | None = None
     pixabay_env_file: Path | None = None
@@ -284,7 +283,6 @@ def load_studio_config(
         llm_model=str(src.get("STUDIO_LLM_MODEL", "")).strip(),
         llm_enabled=_env_bool(src, "STUDIO_LLM_ENABLED", True),
         llm_fallbacks_json=str(src.get("STUDIO_LLM_FALLBACKS", "")).strip(),
-        dailyhot_base_url=str(src.get("STUDIO_DAILYHOT_BASE_URL", "")).strip().rstrip("/"),
         wechat_rss_urls=rss_urls,
         pexels_env_file=_opt_path(str(src.get("STUDIO_PEXELS_ENV_FILE", ""))),
         pixabay_env_file=_opt_path(str(src.get("STUDIO_PIXABAY_ENV_FILE", ""))),

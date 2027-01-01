@@ -870,6 +870,18 @@ def _gemini_response_format(size: str, output: Path) -> dict:
     return {"type": "image", "mime_type": "image/jpeg", "aspect_ratio": aspect_ratio}
 
 
+_AI_TAG = re.compile(r"(?<![a-z])(?:ai|aigc|midjourney|stable.?diffusion|dall.?e|firefly)(?![a-z])|"
+                     r"(?:ai|artificial.?intelligence).?generated|人工智能生成|AI.?生成", re.I)
+
+
+def ai_tagged(record: dict) -> bool:
+    """True on any sign that the uploader marked the work as AI-made. It cannot stand in for a real photo."""
+    if any(record.get(key) for key in ("is_ai", "ai_generated", "isAiGenerated")):
+        return True
+    words = record.get("tags") or ""
+    return bool(_AI_TAG.search(" , ".join(map(str, words)) if isinstance(words, (list, tuple)) else str(words)))
+
+
 def _stock_image(
     prompt: str,
     output: Path,
@@ -973,7 +985,7 @@ def _pixabay_image(
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="ignore")[:180]
         raise ImageProviderError(f"Pixabay search failed: HTTP {exc.code} {detail}") from exc
-    hits = body.get("hits") or []
+    hits = [hit for hit in body.get("hits") or [] if not ai_tagged(hit)]
     if not hits:
         raise ImageProviderError("Pixabay search returned no images")
     hit = _first_unseen(hits, "pageURL")
@@ -981,6 +993,7 @@ def _pixabay_image(
     if not image_url:
         raise ImageProviderError("Pixabay image had no downloadable URL")
     _download_image(image_url, output)
+    from datetime import datetime, timezone
     return {
         "provider": "pixabay",
         "model": "stock-photo",
@@ -989,6 +1002,9 @@ def _pixabay_image(
         "source_url": hit.get("pageURL", ""),
         "photographer": hit.get("user", ""),
         "license": "Pixabay",
+        "photo_id": str(hit.get("id") or ""),
+        "license_url": "https://pixabay.com/service/license-summary/",
+        "downloaded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
 
 

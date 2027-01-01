@@ -356,6 +356,7 @@ def save_strategy(config: StudioConfig, ledger: StudioLedger, strategy: dict[str
                                 for day, slots in current["calendar"].items()}
     # Recompute hints when an operator changes a topic. Keep the selected schedule and version.
     radar = current.get("trend_intelligence") or trends.collect(config, offline_only=True)
+    radar = {**radar, "heat": trends.lane_heat(radar), "heat_scope": trends.HEAT_SCOPE}
     prior_report = current.get("pre_analysis_report", {})
     previous = prior_report.get("performance")
     trends.apply(plan, radar, preserve_topics=True, advisory=prior_report,

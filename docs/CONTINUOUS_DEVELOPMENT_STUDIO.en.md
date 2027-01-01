@@ -31,6 +31,35 @@ Each workspace reserves the final cover SHA-256 before review. A timeout cannot 
 - **Review briefs**: `visual_sync.check_briefs` builds every video review brief before voice, pictures and rendering, and
   stops above 1800 characters. Nothing is cut any more.
 
+**0B implemented: evidence, media and card contracts**
+- **General hot lists**: `sources.is_broad_list` blocks Zhihu, Weibo, Baidu and similar lists, and services that collect
+  them, before connecting and again after a redirect. Topics come only from sources for the four lanes. GitHub Trending
+  and Bilibili category boards are lane sources and stay. Broad heat in an old strategy file earns no score.
+  `recommendations.lane_supply` counts `fresh`, `evergreen` and `own_history` per lane after removing duplicates.
+- **Scene evidence**: `scene_media.py`. Each scene states `schema_version=2`, `evidence_kind` (`worked_example`,
+  `screen_recording`, `live_observation`, `illustration` or `story_motion`) and `asset_kind`. `compute` and
+  `render_backend` still only say who renders. Deleting a new field fails and never reopens the old rules. Old receipts
+  stay readable, but a new film without the contract cannot be archived.
+- **Supplying media**: use `<workspace>/scene_media/<account>/<topic slug>/` with a `media.json` (format in the module).
+  A recording needs the action box, the result box and their times, and the crop keeps both. Uncut footage may have no
+  hard cut and no backward or missing timestamp. An illustration may hold no writing. Media that rests
+  for more than 3.5 seconds stops when it is cut (`scene_media_too_still`). A pet film on real footage needs
+  all five scenes and then uses no GPU. Other scenes keep the native table. `scene_media.capture_screen` records a real
+  page with Playwright.
+- **Layout**: the forced progress bar and forced table are gone. Brand and step number stay, and media sits in the film's
+  own skin. Counts and repeats are guidance, never a gate.
+- **Stock rights**: author, id, address, licence and time of retrieval are kept, and a picture missing one is not used. An
+  upload marked as AI-made cannot pass as real. An original photograph carries no AI label; a composed cover keeps the
+  GB 45438-2025 label.
+- **Outside pack**: `jianying.export_external_pack` writes only the finished picture without subtitles, licensed sound,
+  de-identified caption JSON and a manifest, then reads the label back with `ffprobe`. The internal archive,
+  `sources.json` and stock originals stay as they are because the final review needs them.
+- **Xiaohongshu**: `xhs_pages.py` has two skeletons, `qa_checklist` (default) and `diptych` (used when
+  `scene_media/xiaohongshu/` holds 3-5 pairs of photographs). Whole blocks are measured once fonts are ready and laid out
+  on 5-7 cards, never split or shrunk. Flowchart and cover strip are no longer required. Cut text or anything over the
+  bottom-right labels stops the pack. Local OCR reads the cards again; without it the gate records `browser_only`. Old
+  five-card packs still replay.
+
 **Accounts and compute**
 - `studio/accounts.py` is the only source of account attributes: niche, language, frame, skins, layouts,
   music, persona, speaking rate and compute lean. Add or change an account there first.
@@ -284,7 +313,7 @@ A 20-idea pool targets 6 timely topics, 10 seasonal or evergreen needs and 4 fol
 | Group | Access and interpretation |
 | --- | --- |
 | A · Reddit | Requires [approved access and registered OAuth](https://support.reddithelp.com/hc/en-us/articles/16160319875092-Reddit-Data-API-Wiki). Set `STUDIO_REDDIT_APPROVED` to `1` only after approval. Supply a dedicated read-only `STUDIO_REDDIT_ACCESS_TOKEN` and `STUDIO_REDDIT_USER_AGENT`. Otherwise report `approval_required` and skip anonymous access. Check seven communities for questions from the past seven days with a score of at least 50 or at least 20 comments. Preserve the permalink, observation time, upvote ratio and comments per positive score. Scores do not represent exact upvote counts. |
-| B · Public feeds | Bilibili knowledge, technology and animal rankings, SSPAI, QbitAI, Jiqizhixin, 36Kr AI, weekly GitHub Trending, Hacker News, Zhihu and Weibo via UAPI. Filter gossip and funding announcements. Report throttling, stale boards and missing metrics separately. When Bilibili refuses access, skip that provider’s remaining boards. The [Jiqizhixin](https://www.jiqizhixin.com/data-service) free reader plan excludes agent integration. Use `STUDIO_JIQIZHIXIN_RSS_URL` only under an appropriate license. |
+| B · Public feeds | Bilibili knowledge, technology and animal rankings, SSPAI, QbitAI, Jiqizhixin, 36Kr AI, weekly GitHub Trending and topical Hacker News search. General hot lists are never read. Filter gossip and funding announcements. Report throttling, stale boards and missing metrics separately. When Bilibili refuses access, skip that provider’s remaining boards. The [Jiqizhixin](https://www.jiqizhixin.com/data-service) free reader plan excludes agent integration. Use `STUDIO_JIQIZHIXIN_RSS_URL` only under an appropriate license. |
 | C · Local evergreen library | Select by month, retain public references and label seasonal topics. Offline checks cover shape, scoring and deduplication. They cannot establish current network access. |
 | D · YouTube | Data API v3 returns no samples when `STUDIO_YOUTUBE_API_KEY` is absent. Studio reports `not_configured`. Set `STUDIO_YOUTUBE_DERIVED_METRICS_APPROVED` to `1` only after accepting the [derived metrics terms](https://developers.google.com/youtube/terms/derived-metrics-policy). For videos from the past seven days, Studio divides views by public subscribers. Flag ratios of at least 3 for review. Leave ratios unknown for missing views or hidden, missing or zero subscribers. |
 
@@ -444,7 +473,7 @@ Generation and acceptance both use `playbooks.get_playbook(platform)`. Juejin, Z
 | `douyin_pet` | 1080 × 1920, 30–50 seconds | `warm_journal` · Warm photo frames, soft dissolves and a veterinary disclaimer |
 | `shipinhao` | 1080 × 1920, 45–75 seconds | `light_magazine_split` · Light editorial split comparing a workplace mistake with its fix |
 | `kuaishou` | 1080 × 1920, 30–55 seconds | `street_bold_sticker` · Everyday scenes with bold yellow and black step stickers |
-| `youtube_shorts` | 1080 × 1920, 30–55 seconds | `yt_clean_tech` · Airy layout, highlighted English keywords and a fine progress bar |
+| `youtube_shorts` | 1080 × 1920, 30–55 seconds | `yt_clean_tech` · Airy layout, highlighted English keywords |
 | `tiktok` | 1080 × 1920, 25–45 seconds | `tiktok_kinetic_pop` · Fast English cuts and bouncing words in the lower half |
 
 Juejin shows readers how to use a practical tool with a short runnable example, expected output and limits. The other ten accounts serve beginners. Choose one question from work or everyday life, demonstrate a solution and show how to check the source. Keep citations, figures, depth and compliance checks. Reserve the pet account for everyday pet care.
@@ -495,7 +524,7 @@ In the private configuration identified by `STUDIO_LEGACY_CONFIG`, set `sources`
 
 ### Topic selection, orchestration and tracking
 
-1. `trends.py` reads public rankings, DailyHot, RSSHub and public technical sources, with optional `STUDIO_DAILYHOT_BASE_URL` and `STUDIO_WECHAT_RSS_URLS` settings. It filters and deduplicates by lane and records new, rising, steady or cooling signals. For Zhihu and Weibo, the configured DailyHot feed takes priority. [UAPI](https://uapis.cn/docs/api-reference/get-misc-hotboard) supplies attributed updates at most two hours old for the requested board. If both fail, the fallback reads the previous Beijing day from [DataXAPI](https://github.com/data-x-api/hot-search-archive) and records attribution, sample date and access date. This is historical data. A batch keeps its strategy version. Each account metric tracks its own observation date. Preview renders without Remotion cannot enter final delivery. Only Bilibili uses on-screen comment and coin invitations. Other accounts check for misplaced calls to action at storyboard and final review.
+1. `trends.py` reads sources for the four lanes, RSSHub and public technical sources, with the optional `STUDIO_WECHAT_RSS_URLS` setting. It filters and deduplicates by lane and records new, rising, steady or cooling signals. General hot lists are blocked before connecting. A batch keeps its strategy version. Each account metric tracks its own observation date. Preview renders without Remotion cannot enter final delivery. Only Bilibili uses on-screen comment and coin invitations. Other accounts check for misplaced calls to action at storyboard and final review.
 2. Public video research uses yt-dlp without publishing account sessions to analyze title patterns, tags and opening structures. Bilibili probes run serially. On rejection, throttling or a login requirement, further active probes stop for that run and Studio checks public ranking evidence. Never attach publisher cookies, sign-in state or private browser profiles to competitor research.
 3. Optional `viral-snapshot.json` belongs in the workspace root. It contains `source_statuses` and `samples`. Eligible `douyin` and `xiaohongshu` samples have timezone-aware `published_at` and `observed_at` timestamps. Publication cannot follow observation. Observations must be less than seven days old and cannot be in the future. Only native evidence accepted by `hot_viral_intelligence` contributes to ranking. Leave missing, stale, insufficient or failed sources unmeasured.
 4. The weekly review combines 30-day first-party weights, comparable content structures and current heat. `trend_intelligence.accounts` in `weekly_strategy.json` holds each account’s topic, hook, long-tail terms, tags and engagement prompt. The dashboard reads the active version. Refresh counters with `studio_sync_metrics` before a manual review when needed.
